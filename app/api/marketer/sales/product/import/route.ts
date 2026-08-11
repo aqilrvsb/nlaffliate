@@ -13,15 +13,21 @@ const num = (v: any) => {
   return Number.isFinite(n) ? n : null;
 };
 const str = (v: any) => (v != null && String(v).trim() !== "" ? String(v).trim() : null);
+const isCard = (v: any) => /product\s*card/i.test(String(v ?? ""));
 
 /**
- * Import a TikTok "Product campaign data" xlsx.
- *   form: file (xlsx) + report_date (YYYY-MM-DD) + brand_id
- * One row per product campaign. Columns: Campaign ID, Campaign name, Cost,
- * ROI protection, Active upgrades, Net Cost, Current budget, SKU orders,
- * Cost per order, Gross revenue, ROI, Currency.
- * Rows whose Campaign name is null or "-" are the total/spacer row and skipped.
- * Re-importing the same brand + date replaces that day.
+ * Import a TikTok "creative data for product campaigns" xlsx. ONE file feeds two
+ * tabs:
+ *   • Non-card rows (Video, etc.) → the day's Product total (sales_product) and
+ *     the per-campaign detail (sales_product_campaign), summed by Campaign ID.
+ *   • "Product card" rows           → the Product Card tab (sales_card), stored
+ *     PER ROW with its Campaign name / Campaign ID / Product ID.
+ *
+ * Product totals EXCLUDE card rows on purpose — the cards are reported on their
+ * own tab, so counting them here too would double-count. Re-importing the same
+ * brand + date replaces that whole day (product, campaigns and cards).
+ *
+ *   form: file (xlsx) + report_date (YYYY-MM-DD) + brand_id + currency [+ rate]
  */
 export async function POST(req: Request) {
   const user = await getSession();
@@ -61,55 +67,103 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Could not read that .xlsx file." }, { status: 400 });
   }
 
-  // Replace this brand+date in both the daily aggregate and the campaign detail.
+  // Split the sheet: cards go to the Product Card tab, everything else rolls up
+  // into the product/campaign totals. A row with no cost AND no revenue is a
+  // dead creative and is dropped from both.
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  type Camp = { name: string; cost: number; orders: number; gross: number };
+  const camps = new Map<string, Camp>(); // keyed by Campaign ID (falls back to name)
+  const cards: {
+    campaign_id: string | null; campaign_name: string | null; product_id: string | null;
+    cost: number; orders: number; gross: number;
+  }[] = [];
+  let dayCost = 0, dayOrders = 0, dayGross = 0;
+  let counted = 0, cardCount = 0, skipped = 0;
+
+  for (const r of rows) {
+    const rCost = money(r["Cost"]) || 0;
+    const rGross = money(r["Gross revenue"]) || 0;
+    const rOrders = num(r["SKU orders"]) || 0;
+    if (rCost === 0 && rGross === 0) { skipped++; continue; }
+
+    if (isCard(r["Creative type"])) {
+      cards.push({
+        campaign_id: str(r["Campaign ID"]),
+        campaign_name: str(r["Campaign name"]),
+        product_id: str(r["Product ID"]),
+        cost: rCost, orders: rOrders, gross: rGross,
+      });
+      cardCount++;
+      continue;
+    }
+
+    const name = str(r["Campaign name"]);
+    if (!name || name === "-") { skipped++; continue; } // total/spacer row
+
+    // Product totals (card-free).
+    dayCost += rCost; dayOrders += rOrders; dayGross += rGross;
+    counted++;
+
+    // Per-campaign detail: sum every creative under the same campaign.
+    const key = str(r["Campaign ID"]) || name;
+    const e = camps.get(key) || { name, cost: 0, orders: 0, gross: 0 };
+    e.cost += rCost; e.orders += rOrders; e.gross += rGross;
+    camps.set(key, e);
+  }
+
+  // A re-import replaces the entire day for this brand.
   await db.prepare("DELETE FROM sales_product WHERE marketer_id = ? AND brand_id = ? AND report_date = ?")
     .run(user.id, brandId, reportDate);
   await db.prepare("DELETE FROM sales_product_campaign WHERE marketer_id = ? AND brand_id = ? AND report_date = ?")
     .run(user.id, brandId, reportDate);
+  await db.prepare("DELETE FROM sales_card WHERE marketer_id = ? AND brand_id = ? AND report_date = ?")
+    .run(user.id, brandId, reportDate);
 
+  // Per-campaign rows.
   const insertCampaign = db.prepare(
     `INSERT INTO sales_product_campaign
        (marketer_id, brand_id, report_date, campaign_id, campaign_name, cost, net_cost,
         current_budget, sku_orders, cost_per_order, gross_revenue, roi)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
-
-  // Sum every product campaign into a daily total AND keep each campaign's row.
-  let cost = 0, netCost = 0, budget = 0, orders = 0, gross = 0;
-  let counted = 0, skipped = 0;
-  for (const r of rows) {
-    const name = str(r["Campaign name"]);
-    if (!name || name === "-") { skipped++; continue; }
-    const rCost = money(r["Cost"]), rGross = money(r["Gross revenue"]), rOrders = num(r["SKU orders"]);
-    // Skip dead campaigns: no cost and no revenue.
-    if ((rCost || 0) === 0 && (rGross || 0) === 0) { skipped++; continue; }
-    cost += rCost || 0;
-    netCost += money(r["Net Cost"]) || 0;
-    budget += money(r["Current budget"]) || 0;
-    orders += rOrders || 0;
-    gross += rGross || 0;
-    counted++;
-    // The export leaves per-campaign ROI / Cost-per-order blank, so derive them
-    // from the figures we do have (falling back to any sheet value).
-    const cRoi = rCost && rCost > 0 && rGross != null
-      ? Math.round((rGross / rCost) * 100) / 100 : num(r["ROI"]);
-    const cCpo = rOrders && rOrders > 0 && rCost != null
-      ? Math.round((rCost / rOrders) * 100) / 100 : money(r["Cost per order"]);
+  for (const [key, c] of camps) {
+    const cid = /^\d/.test(key) && key !== c.name ? key : null;
+    const cpo = c.orders > 0 ? round2(c.cost / c.orders) : null;
+    const roi = c.cost > 0 ? round2(c.gross / c.cost) : null;
     await insertCampaign.run(
-      user.id, brandId, reportDate, str(r["Campaign ID"]), name,
-      rCost, money(r["Net Cost"]), money(r["Current budget"]), rOrders,
-      cCpo, rGross, cRoi
+      user.id, brandId, reportDate, cid, c.name,
+      c.cost, null, null, c.orders, cpo, c.gross, roi
     );
   }
-  const cpo = orders > 0 ? Math.round((cost / orders) * 100) / 100 : null;
-  const roi = cost > 0 ? Math.round((gross / cost) * 100) / 100 : null;
 
+  // Per-card rows for the Product Card tab.
+  const insertCard = db.prepare(
+    `INSERT INTO sales_card
+       (marketer_id, brand_id, report_date, campaign_id, campaign_name, product_id,
+        cost, sku_orders, cost_per_order, gross_revenue, roi)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const c of cards) {
+    const cpo = c.orders > 0 ? round2(c.cost / c.orders) : null;
+    const roi = c.cost > 0 ? round2(c.gross / c.cost) : null;
+    await insertCard.run(
+      user.id, brandId, reportDate, c.campaign_id, c.campaign_name, c.product_id,
+      c.cost, c.orders, cpo, c.gross, roi
+    );
+  }
+
+  // The day's product total (card-free).
+  const cpo = dayOrders > 0 ? round2(dayCost / dayOrders) : null;
+  const roi = dayCost > 0 ? round2(dayGross / dayCost) : null;
   await db.prepare(
     `INSERT INTO sales_product
        (marketer_id, brand_id, report_date, cost, net_cost, current_budget,
         sku_orders, cost_per_order, gross_revenue, roi)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(user.id, brandId, reportDate, cost, netCost, budget, orders, cpo, gross, roi);
+  ).run(user.id, brandId, reportDate, dayCost, null, null, dayOrders, cpo, dayGross, roi);
 
-  return NextResponse.json({ ok: true, imported: counted, skipped, total: rows.length, report_date: reportDate });
+  return NextResponse.json({
+    ok: true, imported: counted, cards: cardCount, campaigns: camps.size,
+    skipped, total: rows.length, report_date: reportDate,
+  });
 }

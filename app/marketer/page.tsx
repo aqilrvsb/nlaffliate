@@ -348,6 +348,7 @@ export default async function MarketerPage({ searchParams }: { searchParams: { m
       db.prepare(
           `SELECT c.id, to_char(c.report_date, 'YYYY-MM-DD') AS report_date,
                   ${kBrandId("c.brand_id")} AS brand_id, ${kBrandName("b.name")} AS brand_name,
+                  c.campaign_id, c.campaign_name, c.product_id,
                   c.cost, c.sku_orders, c.cost_per_order, c.gross_revenue, c.roi
              FROM sales_card c
              LEFT JOIN brands b ON b.id = c.brand_id

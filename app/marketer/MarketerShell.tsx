@@ -3394,10 +3394,104 @@ function OverallImport() {
   );
 }
 
+/** Edit one Overall report. Cost/Order and ROI auto-derive. */
+function OverallEditModal({ row, onClose }: { row: Overall | null; onClose: () => void }) {
+  const router = useRouter();
+  const [f, setF] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!row) return;
+    const s = (v: any) => (v == null ? "" : String(v));
+    const r: any = row;
+    setF({
+      gmv: s(r.gmv), cost: s(r.cost), gross_revenue: s(r.gross_revenue), sku_orders: s(r.sku_orders),
+      visitors: s(r.visitors), product_impressions: s(r.product_impressions), product_clicks: s(r.product_clicks),
+      gmv_live: s(r.gmv_live), gmv_live_creator: s(r.gmv_live_creator), gmv_live_seller: s(r.gmv_live_seller),
+      gmv_video: s(r.gmv_video), gmv_video_creator: s(r.gmv_video_creator), gmv_video_seller: s(r.gmv_video_seller),
+      gmv_product_cards: s(r.gmv_product_cards),
+    });
+    setError("");
+  }, [row]);
+
+  const costN = parseNum(f.cost), grossN = parseNum(f.gross_revenue), ordersN = parseNum(f.sku_orders);
+  const roi = costN > 0 && Number.isFinite(grossN) ? Math.round((grossN / costN) * 100) / 100 : null;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!row) return;
+    setSaving(true); setError("");
+    const res = await fetch(`/api/marketer/overall/${row.id}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f),
+    });
+    const data = await res.json();
+    setSaving(false);
+    if (!res.ok) return setError(data.error || "Save failed.");
+    onClose(); router.refresh();
+  }
+
+  const fld = (key: string, label: string) => (
+    <div>
+      <label className="label">{label}</label>
+      <input className="input" value={f[key] ?? ""} inputMode="decimal"
+        onChange={(e) => setF((p) => ({ ...p, [key]: e.target.value }))} />
+    </div>
+  );
+
+  return (
+    <Modal open={!!row} onClose={onClose} title="Edit Overall report"
+      subtitle={row ? `${row.brand_name || "—"} · ${fmtDate(row.report_date)}` : undefined}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {fld("gmv", "Overall GMV (RM)")}
+          {fld("cost", "Overall Spend (RM)")}
+          {fld("gross_revenue", "Gross Revenue (RM)")}
+          {fld("sku_orders", "SKU Orders")}
+          {fld("visitors", "Visitors")}
+          {fld("product_impressions", "Product Impressions")}
+          {fld("product_clicks", "Product Clicks")}
+          <div>
+            <label className="label">ROI <span className="font-normal text-muted-fg">(auto)</span></label>
+            <input className="input bg-muted/40 font-semibold" value={roi != null ? roi : "—"} readOnly />
+          </div>
+        </div>
+        <div>
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-fg">GMV Breakdown (by content type)</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {fld("gmv_live", "Total Live (RM)")}
+            {fld("gmv_video", "Videos (RM)")}
+            {fld("gmv_live_creator", "Live Creator (RM)")}
+            {fld("gmv_video_creator", "Video Creator (RM)")}
+            {fld("gmv_live_seller", "Live Seller (RM)")}
+            {fld("gmv_video_seller", "Video Seller (RM)")}
+            {fld("gmv_product_cards", "Product Cards (RM)")}
+          </div>
+        </div>
+        {error && (
+          <p className="flex items-center gap-1.5 text-sm text-danger">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />{error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={saving}>
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
+            Save
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function OverallTab({ overall, salesLive, salesProduct, salesCard, spendTtm }: {
   overall: Overall[]; salesLive: SalesLive[]; salesProduct: SalesProduct[]; salesCard: SalesCard[];
   spendTtm: SpendTtm[];
 }) {
+  const canEdit = useCanEdit();
+  const router = useRouter();
+  const [editing, setEditing] = useState<Overall | null>(null);
   const params = useSearchParams();
   const { from, to } = resolveRange(
     { from: params.get("from"), to: params.get("to"), all: params.get("all") },
@@ -3412,6 +3506,12 @@ function OverallTab({ overall, salesLive, salesProduct, salesCard, spendTtm }: {
     return true;
   });
   const { sorted: rows, sort, toggleSort } = useTableSort(unsorted);
+
+  async function remove(o: Overall) {
+    if (!(await confirmDialog({ title: "Padam report Overall ini?", danger: true }))) return;
+    await fetch(`/api/marketer/overall/${o.id}`, { method: "DELETE" });
+    router.refresh();
+  }
 
   const inR = (d: string) => (!from || d >= from) && (!to || d <= to);
   const inB = (b: number | null) => !brand || String(b ?? "") === brand;
@@ -3493,7 +3593,7 @@ function OverallTab({ overall, salesLive, salesProduct, salesCard, spendTtm }: {
         </p>
       ) : (
         <div className="glass overflow-x-auto rounded-2xl">
-          <table className="w-full min-w-[1040px] text-sm">
+          <table className="w-full min-w-[1140px] text-sm">
             <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
               <tr>
                 <SortTh k="report_date" sort={sort} on={toggleSort}>Date</SortTh>
@@ -3507,6 +3607,7 @@ function OverallTab({ overall, salesLive, salesProduct, salesCard, spendTtm }: {
                 <SortTh k="product_impressions" sort={sort} on={toggleSort} right>Impressions</SortTh>
                 <SortTh k="product_clicks" sort={sort} on={toggleSort} right>Clicks</SortTh>
                 <th className="px-4 py-3 font-semibold">Proof</th>
+                {canEdit && <th className="px-4 py-3 font-semibold">Action</th>}
               </tr>
             </thead>
             <tbody>
@@ -3532,12 +3633,25 @@ function OverallTab({ overall, salesLive, salesProduct, salesCard, spendTtm }: {
                       {o.img2_path && <a href={o.img2_path} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-accent hover:underline">2</a>}
                     </span>
                   </td>
+                  {canEdit && (
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => setEditing(o)}
+                          className="cursor-pointer rounded-lg p-2 text-muted-fg hover:bg-accent/10 hover:text-accent"
+                          aria-label="Edit"><Pencil className="h-4 w-4" aria-hidden="true" /></button>
+                        <button onClick={() => remove(o)}
+                          className="cursor-pointer rounded-lg p-2 text-muted-fg hover:bg-danger/10 hover:text-danger"
+                          aria-label="Delete"><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      <OverallEditModal row={editing} onClose={() => setEditing(null)} />
     </>
   );
 }

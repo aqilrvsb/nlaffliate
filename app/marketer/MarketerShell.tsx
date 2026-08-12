@@ -99,6 +99,7 @@ type SalesProduct = {
 type SalesCard = {
   id: number; report_date: string;
   brand_id: number | null; brand_name: string | null;
+  campaign_id: string | null; campaign_name: string | null; product_id: string | null;
   cost: number | null; sku_orders: number | null; cost_per_order: number | null;
   gross_revenue: number | null; roi: number | null;
 };
@@ -3239,13 +3240,13 @@ function SalesCardTab({ rows: all }: { rows: SalesCard[] }) {
       <SalesImport
         title="Import Creative Data — Product Card sahaja"
         endpoint="/api/marketer/sales/card/import"
-        columns={["Creative type", "Cost", "SKU orders", "Cost per order", "Gross revenue"]}
-        note={<>TikTok Ads → <b>creative data for product campaigns</b>. Hanya baris <b>Creative type = Product card</b> diambil. Setiap upload <b>ditambah</b> (bukan ganti) — boleh upload banyak fail untuk hari yang sama. Urus &amp; buang fail di tab <b>Product Card · Excel</b>.</>}
+        columns={["Campaign name", "Campaign ID", "Product ID", "Creative type", "Cost", "SKU orders", "Gross revenue"]}
+        note={<>TikTok Ads → <b>creative data for product campaigns</b>. Hanya baris <b>Creative type = Product card</b> diambil, satu baris setiap card (Campaign / Product ID). Re-import brand + tarikh yang sama <b>menggantikan</b> hari itu.</>}
         sampleHref="/examples/creative-product-campaigns-sample.xlsx"
         brandInputId="card-brand"
-        resultLabel={(d) => `Product card: ${d.imported} baris · 1 baris harian`}
+        resultLabel={(d) => `Product card: ${d.imported} baris disimpan`}
       />
-      <DateRangeFilter count={rows.length} countNoun={["day", "days"]} defaultMode="month" />
+      <DateRangeFilter count={rows.length} countNoun={["row", "rows"]} defaultMode="month" />
       <BrandFilterCard id="card-filter-brand" value={filterBrand} onChange={setFilterBrand} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -3261,12 +3262,15 @@ function SalesCardTab({ rows: all }: { rows: SalesCard[] }) {
       ) : (
         <>
           <div className="glass overflow-x-auto rounded-2xl">
-            <table className="w-full min-w-[820px] text-sm">
+            <table className="w-full min-w-[1100px] text-sm">
               <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
                 <tr>
                   <th className="px-4 py-3 font-semibold">No</th>
                   <SortTh k="brand_name" sort={sort} on={toggleSort}>Brand</SortTh>
                   <SortTh k="report_date" sort={sort} on={toggleSort}>Date</SortTh>
+                  <SortTh k="campaign_name" sort={sort} on={toggleSort}>Campaign Name</SortTh>
+                  <SortTh k="campaign_id" sort={sort} on={toggleSort}>Campaign ID</SortTh>
+                  <SortTh k="product_id" sort={sort} on={toggleSort}>Product ID</SortTh>
                   <SortTh k="cost" sort={sort} on={toggleSort} right>Cost</SortTh>
                   <SortTh k="sku_orders" sort={sort} on={toggleSort} right>SKU Order</SortTh>
                   <SortTh k="cost_per_order" sort={sort} on={toggleSort} right>Cost / Order</SortTh>
@@ -3285,6 +3289,13 @@ function SalesCardTab({ rows: all }: { rows: SalesCard[] }) {
                         : <span className="text-muted-fg/50">—</span>}
                     </td>
                     <td className="px-4 py-3 text-ink">{fmtDMY(r.report_date)}</td>
+                    <td className="px-4 py-3">
+                      <span className="block max-w-[260px] truncate text-ink" title={r.campaign_name || ""}>
+                        {r.campaign_name || <span className="text-muted-fg/50">—</span>}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-muted-fg">{r.campaign_id || "—"}</td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-muted-fg">{r.product_id || "—"}</td>
                     <td className="px-4 py-3 text-right font-semibold text-ink">{money(r.cost)}</td>
                     <td className="px-4 py-3 text-right">{int(r.sku_orders)}</td>
                     <td className="px-4 py-3 text-right">{money(deriveCpo(r.cost, r.sku_orders, r.cost_per_order))}</td>

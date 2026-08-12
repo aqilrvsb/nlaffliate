@@ -15,11 +15,11 @@ const num = (v: any) => {
 const str = (v: any) => (v != null && String(v).trim() !== "" ? String(v).trim() : null);
 
 /**
- * Import a TikTok "creative data for product campaigns" xlsx, but keep ONLY the
- * rows where Creative type = "Product card". This upload's totals are ADDED to
- * the day's Product Card row for the brand + date, so several files can be
- * uploaded for the same day and they ACCUMULATE. Fixing a mistake is done from
- * the Product Card table itself — edit the day's totals, or delete the row.
+ * Import a TikTok "creative data for product campaigns" xlsx, keeping ONLY the
+ * rows where Creative type = "Product card". Each card is stored as its OWN row
+ * (Campaign name / Campaign ID / Product ID + Cost / SKU orders / Gross revenue),
+ * so the Product Card tab shows a line per creative rather than one daily lump.
+ * Re-importing the same brand + date replaces that day's cards.
  */
 export async function POST(req: Request) {
   const user = await getSession();
@@ -57,42 +57,49 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Could not read that .xlsx file." }, { status: 400 });
   }
 
-  // Only Product-card rows, summed.
-  let cost = 0, orders = 0, gross = 0;
-  let counted = 0, skipped = 0;
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const cards: {
+    campaign_id: string | null; campaign_name: string | null; product_id: string | null;
+    cost: number; orders: number; gross: number;
+  }[] = [];
+  let skipped = 0;
   for (const r of rows) {
     const ctype = str(r["Creative type"]);
     if (!ctype || !/product\s*card/i.test(ctype)) { skipped++; continue; }
-    const rCost = money(r["Cost"]), rGross = money(r["Gross revenue"]);
-    if (rCost === 0 && rGross === 0) { skipped++; continue; }
-    cost += rCost;
-    orders += num(r["SKU orders"]) || 0;
-    gross += rGross;
-    counted++;
+    const cost = money(r["Cost"]), gross = money(r["Gross revenue"]);
+    if (cost === 0 && gross === 0) { skipped++; continue; } // dead creative
+    cards.push({
+      campaign_id: str(r["Campaign ID"]),
+      campaign_name: str(r["Campaign name"]),
+      product_id: str(r["Product ID"]),
+      cost, orders: num(r["SKU orders"]) || 0, gross,
+    });
   }
-  if (counted === 0)
+  if (cards.length === 0)
     return NextResponse.json(
       { error: "Tiada baris 'Product card' dalam fail ini." },
       { status: 400 }
     );
 
-  // Accumulate onto the day's existing total (upload as many files as needed).
-  const existing = await db
-    .prepare("SELECT cost, sku_orders, gross_revenue FROM sales_card WHERE marketer_id = ? AND brand_id = ? AND report_date = ?")
-    .get<{ cost: number; sku_orders: number; gross_revenue: number }>(user.id, brandId, reportDate);
-  const nCost = (existing?.cost || 0) + cost;
-  const nOrders = (existing?.sku_orders || 0) + orders;
-  const nGross = (existing?.gross_revenue || 0) + gross;
-  const cpo = nOrders > 0 ? Math.round((nCost / nOrders) * 100) / 100 : null;
-  const roi = nCost > 0 ? Math.round((nGross / nCost) * 100) / 100 : null;
-
+  // Re-import replaces the day for this brand.
   await db.prepare(
       "DELETE FROM sales_card WHERE marketer_id = ? AND brand_id = ? AND report_date = ?"
     ).run(user.id, brandId, reportDate);
-  await db.prepare(
-      `INSERT INTO sales_card (marketer_id, brand_id, report_date, cost, sku_orders, cost_per_order, gross_revenue, roi)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(user.id, brandId, reportDate, nCost, nOrders, cpo, nGross, roi);
 
-  return NextResponse.json({ ok: true, imported: counted, skipped, total: rows.length, report_date: reportDate });
+  const insert = db.prepare(
+    `INSERT INTO sales_card
+       (marketer_id, brand_id, report_date, campaign_id, campaign_name, product_id,
+        cost, sku_orders, cost_per_order, gross_revenue, roi)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const c of cards) {
+    const cpo = c.orders > 0 ? round2(c.cost / c.orders) : null;
+    const roi = c.cost > 0 ? round2(c.gross / c.cost) : null;
+    await insert.run(
+      user.id, brandId, reportDate, c.campaign_id, c.campaign_name, c.product_id,
+      c.cost, c.orders, cpo, c.gross, roi
+    );
+  }
+
+  return NextResponse.json({ ok: true, imported: cards.length, skipped, total: rows.length, report_date: reportDate });
 }

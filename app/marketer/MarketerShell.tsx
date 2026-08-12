@@ -99,7 +99,6 @@ type SalesProduct = {
 type SalesCard = {
   id: number; report_date: string;
   brand_id: number | null; brand_name: string | null;
-  campaign_id: string | null; campaign_name: string | null; product_id: string | null;
   cost: number | null; sku_orders: number | null; cost_per_order: number | null;
   gross_revenue: number | null; roi: number | null;
 };
@@ -346,9 +345,9 @@ export default function MarketerShell({
 
   const activeLabel = TAB_LABELS[active] || "Dashboard";
 
-  // Product totals are already card-free at import time (Product-card rows land
-  // on their own tab), so Overall/Spend just add Card back for the full total.
-  const salesProductAdj = salesProduct;
+  // Product already includes Card in the TikTok export, so everything downstream
+  // works with Product-only = imported − Card (in-memory, no query).
+  const salesProductAdj = adjustProductByCard(salesProduct, salesCard);
 
   return (
     <MarketerScopeContext.Provider value={{ teamAvailable, teamMode }}>
@@ -2880,7 +2879,34 @@ function SalesLiveTab({ rows: all }: { rows: SalesLive[] }) {
   );
 }
 
-function SalesProductTab({ rows: rawAll }: { rows: SalesProduct[]; cards?: SalesCard[] }) {
+/**
+ * Product totals already INCLUDE Card (the TikTok export bundles them), so the
+ * Product tab and Spend show Product-only = imported − Card for the matching
+ * brand + date. Pure in-memory maths over already-loaded data — no extra query.
+ */
+function adjustProductByCard(products: SalesProduct[], cards: SalesCard[]): SalesProduct[] {
+  const cmap = new Map<string, { cost: number; gross: number; orders: number }>();
+  for (const c of cards) {
+    const k = `${c.brand_id ?? 0}|${c.report_date}`;
+    const e = cmap.get(k) || { cost: 0, gross: 0, orders: 0 };
+    e.cost += c.cost || 0; e.gross += c.gross_revenue || 0; e.orders += c.sku_orders || 0;
+    cmap.set(k, e);
+  }
+  return products.map((p) => {
+    const c = cmap.get(`${p.brand_id ?? 0}|${p.report_date}`);
+    if (!c) return p;
+    const cost = (p.cost || 0) - c.cost;
+    const gross = (p.gross_revenue || 0) - c.gross;
+    const orders = (p.sku_orders || 0) - c.orders;
+    return {
+      ...p, cost, gross_revenue: gross, sku_orders: orders,
+      cost_per_order: orders > 0 ? Math.round((cost / orders) * 100) / 100 : null,
+      roi: cost > 0 ? Math.round((gross / cost) * 100) / 100 : null,
+    };
+  });
+}
+
+function SalesProductTab({ rows: rawAll, cards }: { rows: SalesProduct[]; cards: SalesCard[] }) {
   const canEdit = useCanEdit();
   const router = useRouter();
   const params = useSearchParams();
@@ -2889,8 +2915,8 @@ function SalesProductTab({ rows: rawAll }: { rows: SalesProduct[]; cards?: Sales
   );
   const [brand, setBrand] = useState("");
   const [editing, setEditing] = useState<SalesProduct | null>(null);
-  // Product totals are already card-free (Product-card rows go to their own tab).
-  const all = rawAll;
+  // Displayed rows are card-adjusted; editing operates on the raw import.
+  const all = adjustProductByCard(rawAll, cards);
   const rawById = new Map(rawAll.map((r) => [r.id, r]));
   const unsorted = all.filter((p) => {
     if (from && p.report_date < from) return false;
@@ -2918,16 +2944,19 @@ function SalesProductTab({ rows: rawAll }: { rows: SalesProduct[]; cards?: Sales
   return (
     <>
       <SalesImport
-        title="Import Creative Data — Product Campaign (.xlsx)"
+        title="Import Product Campaign Data (.xlsx)"
         endpoint="/api/marketer/sales/product/import"
-        columns={["Campaign name", "Campaign ID", "Product ID", "Creative type", "Cost", "SKU orders", "Gross revenue"]}
-        note={<>TikTok Ads → <b>creative data for product campaigns</b> export. Baris <b>Product card</b> masuk ke tab <b>Product Card</b> (tak dikira di sini supaya tak double-count); baris lain dijumlahkan jadi <b>satu total harian</b> + detail per campaign. Re-import brand + tarikh yang sama menggantikan hari itu.</>}
-        sampleHref="/examples/creative-product-campaigns-sample.xlsx"
+        columns={["Campaign name", "Cost", "Net Cost", "Current budget", "SKU orders", "Cost per order", "Gross revenue"]}
+        note={<>TikTok Ads → Product campaign data export. Semua campaign dijumlahkan jadi <b>satu total harian</b> ikut brand + tarikh. Re-import brand + tarikh yang sama menggantikan hari itu.</>}
+        sampleHref="/examples/product-campaign-data-sample.xlsx"
         brandInputId="sp-brand"
-        resultLabel={(d) => `${d.imported} baris product · ${d.campaigns} campaign · ${d.cards} card`}
+        resultLabel={(d) => `Dijumlahkan ${d.imported} campaign · 1 baris harian`}
       />
       <DateRangeFilter count={rows.length} countNoun={["day", "days"]} defaultMode="month" />
       <BrandFilterCard id="sp-filter-brand" value={brand} onChange={setBrand} />
+      <p className="-mt-2 text-[11px] text-muted-fg">
+        Nilai di bawah = import <b>tolak Card</b> (brand + tarikh yang sama) supaya tak double-count. Edit menunjukkan nilai import mentah.
+      </p>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Kpi Icon={Wallet} label="Cost" value={fmtRM(cost)} fill="red" />
@@ -3207,13 +3236,16 @@ function SalesCardTab({ rows: all }: { rows: SalesCard[] }) {
 
   return (
     <>
-      {canEdit && (
-        <p className="card flex items-center gap-1.5 text-[11px] text-muted-fg">
-          <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-          Data Product Card datang automatik dari import di tab <b>Product</b> (baris <b>Creative type = Product card</b>). Tiada import berasingan di sini — edit atau padam baris jika perlu.
-        </p>
-      )}
-      <DateRangeFilter count={rows.length} countNoun={["row", "rows"]} defaultMode="month" />
+      <SalesImport
+        title="Import Creative Data — Product Card sahaja"
+        endpoint="/api/marketer/sales/card/import"
+        columns={["Creative type", "Cost", "SKU orders", "Cost per order", "Gross revenue"]}
+        note={<>TikTok Ads → <b>creative data for product campaigns</b>. Hanya baris <b>Creative type = Product card</b> diambil. Setiap upload <b>ditambah</b> (bukan ganti) — boleh upload banyak fail untuk hari yang sama. Urus &amp; buang fail di tab <b>Product Card · Excel</b>.</>}
+        sampleHref="/examples/creative-product-campaigns-sample.xlsx"
+        brandInputId="card-brand"
+        resultLabel={(d) => `Product card: ${d.imported} baris · 1 baris harian`}
+      />
+      <DateRangeFilter count={rows.length} countNoun={["day", "days"]} defaultMode="month" />
       <BrandFilterCard id="card-filter-brand" value={filterBrand} onChange={setFilterBrand} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -3225,19 +3257,16 @@ function SalesCardTab({ rows: all }: { rows: SalesCard[] }) {
       </div>
 
       {rows.length === 0 ? (
-        <p className="card text-center text-sm text-muted-fg">Tiada data Product Card dalam julat ini. Import fail creative data di tab <b>Product</b>.</p>
+        <p className="card text-center text-sm text-muted-fg">Tiada data Product Card dalam julat ini. Import .xlsx di atas.</p>
       ) : (
         <>
           <div className="glass overflow-x-auto rounded-2xl">
-            <table className="w-full min-w-[1100px] text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
                 <tr>
                   <th className="px-4 py-3 font-semibold">No</th>
                   <SortTh k="brand_name" sort={sort} on={toggleSort}>Brand</SortTh>
                   <SortTh k="report_date" sort={sort} on={toggleSort}>Date</SortTh>
-                  <SortTh k="campaign_name" sort={sort} on={toggleSort}>Campaign Name</SortTh>
-                  <SortTh k="campaign_id" sort={sort} on={toggleSort}>Campaign ID</SortTh>
-                  <SortTh k="product_id" sort={sort} on={toggleSort}>Product ID</SortTh>
                   <SortTh k="cost" sort={sort} on={toggleSort} right>Cost</SortTh>
                   <SortTh k="sku_orders" sort={sort} on={toggleSort} right>SKU Order</SortTh>
                   <SortTh k="cost_per_order" sort={sort} on={toggleSort} right>Cost / Order</SortTh>
@@ -3256,13 +3285,6 @@ function SalesCardTab({ rows: all }: { rows: SalesCard[] }) {
                         : <span className="text-muted-fg/50">—</span>}
                     </td>
                     <td className="px-4 py-3 text-ink">{fmtDMY(r.report_date)}</td>
-                    <td className="px-4 py-3">
-                      <span className="block max-w-[260px] truncate text-ink" title={r.campaign_name || ""}>
-                        {r.campaign_name || <span className="text-muted-fg/50">—</span>}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-muted-fg">{r.campaign_id || "—"}</td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-muted-fg">{r.product_id || "—"}</td>
                     <td className="px-4 py-3 text-right font-semibold text-ink">{money(r.cost)}</td>
                     <td className="px-4 py-3 text-right">{int(r.sku_orders)}</td>
                     <td className="px-4 py-3 text-right">{money(deriveCpo(r.cost, r.sku_orders, r.cost_per_order))}</td>

@@ -194,11 +194,17 @@ export async function getGmvMaxIdentities(
   return (d.identity_list ?? []) as GmvIdentity[];
 }
 
+/** identity_list in video/get accepts only these types; AUTH_CODE posts come via need_auth_code_video. */
+export const VIDEO_IDENTITY_TYPES = ["TT_USER", "BC_AUTH_TT", "TTS_TT"];
+
 /** The identity object as video/get's identity_list expects it (only the fields that identify it). */
 export function identityRef(i: GmvIdentity, storeId: string): Record<string, string> {
   const o: Record<string, string> = { identity_id: String(i.identity_id), identity_type: String(i.identity_type) };
-  if (i.identity_type === "BC_AUTH_TT" && i.identity_authorized_bc_id) o.identity_authorized_bc_id = String(i.identity_authorized_bc_id);
-  if (i.identity_authorized_shop_id) o.identity_authorized_shop_id = String(i.identity_authorized_shop_id);
+  if (i.identity_type === "BC_AUTH_TT") {
+    if (i.identity_authorized_bc_id) o.identity_authorized_bc_id = String(i.identity_authorized_bc_id);
+    // Required only for BC_AUTH_TT, and only when identity/get returned it.
+    if (i.identity_authorized_shop_id) o.identity_authorized_shop_id = String(i.identity_authorized_shop_id);
+  }
   if (i.identity_type === "TTS_TT") o.store_id = storeId;
   return o;
 }

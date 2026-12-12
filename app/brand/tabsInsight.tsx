@@ -9,7 +9,7 @@ import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import {
   type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Note, roas, fmtRoas, sum, useJson, useRange,
 } from "./kit";
-import { ShopBaseHint, ShopLinks, ShopHourSection, ShopSheetSection } from "./tabsShop";
+import { ShopBaseHint, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking } from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -131,6 +131,7 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
   ];
   return (
+    <div className="space-y-4">
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
         const rooms = d.rooms ?? [];
@@ -152,6 +153,8 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
         );
       }}
     </Frame>
+    <ShopCreatorRanking goTab={goTab} />
+    </div>
   );
 }
 
@@ -549,8 +552,9 @@ type CreatorDay = { date: string; creators: number; affiliates: number; official
 type CreatorAgg = { tt_account_name: string; authorization_type: string | null; videos: number; days: number; cost: number; gmv: number; orders: number };
 type PostDay = {
   date: string; posts: number; posts_with_links: number; creators: number; mass_auth_creators: number;
-  errors: number; partial: number; error: string | null; gmv: number;
+  errors: number; partial: number; skipped?: number; stores?: number; error: string | null; gmv: number;
 };
+const allSkipped = (r: PostDay) => !!r.skipped && r.skipped === r.stores;
 type PostCreator = {
   user_name: string | null; display_name: string | null; identity_type: string | null; posts: number; posts_with_links: number;
   mass_auth: boolean | null; gmv: number; cost: number; first_seen: string | null;
@@ -584,10 +588,11 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
     { key: "posts", label: "Total authorized posts", get: (r) => r.posts, fmt: "num", right: true },
     { key: "creators", label: "Total creators", get: (r) => r.creators, fmt: "num", right: true },
     { key: "mass", label: "Creators with mass authorization", get: (r) => r.mass_auth_creators, fmt: "num", right: true },
-    { key: "st", label: "Status", get: (r) => (r.errors ? "Gagal" : r.partial ? "Separa" : "OK"),
+    { key: "st", label: "Status", get: (r) => (r.errors ? "Gagal" : r.partial ? "Separa" : allSkipped(r) ? "Dilangkau" : "OK"),
       render: (r) => r.errors
         ? <span className="chip bg-red-100 text-red-800" title={r.error ?? ""}>Gagal</span>
-        : r.partial ? <span className="chip bg-amber-100 text-amber-900" title="Had halaman dicapai — sebahagian post sahaja">Separa</span>
+        : r.partial ? <span className="chip bg-amber-100 text-amber-900" title={r.error ?? "Had halaman dicapai — sebahagian post sahaja"}>Separa</span>
+        : allSkipped(r) ? <span className="chip bg-slate-100 text-slate-700" title="Kedai tidak layak GMV Max (store/list) — tiada permintaan dihantar">Dilangkau</span>
         : <span className="chip bg-emerald-100 text-emerald-800">OK</span> },
   ];
   const cCols: Col<PostCreator>[] = [
@@ -610,6 +615,17 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
         <p className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2 text-sm text-danger">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>TikTok menolak permintaan post dibenarkan GMV Max pada {fmtDate(cur.date)}: {cur.error ?? "—"}. Dicuba semula setiap 3 jam.</span>
+        </p>
+      )}
+      {!cur.errors && !cur.partial && allSkipped(cur) && (
+        <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
+          Snapshot {fmtDate(cur.date)} dilangkau — TikTok (store/list) menyatakan kedai yang dipilih tidak layak GMV Max, jadi tiada post diminta.
+        </p>
+      )}
+      {!cur.errors && cur.partial > 0 && (
+        <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Snapshot {fmtDate(cur.date)} separa — {cur.error ? `TikTok menolak sebahagian permintaan: ${cur.error}` : "had halaman dicapai, sebahagian post sahaja"}.</span>
         </p>
       )}
       <p className="text-xs text-muted-fg">Snapshot {fmtDate(cur.date)}{prev ? ` · perbandingan dengan ${fmtDate(prev.date)}` : ""}</p>
@@ -659,6 +675,7 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
     rows: CreatorDay[]; creators: CreatorAgg[]; post_days?: PostDay[]; post_creators?: PostCreator[];
     post_snap?: { last: string | null; first: string | null } | null;
   }>(`/api/brand/stats?view=creators&from=${from}&to=${to}`);
+  const shopRanking = <ShopCreatorRanking goTab={goTab} />;
   const dCols: Col<CreatorDay>[] = [
     { key: "date", label: "Tarikh", get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
     { key: "creators", label: "Creator aktif", get: (r) => r.creators, fmt: "num", right: true },
@@ -682,6 +699,7 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
   ];
   return (
+    <div className="space-y-4">
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
         const days = d.rows ?? [];
@@ -713,6 +731,8 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
         );
       }}
     </Frame>
+    {shopRanking}
+    </div>
   );
 }
 

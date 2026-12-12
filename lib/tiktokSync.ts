@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { refreshAdAccounts } from "@/lib/adsAccounts";
 import { durationToSeconds } from "@/lib/format";
 import {
-  TikTokError, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
+  TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
   listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, windows, ymd,
 } from "@/lib/tiktokAds";
 
@@ -490,36 +490,54 @@ async function syncPosts(c: SyncCtx, links: Link[], today: string) {
     )
     .all<{ advertiser_id: string; store_id: string; status: string; fresh: boolean }>(c.bid, today);
   const skip = new Set(seen.filter((r) => r.status !== "error" || r.fresh).map((r) => `${r.advertiser_id}|${r.store_id}`));
-  const bcCache = new Map<string, Map<string, string | null>>();
+  const storeCache = new Map<string, Map<string, { bc: string | null; ok: boolean }>>();
+  const errText = (e: any) => e instanceof TikTokError
+    ? `${e.message} (kod ${e.code}${e.requestId ? `, request_id ${e.requestId}` : ""})`
+    : String(e?.message || e);
   for (const l of links) {
     if (skip.has(`${l.advertiser_id}|${l.store_id}`)) continue;
     if (left(c) < 12000) break;
     const day = { advertiser_id: l.advertiser_id, store_id: l.store_id, snap_date: today };
     try {
-      if (!bcCache.has(l.advertiser_id)) {
+      if (!storeCache.has(l.advertiser_id)) {
         const stores = await listGmvMaxStores(c.token, l.advertiser_id);
-        bcCache.set(l.advertiser_id, new Map(stores.map((x) => [x.store_id, x.store_authorized_bc_id])));
+        storeCache.set(l.advertiser_id, new Map(stores.map((x) => [x.store_id, { bc: x.store_authorized_bc_id, ok: x.is_gmv_max_available }])));
       }
-      const bc = bcCache.get(l.advertiser_id)!.get(l.store_id) ?? null;
+      const st = storeCache.get(l.advertiser_id)!.get(l.store_id);
+      if (st && !st.ok) {
+        // store/list says this store cannot run GMV Max — nothing to ask for today.
+        await put("pday", c.bid, false, [{ ...day, status: "skipped", error: "Kedai tidak layak GMV Max (store/list)", posts: 0,
+          posts_with_links: 0, creators: 0, mass_auth_creators: 0, identities: 0, product_identities: 0 }]);
+        continue;
+      }
+      const bc = st?.bc ?? null;
       const ids = await getGmvMaxIdentities(c.token, l.advertiser_id, l.store_id, bc);
-      const usable = ids.filter((i) => i.product_gmv_max_available);
+      // identity_list takes TT_USER / BC_AUTH_TT / TTS_TT only; AUTH_CODE posts come via need_auth_code_video.
+      const usable = ids.filter((i) => i.product_gmv_max_available && VIDEO_IDENTITY_TYPES.includes(String(i.identity_type)));
       const batches: Record<string, string>[][] = [];
       for (let i = 0; i < usable.length; i += 20) batches.push(usable.slice(i, i + 20).map((x) => identityRef(x, l.store_id)));
       if (!batches.length) batches.push([]);
       const items = new Map<string, any>();
       let capped = false;
+      const batchErrors: string[] = [];
       for (let b = 0; b < batches.length; b++) {
-        for (let page = 1; page <= POST_MAX_PAGES; page++) {
-          if (left(c) < 6000) { capped = true; break; }
-          const r = await getGmvMaxVideosPage(c.token, {
-            advertiserId: l.advertiser_id, storeId: l.store_id, bcId: bc, identities: batches[b], needAuthCode: b === 0, page,
-          });
-          for (const it of r.items) if (it?.item_id) items.set(String(it.item_id), it);
-          if (page >= r.totalPage) break;
-          if (page === POST_MAX_PAGES) capped = true;
+        try {
+          for (let page = 1; page <= POST_MAX_PAGES; page++) {
+            if (left(c) < 6000) { capped = true; break; }
+            const r = await getGmvMaxVideosPage(c.token, {
+              advertiserId: l.advertiser_id, storeId: l.store_id, bcId: bc, identities: batches[b], needAuthCode: b === 0, page,
+            });
+            for (const it of r.items) if (it?.item_id) items.set(String(it.item_id), it);
+            if (page >= r.totalPage) break;
+            if (page === POST_MAX_PAGES) capped = true;
+          }
+        } catch (e: any) {
+          // One batch refused: keep the others' posts, mark the day partial with TikTok's answer.
+          batchErrors.push(`kumpulan ${b + 1}: ${errText(e)}`);
         }
         if (capped && left(c) < 6000) break;
       }
+      if (batchErrors.length === batches.length) throw new Error(batchErrors[0]);
       const rows: Row[] = [...items.values()].map((it) => {
         const idn = it.identity_info ?? {};
         return {
@@ -548,18 +566,16 @@ async function syncPosts(c: SyncCtx, links: Link[], today: string) {
           .all<{ a: string }>(c.bid)).map((r) => r.a)
       );
       await put("pday", c.bid, false, [{
-        ...day, status: capped ? "partial" : "done", error: null,
+        ...day, status: capped || batchErrors.length ? "partial" : "done",
+        error: batchErrors.length ? batchErrors.join(" · ").slice(0, 300) : null,
         posts: rows.length, posts_with_links: rows.filter((r) => Number(r.spu_count) > 0).length,
         creators: creators.size, mass_auth_creators: [...creators].filter((k) => aff.has(k)).length,
         identities: ids.length, product_identities: usable.length,
       }]);
     } catch (e: any) {
       // Message + code only — never the URL/headers (they carry the token).
-      const msg = e instanceof TikTokError
-        ? `${e.message} (kod ${e.code}${e.requestId ? `, request_id ${e.requestId}` : ""})`
-        : String(e?.message || e);
       await put("pday", c.bid, false, [{
-        ...day, status: "error", error: msg.slice(0, 300), posts: 0, posts_with_links: 0, creators: 0,
+        ...day, status: "error", error: errText(e).slice(0, 300), posts: 0, posts_with_links: 0, creators: 0,
         mass_auth_creators: 0, identities: 0, product_identities: 0,
       }]);
     }

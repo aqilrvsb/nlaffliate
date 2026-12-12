@@ -352,7 +352,9 @@ export async function GET(req: Request) {
         .prepare(
           `WITH d AS (
              SELECT snap_date, COUNT(*) FILTER (WHERE status = 'error')::int AS errors,
-                    COUNT(*) FILTER (WHERE status = 'partial')::int AS partial, MAX(error) AS error
+                    COUNT(*) FILTER (WHERE status = 'partial')::int AS partial,
+                    COUNT(*) FILTER (WHERE status = 'skipped')::int AS skipped, COUNT(*)::int AS stores,
+                    MAX(error) FILTER (WHERE status IN ('error', 'partial')) AS error
                FROM tiktok_gmv_post_daily
               WHERE brand_user_id = ? AND snap_date BETWEEN ?::date AND ?::date GROUP BY snap_date),
            aff AS (
@@ -371,7 +373,7 @@ export async function GET(req: Request) {
               WHERE brand_user_id = ? AND item_id NOT IN ('-1', '') AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date)
            SELECT to_char(d.snap_date, 'YYYY-MM-DD') AS date, COALESCE(x.posts, 0)::int AS posts,
                   COALESCE(x.posts_with_links, 0)::int AS posts_with_links, COALESCE(x.creators, 0)::int AS creators,
-                  COALESCE(x.mass, 0)::int AS mass_auth_creators, d.errors, d.partial, d.error,
+                  COALESCE(x.mass, 0)::int AS mass_auth_creators, d.errors, d.partial, d.skipped, d.stores, d.error,
                   COALESCE(g.gmv, 0)::float8 AS gmv
              FROM d LEFT JOIN x ON x.snap_date = d.snap_date LEFT JOIN g ON g.stat_date = d.snap_date
             ORDER BY d.snap_date DESC`

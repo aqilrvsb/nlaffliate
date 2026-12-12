@@ -749,6 +749,58 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
   );
 }
 
+/* ── Ranking / Creator: every creator in the shop (LIVE + video) ─── */
+
+type ShopCreator = {
+  username: string; nickname: string | null; types: string | null; author_type: string | null; lives: number; secs: number;
+  gmv: number; items_sold: number; orders: number; viewers: number; views: number; posts: number; video_gmv: number;
+  video_views: number; spend: number; ad_gmv: number;
+};
+const roasOf = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
+
+export function ShopCreatorRanking({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useShop<ShopBase & { rows: ShopCreator[] }>("creators", from, to);
+  const cols: Col<ShopCreator>[] = [
+    { key: "acc", label: "Creator", get: (r) => r.username,
+      render: (r) => (<div className="max-w-[200px]"><p className="truncate font-semibold text-ink">@{r.username}</p>
+        {r.nickname && r.nickname !== r.username && <p className="truncate text-xs text-muted-fg">{r.nickname}</p>}</div>) },
+    { key: "type", label: "Jenis", get: (r) => (r.types ? r.types.split(",").map((t) => ACC[t] ?? t).join(", ") : r.author_type ?? "—") },
+    { key: "lives", label: "LIVE", get: (r) => r.lives, fmt: "num", right: true, total: true },
+    { key: "hours", label: "Jam LIVE", get: (r) => r.secs / 3600, fmt: "dec", right: true, total: true },
+    { key: "gmv", label: "GMV LIVE", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "items", label: "Item terjual", get: (r) => r.items_sold, fmt: "num", right: true, total: true },
+    { key: "viewers", label: "Penonton", get: (r) => r.viewers, fmt: "num", right: true, total: true },
+    { key: "spend", label: "Spend iklan LIVE", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "roas", label: "ROAS iklan", get: (r) => (r.spend > 0 ? roas(r.ad_gmv, r.spend) : null),
+      render: (r) => (r.spend > 0 ? fmtRoas(roas(r.ad_gmv, r.spend)) : <span className="text-muted-fg">—</span>), fmt: "roas", right: true,
+      total: roasOf((r) => r.ad_gmv, (r) => r.spend) },
+    { key: "roi", label: "GMV LIVE ÷ spend", get: (r) => (r.spend > 0 ? roas(r.gmv, r.spend) : null),
+      render: (r) => (r.spend > 0 ? fmtRoas(roas(r.gmv, r.spend)) : <span className="text-muted-fg">—</span>), fmt: "roas", right: true,
+      total: roasOf((r) => r.gmv, (r) => r.spend) },
+    { key: "posts", label: "Post video", get: (r) => r.posts, fmt: "num", right: true, total: true },
+    { key: "vgmv", label: "GMV video", get: (r) => r.video_gmv, fmt: "rm", right: true, total: true },
+  ];
+  return (
+    <ShopSection res={res} goTab={goTab} from={from} uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE", "videos"]}
+      what="ranking creator seluruh kedai (LIVE + video, organik + iklan)" title="Ranking creator — seluruh kedai (TikTok Shop)">
+      {(d) => (
+        <>
+          <DataTable title="Creator — LIVE & video (organik + iklan)" rows={d.rows ?? []} cols={cols}
+            csvName={`ranking-creator-kedai-${from}_${to}.csv`} minWidth={1300} defaultSort={{ key: "gmv", dir: -1 }}
+            rowKey={(r) => r.username} empty="Tiada LIVE atau video kedai dalam julat ini." />
+          <Note>
+            Sumber: TikTok Shop Analytics — setiap LIVE (akaun rasmi, marketing &amp; affiliate) dan setiap video kedai, ikut
+            creator_username. Jam LIVE = tamat − mula. Penonton = jumlah penonton unik setiap LIVE. Spend iklan LIVE &amp; ROAS iklan =
+            room GMV Max LIVE pada akaun TikTok yang sama; GMV LIVE ÷ spend = semua GMV LIVE (organik + iklan) berbanding spend
+            itu. Post video = bilangan video kedai creator itu yang ada data dalam julat.
+          </Note>
+        </>
+      )}
+    </ShopSection>
+  );
+}
+
 /* ── Reporting Sheet: 20-minute slots from per-minute LIVE curves ── */
 
 type SheetSlot = { slot: number; viewers: number; peak: number; gmv: number; orders: number; views: number; minutes: number; lives: number };

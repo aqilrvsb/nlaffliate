@@ -95,6 +95,46 @@ export async function GET(req: Request) {
       return out({ rows, spend, hourly_from: covered?.first ?? null, hourly_ready: covered?.ready ?? null });
     }
 
+    case "creators": {
+      // Per creator over the range: every LIVE in the shop (official / marketing / affiliate,
+      // organic + ads) + their shop videos, with GMV Max LIVE spend on the same TikTok account.
+      const rows = await db
+        .prepare(
+          `WITH l AS (
+             SELECT lower(creator_username) AS k, MAX(creator_username) AS username, MAX(creator_nickname) AS nickname,
+                    string_agg(DISTINCT account_type, ',') AS types, COUNT(*)::int AS lives,
+                    SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at) - started_at)))::float8 AS secs,
+                    SUM(gmv)::float8 AS gmv, SUM(items_sold)::int AS items_sold, SUM(sku_orders)::int AS orders,
+                    SUM(viewers)::float8 AS viewers, SUM(views)::float8 AS views
+               FROM tiktok_shop_lives
+              WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date AND creator_username IS NOT NULL
+              GROUP BY 1),
+           v AS (
+             SELECT lower(creator_username) AS k, MAX(creator_username) AS username, MAX(author_type) AS author_type,
+                    COUNT(DISTINCT video_id)::int AS posts, SUM(gmv)::float8 AS video_gmv, SUM(views)::float8 AS video_views
+               FROM tiktok_shop_video_daily
+              WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date AND creator_username IS NOT NULL
+              GROUP BY 1),
+           a AS (
+             SELECT lower(ltrim(tt_account_name, '@')) AS k, SUM(cost)::float8 AS spend, SUM(gross_revenue)::float8 AS ad_gmv
+               FROM tiktok_live_rooms
+              WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < (?::date + 1) AND tt_account_name IS NOT NULL
+              GROUP BY 1)
+           SELECT COALESCE(l.username, v.username) AS username, l.nickname, l.types, v.author_type,
+                  COALESCE(l.lives, 0) AS lives, COALESCE(l.secs, 0) AS secs, COALESCE(l.gmv, 0) AS gmv,
+                  COALESCE(l.items_sold, 0) AS items_sold, COALESCE(l.orders, 0) AS orders,
+                  COALESCE(l.viewers, 0) AS viewers, COALESCE(l.views, 0) AS views,
+                  COALESCE(v.posts, 0) AS posts, COALESCE(v.video_gmv, 0) AS video_gmv, COALESCE(v.video_views, 0) AS video_views,
+                  COALESCE(a.spend, 0) AS spend, COALESCE(a.ad_gmv, 0) AS ad_gmv
+             FROM l FULL JOIN v ON v.k = l.k
+             LEFT JOIN a ON a.k = COALESCE(l.k, v.k)
+            ORDER BY COALESCE(l.gmv, 0) + COALESCE(v.video_gmv, 0) DESC
+            LIMIT 2000`
+        )
+        .all(bid, shop, from, to, bid, shop, from, to, bid, from, to);
+      return out({ rows });
+    }
+
     case "sheet": {
       // Reporting Sheet — one day as 72 slots of 20 min. TikTok serves per-minute curves only for
       // ENDED official/marketing LIVEs; cost and ROAS target are per hour (GMV Max LIVE, stat_time_hour).

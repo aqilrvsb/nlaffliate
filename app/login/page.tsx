@@ -26,6 +26,7 @@ export default function LoginPage() {
     if (!res.ok) return setError(data.error || "Login failed");
     router.push(
       data.role === "admin" ? "/admin"
+        : data.role === "brand" ? "/brand"
         : data.role === "marketer" || data.role === "leader" || data.role === "director" ? "/marketer"
           : "/affiliate"
     );

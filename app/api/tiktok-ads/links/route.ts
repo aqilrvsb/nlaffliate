@@ -1,0 +1,45 @@
+import { NextResponse } from "next/server";
+import db from "@/lib/db";
+import { getBrandContext } from "@/lib/brand";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/**
+ * The Sambungan picker: tick / untick one authorised (ad account, GMV Max
+ * store) pair. Sync loops over every ticked pair. Unticking also removes the
+ * rows already synced from that pair, so totals never include it.
+ */
+export async function POST(req: Request) {
+  const ctx = await getBrandContext();
+  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+
+  const body = await req.json().catch(() => ({}));
+  const advertiserId = String(body.advertiser_id ?? "");
+  const storeId = String(body.store_id ?? "");
+  const selected = Boolean(body.selected);
+  if (!advertiserId) return NextResponse.json({ error: "Akaun iklan tidak sah." }, { status: 400 });
+
+  const link = await db
+    .prepare(
+      `SELECT gmv_max_available FROM tiktok_ads_links
+        WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`
+    )
+    .get<{ gmv_max_available: boolean }>(ctx.brandUserId, advertiserId, storeId);
+  if (!link) return NextResponse.json({ error: "Akaun iklan tidak dijumpai." }, { status: 404 });
+  if (selected && (!storeId || !link.gmv_max_available))
+    return NextResponse.json({ error: "Kedai ini tiada GMV Max — tidak boleh dipilih." }, { status: 400 });
+
+  await db
+    .prepare(
+      `UPDATE tiktok_ads_links SET selected = ?
+        WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`
+    )
+    .run(selected, ctx.brandUserId, advertiserId, storeId);
+  if (!selected) {
+    await db
+      .prepare("DELETE FROM tiktok_live_rooms WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?")
+      .run(ctx.brandUserId, advertiserId, storeId);
+  }
+  return NextResponse.json({ ok: true });
+}

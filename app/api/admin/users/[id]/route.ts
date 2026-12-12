@@ -125,6 +125,15 @@ export async function DELETE(req: Request, { params }: { params: { id: string } 
         "SELECT COUNT(*)::int AS n FROM unknown_lives WHERE marketer_id = ?"
       ),
     };
+  } else if (target.role === "brand") {
+    impact = {
+      tiktok_live_rooms: await count(
+        "SELECT COUNT(*)::int AS n FROM tiktok_live_rooms WHERE brand_user_id = ?"
+      ),
+      tiktok_ad_accounts: await count(
+        "SELECT COUNT(*)::int AS n FROM tiktok_ads_links WHERE brand_user_id = ?"
+      ),
+    };
   } else {
     impact = {
       lives: await count("SELECT COUNT(*)::int AS n FROM bookings WHERE user_id = ?"),
@@ -151,7 +160,9 @@ export async function DELETE(req: Request, { params }: { params: { id: string } 
         // an affiliate's history dies with them, a marketer's affiliates live on.
         note: target.role === "marketer"
           ? "Affiliate accounts are kept but become unassigned (they lose dashboard access until reassigned). Everything else listed is deleted."
-          : "All of this affiliate's history is deleted permanently.",
+          : target.role === "brand"
+            ? "The brand login, its TikTok connection and all synced TikTok data are deleted permanently."
+            : "All of this affiliate's history is deleted permanently.",
       },
       { status: 409 }
     );

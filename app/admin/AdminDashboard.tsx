@@ -6,7 +6,7 @@ import {
   TrendingUp, Users, ShoppingBag, UserRound, Bot, Check, ExternalLink,
   Loader2, KeyRound, Clock, AlertTriangle, CalendarDays, Timer,
   LayoutDashboard, Package, Boxes, Link2, Trash2, Plus, AlertCircle, BarChart3, MessageCircle,
-  Tag, Search, UserCheck, UserX, Menu, LogOut, Settings, X, Radio, Crown, Pencil, Phone, Send,
+  Tag, Search, UserCheck, UserX, Menu, LogOut, Settings, X, Radio, Crown, Pencil, Phone, Send, Building2,
 } from "lucide-react";
 import Link from "next/link";
 import type { SessionUser } from "@/lib/session";
@@ -20,6 +20,7 @@ import { handleFromUrl } from "@/lib/tiktok";
 import { EditProfileLink } from "@/components/AddProfileLink";
 import ProductsTab from "./ProductsTab";
 import AdminBrandsTab from "./BrandsTab";
+import BrandUsersTab from "./BrandUsersTab";
 import SamplesTab from "./SamplesTab";
 import AdminReportingTab, { type AdminLive, type AdminLink } from "./ReportingTab";
 import DateRangeFilter from "@/components/DateRangeFilter";
@@ -60,6 +61,7 @@ const ADMIN_TABS = [
   { key: "marketer",  label: "List Marketer",      icon: UserRound },
   { key: "leader",    label: "List Leader",        icon: Crown },
   { key: "affiliate", label: "List Affiliate",     icon: Users },
+  { key: "brandacc",  label: "List Brand",         icon: Building2 },
   { key: "brand",     label: "Brand",              icon: Tag },
   { key: "product",   label: "Product",            icon: Package },
   { key: "reporting", label: "Reporting Affiliate", icon: BarChart3 },
@@ -309,6 +311,7 @@ export default function AdminDashboard({
         <div className="mx-auto max-w-6xl space-y-8 p-4 md:p-8">
 
       {tab === "brand" && <AdminBrandsTab />}
+      {tab === "brandacc" && <BrandUsersTab />}
       {tab === "product" && <ProductsTab />}
       {tab === "sample" && <SamplesTab />}
       {tab === "reporting" && (

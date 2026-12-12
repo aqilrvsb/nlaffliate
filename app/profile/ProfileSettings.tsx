@@ -47,7 +47,7 @@ export default function ProfileSettings({ role }: { role: string }) {
       </div>
     );
 
-  const home = role === "admin" ? "/admin" : role === "marketer" ? "/marketer" : "/affiliate";
+  const home = role === "admin" ? "/admin" : role === "marketer" ? "/marketer" : role === "brand" ? "/brand" : "/affiliate";
 
   return (
     <div className="space-y-6">

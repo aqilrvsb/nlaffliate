@@ -1,0 +1,61 @@
+import { cookies } from "next/headers";
+import db from "@/lib/db";
+import { getRealSession } from "@/lib/session";
+
+/**
+ * Brand (BRD-###) context.
+ *
+ * A brand login is a brand HQ: it sees only the TikTok GMV Max data of its own
+ * ad accounts. An admin may "Urus" (manage) a brand from Admin → List Brand,
+ * which sets a separate httpOnly cookie. It is deliberately NOT the marketer
+ * `act_as` cookie, so getSession (and every marketer endpoint) is untouched:
+ * only the /brand page and /api/brand + /api/tiktok-ads routes read this.
+ * The admin role is re-checked on every request, so a tampered cookie alone can
+ * never open a brand.
+ */
+export const ACT_AS_BRAND = "act_as_brand";
+
+export type BrandContext = {
+  /** users.id of the BRD-### account — the owner of every TikTok row. */
+  brandUserId: number;
+  name: string;
+  staff_id: string;
+  /** True when an admin is managing this brand rather than the brand itself. */
+  viaAdmin: boolean;
+  adminName?: string;
+};
+
+export async function getBrandContext(): Promise<BrandContext | null> {
+  const real = await getRealSession();
+  if (!real) return null;
+
+  if (real.role === "brand") {
+    return { brandUserId: real.id, name: real.name, staff_id: real.staff_id, viaAdmin: false };
+  }
+
+  if (real.role === "admin") {
+    const raw = cookies().get(ACT_AS_BRAND)?.value;
+    if (!raw || !/^\d+$/.test(raw)) return null;
+    const b = await db
+      .prepare("SELECT id, name, staff_id FROM users WHERE id = ? AND role = 'brand'")
+      .get<{ id: number; name: string; staff_id: string | null }>(Number(raw));
+    if (!b) return null;
+    return {
+      brandUserId: Number(b.id), name: b.name, staff_id: b.staff_id ?? "",
+      viaAdmin: true, adminName: real.name,
+    };
+  }
+  return null;
+}
+
+/** The admin catalogue brands (KIYORA, Gluvera…) a brand login owns. */
+export async function brandCatalogue(brandUserId: number): Promise<{ id: number; name: string }[]> {
+  const rows = await db
+    .prepare(
+      `SELECT b.id, b.name FROM brand_user_brands ub
+         JOIN brands b ON b.id = ub.brand_id
+        WHERE ub.brand_user_id = ? ORDER BY b.name`
+    )
+    .all<{ id: number; name: string }>(brandUserId);
+  return rows.map((r) => ({ id: Number(r.id), name: r.name }));
+}

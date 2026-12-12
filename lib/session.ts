@@ -16,7 +16,7 @@ export type SessionUser = {
   email: string;
   /** The login identity: MNL-/AFL-/ADMINNL/LMNL-/HQNL. */
   staff_id: string;
-  role: "marketer" | "affiliate" | "admin" | "leader" | "director";
+  role: "marketer" | "affiliate" | "admin" | "leader" | "director" | "brand";
   /** When a leader or admin is managing a marketer, who is really behind it. */
   impersonatorId?: number;
   impersonatorName?: string;
@@ -102,4 +102,5 @@ export async function getSession(): Promise<SessionUser | null> {
 export function destroySession() {
   cookies().delete(COOKIE);
   cookies().delete(ACT_AS); // never carry a "manage as" override across logins
+  cookies().delete("act_as_brand"); // nor an admin managing a brand (lib/brand.ts)
 }

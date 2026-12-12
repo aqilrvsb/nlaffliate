@@ -101,6 +101,7 @@ export default async function Home() {
   if (user) {
     if (user.role === "admin") redirect("/admin");
     if (user.role === "marketer") redirect("/marketer");
+    if (user.role === "brand") redirect("/brand");
     redirect("/affiliate");
   }
 

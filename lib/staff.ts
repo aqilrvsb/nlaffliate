@@ -14,6 +14,7 @@ const PREFIX: Record<string, { seq: string; code: string }> = {
   marketer:  { seq: "staff_seq_mnl", code: "MNL" },
   affiliate: { seq: "staff_seq_afl", code: "AFL" },
   leader:    { seq: "staff_seq_lmnl", code: "LMNL" },
+  brand:     { seq: "staff_seq_brd", code: "BRD" },
 };
 
 /** The next staff ID for a role, e.g. "AFL-007". Atomic and collision-free. */

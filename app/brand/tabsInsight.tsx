@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import {
-  AlertOctagon, AlertTriangle, Rocket, Star, GraduationCap, Radio, Wallet, TrendingUp, Gauge, ShoppingBag,
+  AlertOctagon, AlertTriangle, Rocket, Star, GraduationCap, Target, Radio, Wallet, TrendingUp, Gauge, ShoppingBag,
   Eye, Film, Package, Users, UserX, Layers, Trophy,
 } from "lucide-react";
 import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
@@ -99,8 +99,9 @@ export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
 
 type Rank = {
   acc: string; lives: number; secs: number; views: number; spend: number; gmv: number; orders: number;
-  roas: number; perHour: number; target: number | null; label: "Bintang" | "Perlu coaching" | "";
+  roas: number; perHour: number; target: number | null; label: RankLabel;
 };
+type RankLabel = "Bintang" | "Atas sasaran" | "Perlu coaching" | "";
 
 export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
@@ -110,6 +111,8 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "label", label: "Label", get: (r) => r.label || null,
       render: (r) => r.label === "Bintang"
         ? <span className="chip bg-amber-100 text-amber-900"><Star className="h-3 w-3" aria-hidden="true" />Bintang</span>
+        : r.label === "Atas sasaran"
+          ? <span className="chip bg-emerald-100 text-emerald-800"><Target className="h-3 w-3" aria-hidden="true" />Atas sasaran</span>
         : r.label === "Perlu coaching"
           ? <span className="chip bg-red-100 text-red-800"><GraduationCap className="h-3 w-3" aria-hidden="true" />Perlu coaching</span>
           : <span className="text-muted-fg">—</span> },
@@ -133,13 +136,14 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
         return (
           <>
             <KpiRow {...t} prev={d.prev} icons={ICONS}
-              extra={[{ Icon: Users, label: "Akaun LIVE", value: fmtNum(ranks.length), sub: `${ranks.filter((r) => r.label === "Bintang").length} Bintang · ${ranks.filter((r) => r.label === "Perlu coaching").length} perlu coaching` }]} />
+              extra={[{ Icon: Users, label: "Akaun LIVE", value: fmtNum(ranks.length), sub: `${count(ranks, "Bintang")} Bintang · ${count(ranks, "Atas sasaran")} atas sasaran · ${count(ranks, "Perlu coaching")} perlu coaching` }]} />
             <DataTable title="Ranking akaun LIVE (klik tajuk lajur untuk susun)" rows={ranks} cols={cols}
               csvName={`ranking-akaun-live-${from}_${to}.csv`} minWidth={1080} defaultSort={{ key: "gmv", dir: -1 }}
               rowKey={(r) => r.acc} empty="Tiada LIVE GMV Max dalam julat tarikh ini." />
             <Note>
-              Sumber: room LIVE dari TikTok GMV Max (tempoh = live_duration). <b>Bintang</b> = GMV dalam suku teratas dan ROAS ≥
-              sasaran ROI TikTok akaun itu (jika tiada sasaran: ROAS ≥ 1). <b>Perlu coaching</b> = ada spend tetapi ROAS &lt; 1.
+              Sumber: room LIVE dari TikTok GMV Max (tempoh = live_duration). Sasaran = sasaran ROI TikTok akaun itu (jika tiada
+              sasaran: 1). <b>Bintang</b> = GMV dalam suku teratas dan ROAS ≥ sasaran. <b>Atas sasaran</b> = ROAS ≥ sasaran tetapi
+              GMV bukan suku teratas. <b>Perlu coaching</b> = ada spend dan ROAS &lt; 0.7 × sasaran, atau ROAS &lt; 1.
             </Note>
           </>
         );
@@ -160,11 +164,19 @@ function rankAccounts(rooms: Room[], targets: Record<string, number>): Rank[] {
   const list = [...m.values()].map((a) => ({ ...a, roas: roas(a.gmv, a.spend), perHour: a.secs > 0 ? a.gmv / (a.secs / 3600) : 0 }));
   const byGmv = [...list].map((a) => a.gmv).sort((x, y) => y - x);
   const q = byGmv.length ? byGmv[Math.max(0, Math.ceil(byGmv.length / 4) - 1)] : 0;
-  return list.map((a) => ({
-    ...a,
-    label: a.gmv > 0 && a.gmv >= q && a.roas >= (a.target ?? 1) ? "Bintang" : a.spend > 0 && a.roas < 1 ? "Perlu coaching" : "",
-  }));
+  return list.map((a) => ({ ...a, label: rankLabel(a, q) }));
 }
+
+/** Star / on-target / needs-coaching, against the account's own TikTok target ROI (1 when none). */
+function rankLabel(a: { gmv: number; spend: number; roas: number; target: number | null }, topQuartileGmv: number): RankLabel {
+  if (a.spend <= 0) return "";
+  const target = a.target ?? 1;
+  if (a.roas >= target) return a.gmv > 0 && a.gmv >= topQuartileGmv ? "Bintang" : "Atas sasaran";
+  if (a.roas < 1 || a.roas < 0.7 * target) return "Perlu coaching";
+  return "";
+}
+
+const count = (ranks: Rank[], label: RankLabel) => ranks.filter((r) => r.label === label).length;
 
 /* ── Masa Terbaik LIVE (heatmap) ──────────────────────────────────── */
 

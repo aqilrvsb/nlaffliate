@@ -774,6 +774,21 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       setBusy(null);
     }
   }
+  /** Re-list ad accounts + GMV Max stores with the stored token (no new OAuth). */
+  async function recheckAccounts() {
+    setBusy("accounts");
+    try {
+      const res = await fetch("/api/tiktok-ads/accounts", { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Gagal menyemak akaun iklan.");
+      toast(d.note || "Akaun iklan disemak");
+    } catch (e: any) {
+      await alertDialog({ title: "TikTok menolak", text: e?.message || "Ralat.", variant: "warning" });
+    } finally {
+      await reload();
+      setBusy(null);
+    }
+  }
   async function pick(l: LinkRow, selected: boolean) {
     setBusy(`${l.advertiser_id}:${l.store_id}`);
     try {
@@ -864,14 +879,33 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 <div><dt className="text-xs text-muted-fg">Data bermula</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
               {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{conn.last_error}</p>}
-              {!conn.demo && links.length === 0 && (
+              {!conn.demo && links.length === 0 && (conn.accounts_error ? (
+                <div className="mb-3 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+                  <p className="font-semibold">TikTok menolak permintaan senarai akaun iklan</p>
+                  <p className="mt-1 break-words text-xs">{conn.accounts_error}</p>
+                  {conn.accounts_checked_at && (
+                    <p className="mt-1 text-xs">Disemak {fmtDate(conn.accounts_checked_at.slice(0, 10))} {hm(conn.accounts_checked_at)}.</p>
+                  )}
+                </div>
+              ) : (
                 <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                   <p className="font-semibold">Tiada akaun iklan ditemui</p>
                   <p className="mt-1 text-xs">
                     Akaun TikTok for Business yang disambung tiada akaun iklan (atau tiada akses Admin/Operator padanya).
                     Putuskan sambungan, kemudian sambung semula menggunakan akaun yang menjalankan iklan GMV Max kedai anda.
                   </p>
+                  {conn.accounts_info && (
+                    <p className="mt-1 break-words text-xs">
+                      Jawapan TikTok: {conn.accounts_info}
+                      {conn.accounts_checked_at ? ` · disemak ${fmtDate(conn.accounts_checked_at.slice(0, 10))} ${hm(conn.accounts_checked_at)}` : ""}.
+                    </p>
+                  )}
                 </div>
+              ))}
+              {!conn.demo && links.length > 0 && conn.accounts_error && (
+                <p className="mb-3 break-words rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <b>Sebahagian senarai gagal dibaca:</b> {conn.accounts_error}
+                </p>
               )}
               {!conn.demo && links.length > 0 && (conn.links_selected ?? 0) === 0 && (
                 <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -885,6 +919,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 {configured && conn.demo && (
                   <button className="btn-ghost !py-2" onClick={connect} disabled={!!busy}>
                     <Link2 className="h-4 w-4" aria-hidden="true" />Sambung akaun sebenar
+                  </button>
+                )}
+                {!conn.demo && (
+                  <button className="btn-ghost !py-2" onClick={recheckAccounts} disabled={!!busy}>
+                    <RefreshCw className={`h-4 w-4 ${busy === "accounts" ? "animate-spin" : ""}`} aria-hidden="true" />Semak semula akaun iklan
                   </button>
                 )}
                 <button className="btn-ghost !py-2 text-danger" onClick={disconnect} disabled={!!busy}>

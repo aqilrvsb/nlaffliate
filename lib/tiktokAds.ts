@@ -90,16 +90,22 @@ export function authUrl(state: string): string {
 
 export class TikTokError extends Error {
   code: number;
-  constructor(message: string, code: number) {
+  requestId: string | null;
+  constructor(message: string, code: number, requestId: string | null = null) {
     super(message);
     this.code = code;
+    this.requestId = requestId;
   }
 }
 
-export async function ttFetch(
-  path: string,
-  opts: { token?: string; method?: "GET" | "POST"; query?: Record<string, unknown>; body?: unknown; timeoutMs?: number } = {}
-): Promise<any> {
+type TtOpts = { token?: string; method?: "GET" | "POST"; query?: Record<string, unknown>; body?: unknown; timeoutMs?: number };
+
+export async function ttFetch(path: string, opts: TtOpts = {}): Promise<any> {
+  return (await ttFetchMeta(path, opts)).data;
+}
+
+/** ttFetch plus TikTok's request_id (for diagnostics shown in Sambungan). */
+export async function ttFetchMeta(path: string, opts: TtOpts = {}): Promise<{ data: any; requestId: string | null }> {
   const url = new URL(TT_BASE + path);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v === undefined || v === null) continue;
@@ -119,8 +125,9 @@ export async function ttFetch(
   });
   const json: any = await res.json().catch(() => null);
   if (!json) throw new TikTokError(`TikTok HTTP ${res.status}`, res.status);
-  if (json.code !== 0) throw new TikTokError(String(json.message || "TikTok error"), Number(json.code));
-  return json.data ?? {};
+  const requestId = json.request_id ? String(json.request_id) : null;
+  if (json.code !== 0) throw new TikTokError(String(json.message || "TikTok error"), Number(json.code), requestId);
+  return { data: json.data ?? {}, requestId };
 }
 
 export async function exchangeAuthCode(authCode: string): Promise<{
@@ -142,15 +149,20 @@ export async function exchangeAuthCode(authCode: string): Promise<{
   };
 }
 
-export async function listAdvertisers(token: string): Promise<{ advertiser_id: string; advertiser_name: string }[]> {
-  const d = await ttFetch("/oauth2/advertiser/get/", {
+export async function listAdvertisers(token: string): Promise<{
+  list: { advertiser_id: string; advertiser_name: string }[]; requestId: string | null;
+}> {
+  const { data: d, requestId } = await ttFetchMeta("/oauth2/advertiser/get/", {
     token,
     query: { app_id: process.env.TIKTOK_ADS_APP_ID, secret: process.env.TIKTOK_ADS_SECRET },
   });
-  return (d.list ?? []).map((a: any) => ({
-    advertiser_id: String(a.advertiser_id),
-    advertiser_name: String(a.advertiser_name ?? a.advertiser_id),
-  }));
+  return {
+    list: (d.list ?? []).map((a: any) => ({
+      advertiser_id: String(a.advertiser_id),
+      advertiser_name: String(a.advertiser_name ?? a.advertiser_id),
+    })),
+    requestId,
+  };
 }
 
 export async function listGmvMaxStores(token: string, advertiserId: string): Promise<{

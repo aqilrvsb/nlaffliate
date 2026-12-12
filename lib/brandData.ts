@@ -14,6 +14,8 @@ export type BrandConn = {
   history_status: string;
   /** Ad account × store pairs found, and how many are ticked for sync. */
   links_total: number; links_selected: number;
+  /** TikTok's last answer when listing ad accounts (count + request_id), or its error. */
+  accounts_checked_at: string | null; accounts_info: string | null; accounts_error: string | null;
 };
 
 const CONN_SQL = `
@@ -21,6 +23,8 @@ const CONN_SQL = `
          to_char(connected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS connected_at,
          to_char(last_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS last_sync_at,
          last_sync_ok, last_error, history_status,
+         to_char(accounts_checked_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS accounts_checked_at,
+         accounts_info, accounts_error,
          to_char(COALESCE(history_cursor,
            (SELECT MIN(stat_date) FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id)),
            'YYYY-MM-DD') AS data_from,
@@ -49,6 +53,7 @@ export async function loadBrandBase(bid: number) {
           last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
           history_status: conn.history_status,
           links_total: Number(conn.links_total ?? 0), links_selected: Number(conn.links_selected ?? 0),
+          accounts_checked_at: conn.accounts_checked_at, accounts_info: conn.accounts_info, accounts_error: conn.accounts_error,
         }
       : null,
   };

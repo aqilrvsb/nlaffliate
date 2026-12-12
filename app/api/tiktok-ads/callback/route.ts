@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
-import {
-  encryptToken, exchangeAuthCode, listAdvertisers, listGmvMaxStores,
-  tiktokConfigured, verifyState,
-} from "@/lib/tiktokAds";
+import { encryptToken, exchangeAuthCode, tiktokConfigured, verifyState } from "@/lib/tiktokAds";
+import { refreshAdAccounts } from "@/lib/adsAccounts";
 import { purgeBrandData, syncBrand } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
@@ -55,38 +53,14 @@ export async function GET(req: Request) {
          scope = EXCLUDED.scope, connected_at = now(), last_sync_at = NULL, last_sync_ok = NULL,
          last_error = NULL, sync_lock_until = NULL, history_status = 'pending', history_cursor = NULL,
          history_from = ((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 90),
-         last_deep_sync_at = NULL, last_week_sync_at = NULL`
+         last_deep_sync_at = NULL, last_week_sync_at = NULL,
+         accounts_checked_at = NULL, accounts_info = NULL, accounts_error = NULL`
     )
     .run(bid, encryptToken(token), scope);
 
-  let advertisers: { advertiser_id: string; advertiser_name: string }[] = [];
-  try {
-    advertisers = await listAdvertisers(token);
-  } catch {
-    advertisers = advIds.map((id) => ({ advertiser_id: id, advertiser_name: id }));
-  }
-
-  const pairs: { adv: string; advName: string; store: string; storeName: string | null; ok: boolean }[] = [];
-  for (const a of advertisers.slice(0, 30)) {
-    const stores = await listGmvMaxStores(token, a.advertiser_id).catch(() => []);
-    if (stores.length === 0) {
-      pairs.push({ adv: a.advertiser_id, advName: a.advertiser_name, store: "", storeName: null, ok: false });
-    }
-    for (const s of stores) {
-      pairs.push({ adv: a.advertiser_id, advName: a.advertiser_name, store: s.store_id, storeName: s.store_name, ok: s.is_gmv_max_available });
-    }
-  }
-  const usable = pairs.filter((p) => p.store && p.ok);
-  for (const p of pairs) {
-    await db
-      .prepare(
-        `INSERT INTO tiktok_ads_links (brand_user_id, advertiser_id, advertiser_name, store_id, store_name, gmv_max_available, selected)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (brand_user_id, advertiser_id, store_id) DO NOTHING`
-      )
-      .run(bid, p.adv, p.advName, p.store, p.storeName, p.ok, usable.length === 1 && p === usable[0]);
-  }
-
-  if (usable.length === 1) await syncBrand(bid).catch(() => null);
+  // Lists ad accounts + GMV Max stores and records TikTok's real answer
+  // (count + request_id, or the error) so Sambungan never hides an API error.
+  const r = await refreshAdAccounts(bid, token, advIds).catch(() => null);
+  if (r?.autoSelected) await syncBrand(bid).catch(() => null);
   return back("connected=1");
 }

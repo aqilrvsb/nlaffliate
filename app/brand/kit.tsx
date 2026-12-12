@@ -13,6 +13,7 @@ export type Connection = {
   demo: boolean; scope: string | null; connected_at: string | null; last_sync_at: string | null;
   last_sync_ok: boolean | null; last_error: string | null; history_status?: string;
   links_total?: number; links_selected?: number;
+  accounts_checked_at?: string | null; accounts_info?: string | null; accounts_error?: string | null;
 };
 export type Base = {
   configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;

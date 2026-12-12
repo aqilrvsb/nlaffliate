@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { refreshAdAccounts } from "@/lib/adsAccounts";
 import { durationToSeconds } from "@/lib/format";
 import {
   TikTokError, addDays, decryptToken, integratedAll, nowMYT, num, parseWall, reportAll,
@@ -436,6 +437,8 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
 type SyncState = {
   demo: boolean; access_token_enc: string | null; history_status: string;
   history_cursor: string | null; history_from: string | null; deep_due: boolean; week_due: boolean;
+  /** Real connection with no ad account found yet: re-list them (hourly). */
+  accounts_due: boolean;
 };
 
 const HISTORY_DAYS = 90;
@@ -509,7 +512,10 @@ export async function syncBrand(
           to_char(history_cursor, 'YYYY-MM-DD') AS history_cursor,
           to_char(history_from, 'YYYY-MM-DD') AS history_from,
           (last_deep_sync_at IS NULL OR last_deep_sync_at < now() - interval '55 minutes') AS deep_due,
-          (last_week_sync_at IS NULL OR last_week_sync_at < now() - interval '20 hours') AS week_due`
+          (last_week_sync_at IS NULL OR last_week_sync_at < now() - interval '20 hours') AS week_due,
+          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')
+            AND NOT EXISTS (SELECT 1 FROM tiktok_ads_links l
+                             WHERE l.brand_user_id = tiktok_ads_connections.brand_user_id)) AS accounts_due`
     )
     .get<SyncState>(brandUserId);
   if (!st) return { ok: true, rooms: 0, skipped: true };
@@ -522,7 +528,9 @@ export async function syncBrand(
     } else {
       if (!tiktokConfigured()) throw new Error("TIKTOK_ADS_APP_ID / TIKTOK_ADS_SECRET belum ditetapkan.");
       if (!st.access_token_enc) throw new Error("Tiada token — sila sambung semula.");
-      const c = await syncReal(brandUserId, decryptToken(st.access_token_enc), st, budgetMs);
+      const token = decryptToken(st.access_token_enc);
+      if (st.accounts_due) await refreshAdAccounts(brandUserId, token).catch(() => null);
+      const c = await syncReal(brandUserId, token, st, budgetMs);
       rooms = c.rooms;
       if (c.errors.length) error = [...new Set(c.errors)].join(" · ").slice(0, 300);
     }

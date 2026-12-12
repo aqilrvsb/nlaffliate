@@ -19,12 +19,16 @@ export type ShopConn = {
 };
 export type ShopBase = { shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null };
 
+// latest_available_date (T+1 readiness) = TikTok's date, or the newest day the
+// selected shop already has rows for if later, so a day we hold is never hidden.
 const SQL = `
   SELECT c.demo, c.seller_name,
          to_char(c.connected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS connected_at,
          to_char(c.last_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS last_sync_at,
          c.last_sync_ok, c.last_error, c.history_status,
-         to_char(c.latest_available_date, 'YYYY-MM-DD') AS latest_available_date,
+         to_char(GREATEST(c.latest_available_date,
+           (SELECT MAX(d.stat_date) FROM tiktok_shop_daily d
+             WHERE d.brand_user_id = c.brand_user_id AND d.shop_id = s.shop_id)), 'YYYY-MM-DD') AS latest_available_date,
          to_char(COALESCE(c.history_cursor,
            (SELECT MIN(stat_date) FROM tiktok_shop_daily d WHERE d.brand_user_id = c.brand_user_id)), 'YYYY-MM-DD') AS data_from,
          s.shop_id, s.shop_name, s.region AS shop_region,

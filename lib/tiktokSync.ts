@@ -2,8 +2,8 @@ import db from "@/lib/db";
 import { refreshAdAccounts } from "@/lib/adsAccounts";
 import { durationToSeconds } from "@/lib/format";
 import {
-  TikTokError, addDays, decryptToken, integratedAll, nowMYT, num, parseWall, reportAll,
-  tiktokConfigured, ts, windows, ymd,
+  TikTokError, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
+  listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, windows, ymd,
 } from "@/lib/tiktokAds";
 
 /**
@@ -16,6 +16,8 @@ import {
  *   fast  — LIVE + PRODUCT campaign/day (yesterday..today), rooms of active
  *           LIVE campaigns, LIVE campaign/hour for today;
  *   deep  — (hourly) product/day, creative/day, creative status snapshot, TTAM;
+ *   posts — (daily, time left) GMV Max authorized posts per ad account × store
+ *           (identity/get + video/get) for the Creator tab's "Beg Kuning";
  *   week  — (daily) re-pull day-7..day-2 so late attribution settles;
  *   history — first connection back-fills 90 days (hourly: last 30) in
  *           7-day chunks, one chunk per run, resumable via history_cursor.
@@ -89,6 +91,20 @@ const T = {
     table: "tiktok_gmv_creative_status_daily", key: ["advertiser_id", "campaign_id", "item_group_id", "item_id", "snap_date"],
     cols: [["advertiser_id", "text"], ["campaign_id", "text"], ["item_group_id", "text"], ["item_id", "text"],
       ["snap_date", "date"], ["delivery_status", "text"]] as Col[],
+  },
+  /** GMV Max authorized posts (video/get), current state per item. */
+  posts: {
+    table: "tiktok_gmv_posts", key: ["advertiser_id", "store_id", "item_id"],
+    cols: [["advertiser_id", "text"], ["store_id", "text"], ["item_id", "text"], ["identity_id", "text"],
+      ["identity_type", "text"], ["user_name", "text"], ["display_name", "text"], ["spu_count", "int"], ["text", "text"],
+      ["first_seen", "date"], ["last_seen", "date"]] as Col[],
+  },
+  /** "Beg Kuning" daily counts per ad account × store (+ status / TikTok's error). */
+  pday: {
+    table: "tiktok_gmv_post_daily", key: ["advertiser_id", "store_id", "snap_date"],
+    cols: [["advertiser_id", "text"], ["store_id", "text"], ["snap_date", "date"], ["status", "text"], ["error", "text"],
+      ["posts", "int"], ["posts_with_links", "int"], ["creators", "int"], ["mass_auth_creators", "int"],
+      ["identities", "int"], ["product_identities", "int"]] as Col[],
   },
   hour: {
     table: "tiktok_live_hourly", key: ["advertiser_id", "campaign_id", "stat_hour"],
@@ -458,6 +474,98 @@ type SyncState = {
   accounts_due: boolean;
 };
 
+/**
+ * "Beg Kuning" — once a day per ticked (ad account, store): every post GMV Max may use
+ * (identity/get → identities with product_gmv_max_available, then video/get with
+ * need_auth_code_video + identity_list in batches of 20, 50 per page, de-duplicated by item_id).
+ * Read-only. TikTok's refusal is stored on the day's row and shown in the Creator tab; it does
+ * not fail the rest of the sync. Errors retry after 3 h.
+ */
+const POST_MAX_PAGES = 20; // per identity batch → at most 1,000 posts each
+async function syncPosts(c: SyncCtx, links: Link[], today: string) {
+  const seen = await db
+    .prepare(
+      `SELECT advertiser_id, store_id, status, synced_at > now() - interval '3 hours' AS fresh
+         FROM tiktok_gmv_post_daily WHERE brand_user_id = ? AND snap_date = ?::date AND NOT demo`
+    )
+    .all<{ advertiser_id: string; store_id: string; status: string; fresh: boolean }>(c.bid, today);
+  const skip = new Set(seen.filter((r) => r.status !== "error" || r.fresh).map((r) => `${r.advertiser_id}|${r.store_id}`));
+  const bcCache = new Map<string, Map<string, string | null>>();
+  for (const l of links) {
+    if (skip.has(`${l.advertiser_id}|${l.store_id}`)) continue;
+    if (left(c) < 12000) break;
+    const day = { advertiser_id: l.advertiser_id, store_id: l.store_id, snap_date: today };
+    try {
+      if (!bcCache.has(l.advertiser_id)) {
+        const stores = await listGmvMaxStores(c.token, l.advertiser_id);
+        bcCache.set(l.advertiser_id, new Map(stores.map((x) => [x.store_id, x.store_authorized_bc_id])));
+      }
+      const bc = bcCache.get(l.advertiser_id)!.get(l.store_id) ?? null;
+      const ids = await getGmvMaxIdentities(c.token, l.advertiser_id, l.store_id, bc);
+      const usable = ids.filter((i) => i.product_gmv_max_available);
+      const batches: Record<string, string>[][] = [];
+      for (let i = 0; i < usable.length; i += 20) batches.push(usable.slice(i, i + 20).map((x) => identityRef(x, l.store_id)));
+      if (!batches.length) batches.push([]);
+      const items = new Map<string, any>();
+      let capped = false;
+      for (let b = 0; b < batches.length; b++) {
+        for (let page = 1; page <= POST_MAX_PAGES; page++) {
+          if (left(c) < 6000) { capped = true; break; }
+          const r = await getGmvMaxVideosPage(c.token, {
+            advertiserId: l.advertiser_id, storeId: l.store_id, bcId: bc, identities: batches[b], needAuthCode: b === 0, page,
+          });
+          for (const it of r.items) if (it?.item_id) items.set(String(it.item_id), it);
+          if (page >= r.totalPage) break;
+          if (page === POST_MAX_PAGES) capped = true;
+        }
+        if (capped && left(c) < 6000) break;
+      }
+      const rows: Row[] = [...items.values()].map((it) => {
+        const idn = it.identity_info ?? {};
+        return {
+          advertiser_id: l.advertiser_id, store_id: l.store_id, item_id: String(it.item_id),
+          identity_id: idn.identity_id ? String(idn.identity_id) : null, identity_type: idn.identity_type ?? null,
+          user_name: acct(idn.user_name), display_name: idn.display_name ?? null,
+          spu_count: Array.isArray(it.spu_id_list) ? it.spu_id_list.length : 0,
+          text: it.text ? String(it.text).slice(0, 300) : null, first_seen: today, last_seen: today,
+        };
+      });
+      // first_seen keeps the earliest day an item was seen.
+      const known = new Map(
+        (await db
+          .prepare(`SELECT item_id, to_char(first_seen, 'YYYY-MM-DD') AS f FROM tiktok_gmv_posts
+                      WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND first_seen IS NOT NULL`)
+          .all<{ item_id: string; f: string }>(c.bid, l.advertiser_id, l.store_id)).map((r) => [r.item_id, r.f])
+      );
+      for (const r of rows) r.first_seen = known.get(String(r.item_id)) ?? today;
+      await put("posts", c.bid, false, rows);
+      const creatorKey = (r: Row) => String(r.user_name ?? r.identity_id ?? "").toLowerCase();
+      const creators = new Set(rows.map(creatorKey).filter(Boolean));
+      const aff = new Set(
+        (await db
+          .prepare(`SELECT DISTINCT lower(tt_account_name) AS a FROM tiktok_gmv_creatives
+                      WHERE brand_user_id = ? AND authorization_type = 'AFFILIATE' AND tt_account_name IS NOT NULL`)
+          .all<{ a: string }>(c.bid)).map((r) => r.a)
+      );
+      await put("pday", c.bid, false, [{
+        ...day, status: capped ? "partial" : "done", error: null,
+        posts: rows.length, posts_with_links: rows.filter((r) => Number(r.spu_count) > 0).length,
+        creators: creators.size, mass_auth_creators: [...creators].filter((k) => aff.has(k)).length,
+        identities: ids.length, product_identities: usable.length,
+      }]);
+    } catch (e: any) {
+      // Message + code only — never the URL/headers (they carry the token).
+      const msg = e instanceof TikTokError
+        ? `${e.message} (kod ${e.code}${e.requestId ? `, request_id ${e.requestId}` : ""})`
+        : String(e?.message || e);
+      await put("pday", c.bid, false, [{
+        ...day, status: "error", error: msg.slice(0, 300), posts: 0, posts_with_links: 0, creators: 0,
+        mass_auth_creators: 0, identities: 0, product_identities: 0,
+      }]);
+    }
+  }
+}
+
 const HISTORY_DAYS = 90;
 const HOURLY_HISTORY_DAYS = 30;
 const CHUNK_DAYS = 7;
@@ -485,6 +593,7 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
     await syncCreativeAttrs(c);
     await set("last_deep_sync_at = now()");
   }
+  if (left(c) > 15000) await syncPosts(c, links, today);
 
   // 2) Once a day: re-pull day-7..day-2 so late attribution / net cost settle.
   if (st.week_due && left(c) > 15000) {
@@ -567,6 +676,7 @@ export async function syncBrand(
 const DATA_TABLES = [
   "tiktok_live_rooms", "tiktok_gmv_campaign_daily", "tiktok_gmv_product_daily", "tiktok_gmv_creative_daily",
   "tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily", "tiktok_gmv_creative_status_daily",
+  "tiktok_gmv_posts", "tiktok_gmv_post_daily",
 ];
 
 /** Delete every synced row (keeps the connection + picker). */
@@ -576,7 +686,8 @@ export async function purgeBrandData(brandUserId: number) {
 
 /** Rows that came from one (ad account, store) pair — when it is unticked. */
 export async function purgePair(brandUserId: number, advertiserId: string, storeId: string) {
-  for (const t of ["tiktok_live_rooms", "tiktok_gmv_campaign_daily", "tiktok_gmv_product_daily", "tiktok_gmv_creative_daily"]) {
+  for (const t of ["tiktok_live_rooms", "tiktok_gmv_campaign_daily", "tiktok_gmv_product_daily", "tiktok_gmv_creative_daily",
+    "tiktok_gmv_posts", "tiktok_gmv_post_daily"]) {
     await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`).run(brandUserId, advertiserId, storeId);
   }
   // Advertiser-level tables: only when no other ticked store uses that ad account.
@@ -924,6 +1035,45 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
     }
   }
 
+  // "Beg Kuning": every video creative is an authorized post, plus organic posts GMV Max may
+  // use but has not spent on; daily counts for the last 30 days per ad account.
+  const idType = (auth: string) => (auth === "AFFILIATE" ? "AUTH_CODE" : auth);
+  type DP = { adv: string; item: string; acc: string; auth: string; links: number; text: string; first: string };
+  const dposts: DP[] = [];
+  const seenItem = new Set<string>();
+  for (const c of creatives) {
+    if (c.card || seenItem.has(c.item)) continue;
+    seenItem.add(c.item);
+    dposts.push({ adv: ADV[c.camp.adv].id, item: c.item, acc: c.acc, auth: c.auth, links: 1, text: c.title,
+      first: addDays(today, -Math.min(29, c.from >= 0 ? c.from + 2 : 3)) });
+  }
+  for (let k = 0; k < 18; k++) {
+    const r = rng(`${bid}:post:${k}`);
+    const [acc, auth] = CREATORS[(k * 5 + 2) % CREATORS.length];
+    dposts.push({ adv: ADV[0].id, item: `DEMO-POST-7${String(5200000 + k * 41)}`, acc, auth, links: r() < 0.7 ? 1 : 0,
+      text: `${VIDEO_TITLES[(k + 3) % VIDEO_TITLES.length]} #${brand.toLowerCase().replace(/[^a-z0-9]/g, "")}`,
+      first: addDays(today, -Math.floor(r() * 30)) });
+  }
+  const posts: Row[] = dposts.map((p) => ({
+    advertiser_id: p.adv, store_id: STORE, item_id: p.item, identity_id: `DEMO-ID-${p.acc}`, identity_type: idType(p.auth),
+    user_name: p.acc, display_name: p.acc, spu_count: p.links, text: p.text, first_seen: p.first, last_seen: today,
+  }));
+  const pday: Row[] = [];
+  for (let back = 29; back >= 0; back--) {
+    const d = addDays(today, -back);
+    for (const a of ADV) {
+      const live = dposts.filter((p) => p.adv === a.id && p.first <= d);
+      if (!live.length) continue;
+      const accs = new Set(live.map((p) => p.acc));
+      pday.push({
+        advertiser_id: a.id, store_id: STORE, snap_date: d, status: "done", error: null, posts: live.length,
+        posts_with_links: live.filter((p) => p.links > 0).length, creators: accs.size,
+        mass_auth_creators: new Set(live.filter((p) => p.auth === "AFFILIATE").map((p) => p.acc)).size,
+        identities: accs.size + 1, product_identities: accs.size,
+      });
+    }
+  }
+
   /* TTAM (non-GMV-Max auction ads) */
   const ttam: Row[] = [];
   for (let back = DEMO_DAYS - 1; back >= 0; back--) {
@@ -938,7 +1088,7 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
   }
 
   return {
-    start, rooms, camp: [...liveDay.values(), ...prodCamp], prod, cre, attr, stat,
+    start, rooms, camp: [...liveDay.values(), ...prodCamp], prod, cre, attr, stat, posts, pday,
     hour: [...hourly.values()], ttam,
   };
 }
@@ -998,6 +1148,8 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
     await db.prepare(`DELETE FROM tiktok_live_hourly WHERE brand_user_id = ? AND demo AND stat_hour >= ?::date`).run(brandUserId, since);
     await db.prepare(`DELETE FROM tiktok_gmv_creatives WHERE brand_user_id = ? AND demo`).run(brandUserId);
     await db.prepare(`DELETE FROM tiktok_gmv_creative_status_daily WHERE brand_user_id = ? AND demo AND snap_date >= ?::date`).run(brandUserId, since);
+    await db.prepare(`DELETE FROM tiktok_gmv_posts WHERE brand_user_id = ? AND demo`).run(brandUserId);
+    await db.prepare(`DELETE FROM tiktok_gmv_post_daily WHERE brand_user_id = ? AND demo AND snap_date >= ?::date`).run(brandUserId, since);
   }
 
   const rooms = await put("rooms", brandUserId, true, keep(recent(set.rooms, "launched_at")));
@@ -1006,6 +1158,8 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
   await put("cre", brandUserId, true, keep(recent(set.cre, "stat_date")));
   await put("attr", brandUserId, true, keep(set.attr));
   await put("stat", brandUserId, true, keep(recent(set.stat, "snap_date")));
+  await put("posts", brandUserId, true, keep(set.posts));
+  await put("pday", brandUserId, true, keep(recent(set.pday, "snap_date")));
   await put("hour", brandUserId, true, keep(recent(set.hour, "stat_hour")));
   await put("ttam", brandUserId, true, keep(recent(set.ttam, "stat_date")));
 

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import {
   AlertOctagon, AlertTriangle, Rocket, Star, GraduationCap, Target, Radio, Wallet, TrendingUp, Gauge, ShoppingBag,
-  Eye, Film, Package, Users, UserX, Layers, Trophy,
+  Eye, Film, Package, Users, UserX, Layers, Trophy, Link2, ClipboardList, BadgeCheck,
 } from "lucide-react";
 import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import {
@@ -547,6 +547,107 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
 
 type CreatorDay = { date: string; creators: number; affiliates: number; official: number; others: number; videos: number; unmapped: number; cost: number; gmv: number; orders: number };
 type CreatorAgg = { tt_account_name: string; authorization_type: string | null; videos: number; days: number; cost: number; gmv: number; orders: number };
+type PostDay = {
+  date: string; posts: number; posts_with_links: number; creators: number; mass_auth_creators: number;
+  errors: number; partial: number; error: string | null; gmv: number;
+};
+type PostCreator = {
+  user_name: string | null; display_name: string | null; identity_type: string | null; posts: number; posts_with_links: number;
+  mass_auth: boolean | null; gmv: number; cost: number; first_seen: string | null;
+};
+
+/** "Beg Kuning" — the marketer's Post + Creator panels, from GMV Max authorized posts (per day). */
+function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCreator[]; snap: { last: string | null; first: string | null } | null }) {
+  const { from, to } = useRange();
+  const cur = days[0], prev = days[1];
+  const head = (
+    <h2 className="flex items-center gap-2 text-sm font-extrabold text-ink">
+      <ClipboardList className="h-4 w-4 text-primary" aria-hidden="true" />Beg Kuning — post dibenarkan GMV Max (Post &amp; Creator)
+    </h2>
+  );
+  if (!cur)
+    return (
+      <section className="space-y-2" aria-label="Beg Kuning">
+        {head}
+        <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
+          {snap?.last
+            ? `Tiada snapshot Beg Kuning dalam julat ini — snapshot terkini ${fmtDate(snap.last)}.`
+            : "Belum ada snapshot Beg Kuning — diambil sekali sehari semasa segerak untuk setiap akaun iklan × kedai yang dipilih."}
+        </p>
+      </section>
+    );
+  const k = (key: keyof PostDay) => ({ cur: Number(cur[key]) || 0, prev: prev ? Number(prev[key]) || 0 : undefined });
+  const dCols: Col<PostDay>[] = [
+    { key: "date", label: "Tarikh", get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
+    { key: "gmv", label: "Gross revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "links", label: "Posts with links", get: (r) => r.posts_with_links, fmt: "num", right: true },
+    { key: "posts", label: "Total authorized posts", get: (r) => r.posts, fmt: "num", right: true },
+    { key: "creators", label: "Total creators", get: (r) => r.creators, fmt: "num", right: true },
+    { key: "mass", label: "Creators with mass authorization", get: (r) => r.mass_auth_creators, fmt: "num", right: true },
+    { key: "st", label: "Status", get: (r) => (r.errors ? "Gagal" : r.partial ? "Separa" : "OK"),
+      render: (r) => r.errors
+        ? <span className="chip bg-red-100 text-red-800" title={r.error ?? ""}>Gagal</span>
+        : r.partial ? <span className="chip bg-amber-100 text-amber-900" title="Had halaman dicapai — sebahagian post sahaja">Separa</span>
+        : <span className="chip bg-emerald-100 text-emerald-800">OK</span> },
+  ];
+  const cCols: Col<PostCreator>[] = [
+    { key: "acc", label: "Creator", get: (r) => r.user_name,
+      render: (r) => (<div className="max-w-[220px]"><p className="truncate font-semibold text-ink">{r.user_name ? `@${r.user_name}` : "—"}</p>
+        {r.display_name && r.display_name !== r.user_name && <p className="truncate text-xs text-muted-fg">{r.display_name}</p>}</div>) },
+    { key: "type", label: "Jenis identiti", get: (r) => (r.identity_type ?? "").split(", ").map((t) => AUTH_LABEL[t] ?? t).join(", ") || "—" },
+    { key: "posts", label: "Post", get: (r) => r.posts, fmt: "num", right: true, total: true },
+    { key: "links", label: "Post berpautan", get: (r) => r.posts_with_links, fmt: "num", right: true, total: true },
+    { key: "mass", label: "Mass authorization", get: (r) => (r.mass_auth ? "Ya" : "—"),
+      render: (r) => (r.mass_auth ? <span className="chip bg-amber-100 text-amber-900"><BadgeCheck className="h-3 w-3" aria-hidden="true" />Ya</span> : <span className="text-muted-fg">—</span>) },
+    { key: "gmv", label: "GMV (julat)", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "cost", label: "Spend (julat)", get: (r) => r.cost, fmt: "rm", right: true, total: true },
+    { key: "first", label: "Mula dilihat", get: (r) => r.first_seen, fmt: "date", className: "whitespace-nowrap" },
+  ];
+  return (
+    <section className="space-y-3" aria-label="Beg Kuning">
+      {head}
+      {cur.errors > 0 && (
+        <p className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2 text-sm text-danger">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>TikTok menolak permintaan post dibenarkan GMV Max pada {fmtDate(cur.date)}: {cur.error ?? "—"}. Dicuba semula setiap 3 jam.</span>
+        </p>
+      )}
+      <p className="text-xs text-muted-fg">Snapshot {fmtDate(cur.date)}{prev ? ` · perbandingan dengan ${fmtDate(prev.date)}` : ""}</p>
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="glass min-w-0 space-y-2 rounded-2xl p-3">
+          <p className="text-xs font-bold uppercase tracking-wide text-muted-fg">Post</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Kpi Icon={TrendingUp} label="Gross revenue" value={fmtRM(cur.gmv)} {...k("gmv")} />
+            <Kpi Icon={Link2} label="Posts with links" value={fmtNum(cur.posts_with_links)} {...k("posts_with_links")} />
+            <Kpi Icon={ClipboardList} label="Total authorized posts" value={fmtNum(cur.posts)} {...k("posts")} />
+            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
+          </div>
+        </div>
+        <div className="glass min-w-0 space-y-2 rounded-2xl p-3">
+          <p className="text-xs font-bold uppercase tracking-wide text-muted-fg">Creator</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Kpi Icon={TrendingUp} label="Gross revenue" value={fmtRM(cur.gmv)} {...k("gmv")} />
+            <Kpi Icon={ClipboardList} label="Total authorized posts" value={fmtNum(cur.posts)} {...k("posts")} />
+            <Kpi Icon={Users} label="Total creators" value={fmtNum(cur.creators)} {...k("creators")} />
+            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
+          </div>
+        </div>
+      </div>
+      <DataTable title="Beg Kuning — ikut hari" rows={days} cols={dCols} csvName={`beg-kuning-${from}_${to}.csv`}
+        minWidth={980} rowKey={(r) => r.date} />
+      <DataTable title="Creator post dibenarkan (snapshot terkini)" rows={creators} cols={cCols}
+        csvName={`beg-kuning-creator-${from}_${to}.csv`} minWidth={980} defaultSort={{ key: "posts", dir: -1 }}
+        rowKey={(r) => `${r.user_name ?? "?"}:${r.identity_type ?? ""}`} />
+      <Note>
+        Sumber: TikTok GMV Max — /gmv_max/identity/get/ (identiti dengan product_gmv_max_available) dan /gmv_max/video/get/
+        (need_auth_code_video + identity_list), sekali sehari setiap akaun iklan × kedai, unik ikut item_id. Total authorized posts =
+        bilangan post; Posts with links = post yang ada spu_id_list; Total creators = akaun TikTok berbeza; Creators with mass
+        authorization = creator yang kreatifnya berjenis AFFILIATE (tt_account_authorization_type). Gross revenue = GMV video GMV Max
+        hari itu. Kiraan unik merentas semua akaun iklan × kedai (post hadir pada hari itu = dilihat sebelum/pada hari itu dan masih ada pada snapshot seterusnya).
+      </Note>
+    </section>
+  );
+}
 const AUTH_LABEL: Record<string, string> = {
   TTS_TT: "Akaun rasmi TikTok Shop", AFFILIATE: "Affiliate", TT_USER: "Business Account",
   BC_AUTH_TT: "Business Center", AUTH_CODE: "Kod video", UNSET: "—",
@@ -554,7 +655,10 @@ const AUTH_LABEL: Record<string, string> = {
 
 export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
-  const res = useJson<Base & { rows: CreatorDay[]; creators: CreatorAgg[] }>(`/api/brand/stats?view=creators&from=${from}&to=${to}`);
+  const res = useJson<Base & {
+    rows: CreatorDay[]; creators: CreatorAgg[]; post_days?: PostDay[]; post_creators?: PostCreator[];
+    post_snap?: { last: string | null; first: string | null } | null;
+  }>(`/api/brand/stats?view=creators&from=${from}&to=${to}`);
   const dCols: Col<CreatorDay>[] = [
     { key: "date", label: "Tarikh", get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
     { key: "creators", label: "Creator aktif", get: (r) => r.creators, fmt: "num", right: true },
@@ -586,6 +690,10 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
         const unmapped = sum(days, (r) => r.unmapped);
         return (
           <>
+            <BegKuning days={d.post_days ?? []} creators={d.post_creators ?? []} snap={d.post_snap ?? null} />
+            <h2 className="flex items-center gap-2 pt-2 text-sm font-extrabold text-ink">
+              <Film className="h-4 w-4 text-primary" aria-hidden="true" />Creator Quantity — video yang berbelanja
+            </h2>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Kpi Icon={Users} label="Creator (julat)" value={fmtNum(known.length)} />
               <Kpi Icon={Layers} label="Affiliate" value={fmtNum(known.filter((c) => c.authorization_type === "AFFILIATE").length)} />

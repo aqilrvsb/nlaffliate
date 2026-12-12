@@ -166,14 +166,58 @@ export async function listAdvertisers(token: string): Promise<{
 }
 
 export async function listGmvMaxStores(token: string, advertiserId: string): Promise<{
-  store_id: string; store_name: string; is_gmv_max_available: boolean;
+  store_id: string; store_name: string; is_gmv_max_available: boolean; store_authorized_bc_id: string | null;
 }[]> {
   const d = await ttFetch("/gmv_max/store/list/", { token, query: { advertiser_id: advertiserId } });
   return (d.store_list ?? []).map((s: any) => ({
     store_id: String(s.store_id),
     store_name: String(s.store_name ?? s.store_id),
     is_gmv_max_available: s.is_gmv_max_available !== false,
+    store_authorized_bc_id: s.store_authorized_bc_id ? String(s.store_authorized_bc_id) : null,
   }));
+}
+
+/* ── GMV Max authorized posts ("Beg Kuning") — read only ─────────── */
+
+export type GmvIdentity = {
+  identity_id: string; identity_type: string; identity_authorized_bc_id?: string; identity_authorized_shop_id?: string;
+  user_name?: string; display_name?: string; product_gmv_max_available?: boolean;
+};
+
+/** GET /gmv_max/identity/get/ — TikTok identities usable by GMV Max for one store. */
+export async function getGmvMaxIdentities(
+  token: string, advertiserId: string, storeId: string, bcId: string | null
+): Promise<GmvIdentity[]> {
+  const d = await ttFetch("/gmv_max/identity/get/", {
+    token, query: { advertiser_id: advertiserId, store_id: storeId, store_authorized_bc_id: bcId ?? undefined },
+  });
+  return (d.identity_list ?? []) as GmvIdentity[];
+}
+
+/** The identity object as video/get's identity_list expects it (only the fields that identify it). */
+export function identityRef(i: GmvIdentity, storeId: string): Record<string, string> {
+  const o: Record<string, string> = { identity_id: String(i.identity_id), identity_type: String(i.identity_type) };
+  if (i.identity_type === "BC_AUTH_TT" && i.identity_authorized_bc_id) o.identity_authorized_bc_id = String(i.identity_authorized_bc_id);
+  if (i.identity_authorized_shop_id) o.identity_authorized_shop_id = String(i.identity_authorized_shop_id);
+  if (i.identity_type === "TTS_TT") o.store_id = storeId;
+  return o;
+}
+
+/** One page of GET /gmv_max/video/get/ (page_size max 50, identity_list max 20). */
+export async function getGmvMaxVideosPage(
+  token: string,
+  q: { advertiserId: string; storeId: string; bcId: string | null; identities: Record<string, string>[]; needAuthCode: boolean; page: number }
+): Promise<{ items: any[]; totalPage: number }> {
+  const d = await ttFetch("/gmv_max/video/get/", {
+    token,
+    query: {
+      advertiser_id: q.advertiserId, store_id: q.storeId, store_authorized_bc_id: q.bcId ?? undefined,
+      need_auth_code_video: q.needAuthCode,
+      identity_list: q.identities.length ? q.identities : undefined,
+      page: q.page, page_size: 50,
+    },
+  });
+  return { items: (d.item_list ?? []) as any[], totalPage: Number(d.page_info?.total_page ?? 1) || 1 };
 }
 
 export async function revokeToken(token: string): Promise<void> {

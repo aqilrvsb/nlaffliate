@@ -344,7 +344,68 @@ export async function GET(req: Request) {
             GROUP BY COALESCE(a.tt_account_name, '') ORDER BY SUM(c.gross_revenue) DESC`
         )
         .all(bid, from, to);
-      return out({ rows: daily, creators });
+
+      // "Beg Kuning" — GMV Max authorized posts (identity/get + video/get). For each snapshot day the
+      // counts are DISTINCT over every ticked ad account × store (a post is present on day d when
+      // first_seen ≤ d ≤ last_seen), so they match the creator list; + GMV Max video GMV that day.
+      const postDays = await db
+        .prepare(
+          `WITH d AS (
+             SELECT snap_date, COUNT(*) FILTER (WHERE status = 'error')::int AS errors,
+                    COUNT(*) FILTER (WHERE status = 'partial')::int AS partial, MAX(error) AS error
+               FROM tiktok_gmv_post_daily
+              WHERE brand_user_id = ? AND snap_date BETWEEN ?::date AND ?::date GROUP BY snap_date),
+           aff AS (
+             SELECT DISTINCT lower(tt_account_name) AS a FROM tiktok_gmv_creatives
+              WHERE brand_user_id = ? AND authorization_type = 'AFFILIATE' AND tt_account_name IS NOT NULL),
+           x AS (
+             SELECT d.snap_date, COUNT(DISTINCT p.item_id) AS posts,
+                    COUNT(DISTINCT p.item_id) FILTER (WHERE p.spu_count > 0) AS posts_with_links,
+                    COUNT(DISTINCT lower(COALESCE(p.user_name, p.identity_id))) AS creators,
+                    COUNT(DISTINCT lower(p.user_name)) FILTER (WHERE lower(p.user_name) IN (SELECT a FROM aff)) AS mass
+               FROM d JOIN tiktok_gmv_posts p
+                 ON p.brand_user_id = ? AND p.first_seen <= d.snap_date AND p.last_seen >= d.snap_date
+              GROUP BY d.snap_date),
+           g AS (
+             SELECT stat_date, SUM(gross_revenue) AS gmv FROM tiktok_gmv_creative_daily
+              WHERE brand_user_id = ? AND item_id NOT IN ('-1', '') AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date)
+           SELECT to_char(d.snap_date, 'YYYY-MM-DD') AS date, COALESCE(x.posts, 0)::int AS posts,
+                  COALESCE(x.posts_with_links, 0)::int AS posts_with_links, COALESCE(x.creators, 0)::int AS creators,
+                  COALESCE(x.mass, 0)::int AS mass_auth_creators, d.errors, d.partial, d.error,
+                  COALESCE(g.gmv, 0)::float8 AS gmv
+             FROM d LEFT JOIN x ON x.snap_date = d.snap_date LEFT JOIN g ON g.stat_date = d.snap_date
+            ORDER BY d.snap_date DESC`
+        )
+        .all(bid, from, to, bid, bid, bid, from, to);
+      const postCreators = await db
+        .prepare(
+          `WITH cur AS (
+             SELECT * FROM tiktok_gmv_posts
+              WHERE brand_user_id = ? AND last_seen = (SELECT MAX(last_seen) FROM tiktok_gmv_posts WHERE brand_user_id = ?)),
+           aff AS (
+             SELECT DISTINCT lower(tt_account_name) AS a FROM tiktok_gmv_creatives
+              WHERE brand_user_id = ? AND authorization_type = 'AFFILIATE' AND tt_account_name IS NOT NULL),
+           g AS (
+             SELECT item_id, SUM(gross_revenue) AS gmv, SUM(cost) AS cost FROM tiktok_gmv_creative_daily
+              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY item_id)
+           SELECT COALESCE(MAX(cur.user_name), MAX(cur.identity_id)) AS user_name, MAX(cur.display_name) AS display_name,
+                  string_agg(DISTINCT cur.identity_type, ', ') AS identity_type,
+                  COUNT(*)::int AS posts, COUNT(*) FILTER (WHERE cur.spu_count > 0)::int AS posts_with_links,
+                  bool_or(lower(cur.user_name) IN (SELECT a FROM aff)) AS mass_auth,
+                  COALESCE(SUM(g.gmv), 0)::float8 AS gmv, COALESCE(SUM(g.cost), 0)::float8 AS cost,
+                  to_char(MIN(cur.first_seen), 'YYYY-MM-DD') AS first_seen
+             FROM cur LEFT JOIN g ON g.item_id = cur.item_id
+            GROUP BY lower(COALESCE(cur.user_name, cur.identity_id, ''))
+            ORDER BY COUNT(*) DESC`
+        )
+        .all(bid, bid, bid, bid, from, to);
+      const postSnap = await db
+        .prepare(
+          `SELECT to_char(MAX(snap_date), 'YYYY-MM-DD') AS last, to_char(MIN(snap_date), 'YYYY-MM-DD') AS first
+             FROM tiktok_gmv_post_daily WHERE brand_user_id = ?`
+        )
+        .get(bid);
+      return out({ rows: daily, creators, post_days: postDays, post_creators: postCreators, post_snap: postSnap });
     }
 
     case "actions": {

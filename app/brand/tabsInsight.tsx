@@ -446,10 +446,12 @@ type QualityRow = {
   delivery_status: string | null; last_seen: string; synced_at: string;
 };
 const STATUS_ORDER = Object.keys(STATUS_LABEL);
+type StatusDay = { date: string; item_group_id: string; product_name: string | null; delivery_status: string | null; n: number };
+type Coverage = { pairs: number; checked_today: number; since: string | null };
 
 export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
-  const res = useJson<Base & { rows: QualityRow[] }>(`/api/brand/stats?view=quality&from=${from}&to=${to}`);
+  const res = useJson<Base & { rows: QualityRow[]; daily?: StatusDay[]; coverage?: Coverage | null }>(`/api/brand/stats?view=quality&from=${from}&to=${to}`);
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
@@ -478,6 +480,23 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
           { key: "status", label: "Status", get: (r) => r.delivery_status, render: (r) => <StatusChip s={r.delivery_status} /> },
           { key: "seen", label: "Terakhir dilihat", get: (r) => r.last_seen, fmt: "date", className: "whitespace-nowrap" },
         ];
+        type DP = { key: string; date: string; product: string; total: number } & Record<string, number | string>;
+        const byDay = new Map<string, DP>();
+        for (const r of d.daily ?? []) {
+          const k = `${r.date}|${r.item_group_id}`;
+          const p = byDay.get(k) ?? ({ key: k, date: r.date, product: r.product_name || r.item_group_id, total: 0 } as DP);
+          p.total = Number(p.total) + r.n;
+          const st = r.delivery_status || "—";
+          p[st] = (Number(p[st]) || 0) + r.n;
+          byDay.set(k, p);
+        }
+        const dayCols: Col<DP>[] = [
+          { key: "date", label: "Tarikh", get: (p) => p.date, fmt: "date", className: "whitespace-nowrap" },
+          { key: "product", label: "Produk", get: (p) => p.product, className: "max-w-[240px] truncate font-semibold text-ink" },
+          { key: "total", label: "Kreatif", get: (p) => p.total, fmt: "num", right: true, total: true },
+          ...STATUS_ORDER.map((st) => ({ key: st, label: STATUS_LABEL[st].label, get: (p: DP) => Number(p[st]) || 0, fmt: "num" as const, right: true, total: true })),
+        ];
+        const cov = d.coverage;
         const count = (s: string) => rows.filter((r) => r.delivery_status === s).length;
         const snap = rows.reduce((m, r) => (r.synced_at > m ? r.synced_at : m), "");
         return (
@@ -490,14 +509,32 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
                 </div>
               ))}
             </div>
+            {cov && cov.pairs > 0 && (
+              <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-xs text-ink">
+                Liputan semakan status hari ini: <b className="tabular-nums">{fmtNum(cov.checked_today)} / {fmtNum(cov.pairs)}</b> pasangan
+                kempen × produk yang berbelanja dalam julat ini (semua pasangan yang berbelanja dalam 30 hari disemak sekali sehari,
+                yang belum disemak hari ini didahulukan setiap jam).
+              </p>
+            )}
             <DataTable title="Status kreatif ikut produk" rows={[...byProduct.values()]} cols={pCols}
               csvName={`data-quality-${from}_${to}.csv`} minWidth={1200} rowKey={(p) => p.key} />
+            {byDay.size > 0 ? (
+              <DataTable title="Status kreatif ikut hari × produk (snapshot harian)" rows={[...byDay.values()]} cols={dayCols}
+                csvName={`data-quality-harian-${from}_${to}.csv`} minWidth={1300} rowKey={(p) => p.key} />
+            ) : (
+              <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
+                Tiada snapshot status harian dalam julat ini
+                {cov?.since ? ` — snapshot bermula ${fmtDate(cov.since)}` : " — snapshot pertama diambil pada segerak seterusnya"}.
+              </p>
+            )}
             <DataTable title="Butiran kreatif" rows={rows} cols={dCols} csvName={`data-quality-butiran-${from}_${to}.csv`}
               minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.item_group_id}:${r.item_id}`} />
             <Note>
-              Sumber: TikTok GMV Max peringkat kreatif — creative_delivery_status (label rasmi TikTok). Ini <b>status semasa</b>
-              (snapshot {snap ? `${snap.slice(11, 16)} ${fmtDate(snap.slice(0, 10))}` : "—"}), bukan sejarah harian; julat tarikh
-              menapis kreatif yang aktif / dilihat dalam julat itu. Status &quot;exploring / outstanding&quot; versi lama tiada dalam API.
+              Sumber: TikTok GMV Max peringkat kreatif — creative_delivery_status (label rasmi TikTok). Kad &amp; jadual produk =
+              <b> status semasa</b> (snapshot {snap ? `${snap.slice(11, 16)} ${fmtDate(snap.slice(0, 10))}` : "—"}); julat tarikh menapis
+              kreatif yang aktif / dilihat dalam julat itu. Jadual ikut hari = status yang kami rekod setiap hari (API hanya beri status
+              semasa, jadi sejarah bermula dari snapshot pertama). Exploring / Explored / Outstanding / Performing: tidak disediakan
+              oleh API TikTok.
             </Note>
           </>
         );

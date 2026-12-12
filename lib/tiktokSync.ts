@@ -84,6 +84,12 @@ const T = {
       ["title", "text"], ["tt_account_name", "text"], ["authorization_type", "text"], ["shop_content_type", "text"],
       ["delivery_status", "text"], ["last_seen_date", "date"]] as Col[],
   },
+  /** Daily snapshot of creative_delivery_status (the API only gives the CURRENT status). */
+  stat: {
+    table: "tiktok_gmv_creative_status_daily", key: ["advertiser_id", "campaign_id", "item_group_id", "item_id", "snap_date"],
+    cols: [["advertiser_id", "text"], ["campaign_id", "text"], ["item_group_id", "text"], ["item_id", "text"],
+      ["snap_date", "date"], ["delivery_status", "text"]] as Col[],
+  },
   hour: {
     table: "tiktok_live_hourly", key: ["advertiser_id", "campaign_id", "stat_hour"],
     cols: [["advertiser_id", "text"], ["campaign_id", "text"], ["stat_hour", "timestamp"], ["cost", "numeric"],
@@ -316,7 +322,13 @@ const CREATIVE_ATTRS = ["title", "tt_account_name", "tt_account_authorization_ty
  * refreshed first, a few per run. A marker row (item_id '') records each
  * attempt so empty pairs don't starve the rest.
  */
-async function syncCreativeAttrs(c: SyncCtx, limit = 12) {
+/**
+ * Creative status (Data Quality): every (campaign, product) pair that spent in the last
+ * 30 days is re-checked at least once per MYT day — pairs not yet checked today first,
+ * then the oldest check — as far as the run's time budget allows (deep pass, hourly).
+ * Each check also writes today's row in the daily status snapshot.
+ */
+async function syncCreativeAttrs(c: SyncCtx, limit = 40) {
   const today = ymd(nowMYT());
   const pairs = await db
     .prepare(
@@ -327,13 +339,14 @@ async function syncCreativeAttrs(c: SyncCtx, limit = 12) {
           AND a.campaign_id = d.campaign_id AND a.item_group_id = d.item_group_id AND a.item_id = ''
         WHERE d.brand_user_id = ? AND d.stat_date >= ?::date AND (d.cost > 0 OR d.gross_revenue > 0)
         GROUP BY d.advertiser_id, d.store_id, d.campaign_id, d.item_group_id
-        ORDER BY MAX(a.synced_at) NULLS FIRST
+        ORDER BY COALESCE(MAX((a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date) >= ?::date, false), MAX(a.synced_at) NULLS FIRST
         LIMIT ?`
     )
-    .all<{ advertiser_id: string; store_id: string; campaign_id: string; item_group_id: string }>(c.bid, addDays(today, -13), limit);
+    .all<{ advertiser_id: string; store_id: string; campaign_id: string; item_group_id: string }>(c.bid, addDays(today, -29), today, limit);
 
   for (const p of pairs) {
-    if (left(c) < 5000) break;
+    // Leave room for the weekly re-pull / history chunk; the rest rotate into the next hourly pass.
+    if (left(c) < 12000) break;
     await step(c, "Status kreatif", async () => {
       const base = {
         advertiser_id: p.advertiser_id, store_ids: [p.store_id], start_date: addDays(today, -6), end_date: today,
@@ -370,6 +383,10 @@ async function syncCreativeAttrs(c: SyncCtx, limit = 12) {
         });
       }
       const rows = [...latest.values()];
+      await put("stat", c.bid, false, rows.filter((r) => r.delivery_status).map((r) => ({
+        advertiser_id: r.advertiser_id, campaign_id: r.campaign_id, item_group_id: r.item_group_id, item_id: r.item_id,
+        snap_date: today, delivery_status: r.delivery_status,
+      })));
       rows.push({
         advertiser_id: p.advertiser_id, campaign_id: p.campaign_id, item_group_id: p.item_group_id, item_id: "",
         title: null, tt_account_name: null, authorization_type: null, shop_content_type: null, delivery_status: null,
@@ -549,7 +566,7 @@ export async function syncBrand(
 
 const DATA_TABLES = [
   "tiktok_live_rooms", "tiktok_gmv_campaign_daily", "tiktok_gmv_product_daily", "tiktok_gmv_creative_daily",
-  "tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily",
+  "tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily", "tiktok_gmv_creative_status_daily",
 ];
 
 /** Delete every synced row (keeps the connection + picker). */
@@ -567,7 +584,7 @@ export async function purgePair(brandUserId: number, advertiserId: string, store
     .prepare(`SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND selected LIMIT 1`)
     .get(brandUserId, advertiserId);
   if (!other) {
-    for (const t of ["tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily"]) {
+    for (const t of ["tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily", "tiktok_gmv_creative_status_daily"]) {
       await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND advertiser_id = ?`).run(brandUserId, advertiserId);
     }
   }
@@ -888,6 +905,25 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
     delivery_status: c.status, last_seen_date: lastSeen.get(`${c.camp.id}|${PRODUCTS[c.pi].id}|${c.item}`) ?? today,
   }));
 
+  // Daily status snapshot, last 30 days: learning after launch, delivering while active, then the
+  // creative's current status once its active window ends — today always equals delivery_status.
+  const stat: Row[] = [];
+  for (let back = 29; back >= 0; back--) {
+    const d = addDays(today, -back);
+    for (const c of creatives) {
+      let st: string | null;
+      if (c.from === -1) st = back <= 5 ? c.status : null;
+      else if (back > c.from) st = null;
+      else if (c.status === "LEARNING" || back > c.from - 3) st = "LEARNING";
+      else if (back < c.to) st = c.status;
+      else if (["UNAVAILABLE", "EXCLUDED", "NOT_ACTIVE"].includes(c.status)) st = "DELIVERING";
+      else if (c.status === "NOT_DELIVERYING") st = back < c.from * 0.4 ? "NOT_DELIVERYING" : "DELIVERING";
+      else st = c.status;
+      if (back === 0) st = c.status;
+      if (st) stat.push({ advertiser_id: ADV[c.camp.adv].id, campaign_id: c.camp.id, item_group_id: PRODUCTS[c.pi].id, item_id: c.item, snap_date: d, delivery_status: st });
+    }
+  }
+
   /* TTAM (non-GMV-Max auction ads) */
   const ttam: Row[] = [];
   for (let back = DEMO_DAYS - 1; back >= 0; back--) {
@@ -902,7 +938,7 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
   }
 
   return {
-    start, rooms, camp: [...liveDay.values(), ...prodCamp], prod, cre, attr,
+    start, rooms, camp: [...liveDay.values(), ...prodCamp], prod, cre, attr, stat,
     hour: [...hourly.values()], ttam,
   };
 }
@@ -961,6 +997,7 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
     }
     await db.prepare(`DELETE FROM tiktok_live_hourly WHERE brand_user_id = ? AND demo AND stat_hour >= ?::date`).run(brandUserId, since);
     await db.prepare(`DELETE FROM tiktok_gmv_creatives WHERE brand_user_id = ? AND demo`).run(brandUserId);
+    await db.prepare(`DELETE FROM tiktok_gmv_creative_status_daily WHERE brand_user_id = ? AND demo AND snap_date >= ?::date`).run(brandUserId, since);
   }
 
   const rooms = await put("rooms", brandUserId, true, keep(recent(set.rooms, "launched_at")));
@@ -968,6 +1005,7 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
   await put("prod", brandUserId, true, keep(recent(set.prod, "stat_date")));
   await put("cre", brandUserId, true, keep(recent(set.cre, "stat_date")));
   await put("attr", brandUserId, true, keep(set.attr));
+  await put("stat", brandUserId, true, keep(recent(set.stat, "snap_date")));
   await put("hour", brandUserId, true, keep(recent(set.hour, "stat_hour")));
   await put("ttam", brandUserId, true, keep(recent(set.ttam, "stat_date")));
 

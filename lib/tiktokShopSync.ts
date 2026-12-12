@@ -727,7 +727,7 @@ export async function seedShopDemo(bid: number): Promise<number> {
     };
     const cw = cumOf(w), cg = cumOf(gw.some((v) => v > 0) ? gw : w);
     const part = (total: unknown, cum: number[], i: number, dp = 0) => {
-      if (total == null) return null;
+      if (total == null) return 0; // minute columns are NOT NULL DEFAULT 0
       const k = 10 ** dp, tot = Number(total);
       return (Math.round(tot * (i === n - 1 ? 1 : cum[i]) * k) - Math.round(tot * (i ? cum[i - 1] : 0) * k)) / k;
     };

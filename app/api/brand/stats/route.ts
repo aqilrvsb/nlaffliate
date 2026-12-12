@@ -262,7 +262,39 @@ export async function GET(req: Request) {
             ORDER BY pn.product_name, a.delivery_status`
         )
         .all(bid, bid, bid, from, to);
-      return out({ rows });
+      // Per day × product status counts from the daily snapshot (status is current-state in the
+      // API, so history only exists from the first snapshot on).
+      const daily = await db
+        .prepare(
+          `WITH ${PN}
+           SELECT to_char(s.snap_date, 'YYYY-MM-DD') AS date, s.item_group_id, pn.product_name, s.delivery_status,
+                  COUNT(*)::int AS n
+             FROM tiktok_gmv_creative_status_daily s LEFT JOIN pn ON pn.item_group_id = s.item_group_id
+            WHERE s.brand_user_id = ? AND s.snap_date BETWEEN ?::date AND ?::date AND s.item_id <> ''
+            GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, 3`
+        )
+        .all(bid, bid, from, to);
+      // Coverage: (campaign, product) pairs that spent in the range, and how many were checked today (MYT).
+      const coverage = await db
+        .prepare(
+          `WITH p AS (
+             SELECT DISTINCT advertiser_id, campaign_id, item_group_id FROM tiktok_gmv_product_daily
+              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date AND (cost > 0 OR gross_revenue > 0))
+           SELECT COUNT(*)::int AS pairs,
+                  COUNT(*) FILTER (WHERE EXISTS (
+                    SELECT 1 FROM tiktok_gmv_creative_status_daily s
+                     WHERE s.brand_user_id = ? AND s.advertiser_id = p.advertiser_id AND s.campaign_id = p.campaign_id
+                       AND s.item_group_id = p.item_group_id AND s.snap_date = (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date)
+                    OR EXISTS (
+                    SELECT 1 FROM tiktok_gmv_creatives a
+                     WHERE a.brand_user_id = ? AND a.advertiser_id = p.advertiser_id AND a.campaign_id = p.campaign_id
+                       AND a.item_group_id = p.item_group_id AND a.item_id = ''
+                       AND (a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date = (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date))::int AS checked_today,
+                  (SELECT to_char(MIN(snap_date), 'YYYY-MM-DD') FROM tiktok_gmv_creative_status_daily WHERE brand_user_id = ?) AS since
+             FROM p`
+        )
+        .get(bid, from, to, bid, bid, bid);
+      return out({ rows, daily, coverage });
     }
 
     case "creators": {

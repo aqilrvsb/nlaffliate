@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
 import { tiktokConfigured } from "@/lib/tiktokAds";
@@ -21,5 +22,8 @@ export default async function BrandPage() {
     redirect("/");
   }
   const catalogue = await brandCatalogue(ctx.brandUserId);
-  return <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} />;
+  const conn = await db
+    .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean }>(ctx.brandUserId);
+  return <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} />;
 }

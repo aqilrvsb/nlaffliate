@@ -1,0 +1,605 @@
+"use client";
+
+import { useState } from "react";
+import {
+  AlertOctagon, AlertTriangle, Rocket, Star, GraduationCap, Radio, Wallet, TrendingUp, Gauge, ShoppingBag,
+  Eye, Film, Package, Users, UserX, Layers, Trophy,
+} from "lucide-react";
+import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
+import {
+  type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Note, roas, fmtRoas, sum, useJson, useRange,
+} from "./kit";
+
+const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
+const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
+
+export type Room = {
+  id: number; advertiser_id: string; advertiser_name: string | null; store_id: string | null;
+  campaign_id: string; campaign_name: string | null; room_id: string; tt_account_name: string | null;
+  live_name: string | null; live_status: string | null; duration: string | null; demo: boolean;
+  launched_at: string | null; ended_at: string | null; synced_at: string | null;
+  live_views: number; cost: number; gross_revenue: number; roi: number; orders: number;
+  affiliate: string | null; marketer: string | null;
+};
+type RoomsResp = Base & { rooms: Room[]; prev?: Prev & { lives: number; views: number }; targets?: Record<string, number> };
+
+const HARI = ["Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu", "Ahad"];
+const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
+
+/* ── Tindakan Hari Ini ────────────────────────────────────────────── */
+
+type Action = { severity: "tinggi" | "sederhana" | "peluang"; kind: string; date: string; subject: string; detail: string; action: string; spend: number };
+const SEV = {
+  tinggi: { label: "Tinggi", Icon: AlertOctagon, chip: "bg-red-100 text-red-800", bar: "border-l-red-500" },
+  sederhana: { label: "Sederhana", Icon: AlertTriangle, chip: "bg-amber-100 text-amber-900", bar: "border-l-amber-500" },
+  peluang: { label: "Peluang", Icon: Rocket, chip: "bg-emerald-100 text-emerald-800", bar: "border-l-emerald-500" },
+} as const;
+
+export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<Base & { rows: Action[] }>(`/api/brand/stats?view=actions&from=${from}&to=${to}`);
+  const [only, setOnly] = useState<Action["severity"] | "">("");
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const all = d.rows ?? [];
+        const rows = only ? all.filter((a) => a.severity === only) : all;
+        const count = (s: Action["severity"]) => all.filter((a) => a.severity === s).length;
+        return (
+          <>
+            <div className="grid grid-cols-3 gap-3">
+              {(Object.keys(SEV) as Action["severity"][]).map((s) => {
+                const v = SEV[s];
+                const on = only === s;
+                return (
+                  <button key={s} onClick={() => setOnly(on ? "" : s)} aria-pressed={on}
+                    className={`glass min-w-0 cursor-pointer rounded-2xl p-3 text-left transition ${on ? "ring-2 ring-primary" : ""}`}>
+                    <span className={`chip ${v.chip}`}><v.Icon className="h-3 w-3" aria-hidden="true" />{v.label}</span>
+                    <p className="mt-1 text-2xl font-extrabold tabular-nums text-ink">{count(s)}</p>
+                  </button>
+                );
+              })}
+            </div>
+            {rows.length === 0 ? (
+              <div className="glass rounded-2xl p-8 text-center text-sm text-muted-fg">
+                Tiada tindakan diperlukan dalam julat ini menurut data TikTok.
+              </div>
+            ) : (
+              <ul className="space-y-2">
+                {rows.map((a, i) => {
+                  const v = SEV[a.severity];
+                  return (
+                    <li key={i} className={`glass min-w-0 rounded-2xl border-l-4 p-4 ${v.bar}`}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`chip ${v.chip}`}><v.Icon className="h-3 w-3" aria-hidden="true" />{v.label}</span>
+                        <span className="text-xs font-bold uppercase tracking-wide text-muted-fg">{a.kind}</span>
+                        <span className="ml-auto text-xs tabular-nums text-muted-fg">{fmtDate(a.date)}</span>
+                      </div>
+                      <p className="mt-1 break-words font-extrabold text-ink">{a.subject}</p>
+                      <p className="break-words text-sm text-muted-fg">{a.detail}</p>
+                      <p className="mt-1 break-words text-sm text-ink"><b>Cadangan:</b> {a.action}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <Note>
+              Peraturan (semua dari data TikTok): spend ≥ RM50 dengan GMV RM0 · ROI di bawah sasaran ROI TikTok (roas_bid)
+              selepas spend ≥ RM100 · ROI ≥ 1.3× sasaran dengan ≥ 80% bajet harian digunakan · kreatif berstatus
+              Authorization needed / Rejected / Not delivering / Unavailable.
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+
+/* ── Ranking Akaun LIVE ───────────────────────────────────────────── */
+
+type Rank = {
+  acc: string; lives: number; secs: number; views: number; spend: number; gmv: number; orders: number;
+  roas: number; perHour: number; target: number | null; label: "Bintang" | "Perlu coaching" | "";
+};
+
+export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
+  const cols: Col<Rank>[] = [
+    { key: "acc", label: "Akaun TikTok", get: (r) => r.acc, render: (r) => <span className="font-semibold text-ink">@{r.acc}</span> },
+    { key: "label", label: "Label", get: (r) => r.label || null,
+      render: (r) => r.label === "Bintang"
+        ? <span className="chip bg-amber-100 text-amber-900"><Star className="h-3 w-3" aria-hidden="true" />Bintang</span>
+        : r.label === "Perlu coaching"
+          ? <span className="chip bg-red-100 text-red-800"><GraduationCap className="h-3 w-3" aria-hidden="true" />Perlu coaching</span>
+          : <span className="text-muted-fg">—</span> },
+    { key: "lives", label: "LIVE", get: (r) => r.lives, fmt: "num", right: true, total: true },
+    { key: "hours", label: "Jam", get: (r) => r.secs / 3600, fmt: "dec", right: true, total: true },
+    { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
+    { key: "spend", label: "Spend", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "roas", label: "ROAS", get: (r) => r.roas, fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.spend) },
+    { key: "target", label: "Sasaran ROI", get: (r) => r.target, fmt: "dec", right: true },
+    { key: "perHour", label: "GMV / jam", get: (r) => r.perHour, fmt: "rm", right: true,
+      total: (rows) => { const s = sum(rows, (r) => r.secs); return s > 0 ? sum(rows, (r) => r.gmv) / (s / 3600) : 0; } },
+    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+  ];
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const rooms = d.rooms ?? [];
+        const ranks = rankAccounts(rooms, d.targets ?? {});
+        const t = { spend: sum(rooms, (r) => r.cost), gmv: sum(rooms, (r) => r.gross_revenue), orders: sum(rooms, (r) => r.orders) };
+        return (
+          <>
+            <KpiRow {...t} prev={d.prev} icons={ICONS}
+              extra={[{ Icon: Users, label: "Akaun LIVE", value: fmtNum(ranks.length), sub: `${ranks.filter((r) => r.label === "Bintang").length} Bintang · ${ranks.filter((r) => r.label === "Perlu coaching").length} perlu coaching` }]} />
+            <DataTable title="Ranking akaun LIVE (klik tajuk lajur untuk susun)" rows={ranks} cols={cols}
+              csvName={`ranking-akaun-live-${from}_${to}.csv`} minWidth={1080} defaultSort={{ key: "gmv", dir: -1 }}
+              rowKey={(r) => r.acc} empty="Tiada LIVE GMV Max dalam julat tarikh ini." />
+            <Note>
+              Sumber: room LIVE dari TikTok GMV Max (tempoh = live_duration). <b>Bintang</b> = GMV dalam suku teratas dan ROAS ≥
+              sasaran ROI TikTok akaun itu (jika tiada sasaran: ROAS ≥ 1). <b>Perlu coaching</b> = ada spend tetapi ROAS &lt; 1.
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+
+function rankAccounts(rooms: Room[], targets: Record<string, number>): Rank[] {
+  const m = new Map<string, Rank>();
+  for (const r of rooms) {
+    const acc = r.tt_account_name || "—";
+    const a = m.get(acc) ?? { acc, lives: 0, secs: 0, views: 0, spend: 0, gmv: 0, orders: 0, roas: 0, perHour: 0, target: targets[acc] ?? null, label: "" as const };
+    a.lives += 1; a.secs += durationToSeconds(r.duration); a.views += r.live_views;
+    a.spend += r.cost; a.gmv += r.gross_revenue; a.orders += r.orders;
+    m.set(acc, a);
+  }
+  const list = [...m.values()].map((a) => ({ ...a, roas: roas(a.gmv, a.spend), perHour: a.secs > 0 ? a.gmv / (a.secs / 3600) : 0 }));
+  const byGmv = [...list].map((a) => a.gmv).sort((x, y) => y - x);
+  const q = byGmv.length ? byGmv[Math.max(0, Math.ceil(byGmv.length / 4) - 1)] : 0;
+  return list.map((a) => ({
+    ...a,
+    label: a.gmv > 0 && a.gmv >= q && a.roas >= (a.target ?? 1) ? "Bintang" : a.spend > 0 && a.roas < 1 ? "Perlu coaching" : "",
+  }));
+}
+
+/* ── Masa Terbaik LIVE (heatmap) ──────────────────────────────────── */
+
+type HourRow = { hour: string; campaign_id: string; campaign_name: string | null; tt_account_name: string | null; cost: number; gmv: number; orders: number; views: number };
+type Cell = { gmv: number; cost: number; orders: number; views: number; days: Set<string> };
+// Sequential single hue (rose, light → dark) — magnitude only.
+const RAMP = ["#fff1f2", "#ffe4e6", "#fecdd3", "#fda4af", "#fb7185", "#f43f5e", "#e11d48", "#be123c", "#9f1239"];
+
+export function BestTimeTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<Base & { rows: HourRow[]; prev: Prev }>(`/api/brand/stats?view=hourly&from=${from}&to=${to}`);
+  const [metric, setMetric] = useState<"gmv" | "roas">("gmv");
+  const [hover, setHover] = useState<{ d: number; h: number } | null>(null);
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const rows = d.rows ?? [];
+        const grid: Cell[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ gmv: 0, cost: 0, orders: 0, views: 0, days: new Set<string>() })));
+        for (const r of rows) {
+          const dt = new Date(`${r.hour}Z`);
+          const dow = (dt.getUTCDay() + 6) % 7;
+          const c = grid[dow][dt.getUTCHours()];
+          c.gmv += r.gmv; c.cost += r.cost; c.orders += r.orders; c.views += r.views; c.days.add(r.hour.slice(0, 10));
+        }
+        const MIN_COST = 10; // ROAS of a near-zero-spend cell is noise.
+        const val = (c: Cell) => (metric === "gmv" ? c.gmv : c.cost >= MIN_COST ? roas(c.gmv, c.cost) : 0);
+        const max = Math.max(0, ...grid.flat().map(val));
+        const color = (c: Cell) => {
+          const v = val(c);
+          if (!v || !max) return "#f8fafc";
+          return RAMP[Math.min(RAMP.length - 1, 1 + Math.floor((v / max) * (RAMP.length - 1)))];
+        };
+        const slots = grid.flatMap((row, di) => row.map((c, h) => ({ di, h, ...c, roas: roas(c.gmv, c.cost) })))
+          .filter((s) => s.gmv > 0).sort((a, b) => b.gmv - a.gmv);
+        const top3 = slots.slice(0, 3);
+        const hc = hover ? grid[hover.d][hover.h] : null;
+        return (
+          <>
+            <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={d.prev} icons={ICONS}
+              extra={[{ Icon: Eye, label: "LIVE views", value: fmtNum(sum(rows, (r) => r.views)) }]} />
+
+            <div className="glass rounded-2xl p-4">
+              <p className="mb-2 flex items-center gap-2 text-sm font-bold text-ink"><Trophy className="h-4 w-4 text-amber-600" aria-hidden="true" />Top 3 slot (ikut GMV)</p>
+              {top3.length === 0 ? <p className="text-sm text-muted-fg">Tiada data LIVE ikut jam dalam julat ini.</p> : (
+                <ol className="grid gap-2 md:grid-cols-3">
+                  {top3.map((s, i) => (
+                    <li key={`${s.di}-${s.h}`} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
+                      <p className="text-xs font-bold text-muted-fg">#{i + 1}</p>
+                      <p className="font-extrabold text-ink">{HARI[s.di]} · {hh(s.h)}–{hh((s.h + 1) % 24)}</p>
+                      <p className="text-sm tabular-nums text-ink">GMV {fmtRM(s.gmv)} · ROAS {fmtRoas(s.roas)}</p>
+                      <p className="text-xs text-muted-fg">{s.days.size} hari berdata · {fmtNum(s.orders)} orders</p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+
+            <div className="glass rounded-2xl p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-bold text-ink">Peta haba: hari × jam ({metric === "gmv" ? "GMV" : "ROAS"})</p>
+                <div className="flex rounded-xl bg-white/70 p-1">
+                  {([["gmv", "GMV"], ["roas", "ROAS"]] as const).map(([k, l]) => (
+                    <button key={k} onClick={() => setMetric(k)} aria-pressed={metric === k}
+                      className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold ${metric === k ? "bg-primary text-primary-fg" : "text-ink hover:bg-primary/10"}`}>{l}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="border-separate text-[10px]" style={{ borderSpacing: 2, minWidth: 700 }} onMouseLeave={() => setHover(null)}>
+                  <thead>
+                    <tr>
+                      <th className="w-14" />
+                      {Array.from({ length: 24 }, (_, h) => (
+                        <th key={h} className="font-normal text-muted-fg">{h % 3 === 0 ? String(h).padStart(2, "0") : ""}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grid.map((row, di) => (
+                      <tr key={di}>
+                        <th className="pr-1 text-right text-xs font-semibold text-ink">{HARI[di]}</th>
+                        {row.map((c, h) => (
+                          <td key={h} tabIndex={0} onMouseEnter={() => setHover({ d: di, h })} onFocus={() => setHover({ d: di, h })}
+                            className={`h-6 w-6 cursor-default rounded ${hover?.d === di && hover?.h === h ? "outline outline-2 outline-ink" : ""}`}
+                            style={{ background: color(c) }}
+                            aria-label={`${HARI[di]} ${hh(h)}: GMV ${fmtRM(c.gmv)}, ROAS ${fmtRoas(roas(c.gmv, c.cost))}`} />
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-fg">
+                <span className="flex items-center gap-1">Rendah
+                  <span className="flex">{RAMP.slice(1).map((c) => <span key={c} className="h-2.5 w-4" style={{ background: c }} />)}</span>
+                  Tinggi ({metric === "gmv" ? fmtRM(max) : fmtRoas(max)})
+                </span>
+                <span className="min-h-[1rem] text-ink">
+                  {hover && hc ? <>
+                    <b>{HARI[hover.d]} {hh(hover.h)}–{hh((hover.h + 1) % 24)}</b> · GMV {fmtRM(hc.gmv)} · Spend {fmtRM(hc.cost)} ·
+                    ROAS {fmtRoas(roas(hc.gmv, hc.cost))} · {fmtNum(hc.orders)} orders · {hc.days.size} hari
+                  </> : "Hala tetikus / tab ke petak untuk butiran."}
+                </span>
+              </div>
+            </div>
+            <Note>
+              Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour), dijumlahkan mengikut hari-dalam-minggu × jam untuk
+              julat yang dipilih (cadangan: 30 hari). Mod ROAS hanya mewarnakan petak dengan spend ≥ RM{MIN_COST}.
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+
+/* ── Reporting Sheet (LIVE per jam) ───────────────────────────────── */
+
+export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<Base & { rows: HourRow[]; prev: Prev }>(`/api/brand/stats?view=hourly&from=${from}&to=${to}`);
+  const cols: Col<HourRow>[] = [
+    { key: "date", label: "Tarikh", get: (r) => r.hour.slice(0, 10), fmt: "date", className: "whitespace-nowrap" },
+    { key: "hour", label: "Jam", get: (r) => r.hour.slice(11, 13),
+      render: (r) => { const h = Number(r.hour.slice(11, 13)); return <span className="whitespace-nowrap tabular-nums">{hh(h)}–{hh((h + 1) % 24)}</span>; } },
+    { key: "acc", label: "Akaun TikTok", get: (r) => r.tt_account_name, render: (r) => <span className="font-semibold text-ink">{r.tt_account_name ? `@${r.tt_account_name}` : "—"}</span> },
+    { key: "camp", label: "Kempen", get: (r) => r.campaign_name || r.campaign_id, className: "max-w-[240px] truncate text-xs text-muted-fg" },
+    { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
+    { key: "cost", label: "Spend", get: (r) => r.cost, fmt: "rm", right: true, total: true },
+    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "roas", label: "ROAS", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
+    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+  ];
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const rows = d.rows ?? [];
+        return (
+          <>
+            <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={d.prev} icons={ICONS}
+              extra={[{ Icon: Eye, label: "LIVE views", value: fmtNum(sum(rows, (r) => r.views)) }]} />
+            <DataTable title="Reporting Sheet — LIVE ikut jam & akaun" rows={rows} cols={cols}
+              csvName={`reporting-sheet-${from}_${to}.csv`} minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.hour}`} />
+            <Note>
+              Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun
+              TikTok. Sasaran / boost manual tidak dipaparkan kerana tiada dalam API.
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+
+/* ── Produk & Video Terbaik ───────────────────────────────────────── */
+
+type ProductAgg = { item_group_id: string; product_name: string | null; product_status: string | null; campaigns: number; cost: number; gmv: number; orders: number };
+type CreativeAgg = {
+  campaign_id: string; campaign_name: string | null; item_group_id: string; product_name: string | null; item_id: string;
+  title: string | null; tt_account_name: string | null; authorization_type: string | null; delivery_status: string | null;
+  cost: number; gmv: number; orders: number; impressions: number | null; clicks: number | null;
+};
+
+export const STATUS_LABEL: Record<string, { label: string; chip: string }> = {
+  IN_QUEUE: { label: "In queue", chip: "bg-slate-100 text-slate-700" },
+  LEARNING: { label: "Learning", chip: "bg-sky-100 text-sky-800" },
+  DELIVERING: { label: "Delivering", chip: "bg-emerald-100 text-emerald-800" },
+  NOT_DELIVERYING: { label: "Not delivering", chip: "bg-amber-100 text-amber-900" },
+  AUTHORIZATION_NEEDED: { label: "Authorization needed", chip: "bg-amber-100 text-amber-900" },
+  EXCLUDED: { label: "Excluded", chip: "bg-slate-200 text-slate-700" },
+  UNAVAILABLE: { label: "Unavailable", chip: "bg-red-100 text-red-800" },
+  REJECTED: { label: "Rejected", chip: "bg-red-100 text-red-800" },
+  NOT_ACTIVE: { label: "Not active", chip: "bg-slate-200 text-slate-700" },
+};
+function StatusChip({ s }: { s: string | null }) {
+  if (!s) return <span className="text-muted-fg">—</span>;
+  const v = STATUS_LABEL[s] ?? { label: s, chip: "bg-muted text-muted-fg" };
+  return <span className={`chip whitespace-nowrap ${v.chip}`}>{v.label}</span>;
+}
+function PerfChip({ kind }: { kind: "best" | "weak" | null }) {
+  if (kind === "best") return <span className="chip bg-amber-100 text-amber-900"><Star className="h-3 w-3" aria-hidden="true" />Terbaik</span>;
+  if (kind === "weak") return <span className="chip bg-red-100 text-red-800"><AlertTriangle className="h-3 w-3" aria-hidden="true" />Lemah</span>;
+  return <span className="text-muted-fg">—</span>;
+}
+
+export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<Base & { products: ProductAgg[]; creatives: CreativeAgg[] }>(`/api/brand/stats?view=products&from=${from}&to=${to}`);
+  const [weakOnly, setWeakOnly] = useState(false);
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const products = d.products ?? [];
+        const creatives = d.creatives ?? [];
+        const bestP = new Set([...products].sort((a, b) => b.gmv - a.gmv).filter((p) => p.gmv > 0).slice(0, 3).map((p) => p.item_group_id));
+        const pKind = (p: ProductAgg) => (bestP.has(p.item_group_id) ? "best" : p.cost >= 50 && roas(p.gmv, p.cost) < 1 ? "weak" : null);
+        const bestC = new Set([...creatives].sort((a, b) => b.gmv - a.gmv).filter((c) => c.gmv > 0).slice(0, 5).map((c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`));
+        const cKind = (c: CreativeAgg) => (bestC.has(`${c.campaign_id}:${c.item_group_id}:${c.item_id}`) ? "best" : c.cost >= 30 && roas(c.gmv, c.cost) < 1 ? "weak" : null);
+        const pRows = weakOnly ? products.filter((p) => pKind(p) === "weak") : products;
+        const cRows = weakOnly ? creatives.filter((c) => cKind(c) === "weak") : creatives;
+
+        const pCols: Col<ProductAgg>[] = [
+          { key: "label", label: "Prestasi", get: (p) => pKind(p), render: (p) => <PerfChip kind={pKind(p)} /> },
+          { key: "name", label: "Produk", get: (p) => p.product_name || p.item_group_id,
+            render: (p) => (<div className="max-w-[280px]"><p className="truncate font-semibold text-ink" title={p.product_name ?? ""}>{p.product_name || "—"}</p><p className="font-mono text-[11px] text-muted-fg">{p.item_group_id}{p.product_status === "unavailable" ? " · unavailable" : ""}</p></div>) },
+          { key: "camps", label: "Kempen", get: (p) => p.campaigns, fmt: "num", right: true },
+          { key: "cost", label: "Spend", get: (p) => p.cost, fmt: "rm", right: true, total: true },
+          { key: "gmv", label: "GMV", get: (p) => p.gmv, fmt: "rm", right: true, total: true },
+          { key: "roas", label: "ROAS", get: (p) => roas(p.gmv, p.cost), fmt: "roas", right: true, total: roasTotal((p) => p.gmv, (p) => p.cost) },
+          { key: "orders", label: "Orders", get: (p) => p.orders, fmt: "num", right: true, total: true },
+        ];
+        const cCols: Col<CreativeAgg>[] = [
+          { key: "label", label: "Prestasi", get: (c) => cKind(c), render: (c) => <PerfChip kind={cKind(c)} /> },
+          { key: "video", label: "Video", get: (c) => c.title || c.item_id,
+            render: (c) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={c.title ?? ""}>{c.title || "—"}</p><p className="font-mono text-[11px] text-muted-fg">{c.item_id}</p></div>) },
+          { key: "creator", label: "Creator", get: (c) => c.tt_account_name, render: (c) => (c.tt_account_name ? `@${c.tt_account_name}` : "—") },
+          { key: "product", label: "Produk", get: (c) => c.product_name, className: "max-w-[200px] truncate text-xs" },
+          { key: "status", label: "Status", get: (c) => c.delivery_status, render: (c) => <StatusChip s={c.delivery_status} /> },
+          { key: "cost", label: "Spend", get: (c) => c.cost, fmt: "rm", right: true, total: true },
+          { key: "gmv", label: "GMV", get: (c) => c.gmv, fmt: "rm", right: true, total: true },
+          { key: "roas", label: "ROAS", get: (c) => roas(c.gmv, c.cost), fmt: "roas", right: true, total: roasTotal((c) => c.gmv, (c) => c.cost) },
+          { key: "orders", label: "Orders", get: (c) => c.orders, fmt: "num", right: true, total: true },
+          { key: "ctr", label: "Klik produk %", get: (c) => (c.impressions ? ((c.clicks ?? 0) / c.impressions) * 100 : null), fmt: "dec", right: true },
+        ];
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Kpi Icon={Package} label="Produk" value={fmtNum(products.length)} />
+              <Kpi Icon={Film} label="Video berbelanja" value={fmtNum(creatives.length)} />
+              <Kpi Icon={TrendingUp} label="GMV produk" value={fmtRM(sum(products, (p) => p.gmv))} />
+              <Kpi Icon={AlertTriangle} label="Lemah (perlu semak)" value={fmtNum(products.filter((p) => pKind(p) === "weak").length + creatives.filter((c) => cKind(c) === "weak").length)} />
+            </div>
+            <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-ink">
+              <input type="checkbox" checked={weakOnly} onChange={(e) => setWeakOnly(e.target.checked)} />Tunjuk yang lemah sahaja
+            </label>
+            <DataTable title="Produk terbaik (ikut GMV)" rows={pRows} cols={pCols} csvName={`produk-terbaik-${from}_${to}.csv`}
+              minWidth={820} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(p) => p.item_group_id} />
+            <DataTable title="Video terbaik (ikut GMV)" rows={cRows} cols={cCols} csvName={`video-terbaik-${from}_${to}.csv`}
+              minWidth={1240} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`} />
+            <Note>
+              Sumber: TikTok GMV Max peringkat produk (item_group_id, product_name) dan kreatif (item_id, title,
+              tt_account_name, creative_delivery_status). <b>Terbaik</b> = 3 produk / 5 video teratas ikut GMV. <b>Lemah</b> =
+              ROAS &lt; 1 selepas spend ≥ RM50 (produk) atau ≥ RM30 (video). Product Card ada di tab sendiri.
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+
+/* ── Data Quality (creative delivery status) ──────────────────────── */
+
+type QualityRow = {
+  campaign_id: string; campaign_name: string | null; item_group_id: string; product_name: string | null; item_id: string;
+  title: string | null; tt_account_name: string | null; authorization_type: string | null; shop_content_type: string | null;
+  delivery_status: string | null; last_seen: string; synced_at: string;
+};
+const STATUS_ORDER = Object.keys(STATUS_LABEL);
+
+export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<Base & { rows: QualityRow[] }>(`/api/brand/stats?view=quality&from=${from}&to=${to}`);
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const rows = d.rows ?? [];
+        type P = { key: string; product: string; total: number } & Record<string, number | string>;
+        const byProduct = new Map<string, P>();
+        for (const r of rows) {
+          const k = r.item_group_id;
+          const p = byProduct.get(k) ?? ({ key: k, product: r.product_name || k, total: 0 } as P);
+          p.total = Number(p.total) + 1;
+          const s = r.delivery_status || "—";
+          p[s] = (Number(p[s]) || 0) + 1;
+          byProduct.set(k, p);
+        }
+        const pCols: Col<P>[] = [
+          { key: "product", label: "Produk", get: (p) => p.product, className: "max-w-[260px] truncate font-semibold text-ink" },
+          { key: "total", label: "Kreatif", get: (p) => p.total, fmt: "num", right: true, total: true },
+          ...STATUS_ORDER.map((s) => ({ key: s, label: STATUS_LABEL[s].label, get: (p: P) => Number(p[s]) || 0, fmt: "num" as const, right: true, total: true })),
+        ];
+        const dCols: Col<QualityRow>[] = [
+          { key: "product", label: "Produk", get: (r) => r.product_name, className: "max-w-[200px] truncate text-xs" },
+          { key: "title", label: "Kreatif", get: (r) => r.title || r.item_id,
+            render: (r) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || "—"}</p><p className="font-mono text-[11px] text-muted-fg">{r.item_id === "-1" ? "Product Card" : r.item_id}</p></div>) },
+          { key: "type", label: "Jenis", get: (r) => (r.shop_content_type === "PRODUCT_CARD" ? "Product Card" : r.shop_content_type === "VIDEO" ? "Video" : r.shop_content_type) },
+          { key: "creator", label: "Creator", get: (r) => r.tt_account_name, render: (r) => (r.tt_account_name ? `@${r.tt_account_name}` : "—") },
+          { key: "status", label: "Status", get: (r) => r.delivery_status, render: (r) => <StatusChip s={r.delivery_status} /> },
+          { key: "seen", label: "Terakhir dilihat", get: (r) => r.last_seen, fmt: "date", className: "whitespace-nowrap" },
+        ];
+        const count = (s: string) => rows.filter((r) => r.delivery_status === s).length;
+        const snap = rows.reduce((m, r) => (r.synced_at > m ? r.synced_at : m), "");
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+              {STATUS_ORDER.map((s) => (
+                <div key={s} className="glass min-w-0 rounded-2xl p-3">
+                  <StatusChip s={s} />
+                  <p className="mt-1 text-2xl font-extrabold tabular-nums text-ink">{count(s)}</p>
+                </div>
+              ))}
+            </div>
+            <DataTable title="Status kreatif ikut produk" rows={[...byProduct.values()]} cols={pCols}
+              csvName={`data-quality-${from}_${to}.csv`} minWidth={1200} rowKey={(p) => p.key} />
+            <DataTable title="Butiran kreatif" rows={rows} cols={dCols} csvName={`data-quality-butiran-${from}_${to}.csv`}
+              minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.item_group_id}:${r.item_id}`} />
+            <Note>
+              Sumber: TikTok GMV Max peringkat kreatif — creative_delivery_status (label rasmi TikTok). Ini <b>status semasa</b>
+              (snapshot {snap ? `${snap.slice(11, 16)} ${fmtDate(snap.slice(0, 10))}` : "—"}), bukan sejarah harian; julat tarikh
+              menapis kreatif yang aktif / dilihat dalam julat itu. Status &quot;exploring / outstanding&quot; versi lama tiada dalam API.
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+
+/* ── Creator Quantity ─────────────────────────────────────────────── */
+
+type CreatorDay = { date: string; creators: number; affiliates: number; official: number; others: number; videos: number; unmapped: number; cost: number; gmv: number; orders: number };
+type CreatorAgg = { tt_account_name: string; authorization_type: string | null; videos: number; days: number; cost: number; gmv: number; orders: number };
+const AUTH_LABEL: Record<string, string> = {
+  TTS_TT: "Akaun rasmi TikTok Shop", AFFILIATE: "Affiliate", TT_USER: "Business Account",
+  BC_AUTH_TT: "Business Center", AUTH_CODE: "Kod video", UNSET: "—",
+};
+
+export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<Base & { rows: CreatorDay[]; creators: CreatorAgg[] }>(`/api/brand/stats?view=creators&from=${from}&to=${to}`);
+  const dCols: Col<CreatorDay>[] = [
+    { key: "date", label: "Tarikh", get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
+    { key: "creators", label: "Creator aktif", get: (r) => r.creators, fmt: "num", right: true },
+    { key: "aff", label: "Affiliate", get: (r) => r.affiliates, fmt: "num", right: true },
+    { key: "off", label: "Akaun rasmi", get: (r) => r.official, fmt: "num", right: true },
+    { key: "oth", label: "Lain-lain", get: (r) => r.others, fmt: "num", right: true },
+    { key: "videos", label: "Video berbelanja", get: (r) => r.videos, fmt: "num", right: true },
+    { key: "cost", label: "Spend", get: (r) => r.cost, fmt: "rm", right: true, total: true },
+    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "roas", label: "ROAS", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
+    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+  ];
+  const cCols: Col<CreatorAgg>[] = [
+    { key: "acc", label: "Creator", get: (r) => r.tt_account_name || null, render: (r) => <span className="font-semibold text-ink">{r.tt_account_name ? `@${r.tt_account_name}` : "(belum diketahui)"}</span> },
+    { key: "auth", label: "Jenis kebenaran", get: (r) => AUTH_LABEL[r.authorization_type ?? ""] ?? r.authorization_type },
+    { key: "videos", label: "Video", get: (r) => r.videos, fmt: "num", right: true, total: true },
+    { key: "days", label: "Hari aktif", get: (r) => r.days, fmt: "num", right: true },
+    { key: "cost", label: "Spend", get: (r) => r.cost, fmt: "rm", right: true, total: true },
+    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "roas", label: "ROAS", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
+    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+  ];
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const days = d.rows ?? [];
+        const creators = d.creators ?? [];
+        const known = creators.filter((c) => c.tt_account_name);
+        const unmapped = sum(days, (r) => r.unmapped);
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Kpi Icon={Users} label="Creator (julat)" value={fmtNum(known.length)} />
+              <Kpi Icon={Layers} label="Affiliate" value={fmtNum(known.filter((c) => c.authorization_type === "AFFILIATE").length)} />
+              <Kpi Icon={Film} label="Video berbelanja" value={fmtNum(sum(creators, (c) => c.videos))} />
+              <Kpi Icon={TrendingUp} label="GMV dari video" value={fmtRM(sum(creators, (c) => c.gmv))} />
+            </div>
+            <DataTable title="Creator Quantity — ikut hari" rows={days} cols={dCols} csvName={`creator-quantity-${from}_${to}.csv`}
+              minWidth={1000} rowKey={(r) => r.date} />
+            <DataTable title="Creator — ikut GMV" rows={creators} cols={cCols} csvName={`creator-${from}_${to}.csv`}
+              minWidth={860} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(r) => r.tt_account_name || "?"} />
+            <Note>
+              Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name &
+              tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap jam untuk produk yang aktif
+              {unmapped > 0 ? `; ${unmapped} video-hari belum ada butiran creator` : ""}. Product Card tidak dikira.
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+
+/* ── Unknown (TikTok LIVE accounts with no affiliate match) ───────── */
+
+type Unk = { acc: string; lives: number; spend: number; gmv: number; orders: number; views: number; last: string; adv: string };
+
+export function UnknownTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
+  const cols: Col<Unk>[] = [
+    { key: "acc", label: "Akaun TikTok", get: (r) => r.acc, render: (r) => <span className="font-semibold text-ink">@{r.acc}</span> },
+    { key: "lives", label: "LIVE", get: (r) => r.lives, fmt: "num", right: true, total: true },
+    { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
+    { key: "spend", label: "Spend", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "roas", label: "ROAS", get: (r) => roas(r.gmv, r.spend), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.spend) },
+    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+    { key: "last", label: "LIVE terakhir", get: (r) => r.last, fmt: "date", className: "whitespace-nowrap" },
+    { key: "adv", label: "Akaun iklan", get: (r) => r.adv, className: "max-w-[200px] truncate text-xs text-muted-fg" },
+  ];
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => {
+        const rooms = (d.rooms ?? []).filter((r) => !r.affiliate);
+        const m = new Map<string, Unk>();
+        for (const r of rooms) {
+          const acc = r.tt_account_name || "—";
+          const u = m.get(acc) ?? { acc, lives: 0, spend: 0, gmv: 0, orders: 0, views: 0, last: "", adv: r.advertiser_name || r.advertiser_id };
+          u.lives += 1; u.spend += r.cost; u.gmv += r.gross_revenue; u.orders += r.orders; u.views += r.live_views;
+          const day = r.launched_at?.slice(0, 10) ?? "";
+          if (day > u.last) u.last = day;
+          m.set(acc, u);
+        }
+        const rows = [...m.values()];
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Kpi Icon={UserX} label="Akaun tanpa padanan" value={fmtNum(rows.length)} />
+              <Kpi Icon={Radio} label="LIVE" value={fmtNum(rooms.length)} />
+              <Kpi Icon={Wallet} label="Spend" value={fmtRM(sum(rooms, (r) => r.cost))} />
+              <Kpi Icon={TrendingUp} label="GMV" value={fmtRM(sum(rooms, (r) => r.gross_revenue))} />
+            </div>
+            <DataTable title="Akaun LIVE dari TikTok yang tiada padanan affiliate" rows={rows} cols={cols}
+              csvName={`unknown-${from}_${to}.csv`} minWidth={980} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(r) => r.acc}
+              empty="Semua akaun LIVE dalam julat ini sepadan dengan affiliate." />
+            <Note>
+              Baca sahaja. Akaun & angka dari TikTok GMV Max; &quot;tiada padanan&quot; bermaksud nama akaun TikTok itu tidak sama dengan
+              mana-mana pautan TikTok affiliate dalam sistem (label sahaja, tidak mengubah sebarang angka).
+            </Note>
+          </>
+        );
+      }}
+    </Frame>
+  );
+}
+

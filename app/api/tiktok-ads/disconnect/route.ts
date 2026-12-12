@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
-import { decryptToken, purgeBrandTikTok, revokeToken, tiktokConfigured } from "@/lib/tiktokAds";
+import { decryptToken, revokeToken, tiktokConfigured } from "@/lib/tiktokAds";
+import { purgeBrandTikTok } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

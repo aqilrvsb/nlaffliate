@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSetting } from "@/lib/settings";
-import { syncBrand } from "@/lib/tiktokAds";
+import { syncBrand } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,8 +33,9 @@ async function handle(req: Request) {
 
   const results: { brand: number; ok: boolean; rooms: number; error?: string }[] = [];
   for (const d of due) {
-    if (Date.now() - started > 40_000) break; // leave room for the next run
-    const r = await syncBrand(Number(d.brand_user_id));
+    const remaining = 48_000 - (Date.now() - started);
+    if (remaining < 12_000) break; // leave room for the next run
+    const r = await syncBrand(Number(d.brand_user_id), Math.min(40_000, remaining - 4_000));
     if (!r.skipped) results.push({ brand: Number(d.brand_user_id), ok: r.ok, rooms: r.rooms, error: r.error });
   }
   return NextResponse.json({ ok: true, synced: results.length, results });

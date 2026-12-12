@@ -1,0 +1,396 @@
+import { NextResponse } from "next/server";
+import db from "@/lib/db";
+import { getBrandContext } from "@/lib/brand";
+import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+/**
+ * Brand v2 tabs. Reads ONLY the TikTok-synced tables written by
+ * lib/tiktokSync.ts — every column maps to a documented GMV Max / BASIC
+ * report field (or a sum / ratio of one). ?view=… &from=YYYY-MM-DD&to=…
+ *
+ *   sales      &type=LIVE|PRODUCT   per-day campaign totals
+ *   campaigns  &type=LIVE|PRODUCT   per campaign per day
+ *   card                            product card (creative item_id = -1) per day
+ *   ttam                            BASIC report (non-GMV-Max) per ad account per day
+ *   overall                         per day: LIVE + Product + TTAM
+ *   hourly                          LIVE campaign per hour (heatmap, reporting sheet)
+ *   products                        products + creatives ranked over the range
+ *   quality                         creative delivery-status snapshot
+ *   creators                        creators (tt_account_name) behind spending creatives
+ *   actions                         rule-based alerts (Tindakan)
+ */
+
+/** Latest campaign name / account / target ROI per campaign. */
+const CN = `cn AS (
+  SELECT DISTINCT ON (campaign_id) campaign_id, campaign_name, tt_account_name, roas_bid
+    FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? ORDER BY campaign_id, stat_date DESC)`;
+/** Latest product name per SPU. */
+const PN = `pn AS (
+  SELECT DISTINCT ON (item_group_id) item_group_id, product_name, product_image_url, product_status
+    FROM tiktok_gmv_product_daily WHERE brand_user_id = ? AND product_name IS NOT NULL
+   ORDER BY item_group_id, stat_date DESC)`;
+const ADV = `adv AS (
+  SELECT DISTINCT ON (advertiser_id) advertiser_id, advertiser_name
+    FROM tiktok_ads_links WHERE brand_user_id = ? ORDER BY advertiser_id, selected DESC)`;
+const BUDGET = `GREATEST(COALESCE(target_roi_budget, 0), COALESCE(max_delivery_budget, 0))`;
+
+type Totals = { spend: number; gmv: number; orders: number };
+
+async function campTotals(bid: number, type: string, from: string, to: string): Promise<Totals> {
+  return (await db
+    .prepare(
+      `SELECT COALESCE(SUM(cost), 0)::float8 AS spend, COALESCE(SUM(gross_revenue), 0)::float8 AS gmv,
+              COALESCE(SUM(orders), 0)::int AS orders
+         FROM tiktok_gmv_campaign_daily
+        WHERE brand_user_id = ? AND promotion_type = ? AND stat_date BETWEEN ?::date AND ?::date`
+    )
+    .get<Totals>(bid, type, from, to))!;
+}
+
+async function ttamTotals(bid: number, from: string, to: string): Promise<Totals> {
+  return (await db
+    .prepare(
+      `SELECT COALESCE(SUM(spend), 0)::float8 AS spend, COALESCE(SUM(shop_gross_revenue), 0)::float8 AS gmv,
+              COALESCE(SUM(shop_purchases), 0)::float8 AS orders
+         FROM tiktok_ttam_daily WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date`
+    )
+    .get<Totals>(bid, from, to))!;
+}
+
+const sev = { tinggi: 0, sederhana: 1, peluang: 2 } as const;
+type Action = {
+  severity: keyof typeof sev; kind: string; date: string; subject: string; detail: string; action: string; spend: number;
+};
+const rm = (n: number) => `RM${Number(n).toFixed(2)}`;
+const STATUS_ACTION: Record<string, { severity: keyof typeof sev; label: string; action: string }> = {
+  REJECTED: { severity: "tinggi", label: "Rejected", action: "Video ditolak moderasi TikTok — semak dasar iklan, edit & muat naik semula, atau buat rayuan." },
+  UNAVAILABLE: { severity: "tinggi", label: "Unavailable", action: "Video peribadi/dipadam/akaun digantung — keluarkan dan ganti dengan video lain." },
+  AUTHORIZATION_NEEDED: { severity: "sederhana", label: "Authorization needed", action: "Minta kod kebenaran video daripada creator supaya video boleh diiklankan." },
+  NOT_DELIVERYING: { severity: "sederhana", label: "Not delivering", action: "Video tidak lulus ujian penukaran — ganti hook / buat video baharu." },
+};
+
+export async function GET(req: Request) {
+  const ctx = await getBrandContext();
+  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  const bid = ctx.brandUserId;
+  const url = new URL(req.url);
+  const view = url.searchParams.get("view") || "";
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  if (!isDate(from) || !isDate(to) || from > to)
+    return NextResponse.json({ error: "Tarikh tidak sah." }, { status: 400 });
+  const type = url.searchParams.get("type") === "PRODUCT" ? "PRODUCT" : "LIVE";
+  const [pf, pt] = prevRange(from, to);
+
+  const base = await loadBrandBase(bid);
+  if (!base.connection) return NextResponse.json({ ...base, rows: [] });
+  const out = (body: Record<string, unknown>) => NextResponse.json({ ...base, ...body });
+
+  switch (view) {
+    case "sales": {
+      const rows = await db
+        .prepare(
+          `SELECT to_char(stat_date, 'YYYY-MM-DD') AS date, COUNT(*)::int AS campaigns,
+                  SUM(cost)::float8 AS cost, SUM(net_cost)::float8 AS net_cost, COUNT(net_cost)::int AS net_n,
+                  SUM(gross_revenue)::float8 AS gmv, SUM(orders)::int AS orders,
+                  SUM(live_views)::float8 AS live_views,
+                  SUM(CASE WHEN operation_status = 'ENABLE' THEN ${BUDGET} ELSE 0 END)::float8 AS budget
+             FROM tiktok_gmv_campaign_daily
+            WHERE brand_user_id = ? AND promotion_type = ? AND stat_date BETWEEN ?::date AND ?::date
+            GROUP BY stat_date ORDER BY stat_date DESC`
+        )
+        .all(bid, type, from, to);
+      return out({ rows, prev: await campTotals(bid, type, pf, pt) });
+    }
+
+    case "campaigns": {
+      const rows = await db
+        .prepare(
+          `WITH ${ADV}
+           SELECT to_char(d.stat_date, 'YYYY-MM-DD') AS date, d.advertiser_id,
+                  COALESCE(adv.advertiser_name, d.advertiser_id) AS advertiser_name,
+                  d.campaign_id, d.campaign_name, d.operation_status, d.tt_account_name, d.bid_type,
+                  d.roas_bid::float8 AS roas_bid, ${BUDGET}::float8 AS budget,
+                  d.cost::float8 AS cost, d.net_cost::float8 AS net_cost, d.gross_revenue::float8 AS gmv,
+                  d.orders, d.roi::float8 AS roi, d.live_views::float8 AS live_views
+             FROM tiktok_gmv_campaign_daily d LEFT JOIN adv USING (advertiser_id)
+            WHERE d.brand_user_id = ? AND d.promotion_type = ? AND d.stat_date BETWEEN ?::date AND ?::date
+            ORDER BY d.stat_date DESC, d.cost DESC LIMIT 5000`
+        )
+        .all(bid, bid, type, from, to);
+      return out({ rows, prev: await campTotals(bid, type, pf, pt) });
+    }
+
+    case "card": {
+      const q = (f: string, t: string) =>
+        db.prepare(
+          `WITH ${CN}, ${PN}
+           SELECT to_char(c.stat_date, 'YYYY-MM-DD') AS date, c.campaign_id, cn.campaign_name,
+                  c.item_group_id, pn.product_name, c.cost::float8 AS cost, c.orders,
+                  c.gross_revenue::float8 AS gmv, c.roi::float8 AS roi
+             FROM tiktok_gmv_creative_daily c
+             LEFT JOIN cn USING (campaign_id) LEFT JOIN pn USING (item_group_id)
+            WHERE c.brand_user_id = ? AND c.item_id = '-1' AND c.stat_date BETWEEN ?::date AND ?::date
+            ORDER BY c.stat_date DESC, c.cost DESC LIMIT 5000`
+        ).all<{ cost: number; gmv: number; orders: number }>(bid, bid, bid, f, t);
+      const rows = await q(from, to);
+      const prevRows = await q(pf, pt);
+      const prev = prevRows.reduce((a, r) => ({ spend: a.spend + r.cost, gmv: a.gmv + r.gmv, orders: a.orders + r.orders }), { spend: 0, gmv: 0, orders: 0 });
+      return out({ rows, prev });
+    }
+
+    case "ttam": {
+      const rows = await db
+        .prepare(
+          `WITH ${ADV}
+           SELECT to_char(t.stat_date, 'YYYY-MM-DD') AS date, t.advertiser_id,
+                  COALESCE(adv.advertiser_name, t.advertiser_id) AS advertiser_name,
+                  t.spend::float8 AS spend, t.shop_gross_revenue::float8 AS gmv, t.shop_purchases::float8 AS purchases
+             FROM tiktok_ttam_daily t LEFT JOIN adv USING (advertiser_id)
+            WHERE t.brand_user_id = ? AND t.stat_date BETWEEN ?::date AND ?::date
+            ORDER BY t.stat_date DESC, t.spend DESC`
+        )
+        .all(bid, bid, from, to);
+      return out({ rows, prev: await ttamTotals(bid, pf, pt) });
+    }
+
+    case "overall": {
+      const rows = await db
+        .prepare(
+          `WITH c AS (
+             SELECT stat_date,
+                    SUM(cost) FILTER (WHERE promotion_type = 'LIVE') AS live_cost,
+                    SUM(gross_revenue) FILTER (WHERE promotion_type = 'LIVE') AS live_gmv,
+                    SUM(orders) FILTER (WHERE promotion_type = 'LIVE') AS live_orders,
+                    SUM(cost) FILTER (WHERE promotion_type = 'PRODUCT') AS prod_cost,
+                    SUM(gross_revenue) FILTER (WHERE promotion_type = 'PRODUCT') AS prod_gmv,
+                    SUM(orders) FILTER (WHERE promotion_type = 'PRODUCT') AS prod_orders
+               FROM tiktok_gmv_campaign_daily
+              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date),
+           t AS (
+             SELECT stat_date, SUM(spend) AS ttam_cost, SUM(shop_gross_revenue) AS ttam_gmv, SUM(shop_purchases) AS ttam_orders
+               FROM tiktok_ttam_daily WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date)
+           SELECT to_char(COALESCE(c.stat_date, t.stat_date), 'YYYY-MM-DD') AS date,
+                  COALESCE(c.live_cost, 0)::float8 AS live_cost, COALESCE(c.live_gmv, 0)::float8 AS live_gmv,
+                  COALESCE(c.live_orders, 0)::int AS live_orders,
+                  COALESCE(c.prod_cost, 0)::float8 AS prod_cost, COALESCE(c.prod_gmv, 0)::float8 AS prod_gmv,
+                  COALESCE(c.prod_orders, 0)::int AS prod_orders,
+                  COALESCE(t.ttam_cost, 0)::float8 AS ttam_cost, COALESCE(t.ttam_gmv, 0)::float8 AS ttam_gmv,
+                  COALESCE(t.ttam_orders, 0)::float8 AS ttam_orders
+             FROM c FULL JOIN t ON t.stat_date = c.stat_date
+            ORDER BY 1 DESC`
+        )
+        .all(bid, from, to, bid, from, to);
+      const [l, p, t] = [await campTotals(bid, "LIVE", pf, pt), await campTotals(bid, "PRODUCT", pf, pt), await ttamTotals(bid, pf, pt)];
+      return out({
+        rows,
+        prev: { spend: l.spend + p.spend + t.spend, gmv: l.gmv + p.gmv + t.gmv, orders: l.orders + p.orders + t.orders },
+      });
+    }
+
+    case "hourly": {
+      const rows = await db
+        .prepare(
+          `WITH ${CN}
+           SELECT to_char(h.stat_hour, 'YYYY-MM-DD"T"HH24:MI:SS') AS hour, h.campaign_id, cn.campaign_name,
+                  cn.tt_account_name, h.cost::float8 AS cost, h.gross_revenue::float8 AS gmv, h.orders,
+                  h.live_views::float8 AS views
+             FROM tiktok_live_hourly h LEFT JOIN cn USING (campaign_id)
+            WHERE h.brand_user_id = ? AND h.stat_hour >= ?::date AND h.stat_hour < (?::date + 1)
+            ORDER BY h.stat_hour DESC, h.cost DESC LIMIT 20000`
+        )
+        .all(bid, bid, from, to);
+      const prev = await db
+        .prepare(
+          `SELECT COALESCE(SUM(cost), 0)::float8 AS spend, COALESCE(SUM(gross_revenue), 0)::float8 AS gmv,
+                  COALESCE(SUM(orders), 0)::int AS orders
+             FROM tiktok_live_hourly WHERE brand_user_id = ? AND stat_hour >= ?::date AND stat_hour < (?::date + 1)`
+        )
+        .get(bid, pf, pt);
+      return out({ rows, prev });
+    }
+
+    case "products": {
+      const products = await db
+        .prepare(
+          `WITH ${PN}
+           SELECT p.item_group_id, pn.product_name, pn.product_image_url, pn.product_status,
+                  COUNT(DISTINCT p.campaign_id)::int AS campaigns,
+                  SUM(p.cost)::float8 AS cost, SUM(p.gross_revenue)::float8 AS gmv, SUM(p.orders)::int AS orders
+             FROM tiktok_gmv_product_daily p LEFT JOIN pn USING (item_group_id)
+            WHERE p.brand_user_id = ? AND p.stat_date BETWEEN ?::date AND ?::date
+            GROUP BY p.item_group_id, pn.product_name, pn.product_image_url, pn.product_status
+            ORDER BY SUM(p.gross_revenue) DESC`
+        )
+        .all(bid, bid, from, to);
+      const creatives = await db
+        .prepare(
+          `WITH ${CN}, ${PN}
+           SELECT c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
+                  a.title, a.tt_account_name, a.authorization_type, a.delivery_status,
+                  SUM(c.cost)::float8 AS cost, SUM(c.gross_revenue)::float8 AS gmv, SUM(c.orders)::int AS orders,
+                  SUM(c.product_impressions)::float8 AS impressions, SUM(c.product_clicks)::float8 AS clicks
+             FROM tiktok_gmv_creative_daily c
+             LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
+                  AND a.campaign_id = c.campaign_id AND a.item_group_id = c.item_group_id AND a.item_id = c.item_id
+             LEFT JOIN cn ON cn.campaign_id = c.campaign_id LEFT JOIN pn ON pn.item_group_id = c.item_group_id
+            WHERE c.brand_user_id = ? AND c.item_id <> '-1' AND c.stat_date BETWEEN ?::date AND ?::date
+            GROUP BY c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
+                     a.title, a.tt_account_name, a.authorization_type, a.delivery_status
+            ORDER BY SUM(c.gross_revenue) DESC LIMIT 500`
+        )
+        .all(bid, bid, bid, from, to);
+      return out({ products, creatives });
+    }
+
+    case "quality": {
+      const rows = await db
+        .prepare(
+          `WITH ${CN}, ${PN}
+           SELECT a.campaign_id, cn.campaign_name, a.item_group_id, pn.product_name, a.item_id, a.title,
+                  a.tt_account_name, a.authorization_type, a.shop_content_type, a.delivery_status,
+                  to_char(a.last_seen_date, 'YYYY-MM-DD') AS last_seen,
+                  to_char(a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at
+             FROM tiktok_gmv_creatives a
+             LEFT JOIN cn ON cn.campaign_id = a.campaign_id LEFT JOIN pn ON pn.item_group_id = a.item_group_id
+            WHERE a.brand_user_id = ? AND a.item_id <> '' AND a.last_seen_date BETWEEN ?::date AND ?::date
+            ORDER BY pn.product_name, a.delivery_status`
+        )
+        .all(bid, bid, bid, from, to);
+      return out({ rows });
+    }
+
+    case "creators": {
+      const daily = await db
+        .prepare(
+          `SELECT to_char(c.stat_date, 'YYYY-MM-DD') AS date,
+                  COUNT(DISTINCT a.tt_account_name)::int AS creators,
+                  COUNT(DISTINCT a.tt_account_name) FILTER (WHERE a.authorization_type = 'AFFILIATE')::int AS affiliates,
+                  COUNT(DISTINCT a.tt_account_name) FILTER (WHERE a.authorization_type = 'TTS_TT')::int AS official,
+                  COUNT(DISTINCT a.tt_account_name) FILTER (WHERE a.authorization_type NOT IN ('AFFILIATE', 'TTS_TT'))::int AS others,
+                  COUNT(DISTINCT c.item_id)::int AS videos,
+                  COUNT(DISTINCT c.item_id) FILTER (WHERE a.tt_account_name IS NULL)::int AS unmapped,
+                  SUM(c.cost)::float8 AS cost, SUM(c.gross_revenue)::float8 AS gmv, SUM(c.orders)::int AS orders
+             FROM tiktok_gmv_creative_daily c
+             LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
+                  AND a.campaign_id = c.campaign_id AND a.item_group_id = c.item_group_id AND a.item_id = c.item_id
+            WHERE c.brand_user_id = ? AND c.item_id <> '-1' AND c.cost > 0 AND c.stat_date BETWEEN ?::date AND ?::date
+            GROUP BY c.stat_date ORDER BY c.stat_date DESC`
+        )
+        .all(bid, from, to);
+      const creators = await db
+        .prepare(
+          `SELECT COALESCE(a.tt_account_name, '') AS tt_account_name, MAX(a.authorization_type) AS authorization_type,
+                  COUNT(DISTINCT c.item_id)::int AS videos, COUNT(DISTINCT c.stat_date)::int AS days,
+                  SUM(c.cost)::float8 AS cost, SUM(c.gross_revenue)::float8 AS gmv, SUM(c.orders)::int AS orders
+             FROM tiktok_gmv_creative_daily c
+             LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
+                  AND a.campaign_id = c.campaign_id AND a.item_group_id = c.item_group_id AND a.item_id = c.item_id
+            WHERE c.brand_user_id = ? AND c.item_id <> '-1' AND c.cost > 0 AND c.stat_date BETWEEN ?::date AND ?::date
+            GROUP BY COALESCE(a.tt_account_name, '') ORDER BY SUM(c.gross_revenue) DESC`
+        )
+        .all(bid, from, to);
+      return out({ rows: daily, creators });
+    }
+
+    case "actions": {
+      const actions: Action[] = [];
+      // 1) Bakar duit — a LIVE (room) or a Product campaign-day: spend ≥ RM50, GMV 0.
+      const burnRooms = await db
+        .prepare(
+          `SELECT tt_account_name, campaign_name, to_char(launched_at, 'YYYY-MM-DD') AS date,
+                  to_char(launched_at, 'HH24:MI') AS start, to_char(ended_at, 'HH24:MI') AS "end",
+                  live_status, cost::float8 AS cost, live_views::float8 AS views
+             FROM tiktok_live_rooms
+            WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < (?::date + 1)
+              AND cost >= 50 AND gross_revenue = 0`
+        )
+        .all<{ tt_account_name: string | null; campaign_name: string | null; date: string; start: string; end: string | null; live_status: string; cost: number; views: number }>(bid, from, to);
+      for (const r of burnRooms)
+        actions.push({
+          severity: "tinggi", kind: "Bakar duit (LIVE)", date: r.date, subject: `@${r.tt_account_name ?? "—"}`,
+          detail: `LIVE ${r.start}–${r.live_status === "ONGOING" ? "sedang berjalan" : r.end ?? "?"} · Spend ${rm(r.cost)} · GMV RM0 · ${Math.round(r.views)} views`,
+          action: r.live_status === "ONGOING"
+            ? "LIVE masih berjalan tanpa jualan — semak hos, produk yang dipin & harga sekarang; pertimbang hentikan iklan."
+            : "Semak rakaman LIVE (hos, produk, harga) sebelum LIVE seterusnya; jangan naikkan bajet akaun ini dulu.",
+          spend: r.cost,
+        });
+      const burnProd = await db
+        .prepare(
+          `SELECT to_char(stat_date, 'YYYY-MM-DD') AS date, campaign_name, campaign_id, cost::float8 AS cost
+             FROM tiktok_gmv_campaign_daily
+            WHERE brand_user_id = ? AND promotion_type = 'PRODUCT' AND stat_date BETWEEN ?::date AND ?::date
+              AND cost >= 50 AND gross_revenue = 0`
+        )
+        .all<{ date: string; campaign_name: string | null; campaign_id: string; cost: number }>(bid, from, to);
+      for (const r of burnProd)
+        actions.push({
+          severity: "tinggi", kind: "Bakar duit (Product)", date: r.date, subject: r.campaign_name || r.campaign_id,
+          detail: `Spend ${rm(r.cost)} · GMV RM0`, action: "Semak harga, stok & kreatif kempen ini; tukar kreatif lemah sebelum tambah bajet.",
+          spend: r.cost,
+        });
+
+      // 2) ROI below TikTok target after ≥ RM100; 3) ROI ≥ 1.3× target with ≥ 80% of budget used.
+      const camps = await db
+        .prepare(
+          `SELECT to_char(stat_date, 'YYYY-MM-DD') AS date, promotion_type, campaign_id, campaign_name, tt_account_name,
+                  roas_bid::float8 AS roas_bid, ${BUDGET}::float8 AS budget, cost::float8 AS cost,
+                  gross_revenue::float8 AS gmv, roi::float8 AS roi
+             FROM tiktok_gmv_campaign_daily
+            WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date AND roas_bid > 0 AND cost > 0`
+        )
+        .all<{ date: string; promotion_type: string; campaign_id: string; campaign_name: string | null; tt_account_name: string | null; roas_bid: number; budget: number; cost: number; gmv: number; roi: number }>(bid, from, to);
+      for (const c of camps) {
+        const roi = c.cost > 0 ? c.gmv / c.cost : 0;
+        const subject = c.promotion_type === "LIVE" && c.tt_account_name ? `@${c.tt_account_name}` : c.campaign_name || c.campaign_id;
+        if (c.cost >= 100 && c.gmv > 0 && roi < c.roas_bid) {
+          actions.push({
+            severity: "sederhana", kind: `ROI bawah sasaran (${c.promotion_type === "LIVE" ? "LIVE" : "Product"})`, date: c.date, subject,
+            detail: `ROI ${roi.toFixed(2)} vs sasaran ${c.roas_bid.toFixed(2)} · Spend ${rm(c.cost)} · GMV ${rm(c.gmv)}`,
+            action: "Semak kreatif/hos; turunkan sasaran ROI sedikit atau alihkan bajet ke kempen yang lebih untung.",
+            spend: c.cost,
+          });
+        } else if (c.budget > 0 && roi >= 1.3 * c.roas_bid && c.cost >= 0.8 * c.budget) {
+          actions.push({
+            severity: "peluang", kind: "SKALA — naikkan bajet", date: c.date, subject,
+            detail: `ROI ${roi.toFixed(2)} ≥ 1.3× sasaran ${c.roas_bid.toFixed(2)} · Spend ${rm(c.cost)} daripada bajet ${rm(c.budget)} (${Math.round((c.cost / c.budget) * 100)}%)`,
+            action: "SKALA — naikkan bajet harian ~20–30% selagi ROI kekal atas sasaran.",
+            spend: c.cost,
+          });
+        }
+      }
+
+      // 4) Creatives TikTok flags as needing a fix.
+      const bad = await db
+        .prepare(
+          `WITH ${PN}
+           SELECT a.item_id, a.title, a.tt_account_name, a.delivery_status, pn.product_name,
+                  to_char(a.last_seen_date, 'YYYY-MM-DD') AS date
+             FROM tiktok_gmv_creatives a LEFT JOIN pn ON pn.item_group_id = a.item_group_id
+            WHERE a.brand_user_id = ? AND a.item_id <> ''
+              AND a.delivery_status IN ('AUTHORIZATION_NEEDED', 'REJECTED', 'NOT_DELIVERYING', 'UNAVAILABLE')
+              AND a.last_seen_date BETWEEN ?::date AND ?::date`
+        )
+        .all<{ item_id: string; title: string | null; tt_account_name: string | null; delivery_status: string; product_name: string | null; date: string }>(bid, bid, from, to);
+      for (const b of bad) {
+        const s = STATUS_ACTION[b.delivery_status];
+        actions.push({
+          severity: s.severity, kind: `Kreatif: ${s.label}`, date: b.date,
+          subject: b.title || `Video ${b.item_id}`,
+          detail: `${b.product_name ?? "—"} · creator @${b.tt_account_name ?? "—"} · ID ${b.item_id}`,
+          action: s.action, spend: 0,
+        });
+      }
+
+      actions.sort((a, b) => sev[a.severity] - sev[b.severity] || b.date.localeCompare(a.date) || b.spend - a.spend);
+      return out({ rows: actions });
+    }
+
+    default:
+      return NextResponse.json({ error: "View tidak sah." }, { status: 400 });
+  }
+}

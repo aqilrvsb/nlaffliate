@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
+import { purgePair, restartHistory, syncBrand } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /**
  * The Sambungan picker: tick / untick one authorised (ad account, GMV Max
@@ -36,10 +38,17 @@ export async function POST(req: Request) {
         WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`
     )
     .run(selected, ctx.brandUserId, advertiserId, storeId);
-  if (!selected) {
-    await db
-      .prepare("DELETE FROM tiktok_live_rooms WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?")
-      .run(ctx.brandUserId, advertiserId, storeId);
+  if (!selected) await purgePair(ctx.brandUserId, advertiserId, storeId);
+  const conn = await db
+    .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean }>(ctx.brandUserId);
+  if (conn?.demo) {
+    // Demo: rebuild every demo table for the new selection right away.
+    await db.prepare("UPDATE tiktok_ads_connections SET last_week_sync_at = NULL WHERE brand_user_id = ?").run(ctx.brandUserId);
+    await syncBrand(ctx.brandUserId).catch(() => null);
+  } else if (selected) {
+    // A newly ticked pair needs its own 90-day history.
+    await restartHistory(ctx.brandUserId);
   }
   return NextResponse.json({ ok: true });
 }

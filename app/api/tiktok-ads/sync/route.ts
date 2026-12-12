@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
-import { syncBrand } from "@/lib/tiktokAds";
+import { syncBrand } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

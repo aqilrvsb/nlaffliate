@@ -1,0 +1,60 @@
+import db from "@/lib/db";
+import { tiktokConfigured } from "@/lib/tiktokAds";
+import { demoAllowed, syncBrand } from "@/lib/tiktokSync";
+
+/**
+ * What every Brand data response starts with: TikTok app status, the
+ * connection (incl. history back-fill progress) and `data_from`, the earliest
+ * day this brand has synced data for — so the UI can say "Data bermula …"
+ * instead of showing zeros for older ranges.
+ */
+export type BrandConn = {
+  demo: boolean; scope: string | null; connected_at: string | null;
+  last_sync_at: string | null; last_sync_ok: boolean | null; last_error: string | null;
+  history_status: string;
+};
+
+const CONN_SQL = `
+  SELECT demo, scope,
+         to_char(connected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS connected_at,
+         to_char(last_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS last_sync_at,
+         last_sync_ok, last_error, history_status,
+         to_char(COALESCE(history_cursor,
+           (SELECT MIN(stat_date) FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id)),
+           'YYYY-MM-DD') AS data_from,
+         (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes') AS stale
+    FROM tiktok_ads_connections c WHERE brand_user_id = ?`;
+
+export async function loadBrandBase(bid: number) {
+  let conn = await db.prepare(CONN_SQL).get<BrandConn & { stale: boolean; data_from: string | null }>(bid);
+  // DEMO rows are rebuilt relative to "now" so LIVE Sekarang stays alive.
+  // Real accounts are synced by the cron only.
+  if (conn?.demo && conn.stale) {
+    await syncBrand(bid).catch(() => null);
+    conn = await db.prepare(CONN_SQL).get<BrandConn & { stale: boolean; data_from: string | null }>(bid);
+  }
+  return {
+    configured: tiktokConfigured(),
+    // Only a demo-flagged login (BRD-001) may ever see seeded data.
+    demo_allowed: await demoAllowed(bid),
+    data_from: conn?.data_from ?? null,
+    connection: conn
+      ? {
+          demo: !!conn.demo, scope: conn.scope, connected_at: conn.connected_at,
+          last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
+          history_status: conn.history_status,
+        }
+      : null,
+  };
+}
+
+export const isDate = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/** The equally long window right before [from, to] — for "vs tempoh sebelum". */
+export function prevRange(from: string, to: string): [string, string] {
+  const f = new Date(`${from}T00:00:00Z`).getTime();
+  const t = new Date(`${to}T00:00:00Z`).getTime();
+  const days = Math.round((t - f) / 86400_000) + 1;
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  return [iso(f - days * 86400_000), iso(f - 86400_000)];
+}

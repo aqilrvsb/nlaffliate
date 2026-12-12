@@ -3,8 +3,9 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import {
   encryptToken, exchangeAuthCode, listAdvertisers, listGmvMaxStores,
-  syncBrand, tiktokConfigured, verifyState,
+  tiktokConfigured, verifyState,
 } from "@/lib/tiktokAds";
+import { purgeBrandData, syncBrand } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ export async function GET(req: Request) {
   }
 
   // A real connection replaces any DEMO data outright.
-  await db.prepare("DELETE FROM tiktok_live_rooms WHERE brand_user_id = ?").run(bid);
+  await purgeBrandData(bid);
   await db.prepare("DELETE FROM tiktok_ads_links WHERE brand_user_id = ?").run(bid);
   await db
     .prepare(
@@ -52,7 +53,9 @@ export async function GET(req: Request) {
        VALUES (?, false, ?, ?, now())
        ON CONFLICT (brand_user_id) DO UPDATE SET demo = false, access_token_enc = EXCLUDED.access_token_enc,
          scope = EXCLUDED.scope, connected_at = now(), last_sync_at = NULL, last_sync_ok = NULL,
-         last_error = NULL, sync_lock_until = NULL`
+         last_error = NULL, sync_lock_until = NULL, history_status = 'pending', history_cursor = NULL,
+         history_from = ((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 90),
+         last_deep_sync_at = NULL, last_week_sync_at = NULL`
     )
     .run(bid, encryptToken(token), scope);
 

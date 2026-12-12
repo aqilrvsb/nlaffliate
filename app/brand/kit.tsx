@@ -1,0 +1,505 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  Loader2, AlertCircle, Plug, Link2, Clock, Download, ChevronDown, CalendarRange, History, Info,
+} from "lucide-react";
+import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
+
+/* ── Shared types ───────────────────────────────────────────────── */
+
+export type Connection = {
+  demo: boolean; scope: string | null; connected_at: string | null; last_sync_at: string | null;
+  last_sync_ok: boolean | null; last_error: string | null; history_status?: string;
+};
+export type Base = {
+  configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;
+};
+export type Prev = { spend: number; gmv: number; orders: number; views?: number; lives?: number };
+
+/* ── Dates (Malaysia) ───────────────────────────────────────────── */
+
+export function todayMY(offsetDays = 0): string {
+  return new Date(Date.now() + 8 * 3600_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
+}
+export function addDays(date: string, n: number): string {
+  const t = new Date(`${date}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+const isDate = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+export const DEFAULT_FROM = () => todayMY(-6);
+
+/**
+ * The one date range every data tab follows, kept in the URL (?from=&to=)
+ * so it survives switching tabs and reloads.
+ */
+export function useRange() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const pf = params.get("from"), pt = params.get("to");
+  const from = isDate(pf) ? pf : DEFAULT_FROM();
+  const to = isDate(pt) && pt >= from ? pt : isDate(pf) && pf > todayMY() ? pf : todayMY();
+  const setRange = useCallback((f: string, t: string) => {
+    const q = new URLSearchParams(params.toString());
+    q.set("from", f);
+    q.set("to", t < f ? f : t);
+    router.replace(`/brand?${q.toString()}`, { scroll: false });
+  }, [params, router]);
+  return { from, to, setRange };
+}
+
+function presets(): [string, string, string][] {
+  const t = todayMY();
+  const firstThis = `${t.slice(0, 8)}01`;
+  const lastPrev = addDays(firstThis, -1);
+  return [
+    ["Hari ini", t, t],
+    ["Semalam", todayMY(-1), todayMY(-1)],
+    ["7 hari", todayMY(-6), t],
+    ["30 hari", todayMY(-29), t],
+    ["Bulan ini", firstThis, t],
+    ["Bulan lepas", `${lastPrev.slice(0, 8)}01`, lastPrev],
+  ];
+}
+
+/** Hari ini / Semalam / 7 hari / 30 hari / Bulan ini / Bulan lepas / custom. */
+export function DateBar({ from, to, onChange }: { from: string; to: string; onChange: (f: string, t: string) => void }) {
+  return (
+    <div className="glass flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
+      <CalendarRange className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      {presets().map(([label, f, t]) => (
+        <button key={label} onClick={() => onChange(f, t)}
+          className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors duration-200 ${
+            from === f && to === t ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"
+          }`}>
+          {label}
+        </button>
+      ))}
+      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <input type="date" className="input !w-[9.5rem] !py-1.5 text-xs" value={from} max={to}
+          onChange={(e) => e.target.value && onChange(e.target.value, to)} aria-label="Dari tarikh" />
+        <span className="text-xs text-muted-fg">–</span>
+        <input type="date" className="input !w-[9.5rem] !py-1.5 text-xs" value={to} min={from}
+          onChange={(e) => e.target.value && onChange(from, e.target.value)} aria-label="Hingga tarikh" />
+      </span>
+    </div>
+  );
+}
+
+/* ── Fetching ───────────────────────────────────────────────────── */
+
+export function useJson<T>(url: string | null) {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    if (!url) return;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Gagal memuatkan data.");
+      setData(d);
+    } catch (e: any) {
+      setError(e?.message || "Gagal memuatkan data.");
+    } finally {
+      setLoading(false);
+    }
+  }, [url]);
+  useEffect(() => { load(); }, [load]);
+  return { data, loading, error, reload: load };
+}
+
+/* ── Status blocks ──────────────────────────────────────────────── */
+
+export function Loading() {
+  return (
+    <div className="flex items-center gap-2 py-10 text-muted-fg">
+      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Loading…
+    </div>
+  );
+}
+export function ErrorBox({ text, retry }: { text: string; retry: () => void }) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger">
+      <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="flex-1">{text}</span>
+      <button className="btn-ghost !py-1" onClick={retry}>Cuba lagi</button>
+    </div>
+  );
+}
+export function NotConnected({ goTab, pending }: { goTab: (k: string) => void; pending?: boolean }) {
+  return (
+    <div className="glass rounded-2xl p-8 text-center">
+      <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
+      <p className="font-semibold text-ink">Belum disambung</p>
+      <p className="mb-4 text-sm text-muted-fg">
+        {pending
+          ? "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan. Data akan muncul di sini secara automatik selepas akaun iklan disambung."
+          : "Sambung akaun iklan GMV Max anda untuk melihat data ini secara automatik."}
+      </p>
+      <button className="btn" onClick={() => goTab("sambungan")}>
+        <Link2 className="h-4 w-4" aria-hidden="true" />Pergi ke Sambungan
+      </button>
+    </div>
+  );
+}
+export function SyncStamp({ c }: { c: Connection | null }) {
+  if (!c) return null;
+  const at = c.last_sync_at;
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-muted-fg">
+      <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+      Data TikTok dikemas kini {at ? `${at.slice(11, 16)} (${fmtDate(at.slice(0, 10))})` : "—"}
+      {c.last_sync_ok === false && <span className="ml-1 text-danger">· segerak terakhir ada ralat</span>}
+    </span>
+  );
+}
+
+/**
+ * History back-fill progress + "Data bermula DD-MM-YYYY". Returns
+ * `blocked` when the whole range is before the first synced day, so the tab
+ * shows the notice instead of zeros.
+ */
+export function rangeState(base: Base | null, from: string, to: string) {
+  const dataFrom = base?.data_from ?? null;
+  const backfilling = !!base?.connection && !base.connection.demo && base.connection.history_status !== "done";
+  return { dataFrom, backfilling, blocked: !!dataFrom && to < dataFrom, partial: !!dataFrom && from < dataFrom && to >= dataFrom };
+}
+export function RangeNotes({ base, from, to }: { base: Base | null; from: string; to: string }) {
+  const s = rangeState(base, from, to);
+  return (
+    <>
+      {s.backfilling && (
+        <p className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+          Sedang tarik sejarah data… (90 hari terakhir, sedikit demi sedikit setiap ~10 minit)
+        </p>
+      )}
+      {(s.blocked || s.partial) && s.dataFrom && (
+        <p className="flex items-center gap-2 rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
+          <History className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          Data bermula {fmtDate(s.dataFrom)}{s.partial ? " — hari sebelum itu tiada data TikTok." : "."}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * The frame every v2 tab sits in: loading / error / not connected /
+ * range-before-data, then the tab body.
+ */
+export function Frame<T extends Base>({
+  res, from, to, goTab, children,
+}: {
+  res: { data: T | null; loading: boolean; error: string; reload: () => void };
+  from: string; to: string; goTab: (k: string) => void; children: (d: T) => ReactNode;
+}) {
+  const { data, loading, error, reload } = res;
+  if (loading && !data) return <Loading />;
+  if (error && !data) return <ErrorBox text={error} retry={reload} />;
+  if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
+  const s = rangeState(data, from, to);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SyncStamp c={data.connection} />
+        {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label="Memuatkan" />}
+      </div>
+      <RangeNotes base={data} from={from} to={to} />
+      {s.blocked ? null : children(data)}
+    </div>
+  );
+}
+
+/* ── Numbers ────────────────────────────────────────────────────── */
+
+export const roas = (gmv: number, spend: number) => (spend > 0 ? gmv / spend : 0);
+export const fmtRoas = (n: number | null | undefined) => (n ? Number(n).toFixed(2) : "0");
+export const sum = <T,>(rows: T[], f: (r: T) => number | null | undefined) => rows.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+
+/* ── KPI cards with "vs tempoh sebelum" ─────────────────────────── */
+
+export function Kpi({
+  Icon, label, value, cur, prev, neutral, sub,
+}: {
+  Icon: any; label: string; value: string; cur?: number; prev?: number; neutral?: boolean; sub?: string;
+}) {
+  let delta: ReactNode = null;
+  if (cur !== undefined && prev !== undefined) {
+    if (prev > 0) {
+      const pct = ((cur - prev) / prev) * 100;
+      const up = pct >= 0;
+      const tone = neutral || Math.abs(pct) < 0.05 ? "text-muted-fg" : up ? "text-emerald-700" : "text-red-700";
+      delta = (
+        <span className={`text-xs font-semibold tabular-nums ${tone}`} title="Berbanding tempoh sebelum yang sama panjang">
+          {up ? "▲" : "▼"} {Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}% <span className="font-normal text-muted-fg">vs tempoh sebelum</span>
+        </span>
+      );
+    } else {
+      delta = <span className="text-xs text-muted-fg">tiada data tempoh sebelum</span>;
+    }
+  }
+  return (
+    <div className="glass min-w-0 rounded-2xl p-4">
+      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{label}</span>
+      </p>
+      <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl">{value}</p>
+      {sub && <p className="text-xs text-muted-fg">{sub}</p>}
+      {delta && <p className="mt-0.5">{delta}</p>}
+    </div>
+  );
+}
+
+/** Spend / GMV / ROAS / Orders with deltas — the standard KPI row. */
+export function KpiRow({
+  spend, gmv, orders, prev, extra = [], icons,
+}: {
+  spend: number; gmv: number; orders: number; prev?: Prev | null;
+  extra?: { Icon: any; label: string; value: string; sub?: string }[];
+  icons: { spend: any; gmv: any; roas: any; orders: any };
+}) {
+  const pr = prev ? roas(prev.gmv, prev.spend) : undefined;
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {extra.map((e) => <Kpi key={e.label} {...e} />)}
+      <Kpi Icon={icons.spend} label="Spend" value={fmtRM(spend)} cur={spend} prev={prev?.spend} neutral />
+      <Kpi Icon={icons.gmv} label="GMV" value={fmtRM(gmv)} cur={gmv} prev={prev?.gmv} />
+      <Kpi Icon={icons.roas} label="ROAS" value={fmtRoas(roas(gmv, spend))} cur={roas(gmv, spend)} prev={pr} />
+      <Kpi Icon={icons.orders} label="Orders" value={fmtNum(orders)} cur={orders} prev={prev?.orders} />
+    </div>
+  );
+}
+
+/* ── Table: sortable, totals row, CSV export, own scroll container ─ */
+
+export type Col<T> = {
+  key: string;
+  label: string;
+  get: (r: T) => string | number | null | undefined;
+  render?: (r: T) => ReactNode;
+  fmt?: "rm" | "num" | "roas" | "text" | "date" | "dec";
+  right?: boolean;
+  /** true = sum of get(); a function = custom footer value (e.g. ROAS). */
+  total?: boolean | ((rows: T[]) => string | number | null);
+  className?: string;
+};
+
+function show(v: unknown, fmt?: Col<unknown>["fmt"]): string {
+  if (v === null || v === undefined || v === "") return "—";
+  switch (fmt) {
+    case "rm": return fmtRM(Number(v));
+    case "num": return fmtNum(Number(v));
+    case "roas": return fmtRoas(Number(v));
+    case "dec": return Number(v).toFixed(2);
+    case "date": return fmtDate(String(v));
+    default: return String(v);
+  }
+}
+
+export function downloadCsv(name: string, head: string[], lines: (string | number | null | undefined)[][]) {
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const body = [head.map(esc).join(","), ...lines.map((l) => l.map(esc).join(","))].join("\r\n");
+  const blob = new Blob(["﻿" + body], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+export function DataTable<T>({
+  title, subtitle, rows, cols, csvName, minWidth = 760, empty = "Tiada data dalam julat tarikh ini.",
+  defaultSort, rowKey, rowClass,
+}: {
+  title?: string; subtitle?: ReactNode; rows: T[]; cols: Col<T>[]; csvName?: string; minWidth?: number;
+  empty?: string; defaultSort?: { key: string; dir: 1 | -1 }; rowKey?: (r: T, i: number) => string;
+  rowClass?: (r: T) => string;
+}) {
+  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(defaultSort ?? null);
+  const sorted = useMemo(() => {
+    if (!sort) return rows;
+    const col = cols.find((c) => c.key === sort.key);
+    if (!col) return rows;
+    return [...rows].sort((a, b) => {
+      const x = col.get(a), y = col.get(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * sort.dir;
+    });
+  }, [rows, cols, sort]);
+  const hasTotals = cols.some((c) => c.total) && rows.length > 1;
+  const toggle = (k: string) =>
+    setSort((s) => (s && s.key === k ? (s.dir === -1 ? { key: k, dir: 1 } : null) : { key: k, dir: -1 }));
+
+  function exportCsv() {
+    downloadCsv(csvName || "brand.csv", cols.map((c) => c.label), sorted.map((r) => cols.map((c) => {
+      const v = c.get(r);
+      return typeof v === "number" ? (c.fmt === "num" ? Math.round(v) : Math.round(v * 100) / 100) : v ?? "";
+    })));
+  }
+
+  return (
+    <div className="glass min-w-0 overflow-hidden rounded-2xl">
+      {(title || csvName) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <div className="min-w-0">
+            {title && <p className="text-sm font-bold text-ink">{title}</p>}
+            {subtitle && <p className="text-xs text-muted-fg">{subtitle}</p>}
+          </div>
+          {csvName && (
+            <button className="btn-ghost !px-3 !py-1.5 text-xs" onClick={exportCsv} disabled={rows.length === 0}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />Export CSV
+            </button>
+          )}
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm" style={{ minWidth }}>
+          <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
+            <tr>
+              {cols.map((c) => {
+                const on = sort?.key === c.key;
+                return (
+                  <th key={c.key} className={`whitespace-nowrap px-3 py-2.5 font-semibold ${c.right ? "text-right" : ""}`}
+                    aria-sort={on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}>
+                    <button onClick={() => toggle(c.key)}
+                      className={`inline-flex cursor-pointer items-center gap-1 uppercase tracking-wide hover:text-ink ${on ? "text-ink" : ""} ${c.right ? "flex-row-reverse" : ""}`}>
+                      {c.label}
+                      <ChevronDown aria-hidden="true"
+                        className={`h-3 w-3 shrink-0 transition-transform ${on ? (sort!.dir === 1 ? "rotate-180" : "") : "opacity-25"}`} />
+                    </button>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.length === 0 ? (
+              <tr><td colSpan={cols.length} className="px-4 py-8 text-center text-muted-fg">{empty}</td></tr>
+            ) : sorted.map((r, i) => (
+              <tr key={rowKey ? rowKey(r, i) : i} className={`border-b border-line/60 last:border-0 hover:bg-primary/[0.03] ${rowClass?.(r) ?? ""}`}>
+                {cols.map((c) => (
+                  <td key={c.key} className={`px-3 py-2 ${c.right ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}>
+                    {c.render ? c.render(r) : show(c.get(r), c.fmt)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+          {hasTotals && (
+            <tfoot className="border-t-2 border-line bg-white/50 font-bold text-ink">
+              <tr>
+                {cols.map((c, i) => {
+                  let v: unknown = null;
+                  if (typeof c.total === "function") v = c.total(sorted);
+                  else if (c.total) v = sum(sorted, (r) => Number(c.get(r)));
+                  return (
+                    <td key={c.key} className={`px-3 py-2 ${c.right ? "text-right tabular-nums" : ""}`}>
+                      {i === 0 && !c.total ? "Jumlah" : c.total ? show(v, c.fmt) : ""}
+                    </td>
+                  );
+                })}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/* ── Spend vs GMV chart (one RM axis; validated blue/rose pair) ──── */
+
+export type Period = { key: string; label: string; spend: number; gmv: number; note?: string };
+
+export function SpendGmvChart({ periods, title }: { periods: Period[]; title: string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  if (periods.length === 0) return null;
+  const W = 720, H = 240, L = 56, R = 8, T = 12, B = 28;
+  const max = Math.max(1, ...periods.map((p) => Math.max(p.spend, p.gmv)));
+  const raw = max / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
+  const top = Math.ceil(max / step) * step;
+  const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
+  const pw = (W - L - R) / periods.length;
+  const bw = Math.max(2, Math.min(22, (pw - 6) / 2 - 1));
+  const y = (v: number) => T + (H - T - B) * (1 - v / top);
+  const bar = (x: number, v: number) => {
+    const y0 = H - B, y1 = y(v), h = y0 - y1;
+    if (h <= 0) return "";
+    const r = Math.min(4, h, bw / 2);
+    return `M${x},${y0} V${y1 + r} Q${x},${y1} ${x + r},${y1} H${x + bw - r} Q${x + bw},${y1} ${x + bw},${y1 + r} V${y0} Z`;
+  };
+  const every = Math.ceil(periods.length / 10);
+  const hp = hover != null ? periods[hover] : null;
+  return (
+    <div className="glass rounded-2xl p-4">
+      <p className="mb-1 text-sm font-bold text-ink">{title}</p>
+      <div className="relative">
+        <div className="mb-2 flex gap-4 text-xs text-ink">
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#2563eb" }} />Spend</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#e11d48" }} />GMV</span>
+        </div>
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#e2e8f0" strokeWidth={1} />
+              <text x={L - 6} y={y(t) + 4} textAnchor="end" fontSize={10} fill="#64748b">
+                {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : Number.isInteger(t) ? t : t.toFixed(1)}
+              </text>
+            </g>
+          ))}
+          {periods.map((p, i) => {
+            const cx = L + pw * i + pw / 2;
+            return (
+              <g key={p.key}>
+                {hover === i && <rect x={L + pw * i} y={T} width={pw} height={H - T - B} fill="#0f172a" opacity={0.04} />}
+                <path d={bar(cx - bw - 1, p.spend)} fill="#2563eb" />
+                <path d={bar(cx + 1, p.gmv)} fill="#e11d48" />
+                {i % every === 0 && <text x={cx} y={H - 10} textAnchor="middle" fontSize={10} fill="#64748b">{p.label}</text>}
+                <rect x={L + pw * i} y={T} width={pw} height={H - T} fill="transparent"
+                  onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} />
+              </g>
+            );
+          })}
+        </svg>
+        {hp && hover != null && (
+          <div className="pointer-events-none absolute top-8 z-10 rounded-xl border border-line bg-white px-3 py-2 text-xs shadow-lift"
+            style={{ left: `${Math.min(70, Math.max(0, ((L + pw * hover + pw / 2) / W) * 100 - 8))}%` }}>
+            <p className="mb-1 font-bold text-ink">{hp.label}</p>
+            <p className="text-ink">Spend: <b>{fmtRM(hp.spend)}</b></p>
+            <p className="text-ink">GMV: <b>{fmtRM(hp.gmv)}</b></p>
+            <p className="text-ink">ROAS: <b>{fmtRoas(roas(hp.gmv, hp.spend))}</b>{hp.note ? ` · ${hp.note}` : ""}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** "12/12" style label for a YYYY-MM-DD day. */
+export const dayLabel = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+
+/** Days in [from, to] oldest first — gives charts a bar for every day. */
+export function daysIn(from: string, to: string, max = 400): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to && out.length < max; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+export function Note({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 text-xs text-muted-fg">
+      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{children}</span>
+    </p>
+  );
+}

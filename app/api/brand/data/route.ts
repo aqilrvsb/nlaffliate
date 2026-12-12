@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
-import { demoAllowed, syncBrand, tiktokConfigured } from "@/lib/tiktokAds";
+import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { handleFromUrl } from "@/lib/tiktok";
 
 export const runtime = "nodejs";
@@ -9,23 +9,18 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * Every Brand tab reads from here, and ONLY from the TikTok-synced tables
- * (tiktok_ads_connections / tiktok_ads_links / tiktok_live_rooms). No manual
- * table (bookings, live_results, imports…) ever feeds a Brand number.
+ * Brand LIVE room data — ONLY from the TikTok-synced tables. No manual table
+ * (bookings, live_results, imports…) ever feeds a Brand number.
  *
  *   ?view=connection          Sambungan: status + ad-account picker
  *   ?view=live                LIVE Sekarang: rooms TikTok reports ONGOING
- *   ?view=report&from=&to=    Report LIVE / Ringkasan: rooms launched in range
+ *   ?view=report&from=&to=    rooms launched in range (+ previous-period
+ *                             totals and each account's TikTok target ROI)
  *
  * The only non-TikTok read is an optional label: if a tt_account_name matches
  * an affiliate's TikTok link handle, the affiliate's name is attached as
  * `affiliate` — display only, never used in any total.
  */
-
-type Conn = {
-  demo: boolean; scope: string | null; connected_at: string | null;
-  last_sync_at: string | null; last_sync_ok: boolean | null; last_error: string | null;
-};
 
 const ROOM_COLS = `
   id, advertiser_id, advertiser_name, store_id, campaign_id, campaign_name, room_id,
@@ -35,8 +30,6 @@ const ROOM_COLS = `
   live_views::float8 AS live_views, cost::float8 AS cost,
   gross_revenue::float8 AS gross_revenue, roi::float8 AS roi, orders,
   to_char(synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at`;
-
-const isDate = (s: string | null) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 async function affiliateLabels(): Promise<Map<string, { affiliate: string; marketer: string | null }>> {
   const rows = await db
@@ -65,43 +58,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "live";
 
-  let conn = await db
-    .prepare(
-      `SELECT demo, scope,
-              to_char(connected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS connected_at,
-              to_char(last_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS last_sync_at,
-              last_sync_ok, last_error,
-              (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes') AS stale
-         FROM tiktok_ads_connections WHERE brand_user_id = ?`
-    )
-    .get<Conn & { stale: boolean }>(bid);
-
-  // DEMO rows are rebuilt relative to "now" so LIVE Sekarang stays alive.
-  // Pure DB work, a few hundred ms. Real accounts are synced by the cron.
-  if (conn?.demo && conn.stale) {
-    await syncBrand(bid).catch(() => null);
-    conn = await db
-      .prepare(
-        `SELECT demo, scope,
-                to_char(connected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS connected_at,
-                to_char(last_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS last_sync_at,
-                last_sync_ok, last_error, false AS stale
-           FROM tiktok_ads_connections WHERE brand_user_id = ?`
-      )
-      .get<Conn & { stale: boolean }>(bid);
-  }
-
-  const base = {
-    configured: tiktokConfigured(),
-    // Only a demo-flagged login (BRD-001) may ever see seeded data.
-    demo_allowed: await demoAllowed(bid),
-    connection: conn
-      ? {
-          demo: !!conn.demo, scope: conn.scope, connected_at: conn.connected_at,
-          last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
-        }
-      : null,
-  };
+  const base = await loadBrandBase(bid);
 
   if (view === "connection") {
     const links = await db
@@ -129,6 +86,7 @@ export async function GET(req: Request) {
   }
 
   let rooms: any[];
+  let extra: Record<string, unknown> = {};
   if (view === "live") {
     rooms = await db
       .prepare(
@@ -141,7 +99,7 @@ export async function GET(req: Request) {
   } else if (view === "report") {
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");
-    if (!isDate(from) || !isDate(to))
+    if (!isDate(from) || !isDate(to) || from > to)
       return NextResponse.json({ error: "Tarikh tidak sah." }, { status: 400 });
     rooms = await db
       .prepare(
@@ -150,6 +108,30 @@ export async function GET(req: Request) {
           ORDER BY launched_at DESC`
       )
       .all(bid, from, to);
+    const [pf, pt] = prevRange(from, to);
+    const prev = await db
+      .prepare(
+        `SELECT COUNT(*)::int AS lives, COALESCE(SUM(live_views), 0)::float8 AS views,
+                COALESCE(SUM(cost), 0)::float8 AS spend, COALESCE(SUM(gross_revenue), 0)::float8 AS gmv,
+                COALESCE(SUM(orders), 0)::int AS orders
+           FROM tiktok_live_rooms
+          WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < (?::date + 1)`
+      )
+      .get(bid, pf, pt);
+    // TikTok "Target ROI" (roas_bid) of each LIVE account's campaign, latest in range.
+    const targets = await db
+      .prepare(
+        `SELECT DISTINCT ON (tt_account_name) tt_account_name, roas_bid::float8 AS roas_bid
+           FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND promotion_type = 'LIVE' AND tt_account_name IS NOT NULL
+            AND roas_bid > 0 AND stat_date <= ?::date
+          ORDER BY tt_account_name, stat_date DESC`
+      )
+      .all<{ tt_account_name: string; roas_bid: number }>(bid, to);
+    extra = {
+      prev: { from: pf, to: pt, ...(prev as object) },
+      targets: Object.fromEntries(targets.map((t) => [t.tt_account_name, t.roas_bid])),
+    };
   } else {
     return NextResponse.json({ error: "View tidak sah." }, { status: 400 });
   }
@@ -157,6 +139,7 @@ export async function GET(req: Request) {
   const labels = rooms.length ? await affiliateLabels() : new Map();
   return NextResponse.json({
     ...base,
+    ...extra,
     rooms: rooms.map((r) => {
       const hit = labels.get(String(r.tt_account_name ?? "").toLowerCase());
       return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null };

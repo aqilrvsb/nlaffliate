@@ -1,79 +1,86 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
-  Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, AlertCircle, RefreshCw,
-  Copy, Download, Eye, Wallet, TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck,
-  Store, Clock, ArrowLeft, FlaskConical, Unplug, Link2,
+  Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
+  TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
+  Link2, ChevronDown, Siren, FileSpreadsheet, Trophy, CalendarClock, UserX, List, PackageSearch, CreditCard,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
+import {
+  type Base, type Prev, DateBar, ErrorBox, Frame, Kpi, Loading, NotConnected, SpendGmvChart, SyncStamp,
+  fmtRoas, roas, useJson, useRange,
+} from "./kit";
+import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
+import {
+  type Room, ActionsTab, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
+  CreatorsTab, UnknownTab,
+} from "./tabsInsight";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
-type Room = {
-  id: number; advertiser_id: string; advertiser_name: string | null; store_id: string | null;
-  campaign_id: string; campaign_name: string | null; room_id: string; tt_account_name: string | null;
-  live_name: string | null; live_status: string | null; duration: string | null; demo: boolean;
-  launched_at: string | null; ended_at: string | null; synced_at: string | null;
-  live_views: number; cost: number; gross_revenue: number; roi: number; orders: number;
-  affiliate: string | null; marketer: string | null;
-};
-type Connection = {
-  demo: boolean; scope: string | null; connected_at: string | null; last_sync_at: string | null;
-  last_sync_ok: boolean | null; last_error: string | null;
-};
 type LinkRow = {
   advertiser_id: string; advertiser_name: string | null; store_id: string; store_name: string | null;
   gmv_max_available: boolean; selected: boolean; rooms: number; last_row: string | null;
 };
-type DataResp = { configured: boolean; demo_allowed?: boolean; connection: Connection | null; rooms?: Room[]; links?: LinkRow[] };
+type RoomsResp = Base & { rooms?: Room[]; links?: LinkRow[]; prev?: Prev & { lives: number; views: number } };
 type Cat = { id: number; name: string };
+type TabDef = { key: string; label: string; icon: any; dated?: boolean };
 
-const TABS = [
+/* ── Navigation (same shape as the Marketer sidebar) ───────────── */
+
+const TOP: TabDef[] = [
   { key: "live", label: "LIVE Sekarang", icon: Radio },
-  { key: "report", label: "Report LIVE", icon: FileText },
-  { key: "ringkasan", label: "Ringkasan", icon: BarChart3 },
+  { key: "tindakan", label: "Tindakan Hari Ini", icon: Siren, dated: true },
+];
+const GROUPS: { key: string; label: string; icon: any; children: TabDef[] }[] = [
+  {
+    key: "g-live", label: "LIVE", icon: Radio, children: [
+      { key: "report", label: "Report LIVE", icon: FileText, dated: true },
+      { key: "reporting-sheet", label: "Reporting Sheet", icon: FileSpreadsheet, dated: true },
+      { key: "ranking", label: "Ranking Akaun LIVE", icon: Trophy, dated: true },
+      { key: "masa-terbaik", label: "Masa Terbaik LIVE", icon: CalendarClock, dated: true },
+      { key: "unknown", label: "Unknown", icon: UserX, dated: true },
+    ],
+  },
+  {
+    key: "g-sales", label: "Sales", icon: BarChart3, children: [
+      { key: "sales-live", label: "Live", icon: Radio, dated: true },
+      { key: "sales-live-campaign", label: "Live · Campaign", icon: List, dated: true },
+      { key: "sales-product", label: "Product", icon: PackageSearch, dated: true },
+      { key: "sales-product-campaign", label: "Product · Campaign", icon: List, dated: true },
+      { key: "product-card", label: "Product Card", icon: CreditCard, dated: true },
+    ],
+  },
+  {
+    key: "g-produk", label: "Produk & Kreatif", icon: Star, children: [
+      { key: "produk-video", label: "Produk & Video Terbaik", icon: Star, dated: true },
+      { key: "data-quality", label: "Data Quality", icon: ListChecks, dated: true },
+      { key: "creator", label: "Creator Quantity", icon: Users, dated: true },
+    ],
+  },
+];
+const BOTTOM: TabDef[] = [
+  { key: "overall", label: "Overall", icon: Layers, dated: true },
+  { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
+  { key: "ringkasan", label: "Ringkasan", icon: Gauge, dated: true },
   { key: "sambungan", label: "Sambungan", icon: Plug },
-] as const;
+];
+const ALL_TABS: TabDef[] = [...TOP, ...GROUPS.flatMap((g) => g.children), ...BOTTOM];
+const TITLES: Record<string, string> = {
+  "sales-live": "Sales · Live", "sales-live-campaign": "Sales · Live Campaign", "sales-product": "Sales · Product",
+  "sales-product-campaign": "Sales · Product Campaign", "product-card": "Sales · Product Card",
+};
 
 /* ── Small helpers ──────────────────────────────────────────────── */
 
-/** Malaysia "today" as YYYY-MM-DD. */
-function todayMY(offsetDays = 0): string {
-  const d = new Date(Date.now() + 8 * 3600_000 + offsetDays * 86400_000);
-  return d.toISOString().slice(0, 10);
-}
 /** "2026-12-12T14:03:00" -> "14:03" (wall-clock, already Malaysia time). */
 const hm = (s: string | null) => (s ? s.slice(11, 16) : "");
-const roas = (gmv: number, spend: number) => (spend > 0 ? gmv / spend : 0);
-const fmtRoas = (n: number) => (n ? n.toFixed(2) : "0");
-
-function useBrandData(query: string | null) {
-  const [data, setData] = useState<DataResp | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const load = useCallback(async () => {
-    if (!query) return;
-    setLoading(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/brand/data?${query}`, { cache: "no-store" });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Gagal memuatkan data.");
-      setData(d);
-    } catch (e: any) {
-      setError(e?.message || "Gagal memuatkan data.");
-    } finally {
-      setLoading(false);
-    }
-  }, [query]);
-  useEffect(() => { load(); }, [load]);
-  return { data, loading, error, reload: load };
-}
 
 /** The "Produk" of a room: the catalogue brand named in its campaign, else the first one. */
 function productOf(r: Room, catalogue: Cat[]): string {
@@ -99,18 +106,28 @@ async function copyText(text: string) {
 /* ── Shell ──────────────────────────────────────────────────────── */
 
 export default function BrandShell({
-  ctx, catalogue, configured,
-}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean }) {
+  ctx, catalogue, configured, initialDemo,
+}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
-  const tab = (params.get("tab") as (typeof TABS)[number]["key"]) || "live";
-  const active = TABS.find((t) => t.key === tab) ?? TABS[0];
+  const key = params.get("tab") || "live";
+  const active = ALL_TABS.find((t) => t.key === key) ?? ALL_TABS[0];
   const [navOpen, setNavOpen] = useState(false);
-  // Whether the account is on DEMO data — learnt from whichever tab loads first.
-  const [demo, setDemo] = useState<boolean | null>(null);
+  const [demo, setDemo] = useState<boolean>(initialDemo);
+  const { from, to, setRange } = useRange();
+  const [open, setOpen] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(GROUPS.map((g) => [g.key, g.children.some((c) => c.key === key) || g.key === "g-live"]))
+  );
 
-  function goTab(key: string) {
-    router.push(key === "live" ? "/brand" : `/brand?tab=${key}`);
+  /** Switch tab, keeping the selected date range (?from=&to=). */
+  function goTab(k: string) {
+    const q = new URLSearchParams();
+    if (k !== "live") q.set("tab", k);
+    const pf = params.get("from"), pt = params.get("to");
+    if (pf) q.set("from", pf);
+    if (pt) q.set("to", pt);
+    const s = q.toString();
+    router.push(s ? `/brand?${s}` : "/brand");
     setNavOpen(false);
   }
   async function logout() {
@@ -122,9 +139,23 @@ export default function BrandShell({
     window.location.href = "/admin?tab=brandacc";
   }
 
+  const item = (t: TabDef, child = false) => {
+    const Icon = t.icon;
+    const on = t.key === active.key;
+    return (
+      <button key={t.key} onClick={() => goTab(t.key)}
+        className={child
+          ? `flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-muted-fg hover:bg-primary/10 hover:text-ink"}`
+          : `flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"}`}>
+        <Icon className={`${child ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0`} aria-hidden="true" />
+        {t.label}
+      </button>
+    );
+  };
+
   return (
     <div className="flex min-h-screen">
-      <aside className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-line bg-white/80 backdrop-blur transition-transform duration-200 md:static md:translate-x-0 ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
+      <aside className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-line bg-white/80 backdrop-blur transition-transform duration-200 md:sticky md:top-0 md:h-screen md:translate-x-0 ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex h-full flex-col p-4">
           <div className="mb-4 flex items-center gap-2.5 px-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-fg shadow-lift">
@@ -139,20 +170,28 @@ export default function BrandShell({
             ))}
           </div>
 
-          <nav className="flex flex-1 flex-col gap-1">
-            {TABS.map((t) => {
-              const Icon = t.icon;
-              const on = t.key === active.key;
+          <nav className="-mx-1 flex flex-1 flex-col gap-1 overflow-y-auto px-1 pb-2">
+            {TOP.map((t) => item(t))}
+            {GROUPS.map((g) => {
+              const inGroup = g.children.some((c) => c.key === active.key);
+              const isOpen = open[g.key];
               return (
-                <button key={t.key} onClick={() => goTab(t.key)}
-                  className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
-                    on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"
-                  }`}>
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {t.label}
-                </button>
+                <div key={g.key} className="flex flex-col gap-1">
+                  <button onClick={() => setOpen((o) => ({ ...o, [g.key]: !o[g.key] }))} aria-expanded={isOpen}
+                    className={`mt-1 flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${inGroup ? "text-primary" : "text-ink hover:bg-primary/10"}`}>
+                    <g.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="flex-1 text-left">{g.label}</span>
+                    <ChevronDown className={`h-4 w-4 shrink-0 transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} aria-hidden="true" />
+                  </button>
+                  {isOpen && (
+                    <div className="ml-4 flex flex-col gap-1 border-l border-line pl-3">
+                      {g.children.map((c) => item(c, true))}
+                    </div>
+                  )}
+                </div>
               );
             })}
+            <div className="mt-1 flex flex-col gap-1">{BOTTOM.map((t) => item(t))}</div>
           </nav>
 
           <div className="border-t border-line pt-3">
@@ -192,19 +231,19 @@ export default function BrandShell({
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
           <div className="min-w-0">
-            <h1 className="text-lg font-extrabold tracking-tight text-ink">{active.label}</h1>
+            <h1 className="truncate text-lg font-extrabold tracking-tight text-ink">{TITLES[active.key] ?? active.label}</h1>
             <p className="hidden text-xs text-muted-fg sm:block">
-              {ctx.name} · {ctx.staff_id} · Data automatik dari TikTok GMV Max
+              {ctx.name} · {ctx.staff_id} · Data automatik dari TikTok Marketing API
             </p>
           </div>
           {demo && (
-            <span className="chip ml-auto bg-amber-100 text-amber-800">
+            <span className="chip ml-auto shrink-0 bg-amber-100 text-amber-800">
               <FlaskConical className="h-3 w-3" aria-hidden="true" />DEMO
             </span>
           )}
         </div>
 
-        <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
+        <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-8">
           {ctx.viaAdmin && (
             <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
               Anda (admin {ctx.adminName}) sedang mengurus brand <b>{ctx.name}</b> ({ctx.staff_id}).
@@ -222,9 +261,26 @@ export default function BrandShell({
             </div>
           )}
 
-          {active.key === "live" && <LiveTab catalogue={catalogue} onDemo={setDemo} goTab={goTab} />}
-          {active.key === "report" && <ReportTab catalogue={catalogue} onDemo={setDemo} goTab={goTab} />}
-          {active.key === "ringkasan" && <SummaryTab onDemo={setDemo} goTab={goTab} />}
+          {active.dated && <DateBar from={from} to={to} onChange={setRange} />}
+
+          {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
+          {active.key === "tindakan" && <ActionsTab goTab={goTab} />}
+          {active.key === "report" && <ReportTab catalogue={catalogue} goTab={goTab} />}
+          {active.key === "reporting-sheet" && <ReportingSheetTab goTab={goTab} />}
+          {active.key === "ranking" && <RankingTab goTab={goTab} />}
+          {active.key === "masa-terbaik" && <BestTimeTab goTab={goTab} />}
+          {active.key === "unknown" && <UnknownTab goTab={goTab} />}
+          {active.key === "sales-live" && <SalesDailyTab key="sl" type="LIVE" goTab={goTab} />}
+          {active.key === "sales-live-campaign" && <SalesCampaignTab key="slc" type="LIVE" goTab={goTab} />}
+          {active.key === "sales-product" && <SalesDailyTab key="sp" type="PRODUCT" goTab={goTab} />}
+          {active.key === "sales-product-campaign" && <SalesCampaignTab key="spc" type="PRODUCT" goTab={goTab} />}
+          {active.key === "product-card" && <ProductCardTab goTab={goTab} />}
+          {active.key === "produk-video" && <ProductsVideosTab goTab={goTab} />}
+          {active.key === "data-quality" && <DataQualityTab goTab={goTab} />}
+          {active.key === "creator" && <CreatorsTab goTab={goTab} />}
+          {active.key === "overall" && <OverallTab goTab={goTab} />}
+          {active.key === "ttam" && <TtamTab goTab={goTab} />}
+          {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
         </div>
       </main>
@@ -232,82 +288,30 @@ export default function BrandShell({
   );
 }
 
-/* ── Shared bits ────────────────────────────────────────────────── */
+/* ── Room KPI row ───────────────────────────────────────────────── */
 
-function Loading() {
-  return (
-    <div className="flex items-center gap-2 py-10 text-muted-fg">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Loading…
-    </div>
-  );
-}
-function ErrorBox({ text, retry }: { text: string; retry: () => void }) {
-  return (
-    <div className="flex items-center gap-3 rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger">
-      <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span className="flex-1">{text}</span>
-      <button className="btn-ghost !py-1" onClick={retry}>Cuba lagi</button>
-    </div>
-  );
-}
-function NotConnected({ goTab, pending }: { goTab: (k: string) => void; pending?: boolean }) {
-  return (
-    <div className="glass rounded-2xl p-8 text-center">
-      <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-      <p className="font-semibold text-ink">Belum disambung</p>
-      <p className="mb-4 text-sm text-muted-fg">
-        {pending
-          ? "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan. Data LIVE akan muncul di sini secara automatik selepas akaun iklan disambung."
-          : "Sambung akaun iklan GMV Max anda untuk melihat LIVE dan report secara automatik."}
-      </p>
-      <button className="btn" onClick={() => goTab("sambungan")}>
-        <Link2 className="h-4 w-4" aria-hidden="true" />Pergi ke Sambungan
-      </button>
-    </div>
-  );
-}
-function SyncStamp({ c }: { c: Connection | null }) {
-  if (!c) return null;
-  return (
-    <span className="inline-flex items-center gap-1 text-xs text-muted-fg">
-      <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-      Data TikTok dikemas kini {c.last_sync_at ? `${hm(c.last_sync_at)} (${fmtDate(c.last_sync_at.slice(0, 10))})` : "—"}
-      {c.last_sync_ok === false && <span className="ml-1 text-danger">· segerak terakhir gagal</span>}
-    </span>
-  );
-}
-function Stat({ Icon, label, value, sub }: { Icon: any; label: string; value: string; sub?: string }) {
-  return (
-    <div className="glass rounded-2xl p-4">
-      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
-        <Icon className="h-3.5 w-3.5" aria-hidden="true" />{label}
-      </p>
-      <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl">{value}</p>
-      {sub && <p className="text-xs text-muted-fg">{sub}</p>}
-    </div>
-  );
-}
-function Totals({ rooms }: { rooms: Room[] }) {
+function RoomTotals({ rooms, prev }: { rooms: Room[]; prev?: (Prev & { lives: number; views: number }) | null }) {
   const t = rooms.reduce(
     (a, r) => ({ views: a.views + r.live_views, spend: a.spend + r.cost, gmv: a.gmv + r.gross_revenue, orders: a.orders + r.orders }),
     { views: 0, spend: 0, gmv: 0, orders: 0 }
   );
+  const p = prev ?? undefined;
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-      <Stat Icon={Radio} label="LIVE" value={fmtNum(rooms.length)} />
-      <Stat Icon={Eye} label="Views" value={fmtNum(t.views)} />
-      <Stat Icon={Wallet} label="Spend" value={fmtRM(t.spend)} />
-      <Stat Icon={TrendingUp} label="GMV" value={fmtRM(t.gmv)} sub={`ROAS ${fmtRoas(roas(t.gmv, t.spend))}`} />
-      <Stat Icon={ShoppingBag} label="Orders" value={fmtNum(t.orders)} />
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <Kpi Icon={Radio} label="LIVE" value={fmtNum(rooms.length)} cur={p && rooms.length} prev={p?.lives} />
+      <Kpi Icon={Eye} label="Views" value={fmtNum(t.views)} cur={p && t.views} prev={p?.views} />
+      <Kpi Icon={Wallet} label="Spend" value={fmtRM(t.spend)} cur={p && t.spend} prev={p?.spend} neutral />
+      <Kpi Icon={TrendingUp} label="GMV" value={fmtRM(t.gmv)} cur={p && t.gmv} prev={p?.gmv} />
+      <Kpi Icon={Gauge} label="ROAS" value={fmtRoas(roas(t.gmv, t.spend))} cur={p && roas(t.gmv, t.spend)} prev={p ? roas(p.gmv, p.spend) : undefined} />
+      <Kpi Icon={ShoppingBag} label="Orders" value={fmtNum(t.orders)} cur={p && t.orders} prev={p?.orders} />
     </div>
   );
 }
 
-/* ── LIVE Sekarang ──────────────────────────────────────────────── */
+/* ── LIVE Sekarang (real-time — no date filter) ─────────────────── */
 
-function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: boolean) => void; goTab: (k: string) => void }) {
-  const { data, loading, error, reload } = useBrandData("view=live");
-  useEffect(() => { if (data) onDemo(!!data.connection?.demo); }, [data, onDemo]);
+function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
+  const { data, loading, error, reload } = useJson<RoomsResp>("/api/brand/data?view=live");
   // TikTok data refreshes every ~10 min; re-read ours every 5.
   useEffect(() => {
     const t = setInterval(reload, 5 * 60_000);
@@ -334,7 +338,7 @@ function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: b
         </button>
       </div>
 
-      {rooms.length > 0 && <Totals rooms={rooms} />}
+      {rooms.length > 0 && <RoomTotals rooms={rooms} />}
 
       {rooms.length === 0 ? (
         <div className="glass rounded-2xl p-8 text-center text-sm text-muted-fg">
@@ -379,31 +383,6 @@ function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: b
 }
 
 /* ── Report LIVE ────────────────────────────────────────────────── */
-
-function DateRange({ from, to, onChange }: { from: string; to: string; onChange: (f: string, t: string) => void }) {
-  const presets: [string, string, string][] = [
-    ["Hari ini", todayMY(), todayMY()],
-    ["Semalam", todayMY(-1), todayMY(-1)],
-    ["7 hari", todayMY(-6), todayMY()],
-    ["30 hari", todayMY(-29), todayMY()],
-    ["Bulan ini", `${todayMY().slice(0, 8)}01`, todayMY()],
-  ];
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {presets.map(([label, f, t]) => (
-        <button key={label} onClick={() => onChange(f, t)}
-          className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${from === f && to === t ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
-          {label}
-        </button>
-      ))}
-      <input type="date" className="input !w-auto !py-1.5 text-xs" value={from} max={to}
-        onChange={(e) => e.target.value && onChange(e.target.value, to)} aria-label="Dari" />
-      <span className="text-xs text-muted-fg">–</span>
-      <input type="date" className="input !w-auto !py-1.5 text-xs" value={to} min={from}
-        onChange={(e) => e.target.value && onChange(from, e.target.value)} aria-label="Hingga" />
-    </div>
-  );
-}
 
 /** "5 PETANG" style label for an hour of the day (0–23). */
 function slotLabel(h: number): string {
@@ -468,112 +447,103 @@ function exportCsv(rooms: Room[], catalogue: Cat[], from: string, to: string) {
   URL.revokeObjectURL(a.href);
 }
 
-function ReportTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: boolean) => void; goTab: (k: string) => void }) {
-  const [range, setRange] = useState({ from: todayMY(), to: todayMY() });
-  const { data, loading, error, reload } = useBrandData(`view=report&from=${range.from}&to=${range.to}`);
-  useEffect(() => { if (data) onDemo(!!data.connection?.demo); }, [data, onDemo]);
+function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
   const [showWa, setShowWa] = useState(false);
-  const rooms = data?.rooms ?? [];
+  const rooms = res.data?.rooms ?? [];
   const groups = useMemo(() => waGroups(rooms, catalogue), [rooms, catalogue]);
 
-  if (loading && !data) return <Loading />;
-  if (error && !data) return <ErrorBox text={error} retry={reload} />;
-  if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
-
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <DateRange from={range.from} to={range.to} onChange={(f, t) => setRange({ from: f, to: t })} />
-        <div className="flex flex-wrap gap-2">
-          <button className="btn !py-2" onClick={() => setShowWa((v) => !v)} disabled={groups.length === 0}
-            title={groups.length === 0 ? "Tiada LIVE yang sudah tamat dalam julat ini" : ""}>
-            <Copy className="h-4 w-4" aria-hidden="true" />Salin format WhatsApp
-          </button>
-          <button className="btn-ghost !py-2" onClick={() => exportCsv(rooms, catalogue, range.from, range.to)} disabled={rooms.length === 0}>
-            <Download className="h-4 w-4" aria-hidden="true" />Export CSV
-          </button>
-        </div>
-      </div>
-      <SyncStamp c={data.connection} />
-
-      {showWa && groups.length > 0 && (
-        <div className="glass space-y-3 rounded-2xl p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-ink">Report ikut slot tamat LIVE — salin & tampal ke WhatsApp</p>
-            <button className="btn-ghost !py-1.5 text-xs" onClick={() => copyText(groups.map((g) => g.text).join("\n\n\n"))}>
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />Salin semua
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn !py-2" onClick={() => setShowWa((v) => !v)} disabled={groups.length === 0}
+              title={groups.length === 0 ? "Tiada LIVE yang sudah tamat dalam julat ini" : ""}>
+              <Copy className="h-4 w-4" aria-hidden="true" />Salin format WhatsApp
+            </button>
+            <button className="btn-ghost !py-2" onClick={() => exportCsv(rooms, catalogue, from, to)} disabled={rooms.length === 0}>
+              <Download className="h-4 w-4" aria-hidden="true" />Export CSV
             </button>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            {groups.map((g) => (
-              <div key={g.key} className="rounded-xl border border-line bg-white/70 p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-ink">{g.title} · {g.rooms.length} akaun</p>
-                  <button className="btn !px-2.5 !py-1 text-xs" onClick={() => copyText(g.text)}>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />Salin
-                  </button>
-                </div>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink">{g.text}</pre>
+
+          {showWa && groups.length > 0 && (
+            <div className="glass space-y-3 rounded-2xl p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-ink">Report ikut slot tamat LIVE — salin & tampal ke WhatsApp</p>
+                <button className="btn-ghost !py-1.5 text-xs" onClick={() => copyText(groups.map((g) => g.text).join("\n\n\n"))}>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />Salin semua
+                </button>
               </div>
-            ))}
+              <div className="grid gap-3 md:grid-cols-2">
+                {groups.map((g) => (
+                  <div key={g.key} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="min-w-0 text-xs font-bold text-ink">{g.title} · {g.rooms.length} akaun</p>
+                      <button className="btn shrink-0 !px-2.5 !py-1 text-xs" onClick={() => copyText(g.text)}>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />Salin
+                      </button>
+                    </div>
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink">{g.text}</pre>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-fg">Hanya menyalin teks — tiada mesej dihantar.</p>
+            </div>
+          )}
+
+          <RoomTotals rooms={rooms} prev={d.prev} />
+
+          <div className="glass overflow-x-auto rounded-2xl">
+            <table className="w-full min-w-[980px] text-sm">
+              <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
+                <tr>
+                  <th className="px-3 py-3 font-semibold">Tarikh</th>
+                  <th className="px-3 py-3 font-semibold">Produk</th>
+                  <th className="px-3 py-3 font-semibold">Acc</th>
+                  <th className="px-3 py-3 text-right font-semibold">View</th>
+                  <th className="px-3 py-3 text-right font-semibold">Spend</th>
+                  <th className="px-3 py-3 text-right font-semibold">GMV</th>
+                  <th className="px-3 py-3 text-right font-semibold">ROAS</th>
+                  <th className="px-3 py-3 text-right font-semibold">Orders</th>
+                  <th className="px-3 py-3 font-semibold">Mula – Tamat</th>
+                  <th className="px-3 py-3 font-semibold">Akaun Iklan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rooms.length === 0 ? (
+                  <tr><td colSpan={10} className="px-4 py-8 text-center text-muted-fg">Tiada LIVE GMV Max dalam julat tarikh ini.</td></tr>
+                ) : rooms.map((r) => (
+                  <tr key={r.id} className="border-b border-line/60 last:border-0 hover:bg-primary/[0.03]">
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{fmtDate(r.launched_at?.slice(0, 10))}</td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-semibold text-ink">{productOf(r, catalogue)}</p>
+                      <p className="max-w-[200px] truncate text-xs text-muted-fg" title={r.campaign_name ?? ""}>{r.campaign_name}</p>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-semibold text-ink">@{r.tt_account_name || "—"}</p>
+                      {r.affiliate && <p className="max-w-[200px] truncate text-xs text-muted-fg">Affiliate: {r.affiliate}</p>}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(r.live_views)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtRM(r.cost)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtRM(r.gross_revenue)}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmtRoas(r.roi)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(r.orders)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+                      {fmtTime(hm(r.launched_at))} – {r.live_status === "ONGOING"
+                        ? <span className="chip bg-red-100 text-red-700">LIVE</span>
+                        : fmtTime(hm(r.ended_at)) || "—"}
+                    </td>
+                    <td className="max-w-[180px] truncate px-3 py-2.5 text-xs text-muted-fg" title={r.advertiser_id}>{r.advertiser_name || r.advertiser_id}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <p className="text-xs text-muted-fg">Hanya menyalin teks — tiada mesej dihantar.</p>
-        </div>
+        </>
       )}
-
-      {rooms.length > 0 && <Totals rooms={rooms} />}
-
-      <div className="glass overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[980px] text-sm">
-          <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
-            <tr>
-              <th className="px-3 py-3 font-semibold">Tarikh</th>
-              <th className="px-3 py-3 font-semibold">Produk</th>
-              <th className="px-3 py-3 font-semibold">Acc</th>
-              <th className="px-3 py-3 text-right font-semibold">View</th>
-              <th className="px-3 py-3 text-right font-semibold">Spend</th>
-              <th className="px-3 py-3 text-right font-semibold">GMV</th>
-              <th className="px-3 py-3 text-right font-semibold">ROAS</th>
-              <th className="px-3 py-3 text-right font-semibold">Orders</th>
-              <th className="px-3 py-3 font-semibold">Mula – Tamat</th>
-              <th className="px-3 py-3 font-semibold">Akaun Iklan</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan={10} className="px-4 py-8 text-center text-muted-fg">
-                <Loader2 className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" />Loading…
-              </td></tr>
-            ) : rooms.length === 0 ? (
-              <tr><td colSpan={10} className="px-4 py-8 text-center text-muted-fg">Tiada LIVE GMV Max dalam julat tarikh ini.</td></tr>
-            ) : rooms.map((r) => (
-              <tr key={r.id} className="border-b border-line/60 last:border-0 hover:bg-primary/[0.03]">
-                <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{fmtDate(r.launched_at?.slice(0, 10))}</td>
-                <td className="px-3 py-2.5">
-                  <p className="font-semibold text-ink">{productOf(r, catalogue)}</p>
-                  <p className="max-w-[200px] truncate text-xs text-muted-fg" title={r.campaign_name ?? ""}>{r.campaign_name}</p>
-                </td>
-                <td className="px-3 py-2.5">
-                  <p className="font-semibold text-ink">@{r.tt_account_name || "—"}</p>
-                  {r.affiliate && <p className="max-w-[200px] truncate text-xs text-muted-fg">Affiliate: {r.affiliate}</p>}
-                </td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(r.live_views)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{fmtRM(r.cost)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{fmtRM(r.gross_revenue)}</td>
-                <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmtRoas(r.roi)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(r.orders)}</td>
-                <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
-                  {fmtTime(hm(r.launched_at))} – {r.live_status === "ONGOING"
-                    ? <span className="chip bg-red-100 text-red-700">LIVE</span>
-                    : fmtTime(hm(r.ended_at)) || "—"}
-                </td>
-                <td className="max-w-[180px] truncate px-3 py-2.5 text-xs text-muted-fg" title={r.advertiser_id}>{r.advertiser_name || r.advertiser_id}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    </Frame>
   );
 }
 
@@ -611,88 +581,74 @@ function aggregate(rooms: Room[], keyOf: (r: Room) => string): Agg[] {
   return [...m.values()];
 }
 
-function SummaryTab({ onDemo, goTab }: { onDemo: (b: boolean) => void; goTab: (k: string) => void }) {
-  const [range, setRange] = useState({ from: todayMY(-13), to: todayMY() });
+function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
   const [gran, setGran] = useState<Gran>("day");
-  const { data, loading, error, reload } = useBrandData(`view=report&from=${range.from}&to=${range.to}`);
-  useEffect(() => { if (data) onDemo(!!data.connection?.demo); }, [data, onDemo]);
-  const rooms = data?.rooms ?? [];
-
+  const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
+  const rooms = res.data?.rooms ?? [];
   const periods = useMemo(
     () => aggregate(rooms, (r) => periodKey(r.launched_at?.slice(0, 10) || "", gran)).sort((a, b) => a.key.localeCompare(b.key)),
     [rooms, gran]
   );
-  const byAcc = useMemo(
-    () => aggregate(rooms, (r) => r.tt_account_name || "—").sort((a, b) => b.gmv - a.gmv),
-    [rooms]
-  );
-  const byAdv = useMemo(
-    () => aggregate(rooms, (r) => r.advertiser_name || r.advertiser_id).sort((a, b) => b.spend - a.spend),
-    [rooms]
-  );
-
-  if (loading && !data) return <Loading />;
-  if (error && !data) return <ErrorBox text={error} retry={reload} />;
-  if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
+  const byAcc = useMemo(() => aggregate(rooms, (r) => r.tt_account_name || "—").sort((a, b) => b.gmv - a.gmv), [rooms]);
+  const byAdv = useMemo(() => aggregate(rooms, (r) => r.advertiser_name || r.advertiser_id).sort((a, b) => b.spend - a.spend), [rooms]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <DateRange from={range.from} to={range.to} onChange={(f, t) => setRange({ from: f, to: t })} />
-        <div className="flex rounded-xl bg-white/70 p-1">
-          {([["day", "Harian"], ["week", "Mingguan"], ["month", "Bulanan"]] as [Gran, string][]).map(([g, l]) => (
-            <button key={g} onClick={() => setGran(g)}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold ${gran === g ? "bg-primary text-primary-fg" : "text-ink hover:bg-primary/10"}`}>
-              {l}
-            </button>
-          ))}
-        </div>
-      </div>
-      <SyncStamp c={data.connection} />
-
-      <Totals rooms={rooms} />
-
-      <div className="glass rounded-2xl p-4">
-        <p className="mb-1 text-sm font-bold text-ink">Spend & GMV ikut {gran === "day" ? "hari" : gran === "week" ? "minggu" : "bulan"} (RM)</p>
-        <SpendGmvChart periods={periods} gran={gran} />
-      </div>
-
-      <div className="glass overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[640px] text-sm">
-          <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
-            <tr>
-              <th className="px-3 py-3 font-semibold">Tempoh</th>
-              <th className="px-3 py-3 text-right font-semibold">LIVE</th>
-              <th className="px-3 py-3 text-right font-semibold">Views</th>
-              <th className="px-3 py-3 text-right font-semibold">Spend</th>
-              <th className="px-3 py-3 text-right font-semibold">GMV</th>
-              <th className="px-3 py-3 text-right font-semibold">ROAS</th>
-              <th className="px-3 py-3 text-right font-semibold">Orders</th>
-            </tr>
-          </thead>
-          <tbody>
-            {periods.length === 0 ? (
-              <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-fg">Tiada data dalam julat ini.</td></tr>
-            ) : [...periods].reverse().map((p) => (
-              <tr key={p.key} className="border-b border-line/60 last:border-0">
-                <td className="px-3 py-2 font-semibold text-ink">{periodLabel(p.key, gran)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p.lives}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.views)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{fmtRM(p.spend)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{fmtRM(p.gmv)}</td>
-                <td className="px-3 py-2 text-right font-semibold tabular-nums">{fmtRoas(roas(p.gmv, p.spend))}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.orders)}</td>
-              </tr>
+    <Frame res={res} from={from} to={to} goTab={goTab}>
+      {(d) => (
+        <>
+          <div className="flex rounded-xl bg-white/70 p-1 sm:w-fit">
+            {([["day", "Harian"], ["week", "Mingguan"], ["month", "Bulanan"]] as [Gran, string][]).map(([g, l]) => (
+              <button key={g} onClick={() => setGran(g)}
+                className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold ${gran === g ? "bg-primary text-primary-fg" : "text-ink hover:bg-primary/10"}`}>
+                {l}
+              </button>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </div>
 
-      <div className="grid gap-4 2xl:grid-cols-2">
-        <AggTable title="Top akaun TikTok (ikut GMV)" rows={byAcc.slice(0, 15)} label={(k) => `@${k}`} />
-        <AggTable title="Ikut akaun iklan" rows={byAdv} label={(k) => k} />
-      </div>
-    </div>
+          <RoomTotals rooms={rooms} prev={d.prev} />
+
+          <SpendGmvChart title={`LIVE — Spend & GMV ikut ${gran === "day" ? "hari" : gran === "week" ? "minggu" : "bulan"} (RM)`}
+            periods={periods.map((p) => ({ key: p.key, label: periodLabel(p.key, gran), spend: p.spend, gmv: p.gmv, note: `${p.lives} LIVE` }))} />
+
+          <div className="glass overflow-x-auto rounded-2xl">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
+                <tr>
+                  <th className="px-3 py-3 font-semibold">Tempoh</th>
+                  <th className="px-3 py-3 text-right font-semibold">LIVE</th>
+                  <th className="px-3 py-3 text-right font-semibold">Views</th>
+                  <th className="px-3 py-3 text-right font-semibold">Spend</th>
+                  <th className="px-3 py-3 text-right font-semibold">GMV</th>
+                  <th className="px-3 py-3 text-right font-semibold">ROAS</th>
+                  <th className="px-3 py-3 text-right font-semibold">Orders</th>
+                </tr>
+              </thead>
+              <tbody>
+                {periods.length === 0 ? (
+                  <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-fg">Tiada data dalam julat ini.</td></tr>
+                ) : [...periods].reverse().map((p) => (
+                  <tr key={p.key} className="border-b border-line/60 last:border-0">
+                    <td className="px-3 py-2 font-semibold text-ink">{periodLabel(p.key, gran)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{p.lives}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.views)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmtRM(p.spend)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmtRM(p.gmv)}</td>
+                    <td className="px-3 py-2 text-right font-semibold tabular-nums">{fmtRoas(roas(p.gmv, p.spend))}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.orders)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid gap-4 2xl:grid-cols-2">
+            <AggTable title="Top akaun TikTok (ikut GMV)" rows={byAcc.slice(0, 15)} label={(k) => `@${k}`} />
+            <AggTable title="Ikut akaun iklan" rows={byAdv} label={(k) => k} />
+          </div>
+        </>
+      )}
+    </Frame>
   );
 }
 
@@ -728,79 +684,6 @@ function AggTable({ title, rows, label }: { title: string; rows: Agg[]; label: (
   );
 }
 
-/**
- * Grouped bars, one RM axis (Spend and GMV share the unit). Spend = blue,
- * GMV = rose — validated pair (CVD ΔE 25.8). Legend + per-period hover
- * tooltip; the table above is the accessible view of the same numbers.
- */
-function SpendGmvChart({ periods, gran }: { periods: Agg[]; gran: Gran }) {
-  const [hover, setHover] = useState<number | null>(null);
-  if (periods.length === 0) return <p className="py-8 text-center text-sm text-muted-fg">Tiada data untuk carta.</p>;
-
-  const W = 720, H = 240, L = 56, R = 8, T = 12, B = 28;
-  const max = Math.max(1, ...periods.map((p) => Math.max(p.spend, p.gmv)));
-  const raw = max / 4;
-  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
-  const top = Math.ceil(max / step) * step;
-  const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
-  const pw = (W - L - R) / periods.length;
-  const bw = Math.max(2, Math.min(22, (pw - 6) / 2 - 1));
-  const y = (v: number) => T + (H - T - B) * (1 - v / top);
-  const bar = (x: number, v: number) => {
-    const y0 = H - B, y1 = y(v), h = y0 - y1;
-    if (h <= 0) return "";
-    const r = Math.min(4, h, bw / 2);
-    return `M${x},${y0} V${y1 + r} Q${x},${y1} ${x + r},${y1} H${x + bw - r} Q${x + bw},${y1} ${x + bw},${y1 + r} V${y0} Z`;
-  };
-  const every = Math.ceil(periods.length / 10);
-  const hp = hover != null ? periods[hover] : null;
-
-  return (
-    <div className="relative">
-      <div className="mb-2 flex gap-4 text-xs text-ink">
-        <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#2563eb" }} />Spend</span>
-        <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#e11d48" }} />GMV</span>
-      </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img"
-        aria-label="Carta Spend dan GMV mengikut tempoh" onMouseLeave={() => setHover(null)}>
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#fecdd3" strokeWidth={1} />
-            <text x={L - 6} y={y(t) + 4} textAnchor="end" fontSize={10} fill="#64748b">
-              {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : Number.isInteger(t) ? t : t.toFixed(1)}
-            </text>
-          </g>
-        ))}
-        {periods.map((p, i) => {
-          const cx = L + pw * i + pw / 2;
-          return (
-            <g key={p.key}>
-              {hover === i && <rect x={L + pw * i} y={T} width={pw} height={H - T - B} fill="#e11d48" opacity={0.05} />}
-              <path d={bar(cx - bw - 1, p.spend)} fill="#2563eb" />
-              <path d={bar(cx + 1, p.gmv)} fill="#e11d48" />
-              {i % every === 0 && (
-                <text x={cx} y={H - 10} textAnchor="middle" fontSize={10} fill="#64748b">{periodLabel(p.key, gran)}</text>
-              )}
-              <rect x={L + pw * i} y={T} width={pw} height={H - T} fill="transparent"
-                onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} />
-            </g>
-          );
-        })}
-      </svg>
-      {hp && hover != null && (
-        <div className="pointer-events-none absolute top-8 z-10 rounded-xl border border-line bg-white px-3 py-2 text-xs shadow-lift"
-          style={{ left: `${Math.min(80, Math.max(0, ((L + pw * hover + pw / 2) / W) * 100 - 8))}%` }}>
-          <p className="mb-1 font-bold text-ink">{periodLabel(hp.key, gran)}</p>
-          <p className="text-ink">Spend: <b>{fmtRM(hp.spend)}</b></p>
-          <p className="text-ink">GMV: <b>{fmtRM(hp.gmv)}</b></p>
-          <p className="text-ink">ROAS: <b>{fmtRoas(roas(hp.gmv, hp.spend))}</b> · {hp.lives} LIVE</p>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /* ── Sambungan ──────────────────────────────────────────────────── */
 
 const CB_ERRORS: Record<string, string> = {
@@ -812,7 +695,7 @@ const CB_ERRORS: Record<string, string> = {
 
 function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b: boolean) => void }) {
   const params = useSearchParams();
-  const { data, loading, error, reload } = useBrandData("view=connection");
+  const { data, loading, error, reload } = useJson<RoomsResp>("/api/brand/data?view=connection");
   useEffect(() => { if (data) onDemo(!!data.connection?.demo); }, [data, onDemo]);
   const [busy, setBusy] = useState<string | null>(null);
   const conn = data?.connection ?? null;
@@ -914,7 +797,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           {!conn ? (
             <>
               <p className="mb-4 text-sm text-muted-fg">
-                Sambung akaun iklan TikTok anda. Kami hanya <b>membaca</b> laporan GMV Max LIVE — tiada iklan diubah.
+                Sambung akaun iklan TikTok anda. Kami hanya <b>membaca</b> laporan iklan (GMV Max + laporan asas) — tiada iklan diubah.
               </p>
               {pending ? (
                 <>
@@ -950,13 +833,17 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 {conn.demo
                   ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />DEMO</span>
                   : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />Bersambung</span>}
-                {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">Segerak gagal</span>}
+                {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">Segerak ada ralat</span>}
+                {!conn.demo && conn.history_status !== "done" && (
+                  <span className="chip bg-sky-100 text-sky-800"><History className="h-3 w-3" aria-hidden="true" />Sedang tarik sejarah data…</span>
+                )}
               </div>
               <dl className="mb-4 grid grid-cols-2 gap-2 text-sm">
                 <div><dt className="text-xs text-muted-fg">Disambung</dt><dd className="font-semibold">{conn.connected_at ? `${fmtDate(conn.connected_at.slice(0, 10))} ${hm(conn.connected_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">Segerak terakhir</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
+                <div><dt className="text-xs text-muted-fg">Data bermula</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
-              {conn.last_error && <p className="mb-3 rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{conn.last_error}</p>}
+              {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{conn.last_error}</p>}
               <div className="flex flex-wrap gap-2">
                 <button className="btn !py-2" onClick={syncNow} disabled={!!busy}>
                   <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />Segerak sekarang
@@ -970,7 +857,10 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                   <Unplug className="h-4 w-4" aria-hidden="true" />Putuskan
                 </button>
               </div>
-              <p className="mt-2 text-xs text-muted-fg">Segerak automatik setiap ~10 minit (hari ini + semalam).</p>
+              <p className="mt-2 text-xs text-muted-fg">
+                Segerak automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini
+                sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).
+              </p>
             </>
           )}
         </div>
@@ -1009,11 +899,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-fg">Tiada akaun iklan yang dibenarkan.</td></tr>
               ) : links.map((l) => {
                 const usable = !!l.store_id && l.gmv_max_available;
-                const key = `${l.advertiser_id}:${l.store_id}`;
+                const k = `${l.advertiser_id}:${l.store_id}`;
                 return (
-                  <tr key={key} className="border-t border-line/60">
+                  <tr key={k} className="border-t border-line/60">
                     <td className="px-4 py-2.5">
-                      <input type="checkbox" checked={l.selected} disabled={!usable || busy === key}
+                      <input type="checkbox" checked={l.selected} disabled={!usable || busy === k}
                         onChange={(e) => pick(l, e.target.checked)} aria-label={`Guna ${l.advertiser_name ?? l.advertiser_id}`} />
                     </td>
                     <td className="px-4 py-2.5">
@@ -1043,9 +933,9 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
         <div className="glass rounded-2xl p-5 text-sm">
           <p className="mb-2 flex items-center gap-2 font-bold text-ink"><Info className="h-4 w-4 text-accent" aria-hidden="true" />Perkara belum disahkan</p>
           <ul className="list-disc space-y-1 pl-5 text-muted-fg">
-            <li>Kependaman data: laporan GMV Max mungkin lewat beberapa minit; <i>net cost</i> boleh lewat sehingga 11 jam (kami guna <i>cost</i>).</li>
+            <li>Kependaman data: laporan GMV Max mungkin lewat beberapa minit; <i>net cost</i> boleh lewat sehingga 11 jam.</li>
             <li>Sama ada <i>live_views</i> API sama dengan angka &quot;views&quot; di dashboard LIVE TikTok.</li>
-            <li>Metrik per-room (ROAS, orders, GMV) bergantung pada sokongan laporan GMV Max untuk setiap LIVE.</li>
+            <li>Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.</li>
             <li>Zon waktu akaun iklan dianggap waktu Malaysia (UTC+8); mata wang dianggap MYR.</li>
             <li>Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.</li>
           </ul>
@@ -1053,7 +943,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
         <div className="glass rounded-2xl p-5 text-sm">
           <p className="mb-2 flex items-center gap-2 font-bold text-ink"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />Keselamatan data</p>
           <ul className="list-disc space-y-1 pl-5 text-muted-fg">
-            <li>Akses <b>baca sahaja</b> — laporan GMV Max & maklumat akaun iklan.</li>
+            <li>Akses <b>baca sahaja</b> — laporan iklan & maklumat akaun iklan.</li>
             <li>Token disulitkan (AES-256-GCM) sebelum disimpan.</li>
             <li>Tiada data peribadi pembeli disimpan.</li>
             <li>&quot;Putuskan&quot; membatalkan token & memadam semua data TikTok brand ini.</li>

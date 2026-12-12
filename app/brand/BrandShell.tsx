@@ -278,7 +278,7 @@ function Stat({ Icon, label, value, sub }: { Icon: any; label: string; value: st
       <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
         <Icon className="h-3.5 w-3.5" aria-hidden="true" />{label}
       </p>
-      <p className="mt-1 text-xl font-extrabold tabular-nums text-ink">{value}</p>
+      <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl">{value}</p>
       {sub && <p className="text-xs text-muted-fg">{sub}</p>}
     </div>
   );
@@ -289,7 +289,7 @@ function Totals({ rooms }: { rooms: Room[] }) {
     { views: 0, spend: 0, gmv: 0, orders: 0 }
   );
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       <Stat Icon={Radio} label="LIVE" value={fmtNum(rooms.length)} />
       <Stat Icon={Eye} label="Views" value={fmtNum(t.views)} />
       <Stat Icon={Wallet} label="Spend" value={fmtRM(t.spend)} />
@@ -337,7 +337,7 @@ function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: b
           Tiada LIVE GMV Max yang sedang berjalan menurut TikTok.
         </div>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {rooms.map((r) => (
             <div key={r.id} className="glass rounded-2xl p-4">
               <div className="mb-2 flex items-start justify-between gap-2">
@@ -355,7 +355,7 @@ function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: b
                 {productOf(r, catalogue)} · {r.campaign_name || r.campaign_id}
               </p>
               <p className="mb-3 truncate text-xs text-muted-fg">{r.advertiser_name || r.advertiser_id}</p>
-              <dl className="grid grid-cols-3 gap-2 text-sm">
+              <dl className="grid grid-cols-3 gap-x-4 gap-y-2 text-sm">
                 <div><dt className="text-[11px] uppercase text-muted-fg">Mula</dt><dd className="font-semibold tabular-nums">{fmtTime(hm(r.launched_at))}</dd></div>
                 <div><dt className="text-[11px] uppercase text-muted-fg">Tempoh</dt><dd className="font-semibold tabular-nums">{r.duration || "—"}</dd></div>
                 <div><dt className="text-[11px] uppercase text-muted-fg">Views</dt><dd className="font-semibold tabular-nums">{fmtNum(r.live_views)}</dd></div>
@@ -684,7 +684,7 @@ function SummaryTab({ onDemo, goTab }: { onDemo: (b: boolean) => void; goTab: (k
         </table>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 2xl:grid-cols-2">
         <AggTable title="Top akaun TikTok (ikut GMV)" rows={byAcc.slice(0, 15)} label={(k) => `@${k}`} />
         <AggTable title="Ikut akaun iklan" rows={byAdv} label={(k) => k} />
       </div>
@@ -735,9 +735,11 @@ function SpendGmvChart({ periods, gran }: { periods: Agg[]; gran: Gran }) {
 
   const W = 720, H = 240, L = 56, R = 8, T = 12, B = 28;
   const max = Math.max(1, ...periods.map((p) => Math.max(p.spend, p.gmv)));
-  const step = Math.pow(10, Math.floor(Math.log10(max)));
+  const raw = max / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
   const top = Math.ceil(max / step) * step;
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
+  const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
   const pw = (W - L - R) / periods.length;
   const bw = Math.max(2, Math.min(22, (pw - 6) / 2 - 1));
   const y = (v: number) => T + (H - T - B) * (1 - v / top);
@@ -762,7 +764,7 @@ function SpendGmvChart({ periods, gran }: { periods: Agg[]; gran: Gran }) {
           <g key={t}>
             <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#fecdd3" strokeWidth={1} />
             <text x={L - 6} y={y(t) + 4} textAnchor="end" fontSize={10} fill="#64748b">
-              {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : t.toFixed(0)}
+              {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : Number.isInteger(t) ? t : t.toFixed(1)}
             </text>
           </g>
         ))}

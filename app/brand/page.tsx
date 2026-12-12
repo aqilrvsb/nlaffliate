@@ -19,6 +19,9 @@ export default async function BrandPage() {
     const real = await getRealSession();
     if (!real) redirect("/login");
     if (real.role === "admin") redirect("/admin?tab=brandacc");
+    // A brand session whose account was deactivated/deleted: "/" would send it
+    // straight back here (loop), so go to the login page instead.
+    if (real.role === "brand") redirect("/login");
     redirect("/");
   }
   const catalogue = await brandCatalogue(ctx.brandUserId);

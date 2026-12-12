@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { decryptToken, revokeToken, tiktokConfigured } from "@/lib/tiktokAds";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -127,11 +128,29 @@ export async function DELETE(req: Request, { params }: { params: { id: string } 
     };
   } else if (target.role === "brand") {
     impact = {
-      tiktok_live_rooms: await count(
-        "SELECT COUNT(*)::int AS n FROM tiktok_live_rooms WHERE brand_user_id = ?"
+      tiktok_ads_connection: await count(
+        "SELECT COUNT(*)::int AS n FROM tiktok_ads_connections WHERE brand_user_id = ?"
       ),
       tiktok_ad_accounts: await count(
         "SELECT COUNT(*)::int AS n FROM tiktok_ads_links WHERE brand_user_id = ?"
+      ),
+      tiktok_live_rooms: await count(
+        "SELECT COUNT(*)::int AS n FROM tiktok_live_rooms WHERE brand_user_id = ?"
+      ),
+      tiktok_gmv_report_rows: await count(
+        `SELECT ((SELECT COUNT(*) FROM tiktok_gmv_campaign_daily WHERE brand_user_id = $1)
+               + (SELECT COUNT(*) FROM tiktok_gmv_product_daily WHERE brand_user_id = $1)
+               + (SELECT COUNT(*) FROM tiktok_gmv_creative_daily WHERE brand_user_id = $1)
+               + (SELECT COUNT(*) FROM tiktok_ttam_daily WHERE brand_user_id = $1))::int AS n`
+      ),
+      tiktok_shop_connection: await count(
+        "SELECT COUNT(*)::int AS n FROM tiktok_shop_connections WHERE brand_user_id = ?"
+      ),
+      tiktok_shop_rows: await count(
+        `SELECT ((SELECT COUNT(*) FROM tiktok_shop_daily WHERE brand_user_id = $1)
+               + (SELECT COUNT(*) FROM tiktok_shop_lives WHERE brand_user_id = $1)
+               + (SELECT COUNT(*) FROM tiktok_shop_product_daily WHERE brand_user_id = $1)
+               + (SELECT COUNT(*) FROM tiktok_shop_video_daily WHERE brand_user_id = $1))::int AS n`
       ),
     };
   } else {
@@ -168,6 +187,20 @@ export async function DELETE(req: Request, { params }: { params: { id: string } 
     );
   }
 
+  if (target.role === "brand") {
+    // Best effort: tell TikTok to revoke the ads token (as Putuskan does). The
+    // Shop token has no revoke API — deleting the rows below wipes it from us.
+    const conn = await db
+      .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+      .get<{ demo: boolean; access_token_enc: string | null }>(id);
+    if (conn && !conn.demo && conn.access_token_enc && tiktokConfigured()) {
+      await revokeToken(decryptToken(conn.access_token_enc)).catch(() => null);
+    }
+    // Store-install claims this brand used (used_by is SET NULL, not cascade).
+    await db.prepare("DELETE FROM tiktok_shop_claims WHERE used_by = ?").run(id);
+  }
+  // Every brand_user_id table (TikTok ads + shop connections, tokens, links,
+  // reports, shop analytics, brand_user_brands, account map) cascades from users.
   await db.prepare("DELETE FROM users WHERE id = ?").run(id);
   return NextResponse.json({ ok: true, deleted: target.name, impact });
 }

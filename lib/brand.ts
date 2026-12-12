@@ -30,7 +30,13 @@ export async function getBrandContext(): Promise<BrandContext | null> {
   if (!real) return null;
 
   if (real.role === "brand") {
-    return { brandUserId: real.id, name: real.name, staff_id: real.staff_id, viaAdmin: false };
+    // Re-checked every request: a brand deactivated or deleted by admin loses
+    // access at once, not when its 7-day session cookie expires.
+    const me = await db
+      .prepare("SELECT name, staff_id, activated FROM users WHERE id = ? AND role = 'brand'")
+      .get<{ name: string; staff_id: string | null; activated: boolean }>(real.id);
+    if (!me || !me.activated) return null;
+    return { brandUserId: real.id, name: me.name, staff_id: me.staff_id ?? real.staff_id, viaAdmin: false };
   }
 
   if (real.role === "admin") {

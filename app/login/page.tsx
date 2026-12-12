@@ -24,6 +24,13 @@ export default function LoginPage() {
     const data = await res.json();
     setLoading(false);
     if (!res.ok) return setError(data.error || "Login failed");
+    // Only the TikTok Shop install claim may ask to come back here (no open redirect).
+    const next = new URLSearchParams(window.location.search).get("next") || "";
+    if (/^\/tiktok-shop\/claim\?c=[a-f0-9]{32}$/.test(next)) {
+      router.push(next);
+      router.refresh();
+      return;
+    }
     router.push(
       data.role === "admin" ? "/admin"
         : data.role === "brand" ? "/brand"

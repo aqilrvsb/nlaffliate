@@ -12,6 +12,7 @@ import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
 export type Connection = {
   demo: boolean; scope: string | null; connected_at: string | null; last_sync_at: string | null;
   last_sync_ok: boolean | null; last_error: string | null; history_status?: string;
+  links_total?: number; links_selected?: number;
 };
 export type Base = {
   configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;
@@ -166,13 +167,24 @@ export function SyncStamp({ c }: { c: Connection | null }) {
  */
 export function rangeState(base: Base | null, from: string, to: string) {
   const dataFrom = base?.data_from ?? null;
-  const backfilling = !!base?.connection && !base.connection.demo && base.connection.history_status !== "done";
-  return { dataFrom, backfilling, blocked: !!dataFrom && to < dataFrom, partial: !!dataFrom && from < dataFrom && to >= dataFrom };
+  const real = !!base?.connection && !base.connection.demo;
+  // A real connection with no ad account ticked (or none found) has nothing to sync.
+  const noLinks = real && (base!.connection!.links_selected ?? 0) === 0;
+  const backfilling = real && !noLinks && base!.connection!.history_status !== "done";
+  return { dataFrom, backfilling, noLinks, blocked: !!dataFrom && to < dataFrom, partial: !!dataFrom && from < dataFrom && to >= dataFrom };
 }
 export function RangeNotes({ base, from, to }: { base: Base | null; from: string; to: string }) {
   const s = rangeState(base, from, to);
   return (
     <>
+      {s.noLinks && (
+        <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {(base?.connection?.links_total ?? 0) === 0
+            ? "Akaun TikTok yang disambung tiada akaun iklan GMV Max — tiada data untuk ditarik. Semak tab Sambungan."
+            : "Tiada akaun iklan dipilih — tandakan akaun iklan & kedai anda di tab Sambungan."}
+        </p>
+      )}
       {s.backfilling && (
         <p className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />

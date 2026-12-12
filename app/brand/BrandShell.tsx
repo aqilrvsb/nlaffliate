@@ -834,7 +834,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                   ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />DEMO</span>
                   : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />Bersambung</span>}
                 {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">Segerak ada ralat</span>}
-                {!conn.demo && conn.history_status !== "done" && (
+                {!conn.demo && (conn.links_selected ?? 0) > 0 && conn.history_status !== "done" && (
                   <span className="chip bg-sky-100 text-sky-800"><History className="h-3 w-3" aria-hidden="true" />Sedang tarik sejarah data…</span>
                 )}
               </div>
@@ -844,6 +844,20 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 <div><dt className="text-xs text-muted-fg">Data bermula</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
               {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{conn.last_error}</p>}
+              {!conn.demo && links.length === 0 && (
+                <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  <p className="font-semibold">Tiada akaun iklan ditemui</p>
+                  <p className="mt-1 text-xs">
+                    Akaun TikTok for Business yang disambung tiada akaun iklan (atau tiada akses Admin/Operator padanya).
+                    Putuskan sambungan, kemudian sambung semula menggunakan akaun yang menjalankan iklan GMV Max kedai anda.
+                  </p>
+                </div>
+              )}
+              {!conn.demo && links.length > 0 && (conn.links_selected ?? 0) === 0 && (
+                <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Tiada akaun iklan dipilih lagi — tandakan pasangan akaun iklan & kedai anda dalam jadual di bawah untuk mula segerak.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button className="btn !py-2" onClick={syncNow} disabled={!!busy}>
                   <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />Segerak sekarang
@@ -896,7 +910,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             </thead>
             <tbody>
               {links.length === 0 ? (
-                <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-fg">Tiada akaun iklan yang dibenarkan.</td></tr>
+                <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-fg">Tiada akaun iklan ditemui untuk akaun TikTok ini.</td></tr>
               ) : links.map((l) => {
                 const usable = !!l.store_id && l.gmv_max_available;
                 const k = `${l.advertiser_id}:${l.store_id}`;

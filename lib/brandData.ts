@@ -12,6 +12,8 @@ export type BrandConn = {
   demo: boolean; scope: string | null; connected_at: string | null;
   last_sync_at: string | null; last_sync_ok: boolean | null; last_error: string | null;
   history_status: string;
+  /** Ad account × store pairs found, and how many are ticked for sync. */
+  links_total: number; links_selected: number;
 };
 
 const CONN_SQL = `
@@ -22,6 +24,9 @@ const CONN_SQL = `
          to_char(COALESCE(history_cursor,
            (SELECT MIN(stat_date) FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id)),
            'YYYY-MM-DD') AS data_from,
+         (SELECT COUNT(*)::int FROM tiktok_ads_links l WHERE l.brand_user_id = c.brand_user_id) AS links_total,
+         (SELECT COUNT(*)::int FROM tiktok_ads_links l
+           WHERE l.brand_user_id = c.brand_user_id AND l.selected AND l.store_id <> '') AS links_selected,
          (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes') AS stale
     FROM tiktok_ads_connections c WHERE brand_user_id = ?`;
 
@@ -43,6 +48,7 @@ export async function loadBrandBase(bid: number) {
           demo: !!conn.demo, scope: conn.scope, connected_at: conn.connected_at,
           last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
           history_status: conn.history_status,
+          links_total: Number(conn.links_total ?? 0), links_selected: Number(conn.links_selected ?? 0),
         }
       : null,
   };

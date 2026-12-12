@@ -339,9 +339,9 @@ function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: b
       ) : (
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {rooms.map((r) => (
-            <div key={r.id} className="glass rounded-2xl p-4">
+            <div key={r.id} className="glass min-w-0 rounded-2xl p-4">
               <div className="mb-2 flex items-start justify-between gap-2">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-extrabold text-ink">@{r.tt_account_name || "—"}</p>
                   {r.affiliate && (
                     <p className="truncate text-xs text-muted-fg">Affiliate: {r.affiliate}{r.marketer ? ` · Marketer: ${r.marketer}` : ""}</p>
@@ -355,7 +355,7 @@ function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: b
                 {productOf(r, catalogue)} · {r.campaign_name || r.campaign_id}
               </p>
               <p className="mb-3 truncate text-xs text-muted-fg">{r.advertiser_name || r.advertiser_id}</p>
-              <dl className="grid grid-cols-3 gap-x-4 gap-y-2 text-sm">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3 [&>div]:min-w-0 [&_dd]:break-words">
                 <div><dt className="text-[11px] uppercase text-muted-fg">Mula</dt><dd className="font-semibold tabular-nums">{fmtTime(hm(r.launched_at))}</dd></div>
                 <div><dt className="text-[11px] uppercase text-muted-fg">Tempoh</dt><dd className="font-semibold tabular-nums">{r.duration || "—"}</dd></div>
                 <div><dt className="text-[11px] uppercase text-muted-fg">Views</dt><dd className="font-semibold tabular-nums">{fmtNum(r.live_views)}</dd></div>

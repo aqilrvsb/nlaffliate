@@ -553,10 +553,20 @@ function TodayLiveCard({ shop }: { shop: ShopConn }) {
 const hh2 = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
 /** Today's whole-shop GMV in real time — the same-day figure the T+1 daily lists lack. */
+/** Current hour of the day in Malaysia (0–23). */
+const hourMY = () => new Date(Date.now() + 8 * 3600_000).getUTCHours();
+/** "13-12-2026 08:00" from a MYT wall-clock "YYYY-MM-DDTHH:MM:SS". */
+const fmtStamp = (s: string) => `${fmtDate(s.slice(0, 10))} ${s.slice(11, 16)}`;
+
 function TodayShopCard({ shop, spend }: { shop: ShopConn; spend?: number }) {
-  const t = shop.today_shop?.date === todayMY() ? shop.today_shop : null;
+  const raw = shop.today_shop?.date === todayMY() ? shop.today_shop : null;
+  // TikTok's latest_available_timestamp (stored as MYT wall clock) must fall on today, or the
+  // reading is not today's data (a stale stamp from an earlier day — seen on sandbox shops).
+  const t = raw?.ready_at && raw.ready_at.slice(0, 10) === raw.date ? raw : null;
+  const stale = raw && !t ? raw.ready_at : null;
+  const lastH = t ? Math.min(hourMY(), Number(t.ready_at!.slice(11, 13))) : -1;
   const [hover, setHover] = useState<number | null>(null);
-  const hours = t ? Array.from({ length: 24 }, (_, h) => t.hours.find((x) => x.hour === h) ?? null) : [];
+  const hours = t ? Array.from({ length: 24 }, (_, h) => (h <= lastH ? t.hours.find((x) => x.hour === h) ?? null : null)) : [];
   const max = Math.max(1, ...hours.map((x) => x?.gmv ?? 0));
   const hv = hover != null ? hours[hover] : null;
   const W = 480, H = 64, pw = W / 24, bw = pw - 4;
@@ -608,12 +618,16 @@ function TodayShopCard({ shop, spend }: { shop: ShopConn; spend?: number }) {
             </p>
           </div>
           <p className="mt-1 text-xs text-muted-fg">
-            TikTok Shop Analytics (prestasi kedai ikut jam){t.ready_at ? ` · data sehingga ${t.ready_at.slice(11, 16)}` : ""}.
+            TikTok Shop Analytics (prestasi kedai ikut jam) · data sehingga {t.ready_at!.slice(11, 16)} (waktu Malaysia).
             Pecahan LIVE / Video / Kad produk, produk & video muncul esok (T+1).
           </p>
         </>
       ) : (
-        <p className="mt-1 text-sm text-muted-fg">Belum ada bacaan hari ini — dikemas kini setiap ~10 minit.</p>
+        <p className="mt-1 text-sm text-muted-fg">
+          {stale
+            ? `Belum ada data hari ini daripada TikTok — data ikut jam terkini: ${fmtStamp(stale)}.`
+            : "Belum ada bacaan hari ini — dikemas kini setiap ~10 minit."}
+        </p>
       )}
     </div>
   );
@@ -626,15 +640,25 @@ type HourSpendRow = { date: string; hour: number; cost: number; ad_gmv: number }
 
 export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
-  const res = useShop<ShopBase & { rows: HourShopRow[]; spend: HourSpendRow[]; hourly_from: string | null }>("hourly", from, to);
+  const res = useShop<ShopBase & { rows: HourShopRow[]; spend: HourSpendRow[]; hourly_from: string | null; hourly_ready: string | null }>("hourly", from, to);
   const [hover, setHover] = useState<number | null>(null);
   return (
     <ShopSection res={res} goTab={goTab} from={from} realtime uses={["hourly"]}
       what="GMV seluruh kedai ikut jam (termasuk organik)" title="Seluruh kedai ikut jam — GMV kedai vs spend GMV Max LIVE">
       {(d) => {
         const rows = d.rows ?? [], spend = d.spend ?? [];
+        const today = todayMY();
+        // TikTok has nothing for today yet when its latest-ready stamp is from an earlier day.
+        const notToday = to >= today && (!d.hourly_ready || d.hourly_ready.slice(0, 10) < today);
+        const lag = notToday && (
+          <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
+            Belum ada data kedai ikut jam untuk hari ini daripada TikTok
+            {d.hourly_ready ? ` — data terkini: ${fmtStamp(d.hourly_ready)}` : ""}.
+            {from < today ? " Hari-hari sebelumnya dipaparkan di bawah." : " Pilih Semalam atau 7 hari."}
+          </p>
+        );
         if (!rows.length)
-          return (
+          return lag || (
             <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
               Tiada data kedai ikut jam dalam julat ini. TikTok hanya menyimpan prestasi kedai ikut jam untuk 30 hari terakhir
               {d.hourly_from ? ` — data bermula ${fmtDate(d.hourly_from)}` : ""}.
@@ -661,6 +685,7 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
         ];
         return (
           <>
+            {lag}
             <div className="grid gap-2 md:grid-cols-3">
               {top.map((s, i) => (
                 <div key={s.h} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
@@ -716,6 +741,170 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
               GMV kedai ikut jam = TikTok Shop Analytics (Get Shop Performance Per Hour — semua sumber, termasuk organik, masa nyata
               untuk hari ini; TikTok simpan 30 hari). Spend = laporan GMV Max LIVE ikut jam (stat_time_hour); kempen Product GMV Max
               tiada laporan ikut jam. Dijumlah ikut jam-dalam-hari untuk julat yang dipilih.
+            </Note>
+          </>
+        );
+      }}
+    </ShopSection>
+  );
+}
+
+/* ── Reporting Sheet: 20-minute slots from per-minute LIVE curves ── */
+
+type SheetSlot = { slot: number; viewers: number; peak: number; gmv: number; orders: number; views: number; minutes: number; lives: number };
+type SheetHour = { hour: number; cost: number; cost_all: number; ad_gmv: number; bids: number[] | null };
+type SheetLive = {
+  live_id: string; account_type: string; title: string | null; creator_username: string | null;
+  start: string; end: string | null; running: boolean; gmv: number; minutes_status: string | null;
+};
+type SheetResp = ShopBase & { date: string; days: { date: string; lives: number }[]; slots: SheetSlot[]; hours: SheetHour[]; lives: SheetLive[] };
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const h12 = (h: number) => `${h % 12 || 12}.00 ${h < 12 || h === 24 ? "AM" : "PM"}`;
+/** Same 12 sessions × 6 slots as the marketer's Reporting Sheet ("8.00 PM - 10.00 PM", slots 8.1 … 8.6). */
+const SHEET = Array.from({ length: 12 }, (_, i) => ({ i, label: `${h12(2 * i)} - ${h12(2 * i + 2)}` }));
+const MIN_STATUS: Record<string, string> = { done: "", empty: "TikTok tiada data seminit", error: "gagal — cuba semula dalam 6 jam" };
+
+export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const [day, setDay] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const pick = day && day >= from && day <= to ? `&date=${day}` : "";
+  const res = useJson<SheetResp>(`/api/brand/shop?view=sheet&from=${from}&to=${to}${pick}`);
+  return (
+    <ShopSection res={res} goTab={goTab} from={from} realtime uses={["live minutes", "live OFFICIAL", "live MARKETING"]}
+      what="Reporting Sheet 20 minit (LIVE rasmi & marketing)" title="Reporting Sheet — slot 20 minit (LIVE rasmi & marketing)">
+      {(d) => {
+        const slots = new Map((d.slots ?? []).map((s) => [s.slot, s]));
+        const hours = new Map((d.hours ?? []).filter((h) => h.cost > 0).map((h) => [h.hour, h]));
+        const otherCost = sum(d.hours ?? [], (h) => h.cost_all - h.cost);
+        const lives = d.lives ?? [];
+        const days = d.days ?? [];
+        const used = SHEET.filter((ss) => all
+          || [0, 1, 2, 3, 4, 5].some((j) => slots.has(ss.i * 6 + j)) || [0, 1].some((k) => hours.has(ss.i * 2 + k)));
+        const tGmv = sum(d.slots ?? [], (s) => s.gmv), tCost = sum(d.hours ?? [], (h) => h.cost);
+        const tMin = sum(d.slots ?? [], (s) => s.minutes);
+        const peak = Math.max(0, ...(d.slots ?? []).map((s) => s.peak));
+        const pending = lives.filter((l) => l.running || !l.minutes_status).length;
+        const opts = days.some((x) => x.date === d.date) ? days : [{ date: d.date, lives: 0 }, ...days];
+        const R = "px-2 py-1 text-right tabular-nums";
+        return (
+          <>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="text-xs font-semibold text-ink">
+                Tarikh
+                <select className="input mt-1 block !py-1.5 text-sm" value={d.date} onChange={(e) => setDay(e.target.value)}>
+                  {opts.map((x) => (
+                    <option key={x.date} value={x.date}>{fmtDate(x.date)}{x.lives ? ` · ${x.lives} LIVE` : " · tiada data seminit"}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 pb-1.5 text-xs text-ink">
+                <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Tunjuk semua 12 sesi
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <Kpi Icon={TrendingUp} label="G.Revenue (LIVE)" value={fmtRM(tGmv)} neutral />
+              <Kpi Icon={Wallet} label="Cost (GMV Max LIVE)" value={fmtRM(tCost)} neutral />
+              <Kpi Icon={Gauge} label="ROI" value={tCost > 0 && slots.size ? fmtRoas(roas(tGmv, tCost)) : "—"} neutral />
+              <Kpi Icon={Users} label="Puncak penonton" value={fmtNum(peak)} neutral />
+              <Kpi Icon={Clock} label="D.Time" value={`${Math.floor(tMin / 60)}j ${tMin % 60}m`} neutral />
+              <Kpi Icon={Radio} label="LIVE" value={fmtNum(lives.length)} neutral />
+            </div>
+            {!slots.size && (
+              <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
+                {lives.length === 0
+                  ? `Tiada LIVE akaun rasmi / marketing pada ${fmtDate(d.date)}.`
+                  : pending
+                    ? `${pending} LIVE pada ${fmtDate(d.date)} belum ada data seminit — TikTok hanya beri selepas LIVE tamat; disegerak dalam ~10 minit.`
+                    : `TikTok tiada data seminit untuk LIVE pada ${fmtDate(d.date)}.`}
+              </p>
+            )}
+            {used.length > 0 && (
+              <div className="overflow-x-auto rounded-2xl border border-line bg-white/70">
+                <table className="w-full min-w-[820px] text-sm">
+                  <caption className="sr-only">Reporting Sheet {fmtDate(d.date)} — slot 20 minit</caption>
+                  <thead className="bg-primary/[0.06] text-xs text-ink">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-bold">Sesi</th>
+                      <th className="px-2 py-2 text-left font-bold">Masa</th>
+                      <th className="px-2 py-2 text-right font-bold" title="Purata penonton seminit dalam slot">C.Viewers</th>
+                      <th className="px-2 py-2 text-right font-bold" title="Sasaran ROAS kempen GMV Max LIVE (ikut jam)">R.Target</th>
+                      <th className="px-2 py-2 text-right font-bold">G.Revenue</th>
+                      <th className="px-2 py-2 text-right font-bold" title="Spend GMV Max LIVE ikut jam">Cost</th>
+                      <th className="px-2 py-2 text-right font-bold" title="Tiada dalam API TikTok">V.Boost</th>
+                      <th className="px-2 py-2 text-right font-bold" title="Tiada dalam API TikTok">C.V.Boost</th>
+                      <th className="px-2 py-2 text-right font-bold">D.Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {used.flatMap((ss) => [0, 1, 2, 3, 4, 5].map((j) => {
+                      const s = ss.i * 6 + j, h = Math.floor(s / 3), m = (s % 3) * 20;
+                      const sl = slots.get(s), hr = hours.get(h);
+                      return (
+                        <tr key={s} className={j === 0 ? "border-t-2 border-line" : "border-t border-line/40"}>
+                          {j === 0 && <th rowSpan={6} scope="rowgroup" className="whitespace-nowrap px-3 py-1 text-left align-top text-xs font-bold text-ink">{ss.label}</th>}
+                          <td className="whitespace-nowrap px-2 py-1 text-xs tabular-nums text-ink">
+                            {(2 * ss.i) % 12 || 12}.{j + 1} <span className="text-muted-fg">{pad2(h)}:{pad2(m)}–{pad2(h)}:{pad2(m + 19)}</span>
+                          </td>
+                          <td className={R} title={sl ? `Puncak ${fmtNum(sl.peak)} · ${fmtNum(sl.views)} views` : undefined}>{sl ? fmtNum(sl.viewers) : "—"}</td>
+                          {s % 3 === 0 && (
+                            <td rowSpan={3} className={`${R} border-l border-line/40 align-middle`}>
+                              {!hr?.bids?.length ? "—" : hr.bids.length > 2
+                                ? `${Math.min(...hr.bids).toFixed(2)}–${Math.max(...hr.bids).toFixed(2)}`
+                                : hr.bids.map((b) => b.toFixed(2)).join(" / ")}
+                            </td>
+                          )}
+                          <td className={`${R} font-semibold text-ink`} title={sl ? `${fmtNum(sl.orders)} SKU orders` : undefined}>{sl ? fmtRM(sl.gmv) : "—"}</td>
+                          {s % 3 === 0 && (
+                            <td rowSpan={3} className={`${R} border-x border-line/40 align-middle`}
+                              title={hr ? `GMV iklan LIVE ${fmtRM(hr.ad_gmv)}` : undefined}>{hr ? fmtRM(hr.cost) : "—"}</td>
+                          )}
+                          <td className={`${R} text-muted-fg`}>—</td>
+                          <td className={`${R} text-muted-fg`}>—</td>
+                          <td className={R}>{sl ? `${sl.minutes} min` : "—"}</td>
+                        </tr>
+                      );
+                    }))}
+                  </tbody>
+                  <tfoot className="border-t-2 border-line bg-primary/[0.04] text-xs font-bold text-ink">
+                    <tr>
+                      <td className="px-3 py-2" colSpan={2}>Jumlah</td>
+                      <td className={R}>puncak {fmtNum(peak)}</td>
+                      <td className={R} />
+                      <td className={R}>{fmtRM(tGmv)}</td>
+                      <td className={R}>{fmtRM(tCost)}</td>
+                      <td className={R} colSpan={2} />
+                      <td className={R}>{tMin} min</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+            {otherCost > 0.005 && (
+              <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-xs text-ink">
+                GMV Max LIVE juga berbelanja {fmtRM(otherCost)} pada {fmtDate(d.date)} untuk akaun lain (bukan akaun
+                LIVE rasmi / marketing kedai, cth. affiliate) — tidak dikira dalam Cost & ROI di atas. Lihat jadual ikut jam di bawah.
+              </p>
+            )}
+            {lives.length > 0 && (
+              <ul className="flex flex-wrap gap-2 text-xs">
+                {lives.map((l) => (
+                  <li key={l.live_id} className="rounded-lg border border-line bg-white/70 px-2.5 py-1 text-ink">
+                    <b>@{l.creator_username ?? "—"}</b> · {ACC[l.account_type] ?? l.account_type} · {l.start}–{l.end ?? "sedang LIVE"} · {fmtRM(l.gmv)}
+                    {l.running ? " · belum tamat" : !l.minutes_status ? " · menunggu data seminit"
+                      : MIN_STATUS[l.minutes_status] ? ` · ${MIN_STATUS[l.minutes_status]}` : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Note>
+              Sumber: TikTok Shop Analytics (LIVE Performance Per Minute) — hanya LIVE akaun rasmi & marketing yang sudah
+              tamat, 30 hari terakhir; LIVE affiliate tiada data seminit. C.Viewers = purata penonton seminit dalam slot
+              (LIVE serentak dijumlahkan; puncak dalam tooltip). G.Revenue = GMV LIVE semua sumber (organik + iklan).
+              D.Time = minit LIVE dalam slot. Cost & R.Target ikut jam (GMV Max LIVE, stat_time_hour) bagi kempen pada akaun
+              LIVE rasmi / marketing kedai sahaja — satu nilai untuk 3 slot jam itu; R.Target = sasaran ROAS kempen (roas_bid).
+              V.Boost / C.V.Boost: tiada dalam API TikTok.
             </Note>
           </>
         );

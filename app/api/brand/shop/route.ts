@@ -21,6 +21,8 @@ export const maxDuration = 30;
  *   lives      every LIVE (official / marketing / affiliate) + Iklan/Organik + Jurang iklan
  *   products   products over the range + GMV Max spend/GMV per product
  *   videos     videos over the range + whether GMV Max promoted them
+ *   hourly     whole-shop GMV per hour + GMV Max LIVE spend per hour (Masa Terbaik)
+ *   sheet      one day (&date=) as 20-min slots from per-minute LIVE curves (Reporting Sheet)
  */
 export async function GET(req: Request) {
   const ctx = await getBrandContext();
@@ -84,11 +86,76 @@ export async function GET(req: Request) {
         .all(bid, from, to);
       const covered = await db
         .prepare(
-          `SELECT to_char(MIN(stat_date), 'YYYY-MM-DD') AS first FROM tiktok_shop_hourly
-            WHERE brand_user_id = ? AND shop_id = ? AND hour >= 0`
+          `SELECT to_char(MIN(stat_date) FILTER (WHERE hour >= 0), 'YYYY-MM-DD') AS first,
+                  to_char(MAX(ready_at), 'YYYY-MM-DD"T"HH24:MI:SS') AS ready
+             FROM tiktok_shop_hourly WHERE brand_user_id = ? AND shop_id = ?`
         )
-        .get<{ first: string | null }>(bid, shop);
-      return out({ rows, spend, hourly_from: covered?.first ?? null });
+        .get<{ first: string | null; ready: string | null }>(bid, shop);
+      // ready = TikTok's latest_available_timestamp (MYT wall clock): data after it is not in yet.
+      return out({ rows, spend, hourly_from: covered?.first ?? null, hourly_ready: covered?.ready ?? null });
+    }
+
+    case "sheet": {
+      // Reporting Sheet — one day as 72 slots of 20 min. TikTok serves per-minute curves only for
+      // ENDED official/marketing LIVEs; cost and ROAS target are per hour (GMV Max LIVE, stat_time_hour).
+      const days = await db
+        .prepare(
+          `SELECT to_char(minute_at::date, 'YYYY-MM-DD') AS date, COUNT(DISTINCT live_id)::int AS lives
+             FROM tiktok_shop_live_minutes
+            WHERE brand_user_id = ? AND shop_id = ? AND minute_at >= ?::date AND minute_at < (?::date + 1)
+            GROUP BY 1 ORDER BY 1 DESC`
+        )
+        .all<{ date: string; lives: number }>(bid, shop, from, to);
+      const want = url.searchParams.get("date");
+      const date = isDate(want) && want >= from && want <= to ? want : days[0]?.date ?? to;
+      const slots = await db
+        .prepare(
+          `WITH m AS (
+             SELECT minute_at, SUM(viewers) AS viewers, SUM(gmv) AS gmv, SUM(sku_orders) AS orders,
+                    SUM(views) AS views, COUNT(*) AS lives
+               FROM tiktok_shop_live_minutes
+              WHERE brand_user_id = ? AND shop_id = ? AND minute_at >= ?::date AND minute_at < (?::date + 1)
+              GROUP BY minute_at)
+           SELECT EXTRACT(HOUR FROM minute_at)::int * 3 + EXTRACT(MINUTE FROM minute_at)::int / 20 AS slot,
+                  ROUND(AVG(viewers))::int AS viewers, MAX(viewers)::int AS peak, SUM(gmv)::float8 AS gmv,
+                  SUM(orders)::int AS orders, SUM(views)::float8 AS views, COUNT(*)::int AS minutes, MAX(lives)::int AS lives
+             FROM m GROUP BY 1 ORDER BY 1`
+        )
+        .all(bid, shop, date, date);
+      // A GMV Max LIVE campaign promotes one TikTok account; only campaigns on the shop's own
+      // (official / marketing) LIVE accounts belong against these curves. Other LIVE spend
+      // (e.g. affiliate creators) is returned as cost_all so the sheet can say it was left out.
+      const hours = await db
+        .prepare(
+          `WITH acc AS (
+             SELECT DISTINCT lower(ltrim(v.x, '@')) AS a
+               FROM tiktok_shop_lives l, LATERAL (VALUES (l.creator_username), (l.creator_nickname)) AS v(x)
+              WHERE l.brand_user_id = ? AND l.shop_id = ? AND v.x IS NOT NULL
+                AND l.account_type IN ('OFFICIAL_ACCOUNTS', 'MARKETING_ACCOUNTS')),
+           x AS (
+             SELECT EXTRACT(HOUR FROM h.stat_hour)::int AS hour, h.cost, h.gross_revenue, c.roas_bid::float8 AS bid,
+                    lower(ltrim(COALESCE(c.tt_account_name, ''), '@')) IN (SELECT a FROM acc) AS own
+               FROM tiktok_live_hourly h
+               LEFT JOIN tiktok_gmv_campaign_daily c
+                 ON c.brand_user_id = h.brand_user_id AND c.campaign_id = h.campaign_id AND c.stat_date = h.stat_hour::date
+              WHERE h.brand_user_id = ? AND h.stat_hour >= ?::date AND h.stat_hour < (?::date + 1) AND h.cost > 0)
+           SELECT hour, COALESCE(SUM(cost) FILTER (WHERE own), 0)::float8 AS cost, SUM(cost)::float8 AS cost_all,
+                  COALESCE(SUM(gross_revenue) FILTER (WHERE own), 0)::float8 AS ad_gmv,
+                  array_agg(DISTINCT bid) FILTER (WHERE own AND bid > 0) AS bids
+             FROM x GROUP BY 1 ORDER BY 1`
+        )
+        .all(bid, shop, bid, date, date);
+      const lives = await db
+        .prepare(
+          `SELECT live_id, account_type, title, creator_username, to_char(started_at, 'HH24:MI') AS start,
+                  to_char(ended_at, 'HH24:MI') AS "end", ended_at IS NULL AS running, gmv::float8 AS gmv, minutes_status
+             FROM tiktok_shop_lives
+            WHERE brand_user_id = ? AND shop_id = ? AND account_type IN ('OFFICIAL_ACCOUNTS', 'MARKETING_ACCOUNTS')
+              AND started_at < (?::date + 1) AND COALESCE(ended_at, started_at) >= ?::date
+            ORDER BY started_at`
+        )
+        .all(bid, shop, date, date);
+      return out({ date, days, slots, hours, lives });
     }
 
     case "summary": {

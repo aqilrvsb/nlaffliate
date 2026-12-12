@@ -9,7 +9,7 @@ import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import {
   type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Note, roas, fmtRoas, sum, useJson, useRange,
 } from "./kit";
-import { ShopBaseHint, ShopLinks, ShopHourSection } from "./tabsShop";
+import { ShopBaseHint, ShopLinks, ShopHourSection, ShopSheetSection } from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -317,6 +317,8 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
   ];
   return (
+    <div className="space-y-4">
+    <ShopSheetSection goTab={goTab} />
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
         const rows = d.rows ?? [];
@@ -328,12 +330,13 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
               csvName={`reporting-sheet-${from}_${to}.csv`} minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.hour}`} />
             <Note>
               Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun
-              TikTok. Sasaran / boost manual tidak dipaparkan kerana tiada dalam API.
+              TikTok. Slot 20 minit & R.Target ada di bahagian atas; V.Boost / C.V.Boost tiada dalam API.
             </Note>
           </>
         );
       }}
     </Frame>
+    </div>
   );
 }
 

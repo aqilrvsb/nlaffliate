@@ -702,10 +702,61 @@ export async function seedShopDemo(bid: number): Promise<number> {
       visitors: Math.round(avg("visitors") * Math.min(1, k * 1.2)) }, hNow, frac, ready);
   }
 
+  // Per-minute curves of the last 30 days' official/marketing LIVEs (Reporting Sheet) — they add
+  // up exactly to each LIVE row, like TikTok's per-minute report does.
+  const minutes: Row[] = [];
+  const P = (s: string) => Date.parse(`${s.replace(" ", "T")}Z`);
+  const F = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+  for (const l of lives) {
+    if (l.account_type === "AFFILIATE_ACCOUNTS" || !l.ended_at || String(l.stat_date) < addDays(today, -30)) continue;
+    const t0 = P(String(l.started_at));
+    const n = Math.max(1, Math.round((P(String(l.ended_at)) - t0) / 60000));
+    const r = rng(`${bid}:min:${l.live_id}`);
+    const w: number[] = [], gw: number[] = [];
+    let wave = 1;
+    for (let i = 0; i < n; i++) {
+      wave = Math.max(0.45, Math.min(1.6, wave + (r() - 0.5) * 0.14));
+      const x = Math.min(1, (i + 1) / 10) * Math.min(1, (n - i) / 6) * wave * (r() < 0.04 ? 1.7 : 1);
+      w.push(x);
+      gw.push(r() < 0.4 ? 0 : x * (0.4 + r() * 1.2)); // sales land in bursts, not every minute
+    }
+    const cumOf = (ws: number[]) => {
+      const t = ws.reduce((a, b) => a + b, 0) || 1;
+      let c = 0;
+      return ws.map((v) => (c += v / t));
+    };
+    const cw = cumOf(w), cg = cumOf(gw.some((v) => v > 0) ? gw : w);
+    const part = (total: unknown, cum: number[], i: number, dp = 0) => {
+      if (total == null) return null;
+      const k = 10 ** dp, tot = Number(total);
+      return (Math.round(tot * (i === n - 1 ? 1 : cum[i]) * k) - Math.round(tot * (i ? cum[i - 1] : 0) * k)) / k;
+    };
+    const wmax = Math.max(...w) || 1, pcu = Number(l.pcu ?? 0);
+    for (let i = 0; i < n; i++) {
+      minutes.push({
+        shop_id: DEMO_SHOP_ID, live_id: l.live_id, minute_at: F(t0 + i * 60000),
+        viewers: Math.max(1, Math.round(pcu * (w[i] / wmax) * (0.85 + r() * 0.3))),
+        views: part(l.views, cw, i), gmv: part(l.gmv, cg, i, 2), sku_orders: part(l.sku_orders, cg, i),
+        items_sold: part(l.items_sold, cg, i), impressions: part(l.impressions, cw, i),
+        product_clicks: part(l.product_clicks, cw, i), likes: part(l.likes, cw, i), comments: part(l.comments, cw, i),
+        shares: part(l.shares, cw, i), new_followers: part(l.new_followers, cw, i),
+      });
+    }
+  }
+
   for (const t of SHOP_DATA) await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND demo`).run(bid);
   await putHourly(bid, true, hourly);
   await putDaily(bid, true, daily);
   await putLives(bid, true, lives);
+  await putMinutes(bid, true, minutes);
+  await db
+    .prepare(
+      `UPDATE tiktok_shop_lives l SET minutes_status = 'done', minutes_synced_at = now()
+        WHERE l.brand_user_id = ? AND l.demo
+          AND EXISTS (SELECT 1 FROM tiktok_shop_live_minutes m
+                       WHERE m.brand_user_id = l.brand_user_id AND m.shop_id = l.shop_id AND m.live_id = l.live_id)`
+    )
+    .run(bid);
   await putProducts(bid, true, prods);
   await putVideos(bid, true, vids);
 

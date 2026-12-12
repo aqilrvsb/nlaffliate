@@ -216,10 +216,18 @@ export async function getShopLives(
   return { latest, sessions: out };
 }
 
-/** Real-time LIVE totals for today (shop local time). */
-export async function getShopLiveToday(token: string, cipher: string) {
+/**
+ * Real-time LIVE totals for today (shop local time). start_date_ge/end_date_lt
+ * are required even with today=true (TikTok then overrides them with today), so
+ * the caller passes today and tomorrow in MYT.
+ */
+export async function getShopLiveToday(token: string, cipher: string, today: string, tomorrow: string) {
   const d = await shopFetch("/analytics/202609/shop_lives/overview_performance", {
-    token, cipher, query: { today: "true", granularity: "ALL", currency: "LOCAL", account_type: "ALL" },
+    token, cipher,
+    query: {
+      start_date_ge: today, end_date_lt: tomorrow, today: "true",
+      granularity: "ALL", currency: "LOCAL", account_type: "ALL",
+    },
   });
   const i = (d.performance?.intervals ?? [])[0] ?? {};
   return {

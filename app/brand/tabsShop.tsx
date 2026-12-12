@@ -10,7 +10,7 @@ import {
 import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import {
-  type Col, DataTable, ErrorBox, Kpi, Loading, Note, daysIn, dayLabel, fmtRoas, roas, sum, useJson, useRange,
+  type Col, DataTable, ErrorBox, Kpi, Loading, Note, daysIn, dayLabel, fmtRoas, roas, sum, todayMY, useJson, useRange,
 } from "./kit";
 
 /* ── Types ──────────────────────────────────────────────────────── */
@@ -73,6 +73,45 @@ const pct = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0);
 const fmtPct = (n: number) => `${n.toFixed(n > 0 && n < 10 ? 1 : 0)}%`;
 const ACC: Record<string, string> = { OFFICIAL_ACCOUNTS: "Rasmi", MARKETING_ACCOUNTS: "Marketing", AFFILIATE_ACCOUNTS: "Affiliate" };
 
+/* ── T+1 readiness (all dates are Malaysia time, see todayMY) ───── */
+
+/** Last day TikTok Shop's daily analytics are ready (T+1); yesterday until a sync says otherwise. */
+const readyTo = (shop: ShopConn) => shop.latest_available_date ?? todayMY(-1);
+/** The whole range is newer than that, so the daily lists (shop / LIVE / product / video) don't exist yet. */
+const t1Pending = (shop: ShopConn, from: string) => from > readyTo(shop);
+/** The real-time LIVE total, only when it is TODAY's reading (just after midnight the stored one is yesterday's). */
+const liveToday = (shop: ShopConn) => (shop.today_live?.date === todayMY() ? shop.today_live : null);
+
+/**
+ * Shown instead of a T+1 section's numbers when the range has no daily shop
+ * data yet — never a bare RM0 that reads like "no sales". With `live`, also
+ * today's real-time LIVE total (the one same-day figure TikTok Shop gives).
+ */
+function T1Pending({ shop, live, lead }: { shop: ShopConn; live?: boolean; lead?: string }) {
+  const { from, to, setRange } = useRange();
+  const today = todayMY();
+  return (
+    <div className="space-y-3">
+      <p className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
+        <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1 basis-[15rem]">
+          {lead && <b>{lead} </b>}
+          {from >= today
+            ? "Data harian TikTok Shop dikemas kini esok (T+1) — pilih Semalam atau 7 hari."
+            : `Data harian TikTok Shop untuk julat ini belum siap (T+1) — data terkini sehingga ${fmtDate(readyTo(shop))}. Pilih 7 hari.`}
+        </span>
+        <span className="flex gap-2">
+          {from >= today && (
+            <button className="btn-ghost !px-3 !py-1 text-xs" onClick={() => setRange(todayMY(-1), todayMY(-1))}>Semalam</button>
+          )}
+          <button className="btn-ghost !px-3 !py-1 text-xs" onClick={() => setRange(todayMY(-6), today)}>7 hari</button>
+        </span>
+      </p>
+      {live && to >= today && <TodayLiveCard shop={shop} />}
+    </div>
+  );
+}
+
 /** "Sambung TikTok Shop untuk data organik" — shown wherever organic data would go. */
 export function ShopHint({ base, goTab, what = "data organik" }: { base: ShopBase | null; goTab: (k: string) => void; what?: string }) {
   if (!base) return null;
@@ -112,6 +151,9 @@ function ShopStamp({ shop, to }: { shop: ShopConn; to?: string }) {
         <span>· data sehingga <b className="text-ink">{latest ? fmtDate(latest) : "—"}</b> (T+1)</span>
         {shop.last_sync_at && <span>· dikemas kini {shop.last_sync_at.slice(11, 16)}</span>}
         {shop.last_sync_ok === false && <span className="text-danger">· segerak terakhir ada ralat</span>}
+        {shop.last_sync_ok !== false && !!shop.last_error && !shop.needs_reauth && (
+          <span className="text-amber-700">· sebahagian data gagal disegerak</span>
+        )}
       </p>
       {shop.needs_reauth && (
         <p className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2 text-sm text-danger">
@@ -134,8 +176,12 @@ function ShopStamp({ shop, to }: { shop: ShopConn; to?: string }) {
 
 /** Small embedded section inside an existing Phase 1 tab. */
 function ShopSection<T extends ShopBase>({
-  res, goTab, what, title, children,
-}: { res: Res<T>; goTab: (k: string) => void; what: string; title: string; children: (d: T) => ReactNode }) {
+  res, goTab, what, title, from, live, children,
+}: {
+  res: Res<T>; goTab: (k: string) => void; what: string; title: string;
+  /** Range start — a range with no T+1 data yet shows <T1Pending> instead of zeros. */
+  from: string; live?: boolean; children: (d: T) => ReactNode;
+}) {
   const { data, loading, error, reload } = res;
   if (loading && !data)
     return (
@@ -154,15 +200,15 @@ function ShopSection<T extends ShopBase>({
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label="Memuatkan" />}
       </div>
       <ShopStamp shop={data!.shop!} />
-      {children(data!)}
+      {t1Pending(data!.shop!, from) ? <T1Pending shop={data!.shop!} live={live} /> : children(data!)}
     </section>
   );
 }
 
 /** Full Phase 2 tab frame. */
 function ShopFrame<T extends ShopBase>({
-  res, goTab, to, what, children,
-}: { res: Res<T>; goTab: (k: string) => void; to: string; what: string; children: (d: T) => ReactNode }) {
+  res, goTab, from, to, what, children,
+}: { res: Res<T>; goTab: (k: string) => void; from: string; to: string; what: string; children: (d: T) => ReactNode }) {
   const { data, loading, error, reload } = res;
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
@@ -187,16 +233,17 @@ function ShopFrame<T extends ShopBase>({
   }
   const shop = data!.shop!;
   const blocked = !!shop.data_from && to < shop.data_from;
+  const pending = !blocked && t1Pending(shop, from);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <ShopStamp shop={shop} to={to} />
+        <ShopStamp shop={shop} to={pending ? undefined : to} />
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label="Memuatkan" />}
       </div>
       {shop.data_from && (
         <p className="text-xs text-muted-fg">Data kedai bermula {fmtDate(shop.data_from)}.</p>
       )}
-      {blocked ? null : children(data!)}
+      {blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}
     </div>
   );
 }
@@ -307,7 +354,7 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useShop<SummaryResp>("summary", from, to);
   return (
-    <ShopSection res={res} goTab={goTab} what="GMV seluruh kedai (termasuk organik) & ROAS gabungan" title="Seluruh kedai — organik + iklan (TikTok Shop)">
+    <ShopSection res={res} goTab={goTab} from={from} live what="GMV seluruh kedai (termasuk organik) & ROAS gabungan" title="Seluruh kedai — organik + iklan (TikTok Shop)">
       {(d) => {
         const rows = d.rows ?? [];
         const ads = new Map((d.ads ?? []).map((a) => [a.date, a]));
@@ -392,7 +439,7 @@ export function ShopCardSection({ goTab }: { goTab: (k: string) => void }) {
     { key: "org", label: "Organik (anggaran)", get: (r) => r.organic_est, fmt: "rm", right: true, total: true },
   ];
   return (
-    <ShopSection res={res} goTab={goTab} what="GMV kad produk organik" title="Kad produk — seluruh kedai (organik + iklan)">
+    <ShopSection res={res} goTab={goTab} from={from} what="GMV kad produk organik" title="Kad produk — seluruh kedai (organik + iklan)">
       {(d) => {
         const rows = d.rows ?? [];
         const shop = sum(rows, (r) => r.shop_card_gmv), ad = sum(rows, (r) => r.ad_gmv), org = sum(rows, (r) => r.organic_est);
@@ -429,14 +476,19 @@ export function ShopTodayCard({ goTab, quiet }: { goTab: (k: string) => void; qu
   if (res.loading && !d) return null;
   if (res.error && !d) return null; // the ads view above still works on its own
   if (!ready(d)) return quiet ? null : <ShopHint base={d} goTab={goTab} what="jumlah LIVE seluruh kedai hari ini (termasuk LIVE organik)" />;
-  const t = d!.shop!.today_live;
+  return <TodayLiveCard shop={d!.shop!} />;
+}
+
+/** Today's real-time shop LIVE total (MYT day); "no reading yet" rather than yesterday's figures. */
+function TodayLiveCard({ shop }: { shop: ShopConn }) {
+  const t = liveToday(shop);
   return (
     <div className="glass min-w-0 rounded-2xl border border-primary/15 p-4">
       <p className="flex flex-wrap items-center gap-2 text-sm font-extrabold text-ink">
         <ShoppingBag className="h-4 w-4 text-yellow-600" aria-hidden="true" />
         Semua LIVE kedai hari ini (termasuk organik)
         <span className="chip bg-red-100 text-red-700"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />masa nyata</span>
-        {d!.shop!.demo && <span className="chip bg-amber-100 text-amber-800">DEMO</span>}
+        {shop.demo && <span className="chip bg-amber-100 text-amber-800">DEMO</span>}
       </p>
       {t ? (
         <>
@@ -460,11 +512,19 @@ export function ShopTodayCard({ goTab, quiet }: { goTab: (k: string) => void; qu
 
 /* ── Hint / links for tabs that only gain organic context ───────── */
 
-/** Nothing when the shop is connected; otherwise the "Sambung TikTok Shop" hint. */
-export function ShopBaseHint({ goTab, what }: { goTab: (k: string) => void; what: string }) {
+/**
+ * Not connected: the "Sambung TikTok Shop" hint. Connected: nothing — unless
+ * `from` is given and the range has no T+1 shop data yet, then the T+1 note
+ * (so missing shop-based alerts don't read as "all clear").
+ */
+export function ShopBaseHint({ goTab, what, from }: { goTab: (k: string) => void; what: string; from?: string }) {
   const res = useShop<ShopBase>("base");
-  if (!res.data || ready(res.data)) return null;
-  return <ShopHint base={res.data} goTab={goTab} what={what} />;
+  if (!res.data) return null;
+  if (!ready(res.data)) return <ShopHint base={res.data} goTab={goTab} what={what} />;
+  const shop = res.data.shop!;
+  if (!from || !t1Pending(shop, from)) return null;
+  const cap = what.charAt(0).toUpperCase() + what.slice(1);
+  return <T1Pending shop={shop} lead={`${cap}:`} />;
 }
 
 /** Links to the whole-shop product / video tabs (or the hint). */
@@ -492,7 +552,7 @@ export function ShopLiveShare({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useShop<LivesResp>("lives", from, to);
   return (
-    <ShopSection res={res} goTab={goTab} what="bahagian LIVE organik vs iklan" title="LIVE seluruh kedai — organik vs iklan">
+    <ShopSection res={res} goTab={goTab} from={from} live what="bahagian LIVE organik vs iklan" title="LIVE seluruh kedai — organik vs iklan">
       {(d) => <LiveSplit rows={d.rows ?? []} goTab={goTab} />}
     </ShopSection>
   );
@@ -580,7 +640,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <div className="space-y-4">
       <ShopTodayCard goTab={goTab} quiet />
-      <ShopFrame res={res} goTab={goTab} to={to} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
+      <ShopFrame res={res} goTab={goTab} from={from} to={to} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
         {(d) => {
           const all = d.rows ?? [];
           const rows = all.filter((r) =>
@@ -668,7 +728,7 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "org", label: "Organik (anggaran)", get: (r) => Math.max(0, r.gmv - r.ad_gmv), fmt: "rm", right: true, total: true },
   ];
   return (
-    <ShopFrame res={res} goTab={goTab} to={to} what="prestasi setiap produk (organik + iklan)">
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} what="prestasi setiap produk (organik + iklan)">
       {(d) => {
         const rows = d.rows ?? [];
         const gmv = sum(rows, (r) => r.gmv), spend = sum(rows, (r) => r.ad_cost), adGmv = sum(rows, (r) => r.ad_gmv);
@@ -720,7 +780,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "ac", label: "Spend GMV Max", get: (r) => r.ad_cost, fmt: "rm", right: true, total: true },
   ];
   return (
-    <ShopFrame res={res} goTab={goTab} to={to} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
       {(d) => {
         const all = d.rows ?? [];
         const rows = all.filter((r) => !only || (only === "ads" ? r.ad_cost > 0 : r.ad_cost <= 0));
@@ -777,6 +837,8 @@ export function ShopConnectCard() {
   const d = res.data;
   const conn = d?.shop ?? null;
   const many = (conn?.shops ?? 0) > 1;
+  // Some endpoints failed but others landed data (sync stays ok): amber, not red.
+  const partial = !!conn && conn.last_sync_ok !== false && !!conn.last_error && !conn.needs_reauth;
 
   useEffect(() => {
     if (!many) return;
@@ -909,6 +971,7 @@ export function ShopConnectCard() {
                 ? <span className="chip bg-danger/10 text-danger"><AlertTriangle className="h-3 w-3" aria-hidden="true" />Perlu sambung semula</span>
                 : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />Bersambung</span>}
             {conn.last_sync_ok === false && !conn.needs_reauth && <span className="chip bg-danger/10 text-danger">Segerak ada ralat</span>}
+            {partial && <span className="chip bg-amber-100 text-amber-800"><AlertTriangle className="h-3 w-3" aria-hidden="true" />Sebahagian data gagal</span>}
             {!conn.demo && conn.shop_id && conn.history_status !== "done" && (
               <span className="chip bg-sky-100 text-sky-800"><History className="h-3 w-3" aria-hidden="true" />Sedang tarik sejarah…</span>
             )}
@@ -921,7 +984,11 @@ export function ShopConnectCard() {
             <div><dt className="text-xs text-muted-fg">Data bermula</dt><dd className="font-semibold">{conn.data_from ? fmtDate(conn.data_from) : "—"}</dd></div>
             {conn.expiring && <div><dt className="text-xs text-muted-fg">Kebenaran tamat</dt><dd className="font-semibold text-amber-700">{fmtDate(conn.expiring)}</dd></div>}
           </dl>
-          {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{conn.last_error}</p>}
+          {conn.last_error && (
+            <p className={`mb-3 break-words rounded-lg px-3 py-2 text-xs ${partial ? "border border-amber-300 bg-amber-50 text-amber-900" : "bg-danger/10 text-danger"}`}>
+              {partial && <b>Data lain berjaya disegerak; yang gagal: </b>}{conn.last_error}
+            </p>
+          )}
           {!conn.shop_id && (
             <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               Pilih kedai yang mahu dipaparkan di bawah untuk mula segerak.

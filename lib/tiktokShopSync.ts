@@ -153,13 +153,16 @@ const HISTORY_DAYS = 90;
 const CHUNK_DAYS = 7;
 const RECENT_DAYS = 3;
 
-type Ctx = { bid: number; token: string; cipher: string; shopId: string; deadline: number; errors: string[] };
+/** errors: per-endpoint failures (non-fatal); ok: calls that succeeded this run. */
+type Ctx = { bid: number; token: string; cipher: string; shopId: string; deadline: number; errors: string[]; ok: number };
 const left = (c: Ctx) => c.deadline - Date.now();
 
 async function step<X>(c: Ctx, label: string, fn: () => Promise<X>): Promise<X | null> {
   if (left(c) < 4000) throw new Error("__budget__");
   try {
-    return await fn();
+    const r = await fn();
+    c.ok++;
+    return r;
   } catch (e: any) {
     if (e?.message === "__budget__") throw e;
     c.errors.push(`${label}: ${String(e?.message || e).slice(0, 120)}`);
@@ -167,15 +170,26 @@ async function step<X>(c: Ctx, label: string, fn: () => Promise<X>): Promise<X |
   }
 }
 
-/** Pull one inclusive [from, to] window; returns false when the time budget ran out. */
+/**
+ * Pull one inclusive [from, to] window. Each endpoint is independent: one
+ * failing never stops the others. Returns true only when the window finished
+ * inside the time budget AND the core daily shop call succeeded, so a window is
+ * never marked done (nor the history cursor moved past it) on a failed pull —
+ * it is simply retried next run.
+ */
 async function pullShopWindow(c: Ctx, from: string, to: string, pages: number): Promise<boolean> {
   try {
     const perf = await step(c, "shop", () => getShopPerformance(c.token, c.cipher, from, addDays(to, 1)));
     if (perf) {
       await putDaily(c.bid, false, perf.intervals.map((iv) => mapDaily(iv, c.shopId)));
-      if (perf.latest)
-        await db.prepare("UPDATE tiktok_shop_connections SET latest_available_date = ?::date WHERE brand_user_id = ?")
-          .run(perf.latest, c.bid);
+      if (perf.latest) // never move backwards (history chunks can report an older date)
+        await db
+          .prepare(
+            `UPDATE tiktok_shop_connections
+                SET latest_available_date = GREATEST(COALESCE(latest_available_date, ?::date), ?::date)
+              WHERE brand_user_id = ?`
+          )
+          .run(perf.latest, perf.latest, c.bid);
     }
     // One extra day so a LIVE that crosses midnight at the window edge is read in full.
     for (const t of ACCOUNT_TYPES) {
@@ -189,7 +203,7 @@ async function pullShopWindow(c: Ctx, from: string, to: string, pages: number): 
       const vids = await step(c, "videos", () => getShopVideos(c.token, c.cipher, day, addDays(day, 1), pages));
       if (vids) await putVideos(c.bid, false, vids.map((v) => mapVideo(v, c.shopId, day)).filter((x): x is Row => !!x));
     }
-    return true;
+    return !!perf;
   } catch (e: any) {
     if (e?.message === "__budget__") return false;
     throw e;
@@ -220,19 +234,20 @@ async function freshToken(bid: number, st: ShopState): Promise<string> {
   return t.access_token;
 }
 
-async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promise<string[]> {
+async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promise<{ errors: string[]; ok: number }> {
   const token = await freshToken(bid, st);
   const shop = await db
     .prepare("SELECT shop_id, cipher FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
     .get<{ shop_id: string; cipher: string }>(bid);
-  if (!shop) return []; // nothing picked yet
-  const c: Ctx = { bid, token, cipher: shop.cipher, shopId: shop.shop_id, deadline: Date.now() + budgetMs, errors: [] };
+  if (!shop) return { errors: [], ok: 0 }; // nothing picked yet
+  const c: Ctx = { bid, token, cipher: shop.cipher, shopId: shop.shop_id, deadline: Date.now() + budgetMs, errors: [], ok: 0 };
   const set = (sql: string, ...args: unknown[]) =>
     db.prepare(`UPDATE tiktok_shop_connections SET ${sql} WHERE brand_user_id = ?`).run(...args, bid);
   const today = ymd(nowMYT());
 
   // 1) Real-time LIVE total for today.
-  const live = await step(c, "live today", () => getShopLiveToday(c.token, c.cipher)).catch(() => null);
+  const live = await step(c, "live today", () => getShopLiveToday(c.token, c.cipher, today, addDays(today, 1)))
+    .catch(() => null);
   if (live) await set("today_live = (?::text)::jsonb", JSON.stringify({ ...live, date: today }));
 
   // 2) Last few days (T+1 settles), every ~3 h.
@@ -255,7 +270,7 @@ async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promi
       }
     }
   }
-  return c.errors;
+  return { errors: c.errors, ok: c.ok };
 }
 
 /** Sync one brand's TikTok Shop (or rebuild its DEMO rows). Locked so runs never overlap. */
@@ -277,17 +292,25 @@ export async function syncShop(
     .get<ShopState>(bid);
   if (!st) return { ok: true, skipped: true };
 
+  // ok = false only when the run really failed (token/config error, or every
+  // call failed). Some endpoints failing while others landed data is a partial
+  // sync: ok stays true and last_error names what failed (amber in the UI).
   let error: string | undefined;
+  let ok = true;
   try {
     if (st.demo) {
       if (st.demo_due) await seedShopDemo(bid);
     } else {
       if (!shopConfigured()) throw new Error("TIKTOK_SHOP_APP_SECRET belum ditetapkan.");
-      const errs = await syncShopReal(bid, st, budgetMs);
-      if (errs.length) error = [...new Set(errs)].join(" · ").slice(0, 300);
+      const r = await syncShopReal(bid, st, budgetMs);
+      if (r.errors.length) {
+        error = [...new Set(r.errors)].join(" · ").slice(0, 300);
+        ok = r.ok > 0;
+      }
     }
   } catch (e: any) {
     error = String(e?.message || e).slice(0, 300);
+    ok = false;
   }
   await db
     .prepare(
@@ -295,8 +318,8 @@ export async function syncShop(
           SET last_sync_at = now(), last_sync_ok = ?, last_error = ?, sync_lock_until = NULL
         WHERE brand_user_id = ?`
     )
-    .run(!error, error ?? null, bid);
-  return { ok: !error, error };
+    .run(ok, error ?? null, bid);
+  return { ok, error };
 }
 
 /* ── Purge / restart ────────────────────────────────────────────── */

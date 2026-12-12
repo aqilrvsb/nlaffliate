@@ -21,6 +21,11 @@ export type Prev = { spend: number; gmv: number; orders: number; views?: number;
 
 /* ── Dates (Malaysia) ───────────────────────────────────────────── */
 
+/**
+ * Today's date in Malaysia (Asia/Kuala_Lumpur, UTC+8, no DST) from the UTC
+ * epoch, so it is right whatever the browser's or server's timezone — incl.
+ * 00:00–08:00 MYT, when a naive UTC date would still say yesterday.
+ */
 export function todayMY(offsetDays = 0): string {
   return new Date(Date.now() + 8 * 3600_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
 }
@@ -30,11 +35,12 @@ export function addDays(date: string, n: number): string {
   return t.toISOString().slice(0, 10);
 }
 const isDate = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
-export const DEFAULT_FROM = () => todayMY(-6);
+/** Default range = "Hari ini" (MYT) when the URL has no ?from=&to=. */
+export const DEFAULT_FROM = () => todayMY();
 
 /**
  * The one date range every data tab follows, kept in the URL (?from=&to=)
- * so it survives switching tabs and reloads.
+ * so it survives switching tabs and reloads. No range in the URL → today (MYT).
  */
 export function useRange() {
   const router = useRouter();

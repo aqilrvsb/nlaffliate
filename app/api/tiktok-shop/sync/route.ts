@@ -22,5 +22,6 @@ export async function POST() {
   const r = await syncShop(ctx.brandUserId, 45_000);
   if (r.skipped) return NextResponse.json({ ok: true, note: "Segerak sedang berjalan — cuba sebentar lagi." });
   if (!r.ok) return NextResponse.json({ error: r.error || "Segerak gagal." }, { status: 502 });
+  if (r.error) return NextResponse.json({ ok: true, note: "Segerak selesai — sebahagian data gagal (lihat butiran)." });
   return NextResponse.json({ ok: true, note: "Segerak TikTok Shop selesai" });
 }

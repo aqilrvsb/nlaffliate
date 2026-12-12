@@ -90,7 +90,7 @@ export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
               Authorization needed / Rejected / Not delivering / Unavailable. Dengan TikTok Shop disambung: Jurang iklan (LIVE masih
               berjalan selepas spend GMV Max berhenti) & LIVE organik laku (akaun tanpa kempen GMV Max LIVE, GMV kedai ≥ RM300 dalam julat).
             </Note>
-            <ShopBaseHint goTab={goTab} what="amaran Jurang iklan & LIVE organik laku" />
+            <ShopBaseHint goTab={goTab} what="amaran Jurang iklan & LIVE organik laku" from={from} />
           </>
         );
       }}

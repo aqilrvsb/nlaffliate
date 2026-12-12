@@ -1,0 +1,67 @@
+import db from "@/lib/db";
+import { shopConfigured } from "@/lib/tiktokShop";
+import { shopDemoAllowed, syncShop } from "@/lib/tiktokShopSync";
+
+/**
+ * Phase 2 base for every TikTok Shop response: app status, the shop
+ * connection (backfill progress, T+1 readiness) and the selected shop.
+ */
+export type ShopConn = {
+  demo: boolean; seller_name: string | null; connected_at: string | null;
+  last_sync_at: string | null; last_sync_ok: boolean | null; last_error: string | null;
+  history_status: string; latest_available_date: string | null; data_from: string | null;
+  shop_id: string | null; shop_name: string | null; shop_region: string | null; shops: number;
+  today_live: { gmv: number; sku_orders: number; items_sold: number; views: number; updated_at: string | null; date: string } | null;
+  /** Seller revoked the app, or the authorisation ran out — reconnect needed. */
+  needs_reauth: boolean;
+  /** Authorisation ends within 30 days (or TikTok sent the expiry webhook). */
+  expiring: string | null;
+};
+export type ShopBase = { shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null };
+
+const SQL = `
+  SELECT c.demo, c.seller_name,
+         to_char(c.connected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS connected_at,
+         to_char(c.last_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS last_sync_at,
+         c.last_sync_ok, c.last_error, c.history_status,
+         to_char(c.latest_available_date, 'YYYY-MM-DD') AS latest_available_date,
+         to_char(COALESCE(c.history_cursor,
+           (SELECT MIN(stat_date) FROM tiktok_shop_daily d WHERE d.brand_user_id = c.brand_user_id)), 'YYYY-MM-DD') AS data_from,
+         s.shop_id, s.shop_name, s.region AS shop_region,
+         (SELECT COUNT(*)::int FROM tiktok_shop_shops x WHERE x.brand_user_id = c.brand_user_id) AS shops,
+         c.today_live,
+         (NOT c.demo AND (c.revoked_at IS NOT NULL OR c.access_token_enc IS NULL
+            OR (c.refresh_expires_at IS NOT NULL AND c.refresh_expires_at < now()))) AS needs_reauth,
+         CASE WHEN NOT c.demo AND c.refresh_expires_at IS NOT NULL
+                   AND (c.refresh_expires_at < now() + interval '30 days' OR c.expiry_warned_at IS NOT NULL)
+              THEN to_char(c.refresh_expires_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') END AS expiring,
+         (c.last_sync_at IS NULL OR c.last_sync_at < now() - interval '30 minutes') AS stale
+    FROM tiktok_shop_connections c
+    LEFT JOIN tiktok_shop_shops s ON s.brand_user_id = c.brand_user_id AND s.selected
+   WHERE c.brand_user_id = ?`;
+
+export async function loadShopBase(bid: number): Promise<ShopBase> {
+  let conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(bid);
+  if (conn?.demo && conn.stale) {
+    await syncShop(bid).catch(() => null);
+    conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(bid);
+  }
+  const shop: ShopConn | null = conn
+    ? {
+        demo: !!conn.demo, seller_name: conn.seller_name, connected_at: conn.connected_at,
+        last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
+        history_status: conn.history_status, latest_available_date: conn.latest_available_date,
+        data_from: conn.data_from, shop_id: conn.shop_id, shop_name: conn.shop_name, shop_region: conn.shop_region,
+        shops: Number(conn.shops ?? 0), today_live: conn.today_live ?? null, needs_reauth: !!conn.needs_reauth,
+        expiring: conn.expiring ?? null,
+      }
+    : null;
+  return {
+    shop_configured: shopConfigured(),
+    shop_demo_allowed: await shopDemoAllowed(bid),
+    shop,
+  };
+}
+
+/** True when the brand has shop rows to show (connected + a shop picked). */
+export const shopReady = (b: ShopBase) => !!b.shop?.shop_id;

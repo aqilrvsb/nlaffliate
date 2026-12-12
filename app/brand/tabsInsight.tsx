@@ -9,6 +9,7 @@ import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import {
   type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Note, roas, fmtRoas, sum, useJson, useRange,
 } from "./kit";
+import { ShopBaseHint, ShopLinks } from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -86,8 +87,10 @@ export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
             <Note>
               Peraturan (semua dari data TikTok): spend ≥ RM50 dengan GMV RM0 · ROI di bawah sasaran ROI TikTok (roas_bid)
               selepas spend ≥ RM100 · ROI ≥ 1.3× sasaran dengan ≥ 80% bajet harian digunakan · kreatif berstatus
-              Authorization needed / Rejected / Not delivering / Unavailable.
+              Authorization needed / Rejected / Not delivering / Unavailable. Dengan TikTok Shop disambung: Jurang iklan (LIVE masih
+              berjalan selepas spend GMV Max berhenti) & LIVE organik laku (akaun tanpa kempen GMV Max LIVE, GMV kedai ≥ RM300 dalam julat).
             </Note>
+            <ShopBaseHint goTab={goTab} what="amaran Jurang iklan & LIVE organik laku" />
           </>
         );
       }}
@@ -421,6 +424,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
               tt_account_name, creative_delivery_status). <b>Terbaik</b> = 3 produk / 5 video teratas ikut GMV. <b>Lemah</b> =
               ROAS &lt; 1 selepas spend ≥ RM50 (produk) atau ≥ RM30 (video). Product Card ada di tab sendiri.
             </Note>
+            <ShopLinks goTab={goTab} />
           </>
         );
       }}

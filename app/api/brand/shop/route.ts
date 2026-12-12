@@ -1,0 +1,197 @@
+import { NextResponse } from "next/server";
+import db from "@/lib/db";
+import { getBrandContext } from "@/lib/brand";
+import { isDate, prevRange } from "@/lib/brandData";
+import { loadShopBase } from "@/lib/shopData";
+import { joinShopLives } from "@/lib/shopJoin";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+/**
+ * Phase 2 — TikTok Shop (Seller Center) analytics, read ONLY from the tables
+ * lib/tiktokShopSync.ts fills from data.shop_analytics.public.read. Joined
+ * with the Phase 1 GMV Max / TTAM tables where both sides come from an API.
+ * ?view=… &from=YYYY-MM-DD&to=…
+ *
+ *   base       connection status only (no dates needed)
+ *   summary    shop GMV per day by source + ad spend/GMV that day (Overall)
+ *   card       product-card GMV per day: shop vs GMV Max product card (Product Card)
+ *   lives      every LIVE (official / marketing / affiliate) + Iklan/Organik + Jurang iklan
+ *   products   products over the range + GMV Max spend/GMV per product
+ *   videos     videos over the range + whether GMV Max promoted them
+ */
+export async function GET(req: Request) {
+  const ctx = await getBrandContext();
+  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  const bid = ctx.brandUserId;
+  const url = new URL(req.url);
+  const view = url.searchParams.get("view") || "base";
+
+  const base = await loadShopBase(bid);
+  const out = (body: Record<string, unknown>) => NextResponse.json({ ...base, ...body });
+  if (view === "base" || !base.shop?.shop_id) return out({ rows: [] });
+
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  if (!isDate(from) || !isDate(to) || from > to)
+    return NextResponse.json({ error: "Tarikh tidak sah." }, { status: 400 });
+  const [pf, pt] = prevRange(from, to);
+  const shop = base.shop.shop_id;
+
+  /** GMV Max (LIVE + PRODUCT) + TTAM spend and attributed GMV per day. */
+  const adsByDay = async (f: string, t: string) =>
+    db
+      .prepare(
+        `WITH g AS (
+           SELECT stat_date, SUM(cost) AS cost, SUM(gross_revenue) AS gmv,
+                  SUM(cost) FILTER (WHERE promotion_type = 'LIVE') AS live_cost,
+                  SUM(gross_revenue) FILTER (WHERE promotion_type = 'LIVE') AS live_gmv
+             FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date),
+         t AS (
+           SELECT stat_date, SUM(spend) AS cost, SUM(shop_gross_revenue) AS gmv
+             FROM tiktok_ttam_daily WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date)
+         SELECT to_char(COALESCE(g.stat_date, t.stat_date), 'YYYY-MM-DD') AS date,
+                COALESCE(g.cost, 0)::float8 AS gmvmax_cost, COALESCE(g.gmv, 0)::float8 AS gmvmax_gmv,
+                COALESCE(g.live_cost, 0)::float8 AS live_ad_cost, COALESCE(g.live_gmv, 0)::float8 AS live_ad_gmv,
+                COALESCE(t.cost, 0)::float8 AS ttam_cost, COALESCE(t.gmv, 0)::float8 AS ttam_gmv
+           FROM g FULL JOIN t ON t.stat_date = g.stat_date`
+      )
+      .all<{ date: string; gmvmax_cost: number; gmvmax_gmv: number; live_ad_cost: number; live_ad_gmv: number; ttam_cost: number; ttam_gmv: number }>(
+        bid, f, t, bid, f, t
+      );
+
+  switch (view) {
+    case "summary": {
+      const q = (f: string, t: string) =>
+        db
+          .prepare(
+            `SELECT to_char(stat_date, 'YYYY-MM-DD') AS date, gmv::float8 AS gmv, orders, sku_orders, items_sold, customers,
+                    refunds::float8 AS refunds, live_gmv::float8 AS live_gmv, video_gmv::float8 AS video_gmv,
+                    card_gmv::float8 AS card_gmv, GREATEST(gmv - live_gmv - video_gmv - card_gmv, 0)::float8 AS other_gmv,
+                    creator_live_gmv::float8 AS creator_live_gmv, seller_live_gmv::float8 AS seller_live_gmv,
+                    creator_video_gmv::float8 AS creator_video_gmv, seller_video_gmv::float8 AS seller_video_gmv,
+                    visitors, page_views, conversion_rate::float8 AS conversion_rate,
+                    product_impressions::float8 AS product_impressions, product_clicks::float8 AS product_clicks
+               FROM tiktok_shop_daily
+              WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date
+              ORDER BY stat_date DESC`
+          )
+          .all<{ date: string; gmv: number; orders: number; customers: number; live_gmv: number }>(bid, shop, f, t);
+      const rows = await q(from, to);
+      const ads = await adsByDay(from, to);
+      const prevRows = await q(pf, pt);
+      const prevAds = await adsByDay(pf, pt);
+      const prev = {
+        gmv: prevRows.reduce((a, r) => a + r.gmv, 0),
+        orders: prevRows.reduce((a, r) => a + r.orders, 0),
+        customers: prevRows.reduce((a, r) => a + r.customers, 0),
+        live_gmv: prevRows.reduce((a, r) => a + r.live_gmv, 0),
+        spend: prevAds.reduce((a, r) => a + r.gmvmax_cost + r.ttam_cost, 0),
+        ad_gmv: prevAds.reduce((a, r) => a + r.gmvmax_gmv + r.ttam_gmv, 0),
+        days: prevRows.length,
+      };
+      return out({ rows, ads, prev });
+    }
+
+    case "card": {
+      const rows = await db
+        .prepare(
+          `WITH s AS (
+             SELECT stat_date, card_gmv, affiliate_card_gmv, seller_card_gmv
+               FROM tiktok_shop_daily WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date),
+           a AS (
+             SELECT stat_date, SUM(cost) AS cost, SUM(gross_revenue) AS gmv
+               FROM tiktok_gmv_creative_daily
+              WHERE brand_user_id = ? AND item_id = '-1' AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date)
+           SELECT to_char(s.stat_date, 'YYYY-MM-DD') AS date, s.card_gmv::float8 AS shop_card_gmv,
+                  s.affiliate_card_gmv::float8 AS affiliate_card_gmv, s.seller_card_gmv::float8 AS seller_card_gmv,
+                  COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv,
+                  GREATEST(s.card_gmv - COALESCE(a.gmv, 0), 0)::float8 AS organic_est
+             FROM s LEFT JOIN a USING (stat_date) ORDER BY s.stat_date DESC`
+        )
+        .all(bid, shop, from, to, bid, from, to);
+      return out({ rows });
+    }
+
+    case "lives": {
+      const rows = await joinShopLives(bid, from, to);
+      const prev = await db
+        .prepare(
+          `SELECT COUNT(*)::int AS lives, COALESCE(SUM(gmv), 0)::float8 AS gmv
+             FROM tiktok_shop_lives WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date`
+        )
+        .get(bid, pf, pt);
+      return out({ rows, prev });
+    }
+
+    case "products": {
+      const q = (f: string, t: string) =>
+        db
+          .prepare(
+            `WITH s AS (
+               SELECT product_id, MAX(title) AS title, MAX(image_url) AS image_url,
+                      (array_agg(listing_status ORDER BY stat_date DESC))[1] AS status,
+                      SUM(gmv) AS gmv, SUM(orders) AS orders, SUM(sku_orders) AS sku_orders, SUM(items_sold) AS items_sold,
+                      SUM(impressions) AS impressions, SUM(clicks) AS clicks, SUM(customers) AS customers,
+                      COUNT(*) AS days
+                 FROM tiktok_shop_product_daily
+                WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date
+                GROUP BY product_id),
+             a AS (
+               SELECT item_group_id AS product_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv, SUM(orders) AS orders
+                 FROM tiktok_gmv_product_daily
+                WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY item_group_id)
+             SELECT s.product_id, s.title, s.image_url, s.status, s.gmv::float8 AS gmv, s.orders::int AS orders,
+                    s.sku_orders::int AS sku_orders, s.items_sold::int AS items_sold,
+                    s.impressions::float8 AS impressions, s.clicks::float8 AS clicks, s.customers::int AS customers,
+                    s.days::int AS days, COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv,
+                    COALESCE(a.orders, 0)::int AS ad_orders
+               FROM s LEFT JOIN a USING (product_id)
+              ORDER BY s.gmv DESC LIMIT 500`
+          )
+          .all<{ gmv: number; orders: number; ad_cost: number; ad_gmv: number }>(bid, shop, f, t, bid, f, t);
+      const rows = await q(from, to);
+      const p = await q(pf, pt);
+      const prev = {
+        gmv: p.reduce((a, r) => a + r.gmv, 0), orders: p.reduce((a, r) => a + r.orders, 0),
+        spend: p.reduce((a, r) => a + r.ad_cost, 0), ad_gmv: p.reduce((a, r) => a + r.ad_gmv, 0),
+      };
+      return out({ rows, prev });
+    }
+
+    case "videos": {
+      const rows = await db
+        .prepare(
+          `WITH v AS (
+             SELECT video_id, MAX(title) AS title, MAX(creator_username) AS creator, MAX(author_type) AS author_type,
+                    to_char(MAX(posted_at), 'YYYY-MM-DD HH24:MI') AS posted_at, MAX(product_name) AS product_name,
+                    MAX(duration_secs) AS duration_secs,
+                    SUM(gmv) AS gmv, SUM(direct_gmv) AS direct_gmv, SUM(sku_orders) AS sku_orders, SUM(items_sold) AS items_sold,
+                    SUM(views) AS views, SUM(product_impressions) AS impressions, SUM(product_clicks) AS clicks,
+                    SUM(likes) AS likes, SUM(comments) AS comments, SUM(shares) AS shares, SUM(new_followers) AS new_followers
+               FROM tiktok_shop_video_daily
+              WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date
+              GROUP BY video_id),
+           a AS (
+             SELECT item_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv
+               FROM tiktok_gmv_creative_daily
+              WHERE brand_user_id = ? AND item_id <> '-1' AND stat_date BETWEEN ?::date AND ?::date GROUP BY item_id)
+           SELECT v.video_id, v.title, v.creator, v.author_type, v.posted_at, v.product_name, v.duration_secs,
+                  v.gmv::float8 AS gmv, v.direct_gmv::float8 AS direct_gmv, v.sku_orders::int AS sku_orders,
+                  v.items_sold::int AS items_sold, v.views::float8 AS views, v.impressions::float8 AS impressions,
+                  v.clicks::float8 AS clicks, v.likes::float8 AS likes, v.comments::float8 AS comments,
+                  v.shares::float8 AS shares, v.new_followers::float8 AS new_followers,
+                  COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv
+             FROM v LEFT JOIN a ON a.item_id = v.video_id
+            ORDER BY v.gmv DESC, v.views DESC LIMIT 500`
+        )
+        .all(bid, shop, from, to, bid, from, to);
+      return out({ rows });
+    }
+
+    default:
+      return NextResponse.json({ error: "View tidak sah." }, { status: 400 });
+  }
+}

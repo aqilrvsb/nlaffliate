@@ -7,7 +7,7 @@ import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
   Link2, ChevronDown, Siren, FileSpreadsheet, Trophy, CalendarClock, UserX, List, PackageSearch, CreditCard,
-  Star, ListChecks, Users, Layers, Megaphone, Gauge, History,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
@@ -21,6 +21,9 @@ import {
   type Room, ActionsTab, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
   CreatorsTab, UnknownTab,
 } from "./tabsInsight";
+import {
+  ShopConnectCard, ShopLiveShare, ShopLivesTab, ShopProductsTab, ShopTodayCard, ShopVideosTab,
+} from "./tabsShop";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -42,6 +45,7 @@ const GROUPS: { key: string; label: string; icon: any; children: TabDef[] }[] = 
   {
     key: "g-live", label: "LIVE", icon: Radio, children: [
       { key: "report", label: "Report LIVE", icon: FileText, dated: true },
+      { key: "live-organik", label: "LIVE Organik & Iklan", icon: ShoppingBag, dated: true },
       { key: "reporting-sheet", label: "Reporting Sheet", icon: FileSpreadsheet, dated: true },
       { key: "ranking", label: "Ranking Akaun LIVE", icon: Trophy, dated: true },
       { key: "masa-terbaik", label: "Masa Terbaik LIVE", icon: CalendarClock, dated: true },
@@ -62,6 +66,8 @@ const GROUPS: { key: string; label: string; icon: any; children: TabDef[] }[] = 
       { key: "produk-video", label: "Produk & Video Terbaik", icon: Star, dated: true },
       { key: "data-quality", label: "Data Quality", icon: ListChecks, dated: true },
       { key: "creator", label: "Creator Quantity", icon: Users, dated: true },
+      { key: "kedai-produk", label: "Produk Kedai", icon: Store, dated: true },
+      { key: "kedai-video", label: "Video Kedai", icon: Video, dated: true },
     ],
   },
 ];
@@ -75,6 +81,8 @@ const ALL_TABS: TabDef[] = [...TOP, ...GROUPS.flatMap((g) => g.children), ...BOT
 const TITLES: Record<string, string> = {
   "sales-live": "Sales · Live", "sales-live-campaign": "Sales · Live Campaign", "sales-product": "Sales · Product",
   "sales-product-campaign": "Sales · Product Campaign", "product-card": "Sales · Product Card",
+  "live-organik": "LIVE · Organik & Iklan (TikTok Shop)", "kedai-produk": "Produk Kedai · organik + iklan",
+  "kedai-video": "Video Kedai · organik + iklan",
 };
 
 /* ── Small helpers ──────────────────────────────────────────────── */
@@ -233,7 +241,7 @@ export default function BrandShell({
           <div className="min-w-0">
             <h1 className="truncate text-lg font-extrabold tracking-tight text-ink">{TITLES[active.key] ?? active.label}</h1>
             <p className="hidden text-xs text-muted-fg sm:block">
-              {ctx.name} · {ctx.staff_id} · Data automatik dari TikTok Marketing API
+              {ctx.name} · {ctx.staff_id} · Data automatik dari TikTok Marketing API & TikTok Shop
             </p>
           </div>
           {demo && (
@@ -266,6 +274,7 @@ export default function BrandShell({
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
           {active.key === "tindakan" && <ActionsTab goTab={goTab} />}
           {active.key === "report" && <ReportTab catalogue={catalogue} goTab={goTab} />}
+          {active.key === "live-organik" && <ShopLivesTab goTab={goTab} />}
           {active.key === "reporting-sheet" && <ReportingSheetTab goTab={goTab} />}
           {active.key === "ranking" && <RankingTab goTab={goTab} />}
           {active.key === "masa-terbaik" && <BestTimeTab goTab={goTab} />}
@@ -278,6 +287,8 @@ export default function BrandShell({
           {active.key === "produk-video" && <ProductsVideosTab goTab={goTab} />}
           {active.key === "data-quality" && <DataQualityTab goTab={goTab} />}
           {active.key === "creator" && <CreatorsTab goTab={goTab} />}
+          {active.key === "kedai-produk" && <ShopProductsTab goTab={goTab} />}
+          {active.key === "kedai-video" && <ShopVideosTab goTab={goTab} />}
           {active.key === "overall" && <OverallTab goTab={goTab} />}
           {active.key === "ttam" && <TtamTab goTab={goTab} />}
           {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
@@ -320,7 +331,13 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
 
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
-  if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
+  if (!data?.connection)
+    return (
+      <div className="space-y-4">
+        <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />
+        <ShopTodayCard goTab={goTab} quiet />
+      </div>
+    );
   const rooms = data.rooms ?? [];
 
   return (
@@ -375,6 +392,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
           ))}
         </div>
       )}
+      <ShopTodayCard goTab={goTab} />
       <p className="text-xs text-muted-fg">
         Status LIVE (ONGOING/END) terus dari laporan GMV Max TikTok. Halaman ini dimuat semula setiap 5 minit.
       </p>
@@ -607,6 +625,8 @@ function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
           </div>
 
           <RoomTotals rooms={rooms} prev={d.prev} />
+
+          <ShopLiveShare goTab={goTab} />
 
           <SpendGmvChart title={`LIVE — Spend & GMV ikut ${gran === "day" ? "hari" : gran === "week" ? "minggu" : "bulan"} (RM)`}
             periods={periods.map((p) => ({ key: p.key, label: periodLabel(p.key, gran), spend: p.spend, gmv: p.gmv, note: `${p.lives} LIVE` }))} />
@@ -879,16 +899,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           )}
         </div>
 
-        {/* TikTok Shop — later */}
-        <div className="glass rounded-2xl p-5 opacity-80">
-          <div className="mb-3 flex items-center gap-2">
-            <Store className="h-5 w-5 text-muted-fg" aria-hidden="true" />
-            <h2 className="text-base font-extrabold text-ink">Sambung TikTok Shop</h2>
-            <span className="chip bg-muted text-muted-fg">Akan datang</span>
-          </div>
-          <p className="mb-4 text-sm text-muted-fg">Data pesanan & produk terus dari TikTok Shop Partner API.</p>
-          <button className="btn" disabled>Akan datang</button>
-        </div>
+        {/* TikTok Shop (Phase 2) — Seller Center analytics */}
+        <ShopConnectCard />
       </div>
 
       {conn && (
@@ -952,6 +964,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             <li>Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.</li>
             <li>Zon waktu akaun iklan dianggap waktu Malaysia (UTC+8); mata wang dianggap MYR.</li>
             <li>Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.</li>
+            <li>TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.</li>
           </ul>
         </div>
         <div className="glass rounded-2xl p-5 text-sm">
@@ -960,6 +973,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             <li>Akses <b>baca sahaja</b> — laporan iklan & maklumat akaun iklan.</li>
             <li>Token disulitkan (AES-256-GCM) sebelum disimpan.</li>
             <li>Tiada data peribadi pembeli disimpan.</li>
+            <li>TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.</li>
             <li>&quot;Putuskan&quot; membatalkan token & memadam semua data TikTok brand ini.</li>
           </ul>
         </div>

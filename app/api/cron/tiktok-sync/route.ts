@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { syncBrand } from "@/lib/tiktokSync";
+import { syncShop } from "@/lib/tiktokShopSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +11,11 @@ export const maxDuration = 60;
 /**
  * Every ~10 minutes (Supabase pg_cron + pg_net → this URL): sync every
  * connected brand, oldest first, inside a time budget so one slow TikTok call
- * can never run past the function limit. Auth: `Authorization: Bearer <secret>`
+ * can never run past the function limit. TikTok Shop (Phase 2) connections
+ * share the run, also every ~10 min each (today's real-time LIVE total every
+ * run; the T+1 daily lists every 3 h; one 7-day history chunk per run while
+ * back-filling), with ~16 s kept aside so ad syncs can't starve the shop sync.
+ * Revoked shops (seller deauthorised) are skipped. Auth: `Authorization: Bearer <secret>`
  * where the secret is env CRON_SECRET or the `cron_secret` setting.
  */
 async function handle(req: Request) {
@@ -23,6 +28,16 @@ async function handle(req: Request) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
 
   const started = Date.now();
+  const shopDue = await db
+    .prepare(
+      `SELECT brand_user_id FROM tiktok_shop_connections
+        WHERE (sync_lock_until IS NULL OR sync_lock_until < now())
+          AND (demo OR access_token_enc IS NOT NULL)
+          AND (last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes')
+        ORDER BY last_sync_at NULLS FIRST LIMIT 10`
+    )
+    .all<{ brand_user_id: number }>();
+  const reserve = shopDue.length ? 16_000 : 0;
   const due = await db
     .prepare(
       `SELECT brand_user_id FROM tiktok_ads_connections
@@ -33,12 +48,19 @@ async function handle(req: Request) {
 
   const results: { brand: number; ok: boolean; rooms: number; error?: string }[] = [];
   for (const d of due) {
-    const remaining = 48_000 - (Date.now() - started);
+    const remaining = 48_000 - reserve - (Date.now() - started);
     if (remaining < 12_000) break; // leave room for the next run
     const r = await syncBrand(Number(d.brand_user_id), Math.min(40_000, remaining - 4_000));
     if (!r.skipped) results.push({ brand: Number(d.brand_user_id), ok: r.ok, rooms: r.rooms, error: r.error });
   }
-  return NextResponse.json({ ok: true, synced: results.length, results });
+  const shops: { brand: number; ok: boolean; error?: string }[] = [];
+  for (const d of shopDue) {
+    const remaining = 48_000 - (Date.now() - started);
+    if (remaining < 10_000) break;
+    const r = await syncShop(Number(d.brand_user_id), Math.min(30_000, remaining - 4_000));
+    if (!r.skipped) shops.push({ brand: Number(d.brand_user_id), ok: r.ok, error: r.error });
+  }
+  return NextResponse.json({ ok: true, synced: results.length, results, shops });
 }
 
 export const GET = handle;

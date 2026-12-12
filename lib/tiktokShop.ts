@@ -1,0 +1,267 @@
+import crypto from "node:crypto";
+import { SignJWT, jwtVerify } from "jose";
+
+/**
+ * TikTok Shop Partner API — Seller Center ANALYTICS for the Brand role (Phase 2).
+ *
+ * Marketing data only. We call: seller authorization (token get/refresh),
+ * Get Authorized Shops, and four Analytics endpoints. No Order, Fulfillment,
+ * Logistics, Finance or buyer endpoints are ever called, and nothing is
+ * written to the shop.
+ *
+ * Scopes on the Partner Center app (the ONLY two):
+ *   - seller.authorization.info        (Get Authorized Shops → shop_cipher)
+ *   - data.shop_analytics.public.read  (TikTok Shop Analytics)
+ *
+ * Tokens (access ~7 days, refresh = authorisation length) are AES-256-GCM
+ * encrypted at rest with the same key as the Marketing API token.
+ *
+ * Docs (verified): partner.tiktokshop.com/docv2 — authorization-overview-202407,
+ * sign-your-api-request, get-authorized-shops-202309,
+ * get-shop-performance-202609, get-shop-live-performance-list-202609,
+ * get-shop-live-performance-overview-202609,
+ * get-shop-product-performance-list-202611,
+ * get-shop-video-performance-list-202605 (max 30-day window).
+ */
+
+export const SHOP_API = "https://open-api.tiktokglobalshop.com";
+const SHOP_AUTH = "https://auth.tiktok-shops.com/api/v2/token";
+const SHOP_AUTHORIZE = "https://services.tiktokshop.com/open/authorize"; // Rest of World (MY)
+
+// The app key and service id are public identifiers (they appear in every
+// request / the authorize link); only the secret is sensitive and lives in env.
+const appKey = () => process.env.TIKTOK_SHOP_APP_KEY || "6m7652mkb498o";
+const serviceId = () => process.env.TIKTOK_SHOP_SERVICE_ID || "7717952176224716564";
+const appSecret = () => process.env.TIKTOK_SHOP_APP_SECRET || "";
+
+export function shopConfigured(): boolean {
+  return !!(appKey() && serviceId() && appSecret());
+}
+
+/* ── OAuth state (signed, 15 min, shop-purpose) ─────────────────── */
+
+const stateKey = () =>
+  new TextEncoder().encode(`tts-state:${process.env.JWT_SECRET || "dev-secret-change-me-please-32chars-min"}`);
+
+export async function signShopState(brandUserId: number): Promise<string> {
+  return new SignJWT({ bid: brandUserId, p: "shop", n: crypto.randomBytes(8).toString("hex") })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("15m")
+    .sign(stateKey());
+}
+
+export async function verifyShopState(state: string | null): Promise<number | null> {
+  if (!state) return null;
+  try {
+    const { payload } = await jwtVerify(state, stateKey());
+    if (payload.p !== "shop") return null;
+    const bid = Number(payload.bid);
+    return Number.isFinite(bid) ? bid : null;
+  } catch {
+    return null;
+  }
+}
+
+export function shopAuthUrl(state: string): string {
+  const q = new URLSearchParams({ service_id: serviceId(), state });
+  return `${SHOP_AUTHORIZE}?${q.toString()}`;
+}
+
+/* ── Errors ─────────────────────────────────────────────────────── */
+
+export class ShopError extends Error {
+  code: number;
+  constructor(message: string, code: number) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/* ── Tokens ─────────────────────────────────────────────────────── */
+
+export type ShopToken = {
+  access_token: string; access_expires_at: Date; refresh_token: string; refresh_expires_at: Date;
+  open_id: string; seller_name: string; seller_region: string; granted_scopes: string[];
+};
+
+async function tokenCall(kind: "get" | "refresh", params: Record<string, string>): Promise<ShopToken> {
+  const q = new URLSearchParams({ app_key: appKey(), app_secret: appSecret(), ...params });
+  const res = await fetch(`${SHOP_AUTH}/${kind}?${q.toString()}`, {
+    signal: AbortSignal.timeout(20_000),
+    cache: "no-store",
+  });
+  const json: any = await res.json().catch(() => null);
+  // Never echo the URL (it carries the secret) — only TikTok's message.
+  if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status);
+  if (json.code !== 0 || !json.data?.access_token)
+    throw new ShopError(String(json.message || "TikTok Shop token error"), Number(json.code) || -1);
+  const d = json.data;
+  const at = (n: unknown) => new Date(Number(n) * 1000);
+  return {
+    access_token: String(d.access_token),
+    access_expires_at: at(d.access_token_expire_in),
+    refresh_token: String(d.refresh_token),
+    refresh_expires_at: at(d.refresh_token_expire_in),
+    open_id: String(d.open_id ?? ""),
+    seller_name: String(d.seller_name ?? ""),
+    seller_region: String(d.seller_base_region ?? ""),
+    granted_scopes: Array.isArray(d.granted_scopes) ? d.granted_scopes.map(String) : [],
+  };
+}
+
+/** auth_code → tokens. grant_type is literally "authorized_code" (TikTok Shop spec). */
+export const exchangeShopCode = (authCode: string) =>
+  tokenCall("get", { auth_code: authCode, grant_type: "authorized_code" });
+
+export const refreshShopToken = (refreshToken: string) =>
+  tokenCall("refresh", { refresh_token: refreshToken, grant_type: "refresh_token" });
+
+/* ── Signed API client ──────────────────────────────────────────── */
+
+/**
+ * HMAC-SHA256 signature: secret + path + (sorted key+value, excluding sign &
+ * access_token) + body + secret, keyed with the app secret, hex-encoded.
+ */
+export function signShopRequest(path: string, query: Record<string, string>, body: string, secret: string): string {
+  const keys = Object.keys(query).filter((k) => k !== "sign" && k !== "access_token").sort();
+  const input = secret + path + keys.map((k) => k + query[k]).join("") + body + secret;
+  return crypto.createHmac("sha256", secret).update(input).digest("hex");
+}
+
+/** Webhook check: Authorization = hex HMAC-SHA256(app_secret, app_key + raw body), constant-time compare. */
+export function verifyShopWebhook(rawBody: string, authorization: string | null): boolean {
+  const secret = appSecret();
+  if (!secret || !authorization) return false;
+  const expected = Buffer.from(crypto.createHmac("sha256", secret).update(appKey() + rawBody, "utf8").digest("hex"), "utf8");
+  const got = Buffer.from(authorization.trim().toLowerCase(), "utf8");
+  return expected.length === got.length && crypto.timingSafeEqual(expected, got);
+}
+
+export async function shopFetch(
+  path: string,
+  opts: { token: string; cipher?: string; query?: Record<string, unknown>; timeoutMs?: number }
+): Promise<any> {
+  const query: Record<string, string> = { app_key: appKey(), timestamp: String(Math.floor(Date.now() / 1000)) };
+  if (opts.cipher) query.shop_cipher = opts.cipher;
+  for (const [k, v] of Object.entries(opts.query ?? {})) {
+    if (v === undefined || v === null || v === "") continue;
+    query[k] = Array.isArray(v) ? v.join(",") : String(v);
+  }
+  query.sign = signShopRequest(path, query, "", appSecret());
+  const url = `${SHOP_API}${path}?${new URLSearchParams(query).toString()}`;
+  const res = await fetch(url, {
+    headers: { "x-tts-access-token": opts.token, "content-type": "application/json" },
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+    cache: "no-store",
+  });
+  const json: any = await res.json().catch(() => null);
+  if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status);
+  if (json.code !== 0) throw new ShopError(String(json.message || "TikTok Shop error"), Number(json.code));
+  return json.data ?? {};
+}
+
+/* ── Endpoints ──────────────────────────────────────────────────── */
+
+export type AuthorizedShop = { id: string; name: string; region: string; seller_type: string; cipher: string; code: string };
+
+export async function listAuthorizedShops(token: string): Promise<AuthorizedShop[]> {
+  const d = await shopFetch("/authorization/202309/shops", { token });
+  return (Array.isArray(d.shops) ? d.shops : []).map((s: any) => ({
+    id: String(s.id), name: String(s.name ?? ""), region: String(s.region ?? ""),
+    seller_type: String(s.seller_type ?? ""), cipher: String(s.cipher ?? ""), code: String(s.code ?? ""),
+  }));
+}
+
+/** Money objects come back as {amount: "12.34", currency}. */
+export const amt = (m: any): number => {
+  const n = Number(m?.amount ?? m ?? 0);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+};
+export const int = (v: any): number => {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? Math.round(n) : 0;
+};
+
+/** Shop performance per day (granularity 1D). end is exclusive. */
+export async function getShopPerformance(token: string, cipher: string, start: string, endExcl: string) {
+  const d = await shopFetch("/analytics/202609/shop/performance", {
+    token, cipher, query: { start_date_ge: start, end_date_lt: endExcl, granularity: "1D", currency: "LOCAL" },
+  });
+  return { latest: (d.latest_available_date as string) || null, intervals: (d.performance?.intervals ?? []) as any[] };
+}
+
+export type LiveAccountType = "OFFICIAL_ACCOUNTS" | "MARKETING_ACCOUNTS" | "AFFILIATE_ACCOUNTS";
+
+/** LIVE sessions of one account type, all pages up to maxPages × 100. */
+export async function getShopLives(
+  token: string, cipher: string, start: string, endExcl: string, accountType: LiveAccountType, maxPages = 5
+) {
+  const out: any[] = [];
+  let pageToken = "";
+  let latest: string | null = null;
+  for (let p = 0; p < maxPages; p++) {
+    const d = await shopFetch("/analytics/202609/shop_lives/performance", {
+      token, cipher,
+      query: {
+        start_date_ge: start, end_date_lt: endExcl, account_type: accountType, page_size: 100,
+        sort_field: "live_attributed_gmv", sort_order: "DESC", currency: "LOCAL", page_token: pageToken || undefined,
+      },
+    });
+    latest = d.latest_available_date || latest;
+    out.push(...(d.live_stream_sessions ?? []));
+    pageToken = d.next_page_token || "";
+    if (!pageToken) break;
+  }
+  return { latest, sessions: out };
+}
+
+/** Real-time LIVE totals for today (shop local time). */
+export async function getShopLiveToday(token: string, cipher: string) {
+  const d = await shopFetch("/analytics/202609/shop_lives/overview_performance", {
+    token, cipher, query: { today: "true", granularity: "ALL", currency: "LOCAL", account_type: "ALL" },
+  });
+  const i = (d.performance?.intervals ?? [])[0] ?? {};
+  return {
+    gmv: amt(i.live_attributed_gmv), sku_orders: int(i.live_attributed_sku_orders),
+    items_sold: int(i.live_attributed_items_sold), views: int(i.views), updated_at: (d.updated_at as string) || null,
+  };
+}
+
+/** Product performance for one window (traffic_source ALL), top N by GMV. */
+export async function getShopProducts(token: string, cipher: string, start: string, endExcl: string, maxPages = 2) {
+  const out: any[] = [];
+  let pageToken = "";
+  for (let p = 0; p < maxPages; p++) {
+    const d = await shopFetch("/analytics/202611/shop_products/performance", {
+      token, cipher,
+      query: {
+        start_date_ge: start, end_date_lt: endExcl, traffic_source: "ALL", page_size: 100,
+        sort_field: "GMV", sort_order: "DESC", currency: "LOCAL", page_token: pageToken || undefined,
+      },
+    });
+    out.push(...(d.products ?? []));
+    pageToken = d.next_page_token || "";
+    if (!pageToken) break;
+  }
+  return out;
+}
+
+/** Video performance for one window (≤ 30 days), all account types, top N by GMV. */
+export async function getShopVideos(token: string, cipher: string, start: string, endExcl: string, maxPages = 2) {
+  const out: any[] = [];
+  let pageToken = "";
+  for (let p = 0; p < maxPages; p++) {
+    const d = await shopFetch("/analytics/202605/shop_videos/performance", {
+      token, cipher,
+      query: {
+        start_date_ge: start, end_date_lt: endExcl, account_type: "ALL", page_size: 100,
+        sort_field: "gmv", sort_order: "DESC", currency: "LOCAL", page_token: pageToken || undefined,
+      },
+    });
+    out.push(...(d.videos ?? []));
+    pageToken = d.next_page_token || "";
+    if (!pageToken) break;
+  }
+  return out;
+}

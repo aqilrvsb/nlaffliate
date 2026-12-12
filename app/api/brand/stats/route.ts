@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
+import { joinShopLives } from "@/lib/shopJoin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -386,8 +387,46 @@ export async function GET(req: Request) {
         });
       }
 
+      // 5) TikTok Shop connected (Phase 2): ad gaps inside a LIVE, and big organic-only LIVEs.
+      const lives = await joinShopLives(bid, from, to);
+      // One "LIVE organik laku" per account (not per LIVE): accounts with no GMV Max LIVE campaign at all.
+      const organicAcc = new Map<string, { n: number; gmv: number; views: number; date: string; type: string }>();
+      for (const l of lives) {
+        if (l.source !== "Organik" || !l.creator_username || !l.reasons.includes("Akaun ini tiada kempen GMV Max LIVE")) continue;
+        const a = organicAcc.get(l.creator_username) ?? { n: 0, gmv: 0, views: 0, date: l.date, type: l.account_type };
+        a.n += 1; a.gmv += l.gmv; a.views += l.views;
+        if (l.date > a.date) a.date = l.date;
+        organicAcc.set(l.creator_username, a);
+      }
+      for (const [acc, a] of organicAcc) {
+        if (a.gmv < 300) continue;
+        actions.push({
+          severity: "peluang", kind: "LIVE organik laku", date: a.date, subject: `@${acc}`,
+          detail: `${a.n} LIVE tanpa iklan dalam julat ini · GMV kedai ${rm(a.gmv)} · ${Math.round(a.views)} views · akaun ${a.type.replace("_ACCOUNTS", "").toLowerCase()}`,
+          action: "Akaun ini menjual tanpa iklan — pertimbang jalankan GMV Max LIVE pada slot LIVE akaun ini untuk skala.",
+          spend: 0,
+        });
+      }
+      for (const l of lives) {
+        const who = `@${l.creator_username ?? "—"}`;
+        const when = `${l.started_at.slice(11, 16)}–${l.ended_at ? l.ended_at.slice(11, 16) : "?"}`;
+        if (l.source === "Iklan" && l.gap_hours.length) {
+          actions.push({
+            severity: "sederhana", kind: "Jurang iklan (LIVE)", date: l.date, subject: who,
+            detail: `LIVE ${when} · iklan GMV Max tiada spend jam ${l.gap_hours.join(", ")} · GMV kedai ${rm(l.gmv)} vs GMV iklan ${rm(l.ad_gmv)}` +
+              (l.reasons.length ? ` · ${l.reasons.join(" · ")}` : ""),
+            action: l.reasons.some((r) => r.startsWith("Bajet"))
+              ? "Bajet habis sebelum LIVE tamat — naikkan bajet harian kempen LIVE ini atau mulakan LIVE lebih awal."
+              : l.reasons.some((r) => r.startsWith("Kempen dimatikan"))
+                ? "Kempen dimatikan semasa LIVE masih berjalan — hidupkan semula kempen untuk slot LIVE seterusnya."
+                : "Iklan berhenti tetapi LIVE masih berjalan — semak jadual & bajet kempen GMV Max untuk akaun ini.",
+            spend: l.ad_cost,
+          });
+        }
+      }
+
       actions.sort((a, b) => sev[a.severity] - sev[b.severity] || b.date.localeCompare(a.date) || b.spend - a.spend);
-      return out({ rows: actions });
+      return out({ rows: actions, shop_lives: lives.length });
     }
 
     default:

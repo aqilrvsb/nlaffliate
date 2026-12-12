@@ -7,6 +7,7 @@ import {
   type Base, type Col, type Prev, DataTable, Frame, KpiRow, Note, SpendGmvChart, dayLabel, daysIn,
   roas, sum, useJson, useRange,
 } from "./kit";
+import { ShopCardSection, ShopOverallSection } from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -183,6 +184,7 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
               Sumber: TikTok GMV Max report peringkat kreatif — baris dengan item_id = -1 ialah Product Card (ditetapkan oleh
               TikTok). TikTok hanya memulangkan kreatif yang ada kos pada hari itu.
             </Note>
+            <ShopCardSection goTab={goTab} />
           </>
         );
       }}
@@ -261,6 +263,8 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
         const parts = gmvParts(rows);
         return (
           <>
+            <ShopOverallSection goTab={goTab} />
+            <h2 className="pt-1 text-sm font-extrabold text-ink">Iklan — GMV Max + TTAM</h2>
             <KpiRow spend={sum(rows, tCost)} gmv={sum(rows, tGmv)} orders={sum(rows, tOrd)} prev={d.prev} icons={ICONS}
               extra={[{ Icon: Layers, label: "Pecahan GMV", value: `${parts.live}% LIVE`, sub: `${parts.prod}% Product · ${parts.ttam}% TTAM` }]} />
             <SpendGmvChart title="Overall — Spend & GMV harian (LIVE + Product + TTAM, RM)"
@@ -268,8 +272,8 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
             <DataTable title="Overall — ikut hari" rows={rows} cols={cols} csvName={`overall-${from}_${to}.csv`}
               minWidth={1240} rowKey={(r) => r.date} />
             <Note>
-              Overall = LIVE GMV Max + Product GMV Max (kempen, per hari) + TTAM (laporan BASIC). Hanya angka yang TikTok
-              Marketing API sediakan — data peringkat kedai (jualan organik, pelawat kedai) tiada dalam API ini.
+              Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) + TTAM (laporan BASIC) dari TikTok Marketing API.
+              GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.
             </Note>
           </>
         );

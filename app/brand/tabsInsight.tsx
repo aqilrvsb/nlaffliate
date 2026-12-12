@@ -443,7 +443,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
 type QualityRow = {
   campaign_id: string; campaign_name: string | null; item_group_id: string; product_name: string | null; item_id: string;
   title: string | null; tt_account_name: string | null; authorization_type: string | null; shop_content_type: string | null;
-  delivery_status: string | null; last_seen: string; synced_at: string;
+  delivery_status: string | null; last_seen: string; status_date?: string | null; synced_at: string;
 };
 const STATUS_ORDER = Object.keys(STATUS_LABEL);
 type StatusDay = { date: string; item_group_id: string; product_name: string | null; delivery_status: string | null; n: number };
@@ -530,11 +530,11 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
             <DataTable title="Butiran kreatif" rows={rows} cols={dCols} csvName={`data-quality-butiran-${from}_${to}.csv`}
               minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.item_group_id}:${r.item_id}`} />
             <Note>
-              Sumber: TikTok GMV Max peringkat kreatif — creative_delivery_status (label rasmi TikTok). Kad &amp; jadual produk =
-              <b> status semasa</b> (snapshot {snap ? `${snap.slice(11, 16)} ${fmtDate(snap.slice(0, 10))}` : "—"}); julat tarikh menapis
-              kreatif yang aktif / dilihat dalam julat itu. Jadual ikut hari = status yang kami rekod setiap hari (API hanya beri status
-              semasa, jadi sejarah bermula dari snapshot pertama). Exploring / Explored / Outstanding / Performing: tidak disediakan
-              oleh API TikTok.
+              Sumber: TikTok GMV Max peringkat kreatif — creative_delivery_status (label rasmi TikTok). API hanya beri status
+              semasa, jadi kami rekod snapshot setiap hari (semakan terakhir {snap ? `${snap.slice(11, 16)} ${fmtDate(snap.slice(0, 10))}` : "—"}).
+              Kad &amp; jadual produk = set kreatif yang sama dengan jadual ikut hari, pada status terkini dalam julat (julat 1 hari =
+              sama dengan baris hari itu). Julat sebelum snapshot pertama: kreatif yang dilihat dalam julat, status semasa.
+              Exploring / Explored / Outstanding / Performing: tidak disediakan oleh API TikTok.
             </Note>
           </>
         );

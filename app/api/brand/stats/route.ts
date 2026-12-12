@@ -249,19 +249,36 @@ export async function GET(req: Request) {
     }
 
     case "quality": {
+      // One creative set for the whole tab: when the range has daily status snapshots, the cards
+      // and product table use exactly the snapshotted creatives at their LATEST status in the
+      // range (so a 1-day range reconciles with that day's snapshot row by row). Ranges from
+      // before snapshots began fall back to creatives seen in the range at their current status.
       const rows = await db
         .prepare(
-          `WITH ${CN}, ${PN}
+          `WITH ${CN}, ${PN},
+           snap AS (
+             SELECT DISTINCT ON (advertiser_id, campaign_id, item_group_id, item_id)
+                    advertiser_id, campaign_id, item_group_id, item_id, delivery_status, snap_date
+               FROM tiktok_gmv_creative_status_daily
+              WHERE brand_user_id = ? AND snap_date BETWEEN ?::date AND ?::date AND item_id <> ''
+              ORDER BY advertiser_id, campaign_id, item_group_id, item_id, snap_date DESC),
+           has AS (SELECT EXISTS (SELECT 1 FROM snap) AS has_snap)
            SELECT a.campaign_id, cn.campaign_name, a.item_group_id, pn.product_name, a.item_id, a.title,
-                  a.tt_account_name, a.authorization_type, a.shop_content_type, a.delivery_status,
+                  a.tt_account_name, a.authorization_type, a.shop_content_type,
+                  COALESCE(s.delivery_status, a.delivery_status) AS delivery_status,
                   to_char(a.last_seen_date, 'YYYY-MM-DD') AS last_seen,
+                  to_char(s.snap_date, 'YYYY-MM-DD') AS status_date,
                   to_char(a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at
              FROM tiktok_gmv_creatives a
+             LEFT JOIN snap s ON s.advertiser_id = a.advertiser_id AND s.campaign_id = a.campaign_id
+                  AND s.item_group_id = a.item_group_id AND s.item_id = a.item_id
              LEFT JOIN cn ON cn.campaign_id = a.campaign_id LEFT JOIN pn ON pn.item_group_id = a.item_group_id
-            WHERE a.brand_user_id = ? AND a.item_id <> '' AND a.last_seen_date BETWEEN ?::date AND ?::date
-            ORDER BY pn.product_name, a.delivery_status`
+            WHERE a.brand_user_id = ? AND a.item_id <> ''
+              AND CASE WHEN (SELECT has_snap FROM has) THEN s.item_id IS NOT NULL
+                       ELSE a.last_seen_date BETWEEN ?::date AND ?::date END
+            ORDER BY pn.product_name, 10`
         )
-        .all(bid, bid, bid, from, to);
+        .all(bid, bid, bid, from, to, bid, from, to);
       // Per day × product status counts from the daily snapshot (status is current-state in the
       // API, so history only exists from the first snapshot on).
       const daily = await db

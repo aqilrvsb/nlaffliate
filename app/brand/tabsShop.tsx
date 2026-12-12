@@ -756,6 +756,12 @@ type ShopCreator = {
   gmv: number; items_sold: number; orders: number; viewers: number; views: number; posts: number; video_gmv: number;
   video_views: number; spend: number; ad_gmv: number;
 };
+/** LIVE account_type (OFFICIAL_ACCOUNTS…) and video author_type (OFFICIAL / AFFILIATE…) → one label set. */
+const accLabel = (t: string) => {
+  const k = t.trim().toUpperCase();
+  const full = k.endsWith("_ACCOUNTS") ? k : `${k}_ACCOUNTS`;
+  return ACC[full] ?? (k ? k.charAt(0) + k.slice(1).toLowerCase().replace(/_/g, " ") : "—");
+};
 const roasOf = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
 
 export function ShopCreatorRanking({ goTab }: { goTab: (k: string) => void }) {
@@ -765,9 +771,9 @@ export function ShopCreatorRanking({ goTab }: { goTab: (k: string) => void }) {
     { key: "acc", label: "Creator", get: (r) => r.username,
       render: (r) => (<div className="max-w-[200px]"><p className="truncate font-semibold text-ink">@{r.username}</p>
         {r.nickname && r.nickname !== r.username && <p className="truncate text-xs text-muted-fg">{r.nickname}</p>}</div>) },
-    { key: "type", label: "Jenis", get: (r) => (r.types ? r.types.split(",").map((t) => ACC[t] ?? t).join(", ") : r.author_type ?? "—") },
+    { key: "type", label: "Jenis", get: (r) => (r.types ? r.types.split(",").map(accLabel).join(", ") : r.author_type ? accLabel(r.author_type) : "—") },
     { key: "lives", label: "LIVE", get: (r) => r.lives, fmt: "num", right: true, total: true },
-    { key: "hours", label: "Jam LIVE", get: (r) => r.secs / 3600, fmt: "dec", right: true, total: true },
+    { key: "hours", label: "Jam LIVE", get: (r) => r.secs, fmt: "dur", right: true, total: true },
     { key: "gmv", label: "GMV LIVE", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
     { key: "items", label: "Item terjual", get: (r) => r.items_sold, fmt: "num", right: true, total: true },
     { key: "viewers", label: "Penonton", get: (r) => r.viewers, fmt: "num", right: true, total: true },
@@ -1217,7 +1223,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "title", label: "Video", get: (r) => r.title, render: (r) => (
       <span className="block max-w-[260px]">
         <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.video_id}</span>
-        <span className="block truncate text-xs text-muted-fg">@{r.creator || "—"}{r.author_type ? ` · ${r.author_type}` : ""}</span>
+        <span className="block truncate text-xs text-muted-fg">@{r.creator || "—"}{r.author_type ? ` · ${accLabel(r.author_type)}` : ""}</span>
       </span>
     ) },
     { key: "src", label: "Sumber", get: (r) => (r.ad_cost > 0 ? "Iklan" : "Organik"), render: (r) => r.ad_cost > 0

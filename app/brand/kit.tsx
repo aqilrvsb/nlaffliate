@@ -302,7 +302,8 @@ export type Col<T> = {
   label: string;
   get: (r: T) => string | number | null | undefined;
   render?: (r: T) => ReactNode;
-  fmt?: "rm" | "num" | "roas" | "text" | "date" | "dec";
+  /** "dur" = get() returns seconds, shown "16j 44m" (same as the Reporting Sheet); CSV gets decimal hours. */
+  fmt?: "rm" | "num" | "roas" | "text" | "date" | "dec" | "dur";
   right?: boolean;
   /** true = sum of get(); a function = custom footer value (e.g. ROAS). */
   total?: boolean | ((rows: T[]) => string | number | null);
@@ -316,6 +317,7 @@ function show(v: unknown, fmt?: Col<unknown>["fmt"]): string {
     case "num": return fmtNum(Number(v));
     case "roas": return fmtRoas(Number(v));
     case "dec": return Number(v).toFixed(2);
+    case "dur": { const m = Math.round(Math.max(0, Number(v)) / 60); return `${Math.floor(m / 60)}j ${m % 60}m`; }
     case "date": return fmtDate(String(v));
     default: return String(v);
   }
@@ -360,6 +362,7 @@ export function DataTable<T>({
   function exportCsv() {
     downloadCsv(csvName || "brand.csv", cols.map((c) => c.label), sorted.map((r) => cols.map((c) => {
       const v = c.get(r);
+      if (typeof v === "number" && c.fmt === "dur") return Math.round(v / 36) / 100; // seconds → hours, 2dp
       return typeof v === "number" ? (c.fmt === "num" ? Math.round(v) : Math.round(v * 100) / 100) : v ?? "";
     })));
   }

@@ -9,7 +9,7 @@ import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import {
   type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Note, roas, fmtRoas, sum, useJson, useRange,
 } from "./kit";
-import { ShopBaseHint, ShopLinks } from "./tabsShop";
+import { ShopBaseHint, ShopLinks, ShopHourSection } from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -194,6 +194,7 @@ export function BestTimeTab({ goTab }: { goTab: (k: string) => void }) {
   const [metric, setMetric] = useState<"gmv" | "roas">("gmv");
   const [hover, setHover] = useState<{ d: number; h: number } | null>(null);
   return (
+    <div className="space-y-4">
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
         const rows = d.rows ?? [];
@@ -293,6 +294,8 @@ export function BestTimeTab({ goTab }: { goTab: (k: string) => void }) {
         );
       }}
     </Frame>
+    <ShopHourSection goTab={goTab} />
+    </div>
   );
 }
 

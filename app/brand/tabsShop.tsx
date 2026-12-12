@@ -22,6 +22,10 @@ export type ShopConn = {
   shop_id: string | null; shop_name: string | null; shop_region: string | null; shops: number;
   today_live: { gmv: number; sku_orders: number; items_sold: number; views: number; updated_at: string | null; date: string } | null;
   needs_reauth: boolean; expiring: string | null;
+  today_shop: {
+    date: string; gmv: number; items_sold: number; customers: number; visitors: number; ready_at: string | null;
+    hours: { hour: number; gmv: number; items_sold: number; visitors: number }[];
+  } | null;
 };
 export type ShopBase = { shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null };
 type Res<T> = { data: T | null; loading: boolean; error: string; reload: () => void };
@@ -87,7 +91,7 @@ const liveToday = (shop: ShopConn) => (shop.today_live?.date === todayMY() ? sho
  * data yet — never a bare RM0 that reads like "no sales". With `live`, also
  * today's real-time LIVE total (the one same-day figure TikTok Shop gives).
  */
-function T1Pending({ shop, live, lead }: { shop: ShopConn; live?: boolean; lead?: string }) {
+function T1Pending({ shop, live, lead, spend }: { shop: ShopConn; live?: boolean; lead?: string; spend?: number }) {
   const { from, to, setRange } = useRange();
   const today = todayMY();
   return (
@@ -107,6 +111,7 @@ function T1Pending({ shop, live, lead }: { shop: ShopConn; live?: boolean; lead?
           <button className="btn-ghost !px-3 !py-1 text-xs" onClick={() => setRange(todayMY(-6), today)}>7 hari</button>
         </span>
       </p>
+      {live && to >= today && <TodayShopCard shop={shop} spend={from >= today ? spend : undefined} />}
       {live && to >= today && <TodayLiveCard shop={shop} />}
     </div>
   );
@@ -139,9 +144,26 @@ export function ShopHint({ base, goTab, what = "data organik" }: { base: ShopBas
   );
 }
 
+/**
+ * Sync errors are "label: message · label: message" (lib/tiktokShopSync step
+ * labels). A tab only warns about the endpoints it actually reads, so one
+ * flaky endpoint doesn't put a warning on every tab (Sambungan lists them all).
+ */
+function failedFor(shop: ShopConn, uses?: string[]): string[] {
+  if (!uses?.length || !shop.last_error || shop.last_sync_ok === false || shop.needs_reauth) return [];
+  const labels = shop.last_error.split(" · ").map((p) => p.split(":")[0].trim());
+  return [...new Set(labels.filter((l) => uses.some((u) => l.startsWith(u))))];
+}
+const LABEL_MS: Record<string, string> = {
+  shop: "prestasi kedai harian", products: "produk", videos: "video", hourly: "GMV ikut jam", "live today": "LIVE hari ini",
+  "live minutes": "LIVE ikut minit", "live OFFICIAL_ACCOUNTS": "LIVE rasmi", "live MARKETING_ACCOUNTS": "LIVE marketing",
+  "live AFFILIATE_ACCOUNTS": "LIVE affiliate",
+};
+
 /** "TikTok Shop · data sehingga … (T+1)" + reconnect / back-fill notes. */
-function ShopStamp({ shop, to }: { shop: ShopConn; to?: string }) {
+function ShopStamp({ shop, to, uses }: { shop: ShopConn; to?: string; uses?: string[] }) {
   const latest = shop.latest_available_date;
+  const failed = failedFor(shop, uses);
   return (
     <div className="space-y-2">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-fg">
@@ -151,8 +173,10 @@ function ShopStamp({ shop, to }: { shop: ShopConn; to?: string }) {
         <span>· data sehingga <b className="text-ink">{latest ? fmtDate(latest) : "—"}</b> (T+1)</span>
         {shop.last_sync_at && <span>· dikemas kini {shop.last_sync_at.slice(11, 16)}</span>}
         {shop.last_sync_ok === false && <span className="text-danger">· segerak terakhir ada ralat</span>}
-        {shop.last_sync_ok !== false && !!shop.last_error && !shop.needs_reauth && (
-          <span className="text-amber-700">· sebahagian data gagal disegerak</span>
+        {failed.length > 0 && (
+          <span className="text-amber-700" title={shop.last_error ?? ""}>
+            · data {failed.map((l) => LABEL_MS[l] ?? l).join(", ")} gagal disegerak (lihat Sambungan)
+          </span>
         )}
       </p>
       {shop.needs_reauth && (
@@ -176,11 +200,18 @@ function ShopStamp({ shop, to }: { shop: ShopConn; to?: string }) {
 
 /** Small embedded section inside an existing Phase 1 tab. */
 function ShopSection<T extends ShopBase>({
-  res, goTab, what, title, from, live, children,
+  res, goTab, what, title, from, live, realtime, uses, spend, children,
 }: {
   res: Res<T>; goTab: (k: string) => void; what: string; title: string;
   /** Range start — a range with no T+1 data yet shows <T1Pending> instead of zeros. */
-  from: string; live?: boolean; children: (d: T) => ReactNode;
+  from: string; live?: boolean;
+  /** Section reads real-time data (shop per hour) — never swapped for the T+1 hint. */
+  realtime?: boolean;
+  /** Sync step labels this section reads (scopes the "gagal disegerak" note). */
+  uses?: string[];
+  /** Today's ad spend, for the real-time blended ROAS on a "today" range. */
+  spend?: (d: T) => number | undefined;
+  children: (d: T) => ReactNode;
 }) {
   const { data, loading, error, reload } = res;
   if (loading && !data)
@@ -199,16 +230,21 @@ function ShopSection<T extends ShopBase>({
         </h2>
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label="Memuatkan" />}
       </div>
-      <ShopStamp shop={data!.shop!} />
-      {t1Pending(data!.shop!, from) ? <T1Pending shop={data!.shop!} live={live} /> : children(data!)}
+      <ShopStamp shop={data!.shop!} uses={uses} />
+      {!realtime && t1Pending(data!.shop!, from)
+        ? <T1Pending shop={data!.shop!} live={live} spend={spend?.(data!)} />
+        : children(data!)}
     </section>
   );
 }
 
 /** Full Phase 2 tab frame. */
 function ShopFrame<T extends ShopBase>({
-  res, goTab, from, to, what, children,
-}: { res: Res<T>; goTab: (k: string) => void; from: string; to: string; what: string; children: (d: T) => ReactNode }) {
+  res, goTab, from, to, what, uses, children,
+}: {
+  res: Res<T>; goTab: (k: string) => void; from: string; to: string; what: string; uses?: string[];
+  children: (d: T) => ReactNode;
+}) {
   const { data, loading, error, reload } = res;
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
@@ -237,7 +273,7 @@ function ShopFrame<T extends ShopBase>({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <ShopStamp shop={shop} to={pending ? undefined : to} />
+        <ShopStamp shop={shop} to={pending ? undefined : to} uses={uses} />
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label="Memuatkan" />}
       </div>
       {shop.data_from && (
@@ -354,7 +390,9 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useShop<SummaryResp>("summary", from, to);
   return (
-    <ShopSection res={res} goTab={goTab} from={from} live what="GMV seluruh kedai (termasuk organik) & ROAS gabungan" title="Seluruh kedai — organik + iklan (TikTok Shop)">
+    <ShopSection res={res} goTab={goTab} from={from} live uses={["shop", "hourly"]}
+      spend={(d) => { const a = (d.ads ?? []).find((x) => x.date === todayMY()); return a ? a.gmvmax_cost + a.ttam_cost : 0; }}
+      what="GMV seluruh kedai (termasuk organik) & ROAS gabungan" title="Seluruh kedai — organik + iklan (TikTok Shop)">
       {(d) => {
         const rows = d.rows ?? [];
         const ads = new Map((d.ads ?? []).map((a) => [a.date, a]));
@@ -439,7 +477,7 @@ export function ShopCardSection({ goTab }: { goTab: (k: string) => void }) {
     { key: "org", label: "Organik (anggaran)", get: (r) => r.organic_est, fmt: "rm", right: true, total: true },
   ];
   return (
-    <ShopSection res={res} goTab={goTab} from={from} what="GMV kad produk organik" title="Kad produk — seluruh kedai (organik + iklan)">
+    <ShopSection res={res} goTab={goTab} from={from} uses={["shop"]} what="GMV kad produk organik" title="Kad produk — seluruh kedai (organik + iklan)">
       {(d) => {
         const rows = d.rows ?? [];
         const shop = sum(rows, (r) => r.shop_card_gmv), ad = sum(rows, (r) => r.ad_gmv), org = sum(rows, (r) => r.organic_est);
@@ -510,6 +548,182 @@ function TodayLiveCard({ shop }: { shop: ShopConn }) {
   );
 }
 
+/* ── Today, whole shop, real time (Get Shop Performance Per Hour) ─ */
+
+const hh2 = (h: number) => `${String(h).padStart(2, "0")}:00`;
+
+/** Today's whole-shop GMV in real time — the same-day figure the T+1 daily lists lack. */
+function TodayShopCard({ shop, spend }: { shop: ShopConn; spend?: number }) {
+  const t = shop.today_shop?.date === todayMY() ? shop.today_shop : null;
+  const [hover, setHover] = useState<number | null>(null);
+  const hours = t ? Array.from({ length: 24 }, (_, h) => t.hours.find((x) => x.hour === h) ?? null) : [];
+  const max = Math.max(1, ...hours.map((x) => x?.gmv ?? 0));
+  const hv = hover != null ? hours[hover] : null;
+  const W = 480, H = 64, pw = W / 24, bw = pw - 4;
+  return (
+    <div className="glass min-w-0 rounded-2xl border border-primary/15 p-4">
+      <p className="flex flex-wrap items-center gap-2 text-sm font-extrabold text-ink">
+        <Store className="h-4 w-4 text-primary" aria-hidden="true" />
+        Seluruh kedai hari ini (semua sumber)
+        <span className="chip bg-red-100 text-red-700"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />masa nyata</span>
+        {shop.demo && <span className="chip bg-amber-100 text-amber-800">DEMO</span>}
+      </p>
+      {t ? (
+        <>
+          <dl className={`mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm ${spend !== undefined ? "sm:grid-cols-3 xl:grid-cols-6" : "sm:grid-cols-4"}`}>
+            <div><dt className="text-[11px] uppercase text-muted-fg">GMV kedai</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(t.gmv)}</dd></div>
+            <div><dt className="text-[11px] uppercase text-muted-fg">Pelanggan</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.customers)}</dd></div>
+            <div><dt className="text-[11px] uppercase text-muted-fg">Item terjual</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.items_sold)}</dd></div>
+            <div><dt className="text-[11px] uppercase text-muted-fg">Pelawat</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.visitors)}</dd></div>
+            {spend !== undefined && <>
+              <div><dt className="text-[11px] uppercase text-muted-fg">Spend iklan</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(spend)}</dd></div>
+              <div><dt className="text-[11px] uppercase text-muted-fg">ROAS gabungan</dt><dd className="text-lg font-extrabold tabular-nums">{spend > 0 ? fmtRoas(roas(t.gmv, spend)) : "—"}</dd></div>
+            </>}
+          </dl>
+          <div className="mt-3">
+            <svg viewBox={`0 0 ${W} ${H + 14}`} className="h-auto w-full max-w-xl" role="img"
+              aria-label="GMV kedai hari ini ikut jam" onMouseLeave={() => setHover(null)}>
+              <line x1={0} x2={W} y1={H} y2={H} stroke="#e2e8f0" strokeWidth={1} />
+              {hours.map((x, h) => {
+                const v = x?.gmv ?? 0;
+                const bh = v > 0 ? Math.max(2, (v / max) * (H - 4)) : 0;
+                const xx = h * pw + 2, r = Math.min(3, bh, bw / 2);
+                return (
+                  <g key={h}>
+                    {hover === h && <rect x={h * pw} y={0} width={pw} height={H} fill="#0f172a" opacity={0.05} />}
+                    {bh > 0 && (
+                      <path fill="#257de0" d={`M${xx},${H} V${H - bh + r} Q${xx},${H - bh} ${xx + r},${H - bh} H${xx + bw - r} Q${xx + bw},${H - bh} ${xx + bw},${H - bh + r} V${H} Z`} />
+                    )}
+                    {h % 6 === 0 && <text x={h ? h * pw + pw / 2 : 0} y={H + 11} textAnchor={h ? "middle" : "start"} fontSize={9} fill="#64748b">{hh2(h)}</text>}
+                    <rect x={h * pw} y={0} width={pw} height={H + 14} fill="transparent" tabIndex={0}
+                      onMouseEnter={() => setHover(h)} onFocus={() => setHover(h)} aria-label={`${hh2(h)}: ${fmtRM(v)}`} />
+                  </g>
+                );
+              })}
+            </svg>
+            <p className="min-h-[1rem] text-xs text-ink">
+              {hover != null
+                ? <><b>{hh2(hover)}–{String(hover).padStart(2, "0")}:59</b> · GMV {fmtRM(hv?.gmv ?? 0)} · {fmtNum(hv?.items_sold ?? 0)} item · {fmtNum(hv?.visitors ?? 0)} pelawat</>
+                : <span className="text-muted-fg">GMV kedai ikut jam — hala tetikus / tab ke bar untuk butiran.</span>}
+            </p>
+          </div>
+          <p className="mt-1 text-xs text-muted-fg">
+            TikTok Shop Analytics (prestasi kedai ikut jam){t.ready_at ? ` · data sehingga ${t.ready_at.slice(11, 16)}` : ""}.
+            Pecahan LIVE / Video / Kad produk, produk & video muncul esok (T+1).
+          </p>
+        </>
+      ) : (
+        <p className="mt-1 text-sm text-muted-fg">Belum ada bacaan hari ini — dikemas kini setiap ~10 minit.</p>
+      )}
+    </div>
+  );
+}
+
+/* ── Masa Terbaik: whole-shop GMV per hour vs GMV Max LIVE spend ── */
+
+type HourShopRow = { date: string; hour: number; gmv: number; items_sold: number; customers: number; visitors: number };
+type HourSpendRow = { date: string; hour: number; cost: number; ad_gmv: number };
+
+export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
+  const { from, to } = useRange();
+  const res = useShop<ShopBase & { rows: HourShopRow[]; spend: HourSpendRow[]; hourly_from: string | null }>("hourly", from, to);
+  const [hover, setHover] = useState<number | null>(null);
+  return (
+    <ShopSection res={res} goTab={goTab} from={from} realtime uses={["hourly"]}
+      what="GMV seluruh kedai ikut jam (termasuk organik)" title="Seluruh kedai ikut jam — GMV kedai vs spend GMV Max LIVE">
+      {(d) => {
+        const rows = d.rows ?? [], spend = d.spend ?? [];
+        if (!rows.length)
+          return (
+            <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
+              Tiada data kedai ikut jam dalam julat ini. TikTok hanya menyimpan prestasi kedai ikut jam untuk 30 hari terakhir
+              {d.hourly_from ? ` — data bermula ${fmtDate(d.hourly_from)}` : ""}.
+            </p>
+          );
+        const agg = Array.from({ length: 24 }, (_, h) => ({
+          h, gmv: sum(rows.filter((r) => r.hour === h), (r) => r.gmv), items: sum(rows.filter((r) => r.hour === h), (r) => r.items_sold),
+          cost: sum(spend.filter((r) => r.hour === h), (r) => r.cost), adGmv: sum(spend.filter((r) => r.hour === h), (r) => r.ad_gmv),
+        }));
+        const days = new Set(rows.map((r) => r.date)).size;
+        const top = [...agg].filter((a) => a.gmv > 0).sort((a, b) => b.gmv - a.gmv).slice(0, 3);
+        const max = Math.max(1, ...agg.map((a) => Math.max(a.gmv, a.cost)));
+        const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+        const stepV = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
+        const top2 = Math.ceil(max / stepV) * stepV;
+        const ticks = Array.from({ length: Math.round(top2 / stepV) + 1 }, (_, i) => i * stepV);
+        const W = 720, H = 220, L = 52, R = 8, T = 10, B = 24;
+        const pw = (W - L - R) / 24, bw = Math.max(3, (pw - 6) / 2);
+        const sc = (H - T - B) / top2;
+        const a = hover != null ? agg[hover] : null;
+        const SER = [
+          { k: "gmv" as const, label: "GMV kedai", color: "#257de0" },
+          { k: "cost" as const, label: "Spend GMV Max LIVE", color: "#f47230" },
+        ];
+        return (
+          <>
+            <div className="grid gap-2 md:grid-cols-3">
+              {top.map((s, i) => (
+                <div key={s.h} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
+                  <p className="text-xs font-bold text-muted-fg">#{i + 1} jam kedai</p>
+                  <p className="font-extrabold text-ink">{hh2(s.h)}–{String(s.h).padStart(2, "0")}:59</p>
+                  <p className="text-sm tabular-nums text-ink">GMV kedai {fmtRM(s.gmv)} · spend LIVE {fmtRM(s.cost)}</p>
+                </div>
+              ))}
+            </div>
+            <div className="glass rounded-2xl p-4">
+              <p className="mb-1 text-sm font-bold text-ink">GMV kedai vs spend GMV Max LIVE — ikut jam (RM, {days} hari)</p>
+              <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink">
+                {SER.map((s) => (
+                  <span key={s.k} className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} aria-hidden="true" />{s.label}
+                  </span>
+                ))}
+              </div>
+              <div className="overflow-x-auto">
+              <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full min-w-[600px]" role="img" aria-label="GMV kedai dan spend GMV Max LIVE ikut jam"
+                onMouseLeave={() => setHover(null)}>
+                {ticks.map((t) => (
+                  <g key={t}>
+                    <line x1={L} x2={W - R} y1={H - B - t * sc} y2={H - B - t * sc} stroke="#e2e8f0" strokeWidth={1} />
+                    <text x={L - 6} y={H - B - t * sc + 4} textAnchor="end" fontSize={10} fill="#64748b">
+                      {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : Number.isInteger(t) ? t : t.toFixed(1)}
+                    </text>
+                  </g>
+                ))}
+                {agg.map((x) => (
+                  <g key={x.h}>
+                    {hover === x.h && <rect x={L + pw * x.h} y={T} width={pw} height={H - T - B} fill="#0f172a" opacity={0.04} />}
+                    {SER.map((s, j) => {
+                      const v = x[s.k];
+                      if (v <= 0) return null;
+                      const bh = Math.max(1.5, v * sc), xx = L + pw * x.h + 2 + j * (bw + 2), y = H - B - bh, r = Math.min(3, bh, bw / 2);
+                      return <path key={s.k} fill={s.color} d={`M${xx},${H - B} V${y + r} Q${xx},${y} ${xx + r},${y} H${xx + bw - r} Q${xx + bw},${y} ${xx + bw},${y + r} V${H - B} Z`} />;
+                    })}
+                    {x.h % 3 === 0 && <text x={L + pw * x.h + pw / 2} y={H - 8} textAnchor="middle" fontSize={10} fill="#64748b">{hh2(x.h)}</text>}
+                    <rect x={L + pw * x.h} y={T} width={pw} height={H - T} fill="transparent" tabIndex={0}
+                      onMouseEnter={() => setHover(x.h)} onFocus={() => setHover(x.h)} aria-label={`${hh2(x.h)}: GMV kedai ${fmtRM(x.gmv)}, spend ${fmtRM(x.cost)}`} />
+                  </g>
+                ))}
+              </svg>
+              </div>
+              <p className="min-h-[1rem] text-xs text-ink">
+                {a ? <><b>{hh2(a.h)}–{String(a.h).padStart(2, "0")}:59</b> · GMV kedai {fmtRM(a.gmv)} · spend GMV Max LIVE {fmtRM(a.cost)} ·
+                  GMV iklan LIVE {fmtRM(a.adGmv)} · ROAS gabungan {a.cost > 0 ? fmtRoas(roas(a.gmv, a.cost)) : "—"} · {fmtNum(a.items)} item</>
+                  : <span className="text-muted-fg">Hala tetikus / tab ke jam untuk butiran.</span>}
+              </p>
+            </div>
+            <Note>
+              GMV kedai ikut jam = TikTok Shop Analytics (Get Shop Performance Per Hour — semua sumber, termasuk organik, masa nyata
+              untuk hari ini; TikTok simpan 30 hari). Spend = laporan GMV Max LIVE ikut jam (stat_time_hour); kempen Product GMV Max
+              tiada laporan ikut jam. Dijumlah ikut jam-dalam-hari untuk julat yang dipilih.
+            </Note>
+          </>
+        );
+      }}
+    </ShopSection>
+  );
+}
+
 /* ── Hint / links for tabs that only gain organic context ───────── */
 
 /**
@@ -552,7 +766,7 @@ export function ShopLiveShare({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useShop<LivesResp>("lives", from, to);
   return (
-    <ShopSection res={res} goTab={goTab} from={from} live what="bahagian LIVE organik vs iklan" title="LIVE seluruh kedai — organik vs iklan">
+    <ShopSection res={res} goTab={goTab} from={from} live uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE", "hourly"]} what="bahagian LIVE organik vs iklan" title="LIVE seluruh kedai — organik vs iklan">
       {(d) => <LiveSplit rows={d.rows ?? []} goTab={goTab} />}
     </ShopSection>
   );
@@ -640,7 +854,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <div className="space-y-4">
       <ShopTodayCard goTab={goTab} quiet />
-      <ShopFrame res={res} goTab={goTab} from={from} to={to} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
+      <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
         {(d) => {
           const all = d.rows ?? [];
           const rows = all.filter((r) =>
@@ -728,7 +942,7 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "org", label: "Organik (anggaran)", get: (r) => Math.max(0, r.gmv - r.ad_gmv), fmt: "rm", right: true, total: true },
   ];
   return (
-    <ShopFrame res={res} goTab={goTab} from={from} to={to} what="prestasi setiap produk (organik + iklan)">
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["products"]} what="prestasi setiap produk (organik + iklan)">
       {(d) => {
         const rows = d.rows ?? [];
         const gmv = sum(rows, (r) => r.gmv), spend = sum(rows, (r) => r.ad_cost), adGmv = sum(rows, (r) => r.ad_gmv);
@@ -780,7 +994,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "ac", label: "Spend GMV Max", get: (r) => r.ad_cost, fmt: "rm", right: true, total: true },
   ];
   return (
-    <ShopFrame res={res} goTab={goTab} from={from} to={to} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["videos"]} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
       {(d) => {
         const all = d.rows ?? [];
         const rows = all.filter((r) => !only || (only === "ads" ? r.ad_cost > 0 : r.ad_cost <= 0));

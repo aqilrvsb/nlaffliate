@@ -16,6 +16,12 @@ export type ShopConn = {
   needs_reauth: boolean;
   /** Authorisation ends within 30 days (or TikTok sent the expiry webhook). */
   expiring: string | null;
+  /** Whole-shop real-time figures for TODAY (MYT), per hour + overall; null until the first reading. */
+  today_shop: TodayShop | null;
+};
+export type TodayShop = {
+  date: string; gmv: number; items_sold: number; customers: number; visitors: number; ready_at: string | null;
+  hours: { hour: number; gmv: number; items_sold: number; visitors: number }[];
 };
 export type ShopBase = { shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null };
 
@@ -50,6 +56,26 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
     await syncShop(bid).catch(() => null);
     conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(bid);
   }
+  // Today's per-hour shop GMV (real time), for the selected shop only.
+  let today_shop: TodayShop | null = null;
+  if (conn?.shop_id) {
+    const hrs = await db
+      .prepare(
+        `SELECT to_char(stat_date, 'YYYY-MM-DD') AS date, hour, gmv::float8 AS gmv, items_sold, customers, visitors,
+                to_char(ready_at, 'YYYY-MM-DD"T"HH24:MI:SS') AS ready_at
+           FROM tiktok_shop_hourly
+          WHERE brand_user_id = ? AND shop_id = ? AND stat_date = (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
+          ORDER BY hour`
+      )
+      .all<{ date: string; hour: number; gmv: number; items_sold: number; customers: number; visitors: number; ready_at: string | null }>(bid, conn.shop_id);
+    const all = hrs.find((h) => h.hour === -1);
+    if (all)
+      today_shop = {
+        date: all.date, gmv: all.gmv, items_sold: all.items_sold, customers: all.customers, visitors: all.visitors,
+        ready_at: all.ready_at,
+        hours: hrs.filter((h) => h.hour >= 0).map((h) => ({ hour: h.hour, gmv: h.gmv, items_sold: h.items_sold, visitors: h.visitors })),
+      };
+  }
   const shop: ShopConn | null = conn
     ? {
         demo: !!conn.demo, seller_name: conn.seller_name, connected_at: conn.connected_at,
@@ -57,7 +83,7 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
         history_status: conn.history_status, latest_available_date: conn.latest_available_date,
         data_from: conn.data_from, shop_id: conn.shop_id, shop_name: conn.shop_name, shop_region: conn.shop_region,
         shops: Number(conn.shops ?? 0), today_live: conn.today_live ?? null, needs_reauth: !!conn.needs_reauth,
-        expiring: conn.expiring ?? null,
+        expiring: conn.expiring ?? null, today_shop,
       }
     : null;
   return {

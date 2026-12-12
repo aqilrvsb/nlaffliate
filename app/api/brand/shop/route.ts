@@ -63,6 +63,34 @@ export async function GET(req: Request) {
       );
 
   switch (view) {
+    case "hourly": {
+      // Whole-shop GMV per hour (TikTok keeps 30 days, incl. today) + GMV Max LIVE spend per hour.
+      const rows = await db
+        .prepare(
+          `SELECT to_char(stat_date, 'YYYY-MM-DD') AS date, hour, gmv::float8 AS gmv, items_sold, customers, visitors
+             FROM tiktok_shop_hourly
+            WHERE brand_user_id = ? AND shop_id = ? AND hour >= 0 AND stat_date BETWEEN ?::date AND ?::date
+            ORDER BY stat_date, hour`
+        )
+        .all(bid, shop, from, to);
+      const spend = await db
+        .prepare(
+          `SELECT to_char(stat_hour, 'YYYY-MM-DD') AS date, EXTRACT(HOUR FROM stat_hour)::int AS hour,
+                  SUM(cost)::float8 AS cost, SUM(gross_revenue)::float8 AS ad_gmv
+             FROM tiktok_live_hourly
+            WHERE brand_user_id = ? AND stat_hour >= ?::date AND stat_hour < (?::date + 1)
+            GROUP BY 1, 2 ORDER BY 1, 2`
+        )
+        .all(bid, from, to);
+      const covered = await db
+        .prepare(
+          `SELECT to_char(MIN(stat_date), 'YYYY-MM-DD') AS first FROM tiktok_shop_hourly
+            WHERE brand_user_id = ? AND shop_id = ? AND hour >= 0`
+        )
+        .get<{ first: string | null }>(bid, shop);
+      return out({ rows, spend, hourly_from: covered?.first ?? null });
+    }
+
     case "summary": {
       const q = (f: string, t: string) =>
         db

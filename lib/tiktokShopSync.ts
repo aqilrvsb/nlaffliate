@@ -1,17 +1,19 @@
 import db from "@/lib/db";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
 import {
-  amt, getShopLiveToday, getShopLives, getShopPerformance, getShopProducts, getShopVideos, int,
-  refreshShopToken, shopConfigured, type LiveAccountType,
+  amt, getLiveMinutes, getShopHourly, getShopLiveToday, getShopLives, getShopPerformance, getShopProducts,
+  getShopVideos, int, refreshShopToken, shopConfigured, type LiveAccountType,
 } from "@/lib/tiktokShop";
 
 /**
  * Phase 2 sync: TikTok Shop analytics → tiktok_shop_* tables.
  *
  * Cadence (driven by /api/cron/tiktok-sync):
- *  - every run: today's real-time LIVE total (overview `today=true`);
+ *  - every run: today's real-time LIVE total (overview `today=true`) and
+ *    today's whole-shop GMV per hour (+ yesterday's until 04:00 MYT);
  *  - every ~3 h: last 3 days (shop daily, LIVE sessions ×3 account types,
- *    products + videos per day) — analytics are T+1, so this settles them;
+ *    products + videos + shop-per-hour per day) — analytics are T+1, so this settles them;
+ *  - every run, time left: per-minute curves of up to 6 ended official/marketing LIVEs;
  *  - first connect: 90 days back in 7-day chunks, one chunk per run.
  * Access tokens (7 days) are refreshed when < 2 days remain.
  */
@@ -65,6 +67,21 @@ const VIDEOS: Col[] = [
   ["shares", B], ["new_followers", B],
 ];
 
+/** hour 0–23 = that hour; hour -1 = the whole day (overall, incl. ready_at). */
+const HOURLY: Col[] = [
+  ["shop_id", TX], ["stat_date", D], ["hour", I], ["gmv", N], ["items_sold", I], ["customers", I], ["visitors", I],
+  ["ready_at", TS],
+];
+const MINUTES: Col[] = [
+  ["shop_id", TX], ["live_id", TX], ["minute_at", TS], ["viewers", I], ["views", I], ["gmv", N], ["sku_orders", I],
+  ["items_sold", I], ["impressions", I], ["product_clicks", I], ["likes", I], ["comments", I], ["shares", I],
+  ["new_followers", I],
+];
+const putHourly = (bid: number, demo: boolean, rows: Row[]) =>
+  upsert("tiktok_shop_hourly", ["shop_id", "stat_date", "hour"], HOURLY, bid, demo, rows);
+const putMinutes = (bid: number, demo: boolean, rows: Row[]) =>
+  upsert("tiktok_shop_live_minutes", ["shop_id", "live_id", "minute_at"], MINUTES, bid, demo, rows);
+
 const putDaily = (bid: number, demo: boolean, rows: Row[]) =>
   upsert("tiktok_shop_daily", ["shop_id", "stat_date"], DAILY, bid, demo, rows);
 // A LIVE crossing a window edge is seen twice; keep the fuller reading.
@@ -83,6 +100,37 @@ const wall = (unix: unknown): string | null => {
   const n = Number(unix);
   return Number.isFinite(n) && n > 0 ? ts(new Date(n * 1000 + 8 * 3600_000)) : null;
 };
+
+function mapHourly(h: Awaited<ReturnType<typeof getShopHourly>>, shopId: string, date: string): Row[] {
+  const rows: Row[] = h.intervals
+    .filter((iv) => Number.isInteger(Number(iv.index)) && Number(iv.index) >= 0 && Number(iv.index) <= 23)
+    .map((iv) => ({
+      shop_id: shopId, stat_date: date, hour: Number(iv.index), gmv: amt(iv.gmv), items_sold: int(iv.items_sold),
+      customers: int(iv.customers), visitors: int(iv.visitors), ready_at: null,
+    }));
+  if (h.overall)
+    rows.push({
+      shop_id: shopId, stat_date: date, hour: -1, gmv: amt(h.overall.gmv), items_sold: int(h.overall.items_sold),
+      customers: int(h.overall.customers), visitors: int(h.overall.visitors), ready_at: wall(h.readyTs),
+    });
+  return rows;
+}
+
+function mapMinutes(ivs: any[], shopId: string, liveId: string): Row[] {
+  return ivs
+    .map((iv) => {
+      const s = iv.sales ?? {}, t = iv.traffic ?? {}, x = iv.interactions ?? {}, c = iv.conversion ?? {};
+      const at = wall(iv.start_time);
+      if (!at) return null;
+      return {
+        shop_id: shopId, live_id: liveId, minute_at: at, viewers: int(t.viewers), views: int(t.views), gmv: amt(s.gmv),
+        sku_orders: int(s.sku_orders ?? c.created_sku_orders), items_sold: int(s.items_sold), impressions: int(t.impressions),
+        product_clicks: int(t.product_clicks), likes: int(x.likes), comments: int(x.comments), shares: int(x.shares),
+        new_followers: int(x.new_followers),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x);
+}
 
 function mapDaily(iv: any, shopId: string): Row {
   const s = iv.sales ?? {}, b = iv.breakdowns ?? {}, t = iv.traffic ?? {}, sts = b.shop_tab_and_search ?? {};
@@ -196,8 +244,14 @@ async function pullShopWindow(c: Ctx, from: string, to: string, pages: number): 
       const r = await step(c, `live ${t}`, () => getShopLives(c.token, c.cipher, from, addDays(to, 2), t));
       if (r) await putLives(c.bid, false, r.sessions.map((s) => mapLive(s, c.shopId, t)).filter((x): x is Row => !!x));
     }
+    const today = ymd(nowMYT());
     for (let d = to; d >= from; d = addDays(d, -1)) {
       const day = d;
+      // Per-hour shop GMV (Masa Terbaik): only kept 30 days by TikTok; today is pulled every run.
+      if (day < today && day >= addDays(today, -29)) {
+        const h = await step(c, "hourly", () => getShopHourly(c.token, c.cipher, day));
+        if (h) await putHourly(c.bid, false, mapHourly(h, c.shopId, day));
+      }
       const prods = await step(c, "products", () => getShopProducts(c.token, c.cipher, day, addDays(day, 1), pages));
       if (prods) await putProducts(c.bid, false, prods.map((p) => mapProduct(p, c.shopId, day)).filter((x): x is Row => !!x));
       const vids = await step(c, "videos", () => getShopVideos(c.token, c.cipher, day, addDays(day, 1), pages));
@@ -250,6 +304,13 @@ async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promi
     .catch(() => null);
   if (live) await set("today_live = (?::text)::jsonb", JSON.stringify({ ...live, date: today }));
 
+  // 1b) Real-time whole-shop GMV per hour for today (+ yesterday until it settles after midnight).
+  const hourlyDays = nowMYT().getUTCHours() < 4 ? [today, addDays(today, -1)] : [today];
+  for (const day of hourlyDays) {
+    const h = await step(c, "hourly", () => getShopHourly(c.token, c.cipher, day)).catch(() => null);
+    if (h) await putHourly(c.bid, false, mapHourly(h, c.shopId, day));
+  }
+
   // 2) Last few days (T+1 settles), every ~3 h.
   if (st.recent_due && left(c) > 15000) {
     if (await pullShopWindow(c, addDays(today, -RECENT_DAYS), today, 2)) await set("last_recent_sync_at = now()");
@@ -270,7 +331,36 @@ async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promi
       }
     }
   }
+
+  // 4) Reporting Sheet: per-minute breakdown of finished official / marketing
+  //    LIVEs (TikTok only serves these after the LIVE ends), a few per run.
+  if (left(c) > 8000) await pullLiveMinutes(c, today).catch(() => null);
   return { errors: c.errors, ok: c.ok };
+}
+
+async function pullLiveMinutes(c: Ctx, today: string) {
+  const due = await db
+    .prepare(
+      `SELECT live_id FROM tiktok_shop_lives
+        WHERE brand_user_id = ? AND shop_id = ? AND NOT demo
+          AND account_type IN ('OFFICIAL_ACCOUNTS', 'MARKETING_ACCOUNTS')
+          AND ended_at IS NOT NULL AND stat_date >= ?::date
+          AND (minutes_status IS NULL OR (minutes_status = 'error' AND minutes_synced_at < now() - interval '6 hours'))
+        ORDER BY started_at DESC LIMIT 6`
+    )
+    .all<{ live_id: string }>(c.bid, c.shopId, addDays(today, -30));
+  for (const { live_id } of due) {
+    if (left(c) < 6000) break;
+    const m = await step(c, "live minutes", () => getLiveMinutes(c.token, c.cipher, live_id));
+    if (m) await putMinutes(c.bid, false, mapMinutes(m.intervals, c.shopId, live_id));
+    const status = m ? (m.intervals.length ? "done" : "empty") : "error";
+    await db
+      .prepare(
+        `UPDATE tiktok_shop_lives SET minutes_status = ?, minutes_synced_at = now()
+          WHERE brand_user_id = ? AND shop_id = ? AND live_id = ?`
+      )
+      .run(status, c.bid, c.shopId, live_id);
+  }
 }
 
 /** Sync one brand's TikTok Shop (or rebuild its DEMO rows). Locked so runs never overlap. */
@@ -324,7 +414,10 @@ export async function syncShop(
 
 /* ── Purge / restart ────────────────────────────────────────────── */
 
-const SHOP_DATA = ["tiktok_shop_daily", "tiktok_shop_lives", "tiktok_shop_product_daily", "tiktok_shop_video_daily"];
+const SHOP_DATA = [
+  "tiktok_shop_daily", "tiktok_shop_lives", "tiktok_shop_product_daily", "tiktok_shop_video_daily",
+  "tiktok_shop_hourly", "tiktok_shop_live_minutes",
+];
 
 export async function purgeShopData(bid: number) {
   for (const t of SHOP_DATA) await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ?`).run(bid);
@@ -404,6 +497,9 @@ const plusMin = (wallTs: string, min: number) => {
   const d = new Date(`${wallTs.replace(" ", "T")}Z`);
   return ts(new Date(d.getTime() + min * 60_000));
 };
+
+/** Typical Malaysian e-commerce hour-of-day shape (MYT), for the DEMO hourly split. */
+const HOUR_PROFILE = [0.9, 0.5, 0.3, 0.2, 0.2, 0.3, 0.6, 1.0, 1.5, 2.0, 2.4, 2.8, 3.2, 3.4, 3.0, 2.8, 2.7, 2.9, 3.2, 3.8, 4.8, 5.6, 5.2, 3.0];
 
 /** Organic-only affiliates (no GMV Max campaign) for the demo. */
 const ORGANIC_AFFILIATES = ["mamareen.kiyora", "beautybyaina", "hanisglowup", "kakmahshop"];
@@ -566,7 +662,48 @@ export async function seedShopDemo(bid: number): Promise<number> {
     });
   }
 
+  // Per-hour shop GMV: the last 30 settled days split exactly, plus today so far (real time).
+  const hourly: Row[] = [];
+  const split = (date: string, total: { gmv: number; items: number; customers: number; visitors: number }, upTo: number, frac: number, ready: string | null) => {
+    const r = rng(`${bid}:hour:${date}`);
+    const w = HOUR_PROFILE.map((p, h) => (h > upTo ? 0 : p * (0.75 + r() * 0.5) * (h === upTo ? frac : 1)));
+    const ws = w.reduce((a, b) => a + b, 0) || 1;
+    let g = 0, it = 0, cu = 0, vi = 0;
+    for (let h = 0; h <= upTo; h++) {
+      const last = h === upTo;
+      const share = w[h] / ws;
+      const hg = last ? r2(total.gmv - g) : r2(total.gmv * share);
+      const hi = last ? total.items - it : Math.round(total.items * share);
+      const hc = last ? total.customers - cu : Math.round(total.customers * share);
+      const hv = last ? Math.round(total.visitors * 1.25) - vi : Math.round(total.visitors * 1.25 * share);
+      g = r2(g + hg); it += hi; cu += hc; vi += hv;
+      hourly.push({ shop_id: DEMO_SHOP_ID, stat_date: date, hour: h, gmv: Math.max(0, hg), items_sold: Math.max(0, hi),
+        customers: Math.max(0, hc), visitors: Math.max(0, hv), ready_at: null });
+    }
+    hourly.push({ shop_id: DEMO_SHOP_ID, stat_date: date, hour: -1, gmv: total.gmv, items_sold: total.items,
+      customers: total.customers, visitors: total.visitors, ready_at: ready });
+  };
+  for (const row of daily) {
+    const d = String(row.stat_date);
+    if (d < addDays(today, -29)) continue;
+    split(d, { gmv: Number(row.gmv), items: Number(row.items_sold), customers: Number(row.customers), visitors: Number(row.visitors) },
+      23, 1, `${d} 23:59:59`);
+  }
+  {
+    const last7 = daily.slice(-7);
+    const avg = (k: string) => last7.reduce((a, x) => a + Number(x[k] ?? 0), 0) / Math.max(1, last7.length);
+    const hNow = now.getUTCHours(), frac = Math.max(0.05, now.getUTCMinutes() / 60);
+    const sofar = HOUR_PROFILE.slice(0, hNow).reduce((a, b) => a + b, 0) + HOUR_PROFILE[hNow] * frac;
+    const part = sofar / HOUR_PROFILE.reduce((a, b) => a + b, 0);
+    const r = rng(`${bid}:today:${today}`);
+    const k = part * (0.85 + r() * 0.3);
+    const ready = `${today} ${String(hNow).padStart(2, "0")}:${String(Math.floor(now.getUTCMinutes() / 5) * 5).padStart(2, "0")}:00`;
+    split(today, { gmv: r2(avg("gmv") * k), items: Math.round(avg("items_sold") * k), customers: Math.round(avg("customers") * k),
+      visitors: Math.round(avg("visitors") * Math.min(1, k * 1.2)) }, hNow, frac, ready);
+  }
+
   for (const t of SHOP_DATA) await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND demo`).run(bid);
+  await putHourly(bid, true, hourly);
   await putDaily(bid, true, daily);
   await putLives(bid, true, lives);
   await putProducts(bid, true, prods);

@@ -236,6 +236,42 @@ export async function getShopLiveToday(token: string, cipher: string, today: str
   };
 }
 
+/**
+ * Whole-shop GMV / items sold / customers / visitors per hour for one day
+ * (shop local time, within 30 days, INCLUDING today — real time).
+ */
+export async function getShopHourly(token: string, cipher: string, date: string) {
+  const d = await shopFetch(`/analytics/202510/shop/performance/${date}/performance_per_hour`, {
+    token, cipher, query: { currency: "LOCAL" },
+  });
+  const p = d.performance ?? {};
+  return {
+    readyTs: Number(p.latest_available_timestamp) || null,
+    overall: (p.overall ?? null) as any,
+    intervals: (p.intervals ?? []) as any[],
+  };
+}
+
+/**
+ * One finished LIVE broken down per minute (official / marketing accounts only;
+ * available after the LIVE ends). All pages up to maxPages.
+ */
+export async function getLiveMinutes(token: string, cipher: string, liveId: string, maxPages = 10) {
+  const out: any[] = [];
+  let overall: any = null;
+  let pageToken = "";
+  for (let p = 0; p < maxPages; p++) {
+    const d = await shopFetch(`/analytics/202510/shop_lives/${encodeURIComponent(liveId)}/performance_per_minutes`, {
+      token, cipher, query: { currency: "LOCAL", page_token: pageToken || undefined },
+    });
+    overall = d.performance?.overall ?? overall;
+    out.push(...(d.performance?.intervals ?? []));
+    pageToken = d.next_page_token || "";
+    if (!pageToken) break;
+  }
+  return { overall, intervals: out };
+}
+
 /** Product performance for one window (traffic_source ALL), top N by GMV. */
 export async function getShopProducts(token: string, cipher: string, start: string, endExcl: string, maxPages = 2) {
   const out: any[] = [];

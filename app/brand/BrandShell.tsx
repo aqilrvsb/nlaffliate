@@ -30,7 +30,7 @@ type LinkRow = {
   advertiser_id: string; advertiser_name: string | null; store_id: string; store_name: string | null;
   gmv_max_available: boolean; selected: boolean; rooms: number; last_row: string | null;
 };
-type DataResp = { configured: boolean; connection: Connection | null; rooms?: Room[]; links?: LinkRow[] };
+type DataResp = { configured: boolean; demo_allowed?: boolean; connection: Connection | null; rooms?: Room[]; links?: LinkRow[] };
 type Cat = { id: number; name: string };
 
 const TABS = [
@@ -250,12 +250,16 @@ function ErrorBox({ text, retry }: { text: string; retry: () => void }) {
     </div>
   );
 }
-function NotConnected({ goTab }: { goTab: (k: string) => void }) {
+function NotConnected({ goTab, pending }: { goTab: (k: string) => void; pending?: boolean }) {
   return (
     <div className="glass rounded-2xl p-8 text-center">
       <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-      <p className="font-semibold text-ink">Akaun iklan TikTok belum disambung.</p>
-      <p className="mb-4 text-sm text-muted-fg">Sambung akaun iklan GMV Max anda untuk melihat LIVE dan report secara automatik.</p>
+      <p className="font-semibold text-ink">Belum disambung</p>
+      <p className="mb-4 text-sm text-muted-fg">
+        {pending
+          ? "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan. Data LIVE akan muncul di sini secara automatik selepas akaun iklan disambung."
+          : "Sambung akaun iklan GMV Max anda untuk melihat LIVE dan report secara automatik."}
+      </p>
       <button className="btn" onClick={() => goTab("sambungan")}>
         <Link2 className="h-4 w-4" aria-hidden="true" />Pergi ke Sambungan
       </button>
@@ -312,7 +316,7 @@ function LiveTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b: b
 
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
-  if (!data?.connection) return <NotConnected goTab={goTab} />;
+  if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
   const rooms = data.rooms ?? [];
 
   return (
@@ -474,7 +478,7 @@ function ReportTab({ catalogue, onDemo, goTab }: { catalogue: Cat[]; onDemo: (b:
 
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
-  if (!data?.connection) return <NotConnected goTab={goTab} />;
+  if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
 
   return (
     <div className="space-y-4">
@@ -629,7 +633,7 @@ function SummaryTab({ onDemo, goTab }: { onDemo: (b: boolean) => void; goTab: (k
 
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
-  if (!data?.connection) return <NotConnected goTab={goTab} />;
+  if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
 
   return (
     <div className="space-y-4">
@@ -814,6 +818,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   const conn = data?.connection ?? null;
   const links = data?.links ?? [];
   const cbErr = params.get("err");
+  // A real (non-demo) brand while the TikTok app is unapproved: nothing to connect yet.
+  const pending = !configured && !data?.demo_allowed;
 
   async function connect() {
     setBusy("connect");
@@ -910,15 +916,33 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
               <p className="mb-4 text-sm text-muted-fg">
                 Sambung akaun iklan TikTok anda. Kami hanya <b>membaca</b> laporan GMV Max LIVE — tiada iklan diubah.
               </p>
-              <button className="btn" onClick={connect} disabled={busy === "connect"}>
-                {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}
-                {configured ? "Sambung Akaun Iklan TikTok" : "Sambung Akaun Iklan TikTok (MOD DEMO)"}
-              </button>
-              {!configured && (
-                <p className="mt-2 text-xs text-muted-fg">
-                  Aplikasi TikTok masih menunggu kelulusan — butang ini menyambung akaun DEMO dengan data contoh.
-                </p>
+              {pending ? (
+                <>
+                  <p className="mb-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.
+                  </p>
+                  <button className="btn" disabled title="Menunggu kelulusan app TikTok">
+                    <Link2 className="h-4 w-4" aria-hidden="true" />Sambung Akaun Iklan TikTok
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="btn" onClick={connect} disabled={busy === "connect"}>
+                    {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}
+                    {configured ? "Sambung Akaun Iklan TikTok" : "Sambung Akaun Iklan TikTok (MOD DEMO)"}
+                  </button>
+                  {!configured && (
+                    <p className="mt-2 text-xs text-muted-fg">
+                      Aplikasi TikTok masih menunggu kelulusan — butang ini menyambung akaun DEMO dengan data contoh.
+                    </p>
+                  )}
+                </>
               )}
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted-fg">
+                <li>Log masuk guna akaun TikTok for Business yang menjalankan iklan GMV Max kedai ini — bukan kata laluan Seller Center.</li>
+                <li>Orang yang sambung mesti ada akses Admin/Operator pada akaun iklan tersebut dalam Business Center.</li>
+              </ul>
             </>
           ) : (
             <>

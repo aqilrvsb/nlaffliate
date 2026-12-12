@@ -1,22 +1,27 @@
 import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
-import { authUrl, connectDemo, signState, tiktokConfigured } from "@/lib/tiktokAds";
+import { authUrl, connectDemo, demoAllowed, signState, tiktokConfigured } from "@/lib/tiktokAds";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
+const PENDING_APPROVAL = "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.";
+
 /**
  * "Sambung Akaun Iklan TikTok".
  * Real mode: returns the TikTok authorisation URL (signed state carries the
  * brand id; the callback re-checks it against the logged-in brand).
- * Demo mode (no TIKTOK_ADS_APP_ID): connects a DEMO account with seeded data.
+ * No TIKTOK_ADS_APP_ID yet: only a demo-flagged brand (BRD-001) may connect a
+ * DEMO account; every real brand is told the app is pending — never seeded.
  */
 export async function POST() {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
 
   if (!tiktokConfigured()) {
+    if (!(await demoAllowed(ctx.brandUserId)))
+      return NextResponse.json({ error: PENDING_APPROVAL }, { status: 409 });
     await connectDemo(ctx.brandUserId);
     return NextResponse.json({ ok: true, demo: true });
   }

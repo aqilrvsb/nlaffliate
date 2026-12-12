@@ -8,6 +8,9 @@ import Modal from "@/components/Modal";
 import { alertDialog, confirmDialog } from "@/lib/swal";
 
 type Cat = { id: number; name: string };
+
+const ONE_SHOP_HINT =
+  "1 login = 1 akaun Seller Center (1 kedai TikTok). Boleh tanda banyak akaun iklan GMV Max di bawah kedai yang sama.";
 type BrandUser = {
   id: number; name: string; staff_id: string | null; phone: string | null; activated: boolean;
   catalogue: Cat[];
@@ -101,6 +104,7 @@ export default function BrandUsersTab() {
           <p className="text-sm text-muted-fg">
             Login brand HQ (BRD-###). Brand sambung akaun iklan TikTok GMV Max dan lihat report LIVE automatik.
           </p>
+          <p className="mt-1 text-xs font-semibold text-primary">{ONE_SHOP_HINT}</p>
         </div>
         <button className="btn !py-2" onClick={() => setCreating(true)}>
           <Plus className="h-4 w-4" aria-hidden="true" />Add Brand
@@ -286,6 +290,7 @@ function CreateBrandModal({ open, catalogue, onClose, onDone }: {
           <CataloguePicker catalogue={catalogue} value={ids} onChange={setIds} />
         </div>
         <p className="rounded-xl bg-primary/5 px-3 py-2 text-xs text-muted-fg">
+          <span className="mb-1 block font-semibold text-primary">{ONE_SHOP_HINT}</span>
           ID Staff (BRD-###) dijana automatik. Password pertama = ID Staff.
         </p>
         {error && (

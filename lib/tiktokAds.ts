@@ -453,6 +453,8 @@ function fmtDur(secs: number): string {
  * demo = true and the UI labels it as such.
  */
 export async function seedDemo(brandUserId: number): Promise<number> {
+  // Real brands must never receive fake numbers — only flagged demo logins.
+  if (!(await demoAllowed(brandUserId))) throw new Error("Brand ini bukan akaun DEMO.");
   const cat = await db
     .prepare(
       `SELECT b.name FROM brand_user_brands ub JOIN brands b ON b.id = ub.brand_id
@@ -573,8 +575,21 @@ export async function seedDemo(brandUserId: number): Promise<number> {
   return kept.length;
 }
 
-/** Start (or restart) a demo connection for a brand. */
+/**
+ * Whether this brand login may ever hold DEMO data (users.brand_demo — only
+ * the showcase BRD-001). Every other brand stays empty until a real TikTok
+ * connection exists.
+ */
+export async function demoAllowed(brandUserId: number): Promise<boolean> {
+  const r = await db
+    .prepare("SELECT brand_demo FROM users WHERE id = ? AND role = 'brand'")
+    .get<{ brand_demo: boolean }>(brandUserId);
+  return !!r?.brand_demo;
+}
+
+/** Start (or restart) a demo connection for a demo-flagged brand. */
 export async function connectDemo(brandUserId: number): Promise<void> {
+  if (!(await demoAllowed(brandUserId))) throw new Error("Brand ini bukan akaun DEMO.");
   await db
     .prepare(
       `INSERT INTO tiktok_ads_connections (brand_user_id, demo, scope, connected_at)

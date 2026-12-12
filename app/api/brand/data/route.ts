@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
-import { syncBrand, tiktokConfigured } from "@/lib/tiktokAds";
+import { demoAllowed, syncBrand, tiktokConfigured } from "@/lib/tiktokAds";
 import { handleFromUrl } from "@/lib/tiktok";
 
 export const runtime = "nodejs";
@@ -93,6 +93,8 @@ export async function GET(req: Request) {
 
   const base = {
     configured: tiktokConfigured(),
+    // Only a demo-flagged login (BRD-001) may ever see seeded data.
+    demo_allowed: await demoAllowed(bid),
     connection: conn
       ? {
           demo: !!conn.demo, scope: conn.scope, connected_at: conn.connected_at,

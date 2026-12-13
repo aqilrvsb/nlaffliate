@@ -66,5 +66,12 @@ export async function brandCatalogue(brandUserId: number): Promise<{ id: number;
         WHERE ub.brand_user_id = ? ORDER BY b.name`
     )
     .all<{ id: number; name: string }>(brandUserId);
-  return rows.map((r) => ({ id: Number(r.id), name: r.name }));
+  if (rows.length) return rows.map((r) => ({ id: Number(r.id), name: r.name }));
+  // No catalogue brand linked (e.g. a sandbox test login): show the login's own
+  // name, without a trailing "(…)" note — "Test Brand (Sandbox Shop)" → "Test Brand".
+  const me = await db
+    .prepare("SELECT name FROM users WHERE id = ? AND role = 'brand'")
+    .get<{ name: string }>(brandUserId);
+  const own = (me?.name ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  return own ? [{ id: 0, name: own }] : [];
 }

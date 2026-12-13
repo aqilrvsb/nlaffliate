@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
 import {
   amt, getLiveMinutes, getShopHourly, getShopLiveToday, getShopLives, getShopPerformance, getShopProducts,
@@ -204,6 +205,14 @@ const ACCOUNT_TYPES: LiveAccountType[] = ["OFFICIAL_ACCOUNTS", "MARKETING_ACCOUN
 const HISTORY_DAYS = 90;
 const CHUNK_DAYS = 7;
 const RECENT_DAYS = 3;
+/**
+ * Per-hour shop performance and per-minute LIVE data: TikTok refuses any date
+ * earlier than 7 days before its latest available date ("date cannot be earlier
+ * than 7 days before the latest available date"), whatever the docs say about 30.
+ * Anchored on today, so the window is always inside TikTok's (latest ≤ today);
+ * rows are kept, so the per-hour history still grows day by day from the connect date.
+ */
+const FINE_DAYS = 7;
 
 /** errors: per-endpoint failures (non-fatal); ok: calls that succeeded this run. */
 type Ctx = { bid: number; token: string; cipher: string; shopId: string; deadline: number; errors: string[]; ok: number };
@@ -251,8 +260,8 @@ async function pullShopWindow(c: Ctx, from: string, to: string, pages: number): 
     const today = ymd(nowMYT());
     for (let d = to; d >= from; d = addDays(d, -1)) {
       const day = d;
-      // Per-hour shop GMV (Masa Terbaik): only kept 30 days by TikTok; today is pulled every run.
-      if (day < today && day >= addDays(today, -29)) {
+      // Per-hour shop GMV (Masa Terbaik): TikTok serves only the last 7 days; today is pulled every run.
+      if (day < today && day >= addDays(today, -(FINE_DAYS - 1))) {
         const h = await step(c, "hourly", () => getShopHourly(c.token, c.cipher, day));
         if (h) await putHourly(c.bid, false, mapHourly(h, c.shopId, day));
       }
@@ -366,7 +375,7 @@ async function pullLiveMinutes(c: Ctx, today: string) {
           AND (minutes_status IS NULL OR (minutes_status = 'error' AND minutes_synced_at < now() - interval '6 hours'))
         ORDER BY started_at DESC LIMIT 6`
     )
-    .all<{ live_id: string }>(c.bid, c.shopId, addDays(today, -30));
+    .all<{ live_id: string }>(c.bid, c.shopId, addDays(today, -(FINE_DAYS - 1)));
   for (const { live_id } of due) {
     if (left(c) < 6000) break;
     const m = await step(c, "live minutes", () => getLiveMinutes(c.token, c.cipher, live_id));
@@ -487,6 +496,7 @@ export async function connectShopDemo(bid: number): Promise<void> {
     )
     .get<{ name: string }>(bid);
   const brand = (cat?.name || "BRAND").toUpperCase();
+  const shopName = (await demoPersona(bid)) === "sample" ? SAMPLE_SHOP : `${brand} Official Store (DEMO)`;
   await db
     .prepare(
       `INSERT INTO tiktok_shop_connections (brand_user_id, demo, seller_name, seller_region, granted_scopes, connected_at)
@@ -495,14 +505,14 @@ export async function connectShopDemo(bid: number): Promise<void> {
          seller_name = EXCLUDED.seller_name, granted_scopes = 'DEMO', connected_at = now(), last_error = NULL,
          sync_lock_until = NULL, last_recent_sync_at = NULL, history_status = 'pending'`
     )
-    .run(bid, `${brand} Official Store (DEMO)`);
+    .run(bid, shopName);
   await db.prepare("DELETE FROM tiktok_shop_shops WHERE brand_user_id = ?").run(bid);
   await db
     .prepare(
       `INSERT INTO tiktok_shop_shops (brand_user_id, shop_id, shop_name, region, seller_type, shop_code, cipher, selected)
        VALUES (?, ?, ?, 'MY', 'LOCAL', 'MYDEMO001', 'DEMO', true)`
     )
-    .run(bid, DEMO_SHOP_ID, `${brand} Official Store (DEMO)`);
+    .run(bid, DEMO_SHOP_ID, shopName);
   await syncShop(bid);
 }
 
@@ -767,6 +777,14 @@ export async function seedShopDemo(bid: number): Promise<number> {
         shares: part(l.shares, cw, i), new_followers: part(l.new_followers, cw, i),
       });
     }
+  }
+
+  // Sample persona (BRD-REVIEW): fictional handles / English titles, and a fictional shop name.
+  const persona = await demoPersona(bid);
+  for (const rows of [lives, vids, prods]) personaRows(persona, rows);
+  if (persona === "sample") {
+    await db.prepare("UPDATE tiktok_shop_connections SET seller_name = ? WHERE brand_user_id = ? AND demo").run(SAMPLE_SHOP, bid);
+    await db.prepare("UPDATE tiktok_shop_shops SET shop_name = ? WHERE brand_user_id = ? AND cipher = 'DEMO'").run(SAMPLE_SHOP, bid);
   }
 
   for (const t of SHOP_DATA) await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND demo`).run(bid);

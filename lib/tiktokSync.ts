@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPersona";
 import { refreshAdAccounts } from "@/lib/adsAccounts";
 import { durationToSeconds } from "@/lib/format";
 import {
@@ -799,10 +800,10 @@ function fmtDur(secs: number): string {
 type DemoSet = Record<TKey, Row[]> & { start: string };
 
 /** Build every demo table for the last 62 days, consistent across levels. */
-function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): DemoSet {
+function buildDemo(bid: number, T: DemoText, now: Date): DemoSet {
   const ADV = [
-    { id: "DEMO-7401000000001", name: `${brand} HQ — Akaun Iklan 1 (DEMO)` },
-    { id: "DEMO-7401000000002", name: `${brand} HQ — Akaun Iklan 2 (DEMO)` },
+    { id: "DEMO-7401000000001", name: T.advName(1) },
+    { id: "DEMO-7401000000002", name: T.advName(2) },
   ];
   const STORE = "DEMO-STORE-001";
   const today = ymd(now);
@@ -812,7 +813,7 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
   const cfg = (acc: string) =>
     LIVE_CFG[acc] ?? { roas_bid: 3 + (accIdx(acc) % 4) * 0.5, budget: 200 + (accIdx(acc) % 5) * 80 };
   const campId = (acc: string) => `DEMO-CMP-${String(accIdx(acc) + 1).padStart(3, "0")}`;
-  const campName = (acc: string) => `${brand} LIVE GMV Max — ${acc}`;
+  const campName = T.campName;
 
   /* LIVE rooms */
   const rooms: Row[] = [];
@@ -820,7 +821,7 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
     rooms.push({
       advertiser_id: advOf(p.acc).id, advertiser_name: advOf(p.acc).name, store_id: STORE,
       campaign_id: campId(p.acc), campaign_name: campName(p.acc), room_id: p.id, tt_account_name: p.acc,
-      live_name: `${brand} LIVE bersama @${p.acc}`, live_status: p.status, launched_at: ts(p.launched),
+      live_name: T.liveName(p.acc), live_status: p.status, launched_at: ts(p.launched),
       ended_at: p.status === "END" ? ts(new Date(p.launched.getTime() + p.secs * 1000)) : null,
       duration: fmtDur(p.secs), live_views: Math.round(p.views), cost: r2(p.cost), gross_revenue: r2(p.gmv),
       roi: r2(p.roi), orders: p.orders,
@@ -918,17 +919,17 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
 
   /* PRODUCT side: campaigns → products → creatives (creatives roll up) */
   const PRODUCTS = [
-    { id: "DEMO-SPU-1001", name: `${baseProduct} — 1 Kotak (30 keping)`, price: 39 },
-    { id: "DEMO-SPU-1002", name: `${baseProduct} — Bundle 3 Kotak`, price: 99 },
-    { id: "DEMO-SPU-1003", name: `${baseProduct} — Travel Pack (10 keping)`, price: 19 },
-    { id: "DEMO-SPU-1004", name: `${baseProduct} — Combo Keluarga`, price: 149 },
+    { id: "DEMO-SPU-1001", name: T.products[0], short: T.shorts[0], price: 39 },
+    { id: "DEMO-SPU-1002", name: T.products[1], short: T.shorts[1], price: 99 },
+    { id: "DEMO-SPU-1003", name: T.products[2], short: T.shorts[2], price: 19 },
+    { id: "DEMO-SPU-1004", name: T.products[3], short: T.shorts[3], price: 149 },
   ];
   const PCAMPS = [
-    { id: "DEMO-PCMP-101", name: `${brand} PRODUCT GMV Max — Hero`, adv: 0, roas_bid: 4, budget: 400, products: [0, 1] },
-    { id: "DEMO-PCMP-102", name: `${brand} PRODUCT GMV Max — Bundle`, adv: 0, roas_bid: 3.5, budget: 300, products: [1, 3] },
-    { id: "DEMO-PCMP-103", name: `${brand} PRODUCT GMV Max — Produk Baru`, adv: 1, roas_bid: 3, budget: 150, products: [2] },
+    { id: "DEMO-PCMP-101", name: T.pcampName("Hero"), adv: 0, roas_bid: 4, budget: 400, products: [0, 1] },
+    { id: "DEMO-PCMP-102", name: T.pcampName("Bundle"), adv: 0, roas_bid: 3.5, budget: 300, products: [1, 3] },
+    { id: "DEMO-PCMP-103", name: T.pcampName("Produk Baru"), adv: 1, roas_bid: 3, budget: 150, products: [2] },
   ];
-  const official = `${brand.toLowerCase().replace(/[^a-z0-9]/g, "")}.official`;
+  const official = T.official;
   const CREATORS: [string, string][] = [
     [official, "TTS_TT"], ["lovelyn.shop1", "AFFILIATE"], ["zacyani", "AFFILIATE"], ["acuuushopp_", "AFFILIATE"],
     ["unclepit.my", "TT_USER"], ["smiledanger77", "AFFILIATE"], ["mieza777", "BC_AUTH_TT"], ["cikgu_alim", "AUTH_CODE"],
@@ -939,7 +940,7 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
   let g = 0;
   for (const camp of PCAMPS) {
     for (const pi of camp.products) {
-      const short = PRODUCTS[pi].name.split(" — ")[1] ?? PRODUCTS[pi].name;
+      const short = PRODUCTS[pi].short;
       creatives.push({ camp, pi, item: "-1", title: PRODUCTS[pi].name, acc: official, auth: "TTS_TT", card: true, status: "DELIVERING", quality: 0.8, from: DEMO_DAYS - 1, to: 0, weight: 0.5 });
       for (let v = 0; v < 5; v++, g++) {
         const r = rng(`${bid}:cr:${camp.id}:${pi}:${v}`);
@@ -1067,7 +1068,7 @@ function buildDemo(bid: number, brand: string, baseProduct: string, now: Date): 
     const r = rng(`${bid}:post:${k}`);
     const [acc, auth] = CREATORS[(k * 5 + 2) % CREATORS.length];
     dposts.push({ adv: ADV[0].id, item: `DEMO-POST-7${String(5200000 + k * 41)}`, acc, auth, links: r() < 0.7 ? 1 : 0,
-      text: `${VIDEO_TITLES[(k + 3) % VIDEO_TITLES.length]} #${brand.toLowerCase().replace(/[^a-z0-9]/g, "")}`,
+      text: `${VIDEO_TITLES[(k + 3) % VIDEO_TITLES.length]} #${T.hashtag}`,
       first: addDays(today, -Math.floor(r() * 30)) });
   }
   const posts: Row[] = dposts.map((p) => ({
@@ -1126,10 +1127,12 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
     .get<{ name: string; product: string | null }>(brandUserId);
   const brand = (cat?.name || "BRAND").toUpperCase();
   const baseProduct = (cat?.product || `${brand} Produk`).toUpperCase();
+  const persona = await demoPersona(brandUserId);
+  const T = demoText(persona, brand, baseProduct);
 
   const ADV = [
-    { id: "DEMO-7401000000001", name: `${brand} HQ — Akaun Iklan 1 (DEMO)` },
-    { id: "DEMO-7401000000002", name: `${brand} HQ — Akaun Iklan 2 (DEMO)` },
+    { id: "DEMO-7401000000001", name: T.advName(1) },
+    { id: "DEMO-7401000000002", name: T.advName(2) },
   ];
   for (const a of ADV) {
     await db
@@ -1138,11 +1141,13 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
          VALUES (?, ?, ?, 'DEMO-STORE-001', ?, true, true)
          ON CONFLICT (brand_user_id, advertiser_id, store_id) DO UPDATE SET advertiser_name = EXCLUDED.advertiser_name, store_name = EXCLUDED.store_name`
       )
-      .run(brandUserId, a.id, a.name, `${brand} Official Shop (DEMO)`);
+      .run(brandUserId, a.id, a.name, T.storeName);
   }
 
   const now = nowMYT();
-  const set = buildDemo(brandUserId, brand, baseProduct, now);
+  const set = buildDemo(brandUserId, T, now);
+  // Sample persona: every real handle / Malay title becomes a fictional / English one.
+  for (const k of Object.keys(set) as (keyof DemoSet)[]) if (Array.isArray(set[k])) personaRows(persona, set[k] as Row[]);
   // Respect the picker: unticked demo ad accounts contribute nothing.
   const picked = new Set(
     (await db

@@ -661,7 +661,8 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
         if (!rows.length)
           return lag || (
             <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
-              Tiada data kedai ikut jam dalam julat ini. TikTok hanya menyimpan prestasi kedai ikut jam untuk 30 hari terakhir
+              Tiada data kedai ikut jam dalam julat ini. TikTok hanya memberi prestasi kedai ikut jam untuk 7 hari terakhir —
+              sistem menyimpannya setiap hari sejak kedai disambung
               {d.hourly_from ? ` — data bermula ${fmtDate(d.hourly_from)}` : ""}.
             </p>
           );
@@ -740,7 +741,7 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
             </div>
             <Note>
               GMV kedai ikut jam = TikTok Shop Analytics (Get Shop Performance Per Hour — semua sumber, termasuk organik, masa nyata
-              untuk hari ini; TikTok simpan 30 hari). Spend = laporan GMV Max LIVE ikut jam (stat_time_hour); kempen Product GMV Max
+              untuk hari ini; TikTok beri 7 hari terakhir, sistem simpan setiap hari sejak sambungan). Spend = laporan GMV Max LIVE ikut jam (stat_time_hour); kempen Product GMV Max
               tiada laporan ikut jam. Dijumlah ikut jam-dalam-hari untuk julat yang dipilih.
             </Note>
           </>
@@ -959,7 +960,7 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
             )}
             <Note>
               Sumber: TikTok Shop Analytics (LIVE Performance Per Minute) — hanya LIVE akaun rasmi & marketing yang sudah
-              tamat, 30 hari terakhir; LIVE affiliate tiada data seminit. C.Viewers = purata penonton seminit dalam slot
+              tamat (7 hari terakhir semasa disambung, kemudian setiap LIVE baharu); LIVE affiliate tiada data seminit. C.Viewers = purata penonton seminit dalam slot
               (LIVE serentak dijumlahkan; puncak dalam tooltip). G.Revenue = GMV LIVE semua sumber (organik + iklan).
               D.Time = minit LIVE dalam slot. Cost & R.Target ikut jam (GMV Max LIVE, stat_time_hour) bagi kempen pada akaun
               LIVE rasmi / marketing kedai sahaja — satu nilai untuk 3 slot jam itu; R.Target = sasaran ROAS kempen (roas_bid).
@@ -1546,7 +1547,8 @@ export function ShopConnectCard() {
           </div>
           <p className="mt-2 text-xs text-muted-fg">
             Segerak automatik setiap ~10 minit: jumlah LIVE hari ini (masa nyata) setiap kali; senarai harian (T+1) setiap 3 jam;
-            sambungan pertama menarik sejarah 90 hari. Token dibaharu automatik sebelum tamat (7 hari).
+            sambungan pertama menarik sejarah 90 hari (ikut jam & seminit: 7 hari terakhir — had TikTok; selepas itu disimpan
+            setiap hari). Token dibaharu automatik sebelum tamat (7 hari).
           </p>
         </>
       )}

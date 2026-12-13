@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import db from "@/lib/db";
+import { SAMPLE_BRAND, demoPersona } from "@/lib/demoPersona";
 import { getRealSession } from "@/lib/session";
 
 /**
@@ -56,6 +57,8 @@ export async function getBrandContext(): Promise<BrandContext | null> {
 
 /** The admin catalogue brands (KIYORA, Gluvera…) a brand login owns. */
 export async function brandCatalogue(brandUserId: number): Promise<{ id: number; name: string }[]> {
+  // The sample-persona demo (TikTok reviewer / listing images) never shows a real catalogue brand.
+  if ((await demoPersona(brandUserId)) === "sample") return [{ id: 0, name: SAMPLE_BRAND }];
   const rows = await db
     .prepare(
       `SELECT b.id, b.name FROM brand_user_brands ub

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
-import { exchangeShopCode, listAuthorizedShops, shopConfigured, verifyShopState } from "@/lib/tiktokShop";
+import { ShopError, exchangeShopCode, listAuthorizedShops, shopConfigured, verifyShopState } from "@/lib/tiktokShop";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { CLAIM_COOKIE, CLAIM_TTL_MIN, attachShop, createClaim, sealToken, type ClaimShop } from "@/lib/shopConnect";
 
@@ -66,8 +66,9 @@ export async function GET(req: Request) {
   let t;
   try {
     t = await exchangeShopCode(code);
-  } catch {
-    return back("shop_err=token");
+  } catch (e) {
+    // TikTok's numeric code only (never the URL — it carries the secret), so a key/secret mismatch is diagnosable.
+    return back(`shop_err=token${e instanceof ShopError && e.answered && Number.isFinite(e.code) ? `&shop_code=${e.code}` : ""}`);
   }
   let shops: ClaimShop[] = [];
   try {

@@ -22,6 +22,7 @@ export type ShopConn = {
   shop_id: string | null; shop_name: string | null; shop_region: string | null; shops: number;
   today_live: { gmv: number; sku_orders: number; items_sold: number; views: number; updated_at: string | null; date: string } | null;
   needs_reauth: boolean; expiring: string | null;
+  reauth?: "app" | "token" | "revoked" | "expired" | null; reauth_detail?: string | null;
   today_shop: {
     date: string; gmv: number; items_sold: number; customers: number; visitors: number; ready_at: string | null;
     hours: { hour: number; gmv: number; items_sold: number; visitors: number }[];
@@ -180,9 +181,9 @@ function ShopStamp({ shop, to, uses }: { shop: ShopConn; to?: string; uses?: str
         )}
       </p>
       {shop.needs_reauth && (
-        <p className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2 text-sm text-danger">
+        <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          Kebenaran TikTok Shop tamat atau ditarik balik — data di bawah tidak dikemas kini lagi. Sambung semula di tab Sambungan.
+          <span><b>Sila sambung semula TikTok Shop</b> — {REAUTH_SHORT[shop.reauth ?? "expired"]} Data di bawah ialah data terakhir yang disegerak; sambung semula di tab Sambungan.</span>
         </p>
       )}
       {!shop.demo && shop.history_status !== "done" && (
@@ -1278,6 +1279,20 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
 
 /* ── Sambungan: TikTok Shop card ────────────────────────────────── */
 
+/** Why a reconnect is needed — short (data tabs) and full (Sambungan). */
+const REAUTH_SHORT: Record<string, string> = {
+  app: "aplikasi TikTok Shop NL Affiliate Army telah dikemas kini.",
+  token: "TikTok menolak token semasa dibaharu.",
+  revoked: "kebenaran ditarik balik oleh penjual.",
+  expired: "kebenaran telah tamat.",
+};
+const REAUTH_FULL: Record<string, string> = {
+  app: "Sambungan TikTok Shop kini menggunakan aplikasi rasmi baharu \"NL Affiliate Army\" (TikTok Shop Partner Center, kategori Marketing › Analytics & Reporting). Kebenaran lama diberi kepada aplikasi sebelum ini dan tidak boleh digunakan lagi — klik Sambung semula dan luluskan kebenaran sekali lagi di Seller Center. Kebenaran yang diminta sama: maklumat kedai + TikTok Shop Analytics sahaja.",
+  token: "TikTok menolak token sambungan ini semasa cuba membaharuinya, jadi segerak dihentikan. Sambung semula dan luluskan kebenaran sekali lagi di Seller Center.",
+  revoked: "Penjual telah menarik balik kebenaran aplikasi di Seller Center. Sambung semula untuk meneruskan segerak.",
+  expired: "Tempoh kebenaran TikTok Shop telah tamat. Sambung semula untuk meneruskan segerak.",
+};
+
 const SHOP_ERR: Record<string, string> = {
   denied: "Kebenaran TikTok Shop dibatalkan. Jika app masih menunggu kelulusan TikTok, kedai sebenar belum boleh disambung.",
   state: "Pautan sambungan TikTok Shop tamat tempoh atau tidak sah. Sila cuba lagi.",
@@ -1295,11 +1310,23 @@ export function ShopConnectCard() {
   const res = useShop<ShopBase>("base");
   const [busy, setBusy] = useState<string | null>(null);
   const [shops, setShops] = useState<ShopPick[] | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [result, setResult] = useState<{ ok: boolean; text: string; at: string } | null>(null);
   const d = res.data;
   const conn = d?.shop ?? null;
   const many = (conn?.shops ?? 0) > 1;
   // Some endpoints failed but others landed data (sync stays ok): amber, not red.
   const partial = !!conn && conn.last_sync_ok !== false && !!conn.last_error && !conn.needs_reauth;
+
+  // Visible progress while "Segerak sekarang" runs (it can take up to ~45 s).
+  useEffect(() => {
+    if (busy !== "sync") return;
+    setElapsed(0);
+    const t0 = Date.now();
+    const id = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [busy]);
+  const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur" });
 
   useEffect(() => {
     if (!many) return;
@@ -1336,11 +1363,16 @@ export function ShopConnectCard() {
     }
   }
   async function syncNow() {
+    setResult(null);
     try {
       const j = await call("sync", "/api/tiktok-shop/sync");
-      toast(j.note || "Segerak selesai");
+      const text = j.note || "Segerak selesai";
+      setResult({ ok: !j.partial && !j.busy, text, at: clock() });
+      toast(text);
       res.reload();
     } catch (e: any) {
+      setResult({ ok: false, text: e?.message || "Segerak gagal.", at: clock() });
+      res.reload();
       await alertDialog({ title: "Segerak gagal", text: e?.message || "Ralat.", variant: "warning" });
     }
   }
@@ -1384,7 +1416,7 @@ export function ShopConnectCard() {
       )}
       {err && (
         <p className="mb-3 flex items-start gap-2 rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger">
-          <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{SHOP_ERR[err] || "Sambungan TikTok Shop gagal."}
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{SHOP_ERR[err] || "Sambungan TikTok Shop gagal."}{params.get("shop_code") ? ` (kod TikTok ${params.get("shop_code")})` : ""}
         </p>
       )}
       {res.loading && !d ? (
@@ -1429,7 +1461,7 @@ export function ShopConnectCard() {
             {conn.demo
               ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />DEMO</span>
               : conn.needs_reauth
-                ? <span className="chip bg-danger/10 text-danger"><AlertTriangle className="h-3 w-3" aria-hidden="true" />Perlu sambung semula</span>
+                ? <span className="chip bg-amber-100 text-amber-900"><AlertTriangle className="h-3 w-3" aria-hidden="true" />Perlu sambung semula</span>
                 : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />Bersambung</span>}
             {conn.last_sync_ok === false && !conn.needs_reauth && <span className="chip bg-danger/10 text-danger">Segerak ada ralat</span>}
             {partial && <span className="chip bg-amber-100 text-amber-800"><AlertTriangle className="h-3 w-3" aria-hidden="true" />Sebahagian data gagal</span>}
@@ -1445,7 +1477,20 @@ export function ShopConnectCard() {
             <div><dt className="text-xs text-muted-fg">Data bermula</dt><dd className="font-semibold">{conn.data_from ? fmtDate(conn.data_from) : "—"}</dd></div>
             {conn.expiring && <div><dt className="text-xs text-muted-fg">Kebenaran tamat</dt><dd className="font-semibold text-amber-700">{fmtDate(conn.expiring)}</dd></div>}
           </dl>
-          {conn.last_error && (
+          {conn.needs_reauth && !conn.demo && (
+            <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+              <p className="flex items-center gap-2 font-extrabold"><RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />Sila sambung semula TikTok Shop</p>
+              <p className="mt-1">{REAUTH_FULL[conn.reauth ?? "expired"]}</p>
+              {conn.reauth === "token" && conn.reauth_detail && <p className="mt-1 break-words text-xs">Jawapan TikTok: {conn.reauth_detail}</p>}
+              <p className="mt-1 text-xs">Selepas disambung semula, sejarah 90 hari ditarik semula secara automatik.</p>
+              {d?.shop_configured && (
+                <button className="btn mt-2 !py-2" onClick={connect} disabled={!!busy}>
+                  {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}Sambung semula TikTok Shop
+                </button>
+              )}
+            </div>
+          )}
+          {conn.last_error && !conn.needs_reauth && (
             <p className={`mb-3 break-words rounded-lg px-3 py-2 text-xs ${partial ? "border border-amber-300 bg-amber-50 text-amber-900" : "bg-danger/10 text-danger"}`}>
               {partial && <b>Data lain berjaya disegerak; yang gagal: </b>}{conn.last_error}
             </p>
@@ -1468,11 +1513,29 @@ export function ShopConnectCard() {
               ))}
             </div>
           )}
+          {busy === "sync" && (
+            <p className="mb-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900" role="status" aria-live="polite">
+              <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              <span>
+                <b>Sedang segerak dengan TikTok Shop… {elapsed}s</b>
+                <span className="block text-xs">
+                  {elapsed < 4 ? "Menyemak kebenaran & token…" : elapsed < 12 ? "Menarik LIVE hari ini & GMV kedai ikut jam…" : "Menarik senarai harian LIVE, produk & video (T+1)…"}
+                  {" "}Boleh ambil masa sehingga 45 saat.
+                </span>
+              </span>
+            </p>
+          )}
+          {result && busy !== "sync" && (
+            <p className={`mb-3 flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${result.ok ? "border border-emerald-200 bg-emerald-50 text-emerald-900" : "border border-amber-300 bg-amber-50 text-amber-900"}`} role="status" aria-live="polite">
+              {result.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
+              <span><b>{result.at}</b> · {result.text}</span>
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <button className="btn !py-2" onClick={syncNow} disabled={!!busy || conn.needs_reauth}>
-              <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />Segerak sekarang
+              <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{busy === "sync" ? "Sedang segerak…" : "Segerak sekarang"}
             </button>
-            {d?.shop_configured && (conn.demo || conn.needs_reauth || conn.expiring) && (
+            {d?.shop_configured && (conn.demo || conn.expiring) && !conn.needs_reauth && (
               <button className="btn-ghost !py-2" onClick={connect} disabled={!!busy}>
                 <Link2 className="h-4 w-4" aria-hidden="true" />{conn.demo ? "Sambung kedai sebenar" : "Sambung semula"}
               </button>

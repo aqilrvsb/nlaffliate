@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import db from "@/lib/db";
 import { encryptToken } from "@/lib/tiktokAds";
-import type { AuthorizedShop, ShopToken } from "@/lib/tiktokShop";
+import { shopAppKey, type AuthorizedShop, type ShopToken } from "@/lib/tiktokShop";
 import { purgeShopData } from "@/lib/tiktokShopSync";
 
 /**
@@ -15,6 +15,8 @@ export type SealedToken = {
   access_token_enc: string; refresh_token_enc: string;
   access_expires_at: string | null; refresh_expires_at: string | null;
   open_id: string | null; seller_name: string | null; seller_region: string | null; granted_scopes: string | null;
+  /** Partner Center app that issued these tokens (null = issued before this was recorded = the old app). */
+  app_key: string | null;
 };
 export type ClaimShop = Pick<AuthorizedShop, "id" | "name" | "region" | "seller_type" | "code" | "cipher">;
 
@@ -23,7 +25,7 @@ export function sealToken(t: ShopToken): SealedToken {
     access_token_enc: encryptToken(t.access_token), refresh_token_enc: encryptToken(t.refresh_token),
     access_expires_at: t.access_expires_at.toISOString(), refresh_expires_at: t.refresh_expires_at.toISOString(),
     open_id: t.open_id || null, seller_name: t.seller_name || null, seller_region: t.seller_region || null,
-    granted_scopes: t.granted_scopes.join(" ") || null,
+    granted_scopes: t.granted_scopes.join(" ") || null, app_key: shopAppKey(),
   };
 }
 
@@ -42,8 +44,8 @@ export async function attachShop(bid: number, t: SealedToken, shops: ClaimShop[]
     .prepare(
       `INSERT INTO tiktok_shop_connections (brand_user_id, demo, access_token_enc, refresh_token_enc,
          access_expires_at, refresh_expires_at, open_id, seller_name, seller_region, granted_scopes, connected_at,
-         history_status, history_from)
-       VALUES (?, false, ?, ?, ?, ?, ?, ?, ?, ?, now(), 'pending', ((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 90))
+         history_status, history_from, app_key)
+       VALUES (?, false, ?, ?, ?, ?, ?, ?, ?, ?, now(), 'pending', ((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 90), ?)
        ON CONFLICT (brand_user_id) DO UPDATE SET demo = false, access_token_enc = EXCLUDED.access_token_enc,
          refresh_token_enc = EXCLUDED.refresh_token_enc, access_expires_at = EXCLUDED.access_expires_at,
          refresh_expires_at = EXCLUDED.refresh_expires_at, open_id = EXCLUDED.open_id,
@@ -51,11 +53,11 @@ export async function attachShop(bid: number, t: SealedToken, shops: ClaimShop[]
          granted_scopes = EXCLUDED.granted_scopes, connected_at = now(), last_sync_at = NULL, last_sync_ok = NULL,
          last_error = NULL, sync_lock_until = NULL, last_recent_sync_at = NULL, history_status = 'pending',
          history_cursor = NULL, history_from = EXCLUDED.history_from, latest_available_date = NULL, today_live = NULL,
-         revoked_at = NULL, expiry_warned_at = NULL`
+         revoked_at = NULL, expiry_warned_at = NULL, app_key = EXCLUDED.app_key, reauth_reason = NULL`
     )
     .run(
       bid, t.access_token_enc, t.refresh_token_enc, t.access_expires_at, t.refresh_expires_at,
-      t.open_id, t.seller_name, t.seller_region, t.granted_scopes
+      t.open_id, t.seller_name, t.seller_region, t.granted_scopes, t.app_key
     );
   const pick = defaultShop(shops);
   for (const s of shops) {
@@ -85,12 +87,12 @@ export async function createClaim(t: SealedToken, shops: ClaimShop[]): Promise<s
   await db
     .prepare(
       `INSERT INTO tiktok_shop_claims (id, expires_at, access_token_enc, refresh_token_enc, access_expires_at,
-         refresh_expires_at, open_id, seller_name, seller_region, granted_scopes, shops)
-       VALUES (?, now() + make_interval(mins => ?::int), ?, ?, ?, ?, ?, ?, ?, ?, (?::text)::jsonb)`
+         refresh_expires_at, open_id, seller_name, seller_region, granted_scopes, shops, app_key)
+       VALUES (?, now() + make_interval(mins => ?::int), ?, ?, ?, ?, ?, ?, ?, ?, (?::text)::jsonb, ?)`
     )
     .run(
       id, CLAIM_TTL_MIN, t.access_token_enc, t.refresh_token_enc, t.access_expires_at, t.refresh_expires_at,
-      t.open_id, t.seller_name, t.seller_region, t.granted_scopes, JSON.stringify(shops)
+      t.open_id, t.seller_name, t.seller_region, t.granted_scopes, JSON.stringify(shops), t.app_key
     );
   return id;
 }
@@ -108,7 +110,7 @@ export async function openClaim(id: string): Promise<Claim | null> {
               access_token_enc, refresh_token_enc,
               to_char(access_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS access_expires_at,
               to_char(refresh_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS refresh_expires_at,
-              open_id, seller_name, seller_region, granted_scopes, shops
+              open_id, seller_name, seller_region, granted_scopes, shops, app_key
          FROM tiktok_shop_claims
         WHERE id = ? AND used_at IS NULL AND expires_at > now() AND access_token_enc IS NOT NULL`
     )

@@ -1,5 +1,5 @@
 import db from "@/lib/db";
-import { shopConfigured } from "@/lib/tiktokShop";
+import { shopAppKey, shopConfigured } from "@/lib/tiktokShop";
 import { shopDemoAllowed, syncShop } from "@/lib/tiktokShopSync";
 
 /**
@@ -12,8 +12,12 @@ export type ShopConn = {
   history_status: string; latest_available_date: string | null; data_from: string | null;
   shop_id: string | null; shop_name: string | null; shop_region: string | null; shops: number;
   today_live: { gmv: number; sku_orders: number; items_sold: number; views: number; updated_at: string | null; date: string } | null;
-  /** Seller revoked the app, or the authorisation ran out — reconnect needed. */
+  /** Seller revoked the app, the authorisation ran out, TikTok refused the token, or the app changed — reconnect needed. */
   needs_reauth: boolean;
+  /** Why: app = tokens from an older TikTok Shop app; token = TikTok refused the refresh; revoked; expired. */
+  reauth: "app" | "token" | "revoked" | "expired" | null;
+  /** TikTok's own words when it refused the token (reauth = token). */
+  reauth_detail: string | null;
   /** Authorisation ends within 30 days (or TikTok sent the expiry webhook). */
   expiring: string | null;
   /** Whole-shop real-time figures for TODAY (MYT), per hour + overall; null until the first reading. */
@@ -40,8 +44,12 @@ const SQL = `
          s.shop_id, s.shop_name, s.region AS shop_region,
          (SELECT COUNT(*)::int FROM tiktok_shop_shops x WHERE x.brand_user_id = c.brand_user_id) AS shops,
          c.today_live,
-         (NOT c.demo AND (c.revoked_at IS NOT NULL OR c.access_token_enc IS NULL
-            OR (c.refresh_expires_at IS NOT NULL AND c.refresh_expires_at < now()))) AS needs_reauth,
+         CASE WHEN c.demo THEN NULL
+              WHEN c.revoked_at IS NOT NULL OR c.access_token_enc IS NULL THEN 'revoked'
+              WHEN c.app_key IS DISTINCT FROM ?::text OR c.reauth_reason = 'app_changed' THEN 'app'
+              WHEN c.reauth_reason IS NOT NULL THEN 'token'
+              WHEN c.refresh_expires_at IS NOT NULL AND c.refresh_expires_at < now() THEN 'expired' END AS reauth,
+         CASE WHEN NOT c.demo AND c.reauth_reason <> 'app_changed' THEN c.reauth_reason END AS reauth_detail,
          CASE WHEN NOT c.demo AND c.refresh_expires_at IS NOT NULL
                    AND (c.refresh_expires_at < now() + interval '30 days' OR c.expiry_warned_at IS NOT NULL)
               THEN to_char(c.refresh_expires_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') END AS expiring,
@@ -51,10 +59,10 @@ const SQL = `
    WHERE c.brand_user_id = ?`;
 
 export async function loadShopBase(bid: number): Promise<ShopBase> {
-  let conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(bid);
+  let conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(shopAppKey(), bid);
   if (conn?.demo && conn.stale) {
     await syncShop(bid).catch(() => null);
-    conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(bid);
+    conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(shopAppKey(), bid);
   }
   // Today's per-hour shop GMV (real time), for the selected shop only.
   let today_shop: TodayShop | null = null;
@@ -82,7 +90,8 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
         last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
         history_status: conn.history_status, latest_available_date: conn.latest_available_date,
         data_from: conn.data_from, shop_id: conn.shop_id, shop_name: conn.shop_name, shop_region: conn.shop_region,
-        shops: Number(conn.shops ?? 0), today_live: conn.today_live ?? null, needs_reauth: !!conn.needs_reauth,
+        shops: Number(conn.shops ?? 0), today_live: conn.today_live ?? null, needs_reauth: !!conn.reauth,
+        reauth: conn.reauth ?? null, reauth_detail: conn.reauth_detail ?? null,
         expiring: conn.expiring ?? null, today_shop,
       }
     : null;

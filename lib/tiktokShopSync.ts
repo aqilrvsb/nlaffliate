@@ -2,8 +2,12 @@ import db from "@/lib/db";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
 import {
   amt, getLiveMinutes, getShopHourly, getShopLiveToday, getShopLives, getShopPerformance, getShopProducts,
-  getShopVideos, int, refreshShopToken, shopConfigured, type LiveAccountType,
+  getShopVideos, int, refreshShopToken, shopAppKey, shopConfigured, ShopError, type LiveAccountType,
 } from "@/lib/tiktokShop";
+
+/** Shown on Sambungan when a connection's tokens belong to another (older) TikTok Shop app. */
+export const SHOP_APP_CHANGED =
+  "Aplikasi TikTok Shop NL Affiliate Army telah dikemas kini — sila sambung semula TikTok Shop supaya segerak diteruskan.";
 
 /**
  * Phase 2 sync: TikTok Shop analytics → tiktok_shop_* tables.
@@ -265,7 +269,7 @@ async function pullShopWindow(c: Ctx, from: string, to: string, pages: number): 
 }
 
 type ShopState = {
-  demo: boolean; access_token_enc: string | null; refresh_token_enc: string | null;
+  demo: boolean; access_token_enc: string | null; refresh_token_enc: string | null; app_key: string | null;
   access_soon: boolean; refresh_dead: boolean; recent_due: boolean; demo_due: boolean;
   history_status: string; history_cursor: string | null; history_from: string | null;
 };
@@ -275,7 +279,21 @@ async function freshToken(bid: number, st: ShopState): Promise<string> {
   if (!st.access_soon) return decryptToken(st.access_token_enc);
   if (st.refresh_dead || !st.refresh_token_enc)
     throw new Error("Kebenaran TikTok Shop tamat — sila sambung semula di tab Sambungan.");
-  const t = await refreshShopToken(decryptToken(st.refresh_token_enc));
+  let t;
+  try {
+    t = await refreshShopToken(decryptToken(st.refresh_token_enc));
+  } catch (e: any) {
+    // TikTok itself refused the refresh token (wrong app / key, expired or revoked):
+    // only a new authorisation fixes that, so mark the connection for reconnect.
+    // A network / HTTP failure is left as an ordinary error and retried next run.
+    if (e instanceof ShopError && e.answered) {
+      await db
+        .prepare("UPDATE tiktok_shop_connections SET reauth_reason = ? WHERE brand_user_id = ?")
+        .run(`Token TikTok Shop ditolak semasa dibaharu: ${e.message} (kod ${e.code})`.slice(0, 300), bid);
+      throw new Error("Sila sambung semula TikTok Shop — TikTok menolak token semasa dibaharu.");
+    }
+    throw e;
+  }
   await db
     .prepare(
       `UPDATE tiktok_shop_connections
@@ -371,7 +389,7 @@ export async function syncShop(
     .prepare(
       `UPDATE tiktok_shop_connections SET sync_lock_until = now() + interval '2 minutes'
         WHERE brand_user_id = ? AND (sync_lock_until IS NULL OR sync_lock_until < now())
-        RETURNING demo, access_token_enc, refresh_token_enc, history_status,
+        RETURNING demo, access_token_enc, refresh_token_enc, app_key, history_status,
           to_char(history_cursor, 'YYYY-MM-DD') AS history_cursor,
           to_char(history_from, 'YYYY-MM-DD') AS history_from,
           (access_expires_at IS NULL OR access_expires_at < now() + interval '2 days') AS access_soon,
@@ -392,6 +410,13 @@ export async function syncShop(
       if (st.demo_due) await seedShopDemo(bid);
     } else {
       if (!shopConfigured()) throw new Error("TIKTOK_SHOP_APP_SECRET belum ditetapkan.");
+      if (st.app_key !== shopAppKey()) {
+        // Tokens issued for another Partner Center app: never call TikTok with them.
+        await db
+          .prepare("UPDATE tiktok_shop_connections SET reauth_reason = COALESCE(reauth_reason, 'app_changed') WHERE brand_user_id = ?")
+          .run(bid);
+        throw new Error(SHOP_APP_CHANGED);
+      }
       const r = await syncShopReal(bid, st, budgetMs);
       if (r.errors.length) {
         error = [...new Set(r.errors)].join(" · ").slice(0, 300);

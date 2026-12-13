@@ -30,9 +30,16 @@ const SHOP_AUTHORIZE = "https://services.tiktokshop.com/open/authorize"; // Rest
 
 // The app key and service id are public identifiers (they appear in every
 // request / the authorize link); only the secret is sensitive and lives in env.
-const appKey = () => process.env.TIKTOK_SHOP_APP_KEY || "6m7652mkb498o";
-const serviceId = () => process.env.TIKTOK_SHOP_SERVICE_ID || "7717952176224716564";
+// App = "NL Affiliate Army" (Partner Center, Marketing › Analytics & Reporting,
+// MY local sellers). It replaced the rejected ERP app 6m7652mkb498o on 13 Dec 2026:
+// tokens from that app cannot be refreshed or used with this key, so every
+// connection remembers the app_key that issued it (see shopAppKey use in sync).
+const appKey = () => process.env.TIKTOK_SHOP_APP_KEY || "6m6ie47qo24nh";
+const serviceId = () => process.env.TIKTOK_SHOP_SERVICE_ID || "7718340317065529089";
 const appSecret = () => process.env.TIKTOK_SHOP_APP_SECRET || "";
+
+/** The app key new tokens are issued for (public identifier). */
+export const shopAppKey = () => appKey();
 
 export function shopConfigured(): boolean {
   return !!(appKey() && serviceId() && appSecret());
@@ -72,9 +79,12 @@ export function shopAuthUrl(state: string): string {
 
 export class ShopError extends Error {
   code: number;
-  constructor(message: string, code: number) {
+  /** true = TikTok answered with an error code; false = no usable answer (network / HTTP). */
+  answered: boolean;
+  constructor(message: string, code: number, answered = true) {
     super(message);
     this.code = code;
+    this.answered = answered;
   }
 }
 
@@ -93,7 +103,7 @@ async function tokenCall(kind: "get" | "refresh", params: Record<string, string>
   });
   const json: any = await res.json().catch(() => null);
   // Never echo the URL (it carries the secret) — only TikTok's message.
-  if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status);
+  if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status, false);
   if (json.code !== 0 || !json.data?.access_token)
     throw new ShopError(String(json.message || "TikTok Shop token error"), Number(json.code) || -1);
   const d = json.data;
@@ -156,7 +166,7 @@ export async function shopFetch(
     cache: "no-store",
   });
   const json: any = await res.json().catch(() => null);
-  if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status);
+  if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status, false);
   if (json.code !== 0) throw new ShopError(String(json.message || "TikTok Shop error"), Number(json.code));
   return json.data ?? {};
 }

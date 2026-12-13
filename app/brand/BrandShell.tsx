@@ -125,8 +125,8 @@ function inline(text: string, el: ReactNode) {
 /* ── Shell ──────────────────────────────────────────────────────── */
 
 export default function BrandShell({
-  ctx, catalogue, configured, initialDemo,
-}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean }) {
+  ctx, catalogue, configured, initialDemo, shopLive = false,
+}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean }) {
   const t = useT();
   const router = useRouter();
   const params = useSearchParams();
@@ -279,7 +279,10 @@ export default function BrandShell({
             <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <p>
-                <b>{t("MOD DEMO")}</b> — {t("semua angka di sini ialah data contoh, bukan data TikTok sebenar.")}
+                <b>{t("MOD DEMO")}</b> —{" "}
+                {shopLive
+                  ? t("Angka iklan GMV Max ialah data contoh; data TikTok Shop diambil terus dari kedai yang anda sambungkan.")
+                  : t("semua angka di sini ialah data contoh, bukan data TikTok sebenar.")}
                 {" "}
                 {configured
                   ? t("Sambung akaun iklan TikTok sebenar di tab Sambungan untuk menggantikannya.")

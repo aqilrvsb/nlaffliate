@@ -24,6 +24,8 @@ export const EN_SHELL: Record<string, string> = {
   "MOD DEMO": "SAMPLE DATA",
   "Anda (admin {a}) sedang mengurus brand {el} ({id}).": "You (admin {a}) are managing the brand {el} ({id}).",
   "semua angka di sini ialah data contoh, bukan data TikTok sebenar.": "all numbers on this page are example data, not real TikTok data.",
+  "Angka iklan GMV Max ialah data contoh; data TikTok Shop diambil terus dari kedai yang anda sambungkan.":
+    "GMV Max ad numbers are sample data; TikTok Shop data is live from your connected shop.",
   "Sambung akaun iklan TikTok sebenar di tab Sambungan untuk menggantikannya.": "Connect a real TikTok ad account in the Connections tab to replace it.",
   "Integrasi TikTok Marketing API sedang menunggu kelulusan aplikasi; data sebenar akan menggantikan ini selepas disambung.": "The TikTok Marketing API integration is waiting for app approval; real data will replace this once connected.",
   "Disalin ke clipboard": "Copied to clipboard",

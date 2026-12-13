@@ -38,9 +38,15 @@ export default async function BrandPage({ searchParams }: { searchParams: Record
   const conn = await db
     .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean }>(ctx.brandUserId);
+  // A real (non-demo, not revoked) TikTok Shop on a demo-ads login: the demo
+  // banner must not claim the shop numbers are sample data too.
+  const shop = await db
+    .prepare("SELECT demo, revoked_at IS NULL AS active FROM tiktok_shop_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; active: boolean }>(ctx.brandUserId);
+  const shopLive = !!shop && !shop.demo && !!shop.active;
   return (
     <LangProvider lang={serverLang(searchParams?.lang)}>
-      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} />
+      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} shopLive={shopLive} />
     </LangProvider>
   );
 }

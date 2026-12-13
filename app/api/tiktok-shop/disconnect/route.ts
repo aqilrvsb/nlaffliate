@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { purgeShopAll } from "@/lib/tiktokShopSync";
+import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
  */
 export async function POST() {
   const ctx = await getBrandContext();
-  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  if (!ctx) return NextResponse.json({ error: serverT()("Brand sahaja.") }, { status: 403 });
   await purgeShopAll(ctx.brandUserId);
   return NextResponse.json({ ok: true });
 }

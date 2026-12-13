@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { shopAuthUrl, shopConfigured, signShopState } from "@/lib/tiktokShop";
 import { connectShopDemo, shopDemoAllowed } from "@/lib/tiktokShopSync";
+import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,11 +18,12 @@ const PENDING = "Menunggu konfigurasi app TikTok Shop — sambungan akan dibuka 
  * every real brand is told it is pending — never seeded.
  */
 export async function POST() {
+  const t = serverT();
   const ctx = await getBrandContext();
-  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
 
   if (!shopConfigured()) {
-    if (!(await shopDemoAllowed(ctx.brandUserId))) return NextResponse.json({ error: PENDING }, { status: 409 });
+    if (!(await shopDemoAllowed(ctx.brandUserId))) return NextResponse.json({ error: t(PENDING) }, { status: 409 });
     await connectShopDemo(ctx.brandUserId);
     return NextResponse.json({ ok: true, demo: true });
   }

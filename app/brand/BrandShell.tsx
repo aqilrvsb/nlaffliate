@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -12,6 +12,8 @@ import {
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
+import { LangToggle, useT, useText } from "@/lib/lang";
+import type { TFn } from "@/lib/i18n";
 import {
   type Base, type Prev, DateBar, ErrorBox, Frame, Kpi, Loading, NotConnected, SpendGmvChart, SyncStamp,
   fmtRoas, roas, useJson, useRange,
@@ -97,7 +99,7 @@ function productOf(r: Room, catalogue: Cat[]): string {
   return (hit ?? catalogue[0])?.name?.toUpperCase() ?? "—";
 }
 
-async function copyText(text: string) {
+async function copyText(text: string, t: TFn) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -108,7 +110,16 @@ async function copyText(text: string) {
     document.execCommand("copy");
     ta.remove();
   }
-  toast("Disalin ke clipboard");
+  toast(t("Disalin ke clipboard"));
+}
+
+/**
+ * A translated sentence with one inline element (<b>, <i>, a name) at its {el}
+ * marker, so the element can sit where each language needs it.
+ */
+function inline(text: string, el: ReactNode) {
+  const [a, b = ""] = text.split("{el}");
+  return <>{a}{el}{b}</>;
 }
 
 /* ── Shell ──────────────────────────────────────────────────────── */
@@ -116,10 +127,11 @@ async function copyText(text: string) {
 export default function BrandShell({
   ctx, catalogue, configured, initialDemo,
 }: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean }) {
+  const t = useT();
   const router = useRouter();
   const params = useSearchParams();
   const key = params.get("tab") || "live";
-  const active = ALL_TABS.find((t) => t.key === key) ?? ALL_TABS[0];
+  const active = ALL_TABS.find((tab) => tab.key === key) ?? ALL_TABS[0];
   const [navOpen, setNavOpen] = useState(false);
   const [demo, setDemo] = useState<boolean>(initialDemo);
   const { from, to, setRange } = useRange();
@@ -147,16 +159,16 @@ export default function BrandShell({
     window.location.href = "/admin?tab=brandacc";
   }
 
-  const item = (t: TabDef, child = false) => {
-    const Icon = t.icon;
-    const on = t.key === active.key;
+  const item = (tab: TabDef, child = false) => {
+    const Icon = tab.icon;
+    const on = tab.key === active.key;
     return (
-      <button key={t.key} onClick={() => goTab(t.key)}
+      <button key={tab.key} onClick={() => goTab(tab.key)}
         className={child
           ? `flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-muted-fg hover:bg-primary/10 hover:text-ink"}`
           : `flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"}`}>
         <Icon className={`${child ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0`} aria-hidden="true" />
-        {t.label}
+        {t(tab.label)}
       </button>
     );
   };
@@ -179,7 +191,7 @@ export default function BrandShell({
           </div>
 
           <nav className="-mx-1 flex flex-1 flex-col gap-1 overflow-y-auto px-1 pb-2">
-            {TOP.map((t) => item(t))}
+            {TOP.map((tab) => item(tab))}
             {GROUPS.map((g) => {
               const inGroup = g.children.some((c) => c.key === active.key);
               const isOpen = open[g.key];
@@ -188,7 +200,7 @@ export default function BrandShell({
                   <button onClick={() => setOpen((o) => ({ ...o, [g.key]: !o[g.key] }))} aria-expanded={isOpen}
                     className={`mt-1 flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${inGroup ? "text-primary" : "text-ink hover:bg-primary/10"}`}>
                     <g.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span className="flex-1 text-left">{g.label}</span>
+                    <span className="flex-1 text-left">{t(g.label)}</span>
                     <ChevronDown className={`h-4 w-4 shrink-0 transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} aria-hidden="true" />
                   </button>
                   {isOpen && (
@@ -199,13 +211,13 @@ export default function BrandShell({
                 </div>
               );
             })}
-            <div className="mt-1 flex flex-col gap-1">{BOTTOM.map((t) => item(t))}</div>
+            <div className="mt-1 flex flex-col gap-1">{BOTTOM.map((tab) => item(tab))}</div>
           </nav>
 
           <div className="border-t border-line pt-3">
             {ctx.viaAdmin ? (
               <button onClick={stopManaging} className="btn-ghost mb-2 w-full !py-2">
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />Kembali ke Admin
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />{t("Kembali ke Admin")}
               </button>
             ) : (
               <Link href="/profile"
@@ -239,32 +251,39 @@ export default function BrandShell({
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-extrabold tracking-tight text-ink">{TITLES[active.key] ?? active.label}</h1>
+            <h1 className="truncate text-lg font-extrabold tracking-tight text-ink">{t(TITLES[active.key] ?? active.label)}</h1>
             <p className="hidden text-xs text-muted-fg sm:block">
-              {ctx.name} · {ctx.staff_id} · Data automatik dari TikTok Marketing API & TikTok Shop
+              {ctx.name} · {ctx.staff_id} · {t("Data automatik dari TikTok Marketing API & TikTok Shop")}
             </p>
           </div>
-          {demo && (
-            <span className="chip ml-auto shrink-0 bg-amber-100 text-amber-800">
-              <FlaskConical className="h-3 w-3" aria-hidden="true" />DEMO
-            </span>
-          )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <LangToggle />
+            {demo && (
+              <span className="chip shrink-0 bg-amber-100 text-amber-800">
+                <FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-8">
           {ctx.viaAdmin && (
             <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
-              Anda (admin {ctx.adminName}) sedang mengurus brand <b>{ctx.name}</b> ({ctx.staff_id}).
+              {inline(
+                t("Anda (admin {a}) sedang mengurus brand {el} ({id}).", { a: ctx.adminName, id: ctx.staff_id }),
+                <b>{ctx.name}</b>
+              )}
             </p>
           )}
           {demo && (
             <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <p>
-                <b>MOD DEMO</b> — semua angka di sini ialah data contoh, bukan data TikTok sebenar.
+                <b>{t("MOD DEMO")}</b> — {t("semua angka di sini ialah data contoh, bukan data TikTok sebenar.")}
+                {" "}
                 {configured
-                  ? " Sambung akaun iklan TikTok sebenar di tab Sambungan untuk menggantikannya."
-                  : " Integrasi TikTok Marketing API sedang menunggu kelulusan aplikasi; data sebenar akan menggantikan ini selepas disambung."}
+                  ? t("Sambung akaun iklan TikTok sebenar di tab Sambungan untuk menggantikannya.")
+                  : t("Integrasi TikTok Marketing API sedang menunggu kelulusan aplikasi; data sebenar akan menggantikan ini selepas disambung.")}
               </p>
             </div>
           )}
@@ -322,11 +341,12 @@ function RoomTotals({ rooms, prev }: { rooms: Room[]; prev?: (Prev & { lives: nu
 /* ── LIVE Sekarang (real-time — no date filter) ─────────────────── */
 
 function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
+  const t = useT();
   const { data, loading, error, reload } = useJson<RoomsResp>("/api/brand/data?view=live");
   // TikTok data refreshes every ~10 min; re-read ours every 5.
   useEffect(() => {
-    const t = setInterval(reload, 5 * 60_000);
-    return () => clearInterval(t);
+    const timer = setInterval(reload, 5 * 60_000);
+    return () => clearInterval(timer);
   }, [reload]);
 
   if (loading && !data) return <Loading />;
@@ -346,12 +366,12 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         <div>
           <p className="text-3xl font-extrabold tracking-tight text-ink">
             <span className="mr-2 inline-block h-3 w-3 animate-pulse rounded-full bg-red-500 align-middle" aria-hidden="true" />
-            {rooms.length} LIVE sedang berjalan
+            {t("{n} LIVE sedang berjalan", { n: rooms.length })}
           </p>
           <SyncStamp c={data.connection} />
         </div>
         <button className="btn-ghost !py-2" onClick={reload} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />Muat semula
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
         </button>
       </div>
 
@@ -359,7 +379,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
 
       {rooms.length === 0 ? (
         <div className="glass rounded-2xl p-8 text-center text-sm text-muted-fg">
-          Tiada LIVE GMV Max yang sedang berjalan menurut TikTok.
+          {t("Tiada LIVE GMV Max yang sedang berjalan menurut TikTok.")}
         </div>
       ) : (
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
@@ -381,8 +401,8 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
               </p>
               <p className="mb-3 truncate text-xs text-muted-fg">{r.advertiser_name || r.advertiser_id}</p>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3 [&>div]:min-w-0 [&_dd]:break-words">
-                <div><dt className="text-[11px] uppercase text-muted-fg">Mula</dt><dd className="font-semibold tabular-nums">{fmtTime(hm(r.launched_at))}</dd></div>
-                <div><dt className="text-[11px] uppercase text-muted-fg">Tempoh</dt><dd className="font-semibold tabular-nums">{r.duration || "—"}</dd></div>
+                <div><dt className="text-[11px] uppercase text-muted-fg">{t("Mula")}</dt><dd className="font-semibold tabular-nums">{fmtTime(hm(r.launched_at))}</dd></div>
+                <div><dt className="text-[11px] uppercase text-muted-fg">{t("Tempoh")}</dt><dd className="font-semibold tabular-nums">{r.duration || "—"}</dd></div>
                 <div><dt className="text-[11px] uppercase text-muted-fg">Views</dt><dd className="font-semibold tabular-nums">{fmtNum(r.live_views)}</dd></div>
                 <div><dt className="text-[11px] uppercase text-muted-fg">Spend</dt><dd className="font-semibold tabular-nums">{fmtRM(r.cost)}</dd></div>
                 <div><dt className="text-[11px] uppercase text-muted-fg">GMV</dt><dd className="font-semibold tabular-nums">{fmtRM(r.gross_revenue)}</dd></div>
@@ -394,7 +414,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       )}
       <ShopTodayCard goTab={goTab} />
       <p className="text-xs text-muted-fg">
-        Status LIVE (ONGOING/END) terus dari laporan GMV Max TikTok. Halaman ini dimuat semula setiap 5 minit.
+        {t("Status LIVE (ONGOING/END) terus dari laporan GMV Max TikTok. Halaman ini dimuat semula setiap 5 minit.")}
       </p>
     </div>
   );
@@ -403,12 +423,12 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
 /* ── Report LIVE ────────────────────────────────────────────────── */
 
 /** "5 PETANG" style label for an hour of the day (0–23). */
-function slotLabel(h: number): string {
-  if (h === 0) return "12 TENGAH MALAM";
-  if (h < 12) return `${h} PAGI`;
-  if (h === 12) return "12 TENGAH HARI";
-  if (h < 19) return `${h - 12} PETANG`;
-  return `${h - 12} MALAM`;
+function slotLabel(h: number, t: TFn): string {
+  if (h === 0) return t("12 TENGAH MALAM");
+  if (h < 12) return t("{h} PAGI", { h });
+  if (h === 12) return t("12 TENGAH HARI");
+  if (h < 19) return t("{h} PETANG", { h: h - 12 });
+  return t("{h} MALAM", { h: h - 12 });
 }
 const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
 
@@ -416,7 +436,7 @@ const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) 
  * Group finished rooms by the hour they ended (rounded to the nearest hour),
  * producing the owner's WhatsApp format, one block per account.
  */
-function waGroups(rooms: Room[], catalogue: Cat[]) {
+function waGroups(rooms: Room[], catalogue: Cat[], t: TFn) {
   const groups = new Map<string, { key: string; title: string; rooms: Room[] }>();
   for (const r of rooms) {
     if (r.live_status !== "END" || !r.ended_at) continue;
@@ -424,7 +444,7 @@ function waGroups(rooms: Room[], catalogue: Cat[]) {
     e.setUTCMinutes(e.getUTCMinutes() + 30);
     const h = e.getUTCHours();
     const key = `${e.toISOString().slice(0, 10)} ${String(h).padStart(2, "0")}`;
-    const title = `REPORT TAMAT LIVE ${slotLabel(h)} (${e.getUTCDate()}/${e.getUTCMonth() + 1})`;
+    const title = t("REPORT TAMAT LIVE {slot} ({d}/{m})", { slot: slotLabel(h, t), d: e.getUTCDate(), m: e.getUTCMonth() + 1 });
     if (!groups.has(key)) groups.set(key, { key, title, rooms: [] });
     groups.get(key)!.rooms.push(r);
   }
@@ -436,7 +456,7 @@ function waGroups(rooms: Room[], catalogue: Cat[]) {
         g.title,
         ...g.rooms.map((r) => [
           "",
-          `Produk: ${productOf(r, catalogue)}`,
+          `${t("Produk")}: ${productOf(r, catalogue)}`,
           `Acc : ${r.tt_account_name || "—"}`,
           `View : ${Math.round(r.live_views)}`,
           `Spend: RM${r.cost.toFixed(2)}`,
@@ -447,15 +467,15 @@ function waGroups(rooms: Room[], catalogue: Cat[]) {
     }));
 }
 
-function exportCsv(rooms: Room[], catalogue: Cat[], from: string, to: string) {
+function exportCsv(rooms: Room[], catalogue: Cat[], from: string, to: string, t: TFn) {
   const head = ["Tarikh", "Mula", "Tamat", "Status", "Produk", "Akaun TikTok", "Akaun Iklan", "Kempen", "Room ID",
-    "Views", "Spend (RM)", "GMV (RM)", "ROAS", "Orders", "Affiliate (padanan)", "Data"];
+    "Views", "Spend (RM)", "GMV (RM)", "ROAS", "Orders", "Affiliate (padanan)", "Data"].map((h) => t(h));
   const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const lines = rooms.map((r) => [
     r.launched_at?.slice(0, 10), hm(r.launched_at), hm(r.ended_at), r.live_status, productOf(r, catalogue),
     r.tt_account_name, r.advertiser_name || r.advertiser_id, r.campaign_name, r.room_id,
     Math.round(r.live_views), r.cost.toFixed(2), r.gross_revenue.toFixed(2), r.roi.toFixed(2), r.orders,
-    r.affiliate ?? "", r.demo ? "DEMO" : "TikTok API",
+    r.affiliate ?? "", r.demo ? t("DEMO") : "TikTok API",
   ].map(esc).join(","));
   const blob = new Blob(["﻿" + [head.map(esc).join(","), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
@@ -466,11 +486,12 @@ function exportCsv(rooms: Room[], catalogue: Cat[], from: string, to: string) {
 }
 
 function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
+  const t = useT();
   const { from, to } = useRange();
   const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
   const [showWa, setShowWa] = useState(false);
   const rooms = res.data?.rooms ?? [];
-  const groups = useMemo(() => waGroups(rooms, catalogue), [rooms, catalogue]);
+  const groups = useMemo(() => waGroups(rooms, catalogue, t), [rooms, catalogue, t]);
 
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
@@ -478,10 +499,10 @@ function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) 
         <>
           <div className="flex flex-wrap gap-2">
             <button className="btn !py-2" onClick={() => setShowWa((v) => !v)} disabled={groups.length === 0}
-              title={groups.length === 0 ? "Tiada LIVE yang sudah tamat dalam julat ini" : ""}>
-              <Copy className="h-4 w-4" aria-hidden="true" />Salin format WhatsApp
+              title={groups.length === 0 ? t("Tiada LIVE yang sudah tamat dalam julat ini") : ""}>
+              <Copy className="h-4 w-4" aria-hidden="true" />{t("Salin format WhatsApp")}
             </button>
-            <button className="btn-ghost !py-2" onClick={() => exportCsv(rooms, catalogue, from, to)} disabled={rooms.length === 0}>
+            <button className="btn-ghost !py-2" onClick={() => exportCsv(rooms, catalogue, from, to, t)} disabled={rooms.length === 0}>
               <Download className="h-4 w-4" aria-hidden="true" />Export CSV
             </button>
           </div>
@@ -489,25 +510,25 @@ function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) 
           {showWa && groups.length > 0 && (
             <div className="glass space-y-3 rounded-2xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-ink">Report ikut slot tamat LIVE — salin & tampal ke WhatsApp</p>
-                <button className="btn-ghost !py-1.5 text-xs" onClick={() => copyText(groups.map((g) => g.text).join("\n\n\n"))}>
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />Salin semua
+                <p className="text-sm font-semibold text-ink">{t("Report ikut slot tamat LIVE — salin & tampal ke WhatsApp")}</p>
+                <button className="btn-ghost !py-1.5 text-xs" onClick={() => copyText(groups.map((g) => g.text).join("\n\n\n"), t)}>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin semua")}
                 </button>
               </div>
               <div className="grid gap-3 md:grid-cols-2">
                 {groups.map((g) => (
                   <div key={g.key} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <p className="min-w-0 text-xs font-bold text-ink">{g.title} · {g.rooms.length} akaun</p>
-                      <button className="btn shrink-0 !px-2.5 !py-1 text-xs" onClick={() => copyText(g.text)}>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />Salin
+                      <p className="min-w-0 text-xs font-bold text-ink">{g.title} · {t("{n} akaun", { n: g.rooms.length })}</p>
+                      <button className="btn shrink-0 !px-2.5 !py-1 text-xs" onClick={() => copyText(g.text, t)}>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin")}
                       </button>
                     </div>
                     <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink">{g.text}</pre>
                   </div>
                 ))}
               </div>
-              <p className="text-xs text-muted-fg">Hanya menyalin teks — tiada mesej dihantar.</p>
+              <p className="text-xs text-muted-fg">{t("Hanya menyalin teks — tiada mesej dihantar.")}</p>
             </div>
           )}
 
@@ -517,21 +538,21 @@ function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) 
             <table className="w-full min-w-[980px] text-sm">
               <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
                 <tr>
-                  <th className="px-3 py-3 font-semibold">Tarikh</th>
-                  <th className="px-3 py-3 font-semibold">Produk</th>
+                  <th className="px-3 py-3 font-semibold">{t("Tarikh")}</th>
+                  <th className="px-3 py-3 font-semibold">{t("Produk")}</th>
                   <th className="px-3 py-3 font-semibold">Acc</th>
                   <th className="px-3 py-3 text-right font-semibold">View</th>
                   <th className="px-3 py-3 text-right font-semibold">Spend</th>
                   <th className="px-3 py-3 text-right font-semibold">GMV</th>
                   <th className="px-3 py-3 text-right font-semibold">ROAS</th>
                   <th className="px-3 py-3 text-right font-semibold">Orders</th>
-                  <th className="px-3 py-3 font-semibold">Mula – Tamat</th>
-                  <th className="px-3 py-3 font-semibold">Akaun Iklan</th>
+                  <th className="px-3 py-3 font-semibold">{t("Mula – Tamat")}</th>
+                  <th className="px-3 py-3 font-semibold">{t("Akaun Iklan")}</th>
                 </tr>
               </thead>
               <tbody>
                 {rooms.length === 0 ? (
-                  <tr><td colSpan={10} className="px-4 py-8 text-center text-muted-fg">Tiada LIVE GMV Max dalam julat tarikh ini.</td></tr>
+                  <tr><td colSpan={10} className="px-4 py-8 text-center text-muted-fg">{t("Tiada LIVE GMV Max dalam julat tarikh ini.")}</td></tr>
                 ) : rooms.map((r) => (
                   <tr key={r.id} className="border-b border-line/60 last:border-0 hover:bg-primary/[0.03]">
                     <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{fmtDate(r.launched_at?.slice(0, 10))}</td>
@@ -578,13 +599,13 @@ function periodKey(date: string, g: Gran): string {
   d.setUTCDate(d.getUTCDate() - dow);
   return d.toISOString().slice(0, 10);
 }
-function periodLabel(key: string, g: Gran): string {
+function periodLabel(key: string, g: Gran, t: TFn): string {
   if (g === "month") {
     const [y, m] = key.split("-");
-    return `${["Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ogo", "Sep", "Okt", "Nov", "Dis"][Number(m) - 1]} ${y}`;
+    return `${t(["Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ogo", "Sep", "Okt", "Nov", "Dis"][Number(m) - 1])} ${y}`;
   }
   const [, m, d] = key.split("-");
-  return g === "week" ? `Mgg ${d}/${Number(m)}` : `${Number(d)}/${Number(m)}`;
+  return g === "week" ? t("Mgg {d}/{m}", { d, m: Number(m) }) : `${Number(d)}/${Number(m)}`;
 }
 
 type Agg = { key: string; lives: number; views: number; spend: number; gmv: number; orders: number };
@@ -600,6 +621,7 @@ function aggregate(rooms: Room[], keyOf: (r: Room) => string): Agg[] {
 }
 
 function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
+  const t = useT();
   const { from, to } = useRange();
   const [gran, setGran] = useState<Gran>("day");
   const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
@@ -619,7 +641,7 @@ function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
             {([["day", "Harian"], ["week", "Mingguan"], ["month", "Bulanan"]] as [Gran, string][]).map(([g, l]) => (
               <button key={g} onClick={() => setGran(g)}
                 className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold ${gran === g ? "bg-primary text-primary-fg" : "text-ink hover:bg-primary/10"}`}>
-                {l}
+                {t(l)}
               </button>
             ))}
           </div>
@@ -628,14 +650,15 @@ function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
 
           <ShopLiveShare goTab={goTab} />
 
-          <SpendGmvChart title={`LIVE — Spend & GMV ikut ${gran === "day" ? "hari" : gran === "week" ? "minggu" : "bulan"} (RM)`}
-            periods={periods.map((p) => ({ key: p.key, label: periodLabel(p.key, gran), spend: p.spend, gmv: p.gmv, note: `${p.lives} LIVE` }))} />
+          <SpendGmvChart title={gran === "day" ? t("LIVE — Spend & GMV ikut hari (RM)") : gran === "week" ? t("LIVE — Spend & GMV ikut minggu (RM)") : t("LIVE — Spend & GMV ikut bulan (RM)")}
+            periods={periods.map((p) => ({ key: p.key, label: periodLabel(p.key, gran, t), spend: p.spend, gmv: p.gmv, note: `${p.lives} LIVE` }))} />
 
           <div className="glass overflow-x-auto rounded-2xl">
             <table className="w-full min-w-[640px] text-sm">
               <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
                 <tr>
-                  <th className="px-3 py-3 font-semibold">Tempoh</th>
+                  {/* {ctx} is an empty marker: same BM "Tempoh", but EN "Period" here (LIVE cards: "Duration"). */}
+                  <th className="px-3 py-3 font-semibold">{t("Tempoh{ctx}", { ctx: "" })}</th>
                   <th className="px-3 py-3 text-right font-semibold">LIVE</th>
                   <th className="px-3 py-3 text-right font-semibold">Views</th>
                   <th className="px-3 py-3 text-right font-semibold">Spend</th>
@@ -646,10 +669,10 @@ function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
               </thead>
               <tbody>
                 {periods.length === 0 ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-fg">Tiada data dalam julat ini.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-fg">{t("Tiada data dalam julat ini.")}</td></tr>
                 ) : [...periods].reverse().map((p) => (
                   <tr key={p.key} className="border-b border-line/60 last:border-0">
-                    <td className="px-3 py-2 font-semibold text-ink">{periodLabel(p.key, gran)}</td>
+                    <td className="px-3 py-2 font-semibold text-ink">{periodLabel(p.key, gran, t)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{p.lives}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.views)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{fmtRM(p.spend)}</td>
@@ -663,8 +686,8 @@ function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
           </div>
 
           <div className="grid gap-4 2xl:grid-cols-2">
-            <AggTable title="Top akaun TikTok (ikut GMV)" rows={byAcc.slice(0, 15)} label={(k) => `@${k}`} />
-            <AggTable title="Ikut akaun iklan" rows={byAdv} label={(k) => k} />
+            <AggTable title={t("Top akaun TikTok (ikut GMV)")} rows={byAcc.slice(0, 15)} label={(k) => `@${k}`} />
+            <AggTable title={t("Ikut akaun iklan")} rows={byAdv} label={(k) => k} />
           </div>
         </>
       )}
@@ -673,13 +696,14 @@ function SummaryTab({ goTab }: { goTab: (k: string) => void }) {
 }
 
 function AggTable({ title, rows, label }: { title: string; rows: Agg[]; label: (k: string) => string }) {
+  const t = useT();
   return (
     <div className="glass overflow-x-auto rounded-2xl">
       <p className="border-b border-line px-4 py-3 text-sm font-bold text-ink">{title}</p>
       <table className="w-full min-w-[480px] text-sm">
         <thead className="text-left text-xs uppercase tracking-wide text-muted-fg">
           <tr>
-            <th className="px-3 py-2 font-semibold">Akaun</th>
+            <th className="px-3 py-2 font-semibold">{t("Akaun")}</th>
             <th className="px-3 py-2 text-right font-semibold">LIVE</th>
             <th className="px-3 py-2 text-right font-semibold">Spend</th>
             <th className="px-3 py-2 text-right font-semibold">GMV</th>
@@ -688,7 +712,7 @@ function AggTable({ title, rows, label }: { title: string; rows: Agg[]; label: (
         </thead>
         <tbody>
           {rows.length === 0 ? (
-            <tr><td colSpan={5} className="px-4 py-6 text-center text-muted-fg">Tiada data.</td></tr>
+            <tr><td colSpan={5} className="px-4 py-6 text-center text-muted-fg">{t("Tiada data.")}</td></tr>
           ) : rows.map((a) => (
             <tr key={a.key} className="border-t border-line/60">
               <td className="max-w-[220px] truncate px-3 py-2 font-semibold text-ink" title={a.key}>{label(a.key)}</td>
@@ -714,6 +738,8 @@ const CB_ERRORS: Record<string, string> = {
 };
 
 function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b: boolean) => void }) {
+  const t = useT();
+  const tx = useText();
   const params = useSearchParams();
   const { data, loading, error, reload } = useJson<RoomsResp>("/api/brand/data?view=connection");
   useEffect(() => { if (data) onDemo(!!data.connection?.demo); }, [data, onDemo]);
@@ -729,33 +755,33 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
     try {
       const res = await fetch("/api/tiktok-ads/connect", { method: "POST" });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Gagal.");
+      if (!res.ok) throw new Error(d.error || t("Gagal."));
       if (d.url) { window.location.href = d.url; return; }
-      toast("Akaun DEMO disambung");
+      toast(t("Akaun DEMO disambung"));
       await reload();
     } catch (e: any) {
-      await alertDialog({ title: "Tidak berjaya", text: e?.message || "Ralat.", variant: "warning" });
+      await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
     } finally {
       setBusy(null);
     }
   }
   async function disconnect() {
     const ok = await confirmDialog({
-      title: "Putuskan sambungan TikTok?",
-      text: "Token akan dibatalkan dan SEMUA data TikTok yang disegerak untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan.",
-      confirmText: "Putuskan & padam",
+      title: t("Putuskan sambungan TikTok?"),
+      text: t("Token akan dibatalkan dan SEMUA data TikTok yang disegerak untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan."),
+      confirmText: t("Putuskan & padam"),
       danger: true,
     });
     if (!ok) return;
     setBusy("disconnect");
     try {
       const res = await fetch("/api/tiktok-ads/disconnect", { method: "POST" });
-      if (!res.ok) throw new Error("Gagal memutuskan sambungan.");
+      if (!res.ok) throw new Error(t("Gagal memutuskan sambungan."));
       onDemo(false);
-      toast("Sambungan diputuskan, data dipadam");
+      toast(t("Sambungan diputuskan, data dipadam"));
       await reload();
     } catch (e: any) {
-      await alertDialog({ title: "Tidak berjaya", text: e?.message || "Ralat.", variant: "warning" });
+      await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
     } finally {
       setBusy(null);
     }
@@ -765,11 +791,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
     try {
       const res = await fetch("/api/tiktok-ads/sync", { method: "POST" });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Segerak gagal.");
-      toast(d.note || `Segerak selesai · ${d.rooms ?? 0} LIVE`);
+      if (!res.ok) throw new Error(d.error || t("Segerak gagal."));
+      toast(tx(d.note) || t("Segerak selesai · {n} LIVE", { n: d.rooms ?? 0 }));
       await reload();
     } catch (e: any) {
-      await alertDialog({ title: "Segerak gagal", text: e?.message || "Ralat.", variant: "warning" });
+      await alertDialog({ title: t("Segerak gagal"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
     } finally {
       setBusy(null);
     }
@@ -780,10 +806,10 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
     try {
       const res = await fetch("/api/tiktok-ads/accounts", { method: "POST" });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Gagal menyemak akaun iklan.");
-      toast(d.note || "Akaun iklan disemak");
+      if (!res.ok) throw new Error(d.error || t("Gagal menyemak akaun iklan."));
+      toast(tx(d.note) || t("Akaun iklan disemak"));
     } catch (e: any) {
-      await alertDialog({ title: "TikTok menolak", text: e?.message || "Ralat.", variant: "warning" });
+      await alertDialog({ title: t("TikTok menolak"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
     } finally {
       await reload();
       setBusy(null);
@@ -797,10 +823,10 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
         body: JSON.stringify({ advertiser_id: l.advertiser_id, store_id: l.store_id, selected }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Gagal.");
+      if (!res.ok) throw new Error(d.error || t("Gagal."));
       await reload();
     } catch (e: any) {
-      await alertDialog({ title: "Tidak berjaya", text: e?.message || "Ralat.", variant: "warning" });
+      await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
     } finally {
       setBusy(null);
     }
@@ -813,12 +839,12 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
     <div className="space-y-4">
       {params.get("connected") === "1" && (
         <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />Akaun iklan TikTok disambung. Tandakan akaun iklan & kedai milik brand anda di bawah.
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />{t("Akaun iklan TikTok disambung. Tandakan akaun iklan & kedai milik brand anda di bawah.")}
         </p>
       )}
       {cbErr && (
         <p className="flex items-center gap-2 rounded-xl bg-danger/10 px-4 py-2 text-sm text-danger">
-          <XCircle className="h-4 w-4" aria-hidden="true" />{CB_ERRORS[cbErr] || "Sambungan gagal."}
+          <XCircle className="h-4 w-4" aria-hidden="true" />{t(CB_ERRORS[cbErr] || "Sambungan gagal.")}
         </p>
       )}
 
@@ -827,112 +853,113 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
         <div className="glass rounded-2xl p-5">
           <div className="mb-3 flex items-center gap-2">
             <Plug className="h-5 w-5 text-primary" aria-hidden="true" />
-            <h2 className="text-base font-extrabold text-ink">Akaun Iklan TikTok (GMV Max)</h2>
+            <h2 className="text-base font-extrabold text-ink">{t("Akaun Iklan TikTok (GMV Max)")}</h2>
           </div>
           {!conn ? (
             <>
               <p className="mb-4 text-sm text-muted-fg">
-                Sambung akaun iklan TikTok anda. Kami hanya <b>membaca</b> laporan iklan (GMV Max + laporan asas) — tiada iklan diubah.
+                {inline(
+                  t("Sambung akaun iklan TikTok anda. Kami hanya {el} laporan iklan (GMV Max + laporan asas) — tiada iklan diubah."),
+                  <b>{t("membaca")}</b>
+                )}
               </p>
               {pending ? (
                 <>
                   <p className="mb-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                     <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.
+                    {t("Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.")}
                   </p>
-                  <button className="btn" disabled title="Menunggu kelulusan app TikTok">
-                    <Link2 className="h-4 w-4" aria-hidden="true" />Sambung Akaun Iklan TikTok
+                  <button className="btn" disabled title={t("Menunggu kelulusan app TikTok")}>
+                    <Link2 className="h-4 w-4" aria-hidden="true" />{t("Sambung Akaun Iklan TikTok")}
                   </button>
                 </>
               ) : (
                 <>
                   <button className="btn" onClick={connect} disabled={busy === "connect"}>
                     {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}
-                    {configured ? "Sambung Akaun Iklan TikTok" : "Sambung Akaun Iklan TikTok (MOD DEMO)"}
+                    {configured ? t("Sambung Akaun Iklan TikTok") : t("Sambung Akaun Iklan TikTok (MOD DEMO)")}
                   </button>
                   {!configured && (
                     <p className="mt-2 text-xs text-muted-fg">
-                      Aplikasi TikTok masih menunggu kelulusan — butang ini menyambung akaun DEMO dengan data contoh.
+                      {t("Aplikasi TikTok masih menunggu kelulusan — butang ini menyambung akaun DEMO dengan data contoh.")}
                     </p>
                   )}
                 </>
               )}
               <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted-fg">
-                <li>Log masuk guna akaun TikTok for Business yang menjalankan iklan GMV Max kedai ini — bukan kata laluan Seller Center.</li>
-                <li>Orang yang sambung mesti ada akses Admin/Operator pada akaun iklan tersebut dalam Business Center.</li>
+                <li>{t("Log masuk guna akaun TikTok for Business yang menjalankan iklan GMV Max kedai ini — bukan kata laluan Seller Center.")}</li>
+                <li>{t("Orang yang sambung mesti ada akses Admin/Operator pada akaun iklan tersebut dalam Business Center.")}</li>
               </ul>
             </>
           ) : (
             <>
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 {conn.demo
-                  ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />DEMO</span>
-                  : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />Bersambung</span>}
-                {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">Segerak ada ralat</span>}
+                  ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}</span>
+                  : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Bersambung")}</span>}
+                {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">{t("Segerak ada ralat")}</span>}
                 {!conn.demo && (conn.links_selected ?? 0) > 0 && conn.history_status !== "done" && (
-                  <span className="chip bg-sky-100 text-sky-800"><History className="h-3 w-3" aria-hidden="true" />Sedang tarik sejarah data…</span>
+                  <span className="chip bg-sky-100 text-sky-800"><History className="h-3 w-3" aria-hidden="true" />{t("Sedang tarik sejarah data…")}</span>
                 )}
               </div>
               <dl className="mb-4 grid grid-cols-2 gap-2 text-sm">
-                <div><dt className="text-xs text-muted-fg">Disambung</dt><dd className="font-semibold">{conn.connected_at ? `${fmtDate(conn.connected_at.slice(0, 10))} ${hm(conn.connected_at)}` : "—"}</dd></div>
-                <div><dt className="text-xs text-muted-fg">Segerak terakhir</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
-                <div><dt className="text-xs text-muted-fg">Data bermula</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
+                <div><dt className="text-xs text-muted-fg">{t("Disambung")}</dt><dd className="font-semibold">{conn.connected_at ? `${fmtDate(conn.connected_at.slice(0, 10))} ${hm(conn.connected_at)}` : "—"}</dd></div>
+                <div><dt className="text-xs text-muted-fg">{t("Segerak terakhir")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
+                <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
-              {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{conn.last_error}</p>}
+              {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{tx(conn.last_error)}</p>}
               {!conn.demo && links.length === 0 && (conn.accounts_error ? (
                 <div className="mb-3 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-                  <p className="font-semibold">TikTok menolak permintaan senarai akaun iklan</p>
-                  <p className="mt-1 break-words text-xs">{conn.accounts_error}</p>
+                  <p className="font-semibold">{t("TikTok menolak permintaan senarai akaun iklan")}</p>
+                  <p className="mt-1 break-words text-xs">{tx(conn.accounts_error)}</p>
                   {conn.accounts_checked_at && (
-                    <p className="mt-1 text-xs">Disemak {fmtDate(conn.accounts_checked_at.slice(0, 10))} {hm(conn.accounts_checked_at)}.</p>
+                    <p className="mt-1 text-xs">{t("Disemak {d} {h}.", { d: fmtDate(conn.accounts_checked_at.slice(0, 10)), h: hm(conn.accounts_checked_at) })}</p>
                   )}
                 </div>
               ) : (
                 <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  <p className="font-semibold">Tiada akaun iklan ditemui</p>
+                  <p className="font-semibold">{t("Tiada akaun iklan ditemui")}</p>
                   <p className="mt-1 text-xs">
-                    Akaun TikTok for Business yang disambung tiada akaun iklan (atau tiada akses Admin/Operator padanya).
-                    Putuskan sambungan, kemudian sambung semula menggunakan akaun yang menjalankan iklan GMV Max kedai anda.
+                    {t("Akaun TikTok for Business yang disambung tiada akaun iklan (atau tiada akses Admin/Operator padanya). Putuskan sambungan, kemudian sambung semula menggunakan akaun yang menjalankan iklan GMV Max kedai anda.")}
                   </p>
                   {conn.accounts_info && (
                     <p className="mt-1 break-words text-xs">
-                      Jawapan TikTok: {conn.accounts_info}
-                      {conn.accounts_checked_at ? ` · disemak ${fmtDate(conn.accounts_checked_at.slice(0, 10))} ${hm(conn.accounts_checked_at)}` : ""}.
+                      {t("Jawapan TikTok:")} {tx(conn.accounts_info)}
+                      {conn.accounts_checked_at ? ` · ${t("disemak {d} {h}", { d: fmtDate(conn.accounts_checked_at.slice(0, 10)), h: hm(conn.accounts_checked_at) })}` : ""}.
                     </p>
                   )}
                 </div>
               ))}
               {!conn.demo && links.length > 0 && conn.accounts_error && (
                 <p className="mb-3 break-words rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  <b>Sebahagian senarai gagal dibaca:</b> {conn.accounts_error}
+                  <b>{t("Sebahagian senarai gagal dibaca:")}</b> {tx(conn.accounts_error)}
                 </p>
               )}
               {!conn.demo && links.length > 0 && (conn.links_selected ?? 0) === 0 && (
                 <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  Tiada akaun iklan dipilih lagi — tandakan pasangan akaun iklan & kedai anda dalam jadual di bawah untuk mula segerak.
+                  {t("Tiada akaun iklan dipilih lagi — tandakan pasangan akaun iklan & kedai anda dalam jadual di bawah untuk mula segerak.")}
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
                 <button className="btn !py-2" onClick={syncNow} disabled={!!busy}>
-                  <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />Segerak sekarang
+                  <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{t("Segerak sekarang")}
                 </button>
                 {configured && conn.demo && (
                   <button className="btn-ghost !py-2" onClick={connect} disabled={!!busy}>
-                    <Link2 className="h-4 w-4" aria-hidden="true" />Sambung akaun sebenar
+                    <Link2 className="h-4 w-4" aria-hidden="true" />{t("Sambung akaun sebenar")}
                   </button>
                 )}
                 {!conn.demo && (
                   <button className="btn-ghost !py-2" onClick={recheckAccounts} disabled={!!busy}>
-                    <RefreshCw className={`h-4 w-4 ${busy === "accounts" ? "animate-spin" : ""}`} aria-hidden="true" />Semak semula akaun iklan
+                    <RefreshCw className={`h-4 w-4 ${busy === "accounts" ? "animate-spin" : ""}`} aria-hidden="true" />{t("Semak semula akaun iklan")}
                   </button>
                 )}
                 <button className="btn-ghost !py-2 text-danger" onClick={disconnect} disabled={!!busy}>
-                  <Unplug className="h-4 w-4" aria-hidden="true" />Putuskan
+                  <Unplug className="h-4 w-4" aria-hidden="true" />{t("Putuskan")}
                 </button>
               </div>
               <p className="mt-2 text-xs text-muted-fg">
-                Segerak automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini
-                sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).
+                {t("Segerak automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
               </p>
             </>
           )}
@@ -945,23 +972,23 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       {conn && (
         <div className="glass overflow-x-auto rounded-2xl">
           <div className="border-b border-line px-4 py-3">
-            <p className="text-sm font-bold text-ink">Akaun iklan & kedai GMV Max</p>
+            <p className="text-sm font-bold text-ink">{t("Akaun iklan & kedai GMV Max")}</p>
             <p className="text-xs text-muted-fg">
-              Tandakan setiap pasangan (akaun iklan, kedai) milik brand anda. Segerak meliputi semua yang ditanda; report menjumlahkan semuanya.
+              {t("Tandakan setiap pasangan (akaun iklan, kedai) milik brand anda. Segerak meliputi semua yang ditanda; report menjumlahkan semuanya.")}
             </p>
           </div>
           <table className="w-full min-w-[640px] text-sm">
             <thead className="text-left text-xs uppercase tracking-wide text-muted-fg">
               <tr>
-                <th className="px-4 py-2 font-semibold">Guna</th>
-                <th className="px-4 py-2 font-semibold">Akaun Iklan</th>
-                <th className="px-4 py-2 font-semibold">Kedai (GMV Max)</th>
-                <th className="px-4 py-2 text-right font-semibold">LIVE disegerak</th>
+                <th className="px-4 py-2 font-semibold">{t("Guna")}</th>
+                <th className="px-4 py-2 font-semibold">{t("Akaun Iklan")}</th>
+                <th className="px-4 py-2 font-semibold">{t("Kedai (GMV Max)")}</th>
+                <th className="px-4 py-2 text-right font-semibold">{t("LIVE disegerak")}</th>
               </tr>
             </thead>
             <tbody>
               {links.length === 0 ? (
-                <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-fg">Tiada akaun iklan ditemui untuk akaun TikTok ini.</td></tr>
+                <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-fg">{t("Tiada akaun iklan ditemui untuk akaun TikTok ini.")}</td></tr>
               ) : links.map((l) => {
                 const usable = !!l.store_id && l.gmv_max_available;
                 const k = `${l.advertiser_id}:${l.store_id}`;
@@ -969,7 +996,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                   <tr key={k} className="border-t border-line/60">
                     <td className="px-4 py-2.5">
                       <input type="checkbox" checked={l.selected} disabled={!usable || busy === k}
-                        onChange={(e) => pick(l, e.target.checked)} aria-label={`Guna ${l.advertiser_name ?? l.advertiser_id}`} />
+                        onChange={(e) => pick(l, e.target.checked)} aria-label={t("Guna {name}", { name: l.advertiser_name ?? l.advertiser_id })} />
                     </td>
                     <td className="px-4 py-2.5">
                       <p className="font-semibold text-ink">{l.advertiser_name || l.advertiser_id}</p>
@@ -980,10 +1007,10 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                         <>
                           <p className="font-semibold text-ink">{l.store_name || l.store_id}</p>
                           <p className="font-mono text-xs text-muted-fg">
-                            {l.store_id}{!l.gmv_max_available && " · GMV Max tidak tersedia"}
+                            {l.store_id}{!l.gmv_max_available && ` · ${t("GMV Max tidak tersedia")}`}
                           </p>
                         </>
-                      ) : <span className="text-xs text-muted-fg">Tiada kedai GMV Max</span>}
+                      ) : <span className="text-xs text-muted-fg">{t("Tiada kedai GMV Max")}</span>}
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{fmtNum(l.rooms)}</td>
                   </tr>
@@ -996,24 +1023,24 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="glass rounded-2xl p-5 text-sm">
-          <p className="mb-2 flex items-center gap-2 font-bold text-ink"><Info className="h-4 w-4 text-accent" aria-hidden="true" />Perkara belum disahkan</p>
+          <p className="mb-2 flex items-center gap-2 font-bold text-ink"><Info className="h-4 w-4 text-accent" aria-hidden="true" />{t("Perkara belum disahkan")}</p>
           <ul className="list-disc space-y-1 pl-5 text-muted-fg">
-            <li>Kependaman data: laporan GMV Max mungkin lewat beberapa minit; <i>net cost</i> boleh lewat sehingga 11 jam.</li>
-            <li>Sama ada <i>live_views</i> API sama dengan angka &quot;views&quot; di dashboard LIVE TikTok.</li>
-            <li>Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.</li>
-            <li>Zon waktu akaun iklan dianggap waktu Malaysia (UTC+8); mata wang dianggap MYR.</li>
-            <li>Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.</li>
-            <li>TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.</li>
+            <li>{inline(t("Kependaman data: laporan GMV Max mungkin lewat beberapa minit; {el} boleh lewat sehingga 11 jam."), <i>net cost</i>)}</li>
+            <li>{inline(t('Sama ada {el} API sama dengan angka "views" di dashboard LIVE TikTok.'), <i>live_views</i>)}</li>
+            <li>{t("Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.")}</li>
+            <li>{t("Zon waktu akaun iklan dianggap waktu Malaysia (UTC+8); mata wang dianggap MYR.")}</li>
+            <li>{t("Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.")}</li>
+            <li>{t("TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.")}</li>
           </ul>
         </div>
         <div className="glass rounded-2xl p-5 text-sm">
-          <p className="mb-2 flex items-center gap-2 font-bold text-ink"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />Keselamatan data</p>
+          <p className="mb-2 flex items-center gap-2 font-bold text-ink"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />{t("Keselamatan data")}</p>
           <ul className="list-disc space-y-1 pl-5 text-muted-fg">
-            <li>Akses <b>baca sahaja</b> — laporan iklan & maklumat akaun iklan.</li>
-            <li>Token disulitkan (AES-256-GCM) sebelum disimpan.</li>
-            <li>Tiada data peribadi pembeli disimpan.</li>
-            <li>TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.</li>
-            <li>&quot;Putuskan&quot; membatalkan token & memadam semua data TikTok brand ini.</li>
+            <li>{inline(t("Akses {el} — laporan iklan & maklumat akaun iklan."), <b>{t("baca sahaja")}</b>)}</li>
+            <li>{t("Token disulitkan (AES-256-GCM) sebelum disimpan.")}</li>
+            <li>{t("Tiada data peribadi pembeli disimpan.")}</li>
+            <li>{t("TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.")}</li>
+            <li>{t('"Putuskan" membatalkan token & memadam semua data TikTok brand ini.')}</li>
           </ul>
         </div>
       </div>

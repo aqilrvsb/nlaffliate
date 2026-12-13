@@ -1,0 +1,46 @@
+/** English for kit — key = the exact Malay text passed to t(). */
+export const EN_KIT: Record<string, string> = {
+  // DateBar presets + custom range inputs
+  "Hari ini": "Today",
+  "Semalam": "Yesterday",
+  "7 hari": "7 days",
+  "30 hari": "30 days",
+  "Bulan ini": "This month",
+  "Bulan lepas": "Last month",
+  "Dari tarikh": "From date",
+  "Hingga tarikh": "To date",
+
+  // Fetching / status blocks
+  "Gagal memuatkan data.": "Failed to load data.",
+  "Cuba lagi": "Try again",
+  "Memuatkan": "Loading",
+  "Belum disambung": "Not connected",
+  "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan. Data akan muncul di sini secara automatik selepas akaun iklan disambung.":
+    "Waiting for TikTok app approval — connecting opens as soon as it is approved. Data will appear here automatically once an ad account is connected.",
+  "Sambung akaun iklan GMV Max anda untuk melihat data ini secara automatik.":
+    "Connect your GMV Max ad account to see this data automatically.",
+  "Pergi ke Sambungan": "Go to Connections",
+
+  // Sync stamp
+  "Data TikTok dikemas kini {at}": "TikTok data updated {at}",
+  "· segerak terakhir ada ralat": "· last sync had an error",
+
+  // Range notes
+  "Akaun TikTok yang disambung tiada akaun iklan GMV Max — tiada data untuk ditarik. Semak tab Sambungan.":
+    "The connected TikTok account has no GMV Max ad account — there is no data to pull. Check the Connections tab.",
+  "Tiada akaun iklan dipilih — tandakan akaun iklan & kedai anda di tab Sambungan.":
+    "No ad account selected — tick your ad accounts & shop in the Connections tab.",
+  "Sedang tarik sejarah data… (90 hari terakhir, sedikit demi sedikit setiap ~10 minit)":
+    "Pulling data history… (last 90 days, a little at a time every ~10 min)",
+  "Data bermula {d}.": "Data starts {d}.",
+  "Data bermula {d} — hari sebelum itu tiada data TikTok.": "Data starts {d} — days before that have no TikTok data.",
+
+  // KPI deltas
+  "Berbanding tempoh sebelum yang sama panjang": "Compared with the previous period of the same length",
+  "vs tempoh sebelum": "vs previous period",
+  "tiada data tempoh sebelum": "no data for previous period",
+
+  // DataTable
+  "Tiada data dalam julat tarikh ini.": "No data in this date range.",
+  "Jumlah": "Total",
+};

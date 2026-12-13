@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { joinShopLives } from "@/lib/shopJoin";
+import { serverT, serverText } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -75,15 +76,16 @@ const STATUS_ACTION: Record<string, { severity: keyof typeof sev; label: string;
 };
 
 export async function GET(req: Request) {
+  const t = serverT();
   const ctx = await getBrandContext();
-  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "";
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
   if (!isDate(from) || !isDate(to) || from > to)
-    return NextResponse.json({ error: "Tarikh tidak sah." }, { status: 400 });
+    return NextResponse.json({ error: t("Tarikh tidak sah.") }, { status: 400 });
   const type = url.searchParams.get("type") === "PRODUCT" ? "PRODUCT" : "LIVE";
   const [pf, pt] = prevRange(from, to);
 
@@ -407,7 +409,11 @@ export async function GET(req: Request) {
              FROM tiktok_gmv_post_daily WHERE brand_user_id = ?`
         )
         .get(bid);
-      return out({ rows: daily, creators, post_days: postDays, post_creators: postCreators, post_snap: postSnap });
+      return out({
+        rows: daily, creators, post_creators: postCreators, post_snap: postSnap,
+        // TikTok's refusal stored with our Malay wrapper ("kumpulan 1: … (kod …)") → viewer's language.
+        post_days: postDays.map((r) => ({ ...r, error: serverText(r.error) })),
+      });
     }
 
     case "actions": {
@@ -425,11 +431,11 @@ export async function GET(req: Request) {
         .all<{ tt_account_name: string | null; campaign_name: string | null; date: string; start: string; end: string | null; live_status: string; cost: number; views: number }>(bid, from, to);
       for (const r of burnRooms)
         actions.push({
-          severity: "tinggi", kind: "Bakar duit (LIVE)", date: r.date, subject: `@${r.tt_account_name ?? "—"}`,
-          detail: `LIVE ${r.start}–${r.live_status === "ONGOING" ? "sedang berjalan" : r.end ?? "?"} · Spend ${rm(r.cost)} · GMV RM0 · ${Math.round(r.views)} views`,
+          severity: "tinggi", kind: t("Bakar duit (LIVE)"), date: r.date, subject: `@${r.tt_account_name ?? "—"}`,
+          detail: `LIVE ${r.start}–${r.live_status === "ONGOING" ? t("sedang berjalan") : r.end ?? "?"} · Spend ${rm(r.cost)} · GMV RM0 · ${Math.round(r.views)} views`,
           action: r.live_status === "ONGOING"
-            ? "LIVE masih berjalan tanpa jualan — semak hos, produk yang dipin & harga sekarang; pertimbang hentikan iklan."
-            : "Semak rakaman LIVE (hos, produk, harga) sebelum LIVE seterusnya; jangan naikkan bajet akaun ini dulu.",
+            ? t("LIVE masih berjalan tanpa jualan — semak hos, produk yang dipin & harga sekarang; pertimbang hentikan iklan.")
+            : t("Semak rakaman LIVE (hos, produk, harga) sebelum LIVE seterusnya; jangan naikkan bajet akaun ini dulu."),
           spend: r.cost,
         });
       const burnProd = await db
@@ -442,8 +448,8 @@ export async function GET(req: Request) {
         .all<{ date: string; campaign_name: string | null; campaign_id: string; cost: number }>(bid, from, to);
       for (const r of burnProd)
         actions.push({
-          severity: "tinggi", kind: "Bakar duit (Product)", date: r.date, subject: r.campaign_name || r.campaign_id,
-          detail: `Spend ${rm(r.cost)} · GMV RM0`, action: "Semak harga, stok & kreatif kempen ini; tukar kreatif lemah sebelum tambah bajet.",
+          severity: "tinggi", kind: t("Bakar duit (Product)"), date: r.date, subject: r.campaign_name || r.campaign_id,
+          detail: `Spend ${rm(r.cost)} · GMV RM0`, action: t("Semak harga, stok & kreatif kempen ini; tukar kreatif lemah sebelum tambah bajet."),
           spend: r.cost,
         });
 
@@ -462,16 +468,21 @@ export async function GET(req: Request) {
         const subject = c.promotion_type === "LIVE" && c.tt_account_name ? `@${c.tt_account_name}` : c.campaign_name || c.campaign_id;
         if (c.cost >= 100 && c.gmv > 0 && roi < c.roas_bid) {
           actions.push({
-            severity: "sederhana", kind: `ROI bawah sasaran (${c.promotion_type === "LIVE" ? "LIVE" : "Product"})`, date: c.date, subject,
-            detail: `ROI ${roi.toFixed(2)} vs sasaran ${c.roas_bid.toFixed(2)} · Spend ${rm(c.cost)} · GMV ${rm(c.gmv)}`,
-            action: "Semak kreatif/hos; turunkan sasaran ROI sedikit atau alihkan bajet ke kempen yang lebih untung.",
+            severity: "sederhana", kind: t("ROI bawah sasaran ({type})", { type: c.promotion_type === "LIVE" ? "LIVE" : "Product" }), date: c.date, subject,
+            detail: t("ROI {roi} vs sasaran {target} · Spend {spend} · GMV {gmv}", {
+              roi: roi.toFixed(2), target: c.roas_bid.toFixed(2), spend: rm(c.cost), gmv: rm(c.gmv),
+            }),
+            action: t("Semak kreatif/hos; turunkan sasaran ROI sedikit atau alihkan bajet ke kempen yang lebih untung."),
             spend: c.cost,
           });
         } else if (c.budget > 0 && roi >= 1.3 * c.roas_bid && c.cost >= 0.8 * c.budget) {
           actions.push({
-            severity: "peluang", kind: "SKALA — naikkan bajet", date: c.date, subject,
-            detail: `ROI ${roi.toFixed(2)} ≥ 1.3× sasaran ${c.roas_bid.toFixed(2)} · Spend ${rm(c.cost)} daripada bajet ${rm(c.budget)} (${Math.round((c.cost / c.budget) * 100)}%)`,
-            action: "SKALA — naikkan bajet harian ~20–30% selagi ROI kekal atas sasaran.",
+            severity: "peluang", kind: t("SKALA — naikkan bajet"), date: c.date, subject,
+            detail: t("ROI {roi} ≥ 1.3× sasaran {target} · Spend {spend} daripada bajet {budget} ({pct}%)", {
+              roi: roi.toFixed(2), target: c.roas_bid.toFixed(2), spend: rm(c.cost), budget: rm(c.budget),
+              pct: Math.round((c.cost / c.budget) * 100),
+            }),
+            action: t("SKALA — naikkan bajet harian ~20–30% selagi ROI kekal atas sasaran."),
             spend: c.cost,
           });
         }
@@ -492,10 +503,10 @@ export async function GET(req: Request) {
       for (const b of bad) {
         const s = STATUS_ACTION[b.delivery_status];
         actions.push({
-          severity: s.severity, kind: `Kreatif: ${s.label}`, date: b.date,
+          severity: s.severity, kind: t("Kreatif: {label}", { label: s.label }), date: b.date,
           subject: b.title || `Video ${b.item_id}`,
           detail: `${b.product_name ?? "—"} · creator @${b.tt_account_name ?? "—"} · ID ${b.item_id}`,
-          action: s.action, spend: 0,
+          action: t(s.action), spend: 0,
         });
       }
 
@@ -513,9 +524,13 @@ export async function GET(req: Request) {
       for (const [acc, a] of organicAcc) {
         if (a.gmv < 300) continue;
         actions.push({
-          severity: "peluang", kind: "LIVE organik laku", date: a.date, subject: `@${acc}`,
-          detail: `${a.n} LIVE tanpa iklan dalam julat ini · GMV kedai ${rm(a.gmv)} · ${Math.round(a.views)} views · akaun ${a.type.replace("_ACCOUNTS", "").toLowerCase()}`,
-          action: "Akaun ini menjual tanpa iklan — pertimbang jalankan GMV Max LIVE pada slot LIVE akaun ini untuk skala.",
+          severity: "peluang", kind: t("LIVE organik laku"), date: a.date, subject: `@${acc}`,
+          detail: t(a.n === 1
+            ? "1 LIVE tanpa iklan dalam julat ini · GMV kedai {gmv} · {views} views · akaun {type}"
+            : "{n} LIVE tanpa iklan dalam julat ini · GMV kedai {gmv} · {views} views · akaun {type}", {
+            n: a.n, gmv: rm(a.gmv), views: Math.round(a.views), type: a.type.replace("_ACCOUNTS", "").toLowerCase(),
+          }),
+          action: t("Akaun ini menjual tanpa iklan — pertimbang jalankan GMV Max LIVE pada slot LIVE akaun ini untuk skala."),
           spend: 0,
         });
       }
@@ -524,14 +539,16 @@ export async function GET(req: Request) {
         const when = `${l.started_at.slice(11, 16)}–${l.ended_at ? l.ended_at.slice(11, 16) : "?"}`;
         if (l.source === "Iklan" && l.gap_hours.length) {
           actions.push({
-            severity: "sederhana", kind: "Jurang iklan (LIVE)", date: l.date, subject: who,
-            detail: `LIVE ${when} · iklan GMV Max tiada spend jam ${l.gap_hours.join(", ")} · GMV kedai ${rm(l.gmv)} vs GMV iklan ${rm(l.ad_gmv)}` +
-              (l.reasons.length ? ` · ${l.reasons.join(" · ")}` : ""),
+            severity: "sederhana", kind: t("Jurang iklan (LIVE)"), date: l.date, subject: who,
+            detail: t("LIVE {when} · iklan GMV Max tiada spend jam {hours} · GMV kedai {gmv} vs GMV iklan {adGmv}", {
+              when, hours: l.gap_hours.join(", "), gmv: rm(l.gmv), adGmv: rm(l.ad_gmv),
+            }) +
+              (l.reasons.length ? ` · ${l.reasons.map((r) => serverText(r) ?? r).join(" · ")}` : ""),
             action: l.reasons.some((r) => r.startsWith("Bajet"))
-              ? "Bajet habis sebelum LIVE tamat — naikkan bajet harian kempen LIVE ini atau mulakan LIVE lebih awal."
+              ? t("Bajet habis sebelum LIVE tamat — naikkan bajet harian kempen LIVE ini atau mulakan LIVE lebih awal.")
               : l.reasons.some((r) => r.startsWith("Kempen dimatikan"))
-                ? "Kempen dimatikan semasa LIVE masih berjalan — hidupkan semula kempen untuk slot LIVE seterusnya."
-                : "Iklan berhenti tetapi LIVE masih berjalan — semak jadual & bajet kempen GMV Max untuk akaun ini.",
+                ? t("Kempen dimatikan semasa LIVE masih berjalan — hidupkan semula kempen untuk slot LIVE seterusnya.")
+                : t("Iklan berhenti tetapi LIVE masih berjalan — semak jadual & bajet kempen GMV Max untuk akaun ini."),
             spend: l.ad_cost,
           });
         }
@@ -542,6 +559,6 @@ export async function GET(req: Request) {
     }
 
     default:
-      return NextResponse.json({ error: "View tidak sah." }, { status: 400 });
+      return NextResponse.json({ error: t("View tidak sah.") }, { status: 400 });
   }
 }

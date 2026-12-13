@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { purgePair, restartHistory, syncBrand } from "@/lib/tiktokSync";
+import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,14 +14,15 @@ export const maxDuration = 60;
  * rows already synced from that pair, so totals never include it.
  */
 export async function POST(req: Request) {
+  const t = serverT();
   const ctx = await getBrandContext();
-  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
 
   const body = await req.json().catch(() => ({}));
   const advertiserId = String(body.advertiser_id ?? "");
   const storeId = String(body.store_id ?? "");
   const selected = Boolean(body.selected);
-  if (!advertiserId) return NextResponse.json({ error: "Akaun iklan tidak sah." }, { status: 400 });
+  if (!advertiserId) return NextResponse.json({ error: t("Akaun iklan tidak sah.") }, { status: 400 });
 
   const link = await db
     .prepare(
@@ -28,9 +30,9 @@ export async function POST(req: Request) {
         WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`
     )
     .get<{ gmv_max_available: boolean }>(ctx.brandUserId, advertiserId, storeId);
-  if (!link) return NextResponse.json({ error: "Akaun iklan tidak dijumpai." }, { status: 404 });
+  if (!link) return NextResponse.json({ error: t("Akaun iklan tidak dijumpai.") }, { status: 404 });
   if (selected && (!storeId || !link.gmv_max_available))
-    return NextResponse.json({ error: "Kedai ini tiada GMV Max — tidak boleh dipilih." }, { status: 400 });
+    return NextResponse.json({ error: t("Kedai ini tiada GMV Max — tidak boleh dipilih.") }, { status: 400 });
 
   await db
     .prepare(

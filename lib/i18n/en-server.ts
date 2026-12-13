@@ -1,0 +1,224 @@
+/** English for server texts (API errors/notes, stored sync errors, login, claim page). Key = exact Malay text. */
+export const EN_SERVER: Record<string, string> = {
+  // ── Common API errors ──
+  "Brand sahaja.": "Brand accounts only.",
+  "Tarikh tidak sah.": "Invalid date.",
+  "View tidak sah.": "Invalid view.",
+  "Segerak gagal.": "Sync failed.",
+
+  // ── Tindakan Hari Ini (stats ?view=actions) ──
+  "Bakar duit (LIVE)": "Burning money (LIVE)",
+  "Bakar duit (Product)": "Burning money (Product)",
+  "sedang berjalan": "ongoing",
+  "LIVE masih berjalan tanpa jualan — semak hos, produk yang dipin & harga sekarang; pertimbang hentikan iklan.":
+    "LIVE is still running with no sales — check the host, pinned products & prices now; consider stopping the ads.",
+  "Semak rakaman LIVE (hos, produk, harga) sebelum LIVE seterusnya; jangan naikkan bajet akaun ini dulu.":
+    "Review the LIVE recording (host, products, prices) before the next LIVE; don't raise this account's budget yet.",
+  "Semak harga, stok & kreatif kempen ini; tukar kreatif lemah sebelum tambah bajet.":
+    "Check this campaign's prices, stock & creatives; replace weak creatives before adding budget.",
+  "ROI bawah sasaran ({type})": "ROI below target ({type})",
+  "ROI {roi} vs sasaran {target} · Spend {spend} · GMV {gmv}": "ROI {roi} vs target {target} · Spend {spend} · GMV {gmv}",
+  "Semak kreatif/hos; turunkan sasaran ROI sedikit atau alihkan bajet ke kempen yang lebih untung.":
+    "Check the creatives/host; lower the ROI target slightly or move budget to more profitable campaigns.",
+  "SKALA — naikkan bajet": "SCALE — raise budget",
+  "ROI {roi} ≥ 1.3× sasaran {target} · Spend {spend} daripada bajet {budget} ({pct}%)":
+    "ROI {roi} ≥ 1.3× target {target} · Spend {spend} of {budget} budget ({pct}%)",
+  "SKALA — naikkan bajet harian ~20–30% selagi ROI kekal atas sasaran.":
+    "SCALE — raise the daily budget ~20–30% while ROI stays above target.",
+  "Kreatif: {label}": "Creative: {label}",
+  "Video ditolak moderasi TikTok — semak dasar iklan, edit & muat naik semula, atau buat rayuan.":
+    "Video rejected by TikTok moderation — check the ad policies, edit & re-upload, or appeal.",
+  "Video peribadi/dipadam/akaun digantung — keluarkan dan ganti dengan video lain.":
+    "Video is private/deleted or the account is suspended — remove it and replace it with another video.",
+  "Minta kod kebenaran video daripada creator supaya video boleh diiklankan.":
+    "Ask the creator for the video authorization code so the video can be used in ads.",
+  "Video tidak lulus ujian penukaran — ganti hook / buat video baharu.":
+    "Video did not pass the conversion test — change the hook / make a new video.",
+  "LIVE organik laku": "Organic LIVE selling",
+  "1 LIVE tanpa iklan dalam julat ini · GMV kedai {gmv} · {views} views · akaun {type}":
+    "1 LIVE without ads in this range · shop GMV {gmv} · {views} views · {type} account",
+  "{n} LIVE tanpa iklan dalam julat ini · GMV kedai {gmv} · {views} views · akaun {type}":
+    "{n} LIVEs without ads in this range · shop GMV {gmv} · {views} views · {type} account",
+  "Akaun ini menjual tanpa iklan — pertimbang jalankan GMV Max LIVE pada slot LIVE akaun ini untuk skala.":
+    "This account sells without ads — consider running GMV Max LIVE in this account's LIVE slots to scale.",
+  "Jurang iklan (LIVE)": "Ad gap (LIVE)",
+  "LIVE {when} · iklan GMV Max tiada spend jam {hours} · GMV kedai {gmv} vs GMV iklan {adGmv}":
+    "LIVE {when} · GMV Max ads had no spend at {hours} · shop GMV {gmv} vs ad GMV {adGmv}",
+  "Bajet habis sebelum LIVE tamat — naikkan bajet harian kempen LIVE ini atau mulakan LIVE lebih awal.":
+    "Budget ran out before the LIVE ended — raise this LIVE campaign's daily budget or start the LIVE earlier.",
+  "Kempen dimatikan semasa LIVE masih berjalan — hidupkan semula kempen untuk slot LIVE seterusnya.":
+    "The campaign was turned off while the LIVE was still running — turn it back on for the next LIVE slot.",
+  "Iklan berhenti tetapi LIVE masih berjalan — semak jadual & bajet kempen GMV Max untuk akaun ini.":
+    "Ads stopped but the LIVE was still running — check the GMV Max campaign schedule & budget for this account.",
+  // Reasons from lib/shopJoin.ts (ad gap / organic LIVE)
+  "Kempen dimatikan (DISABLE)": "Campaign turned off (DISABLE)",
+  "Akaun ini tiada kempen GMV Max LIVE": "This account has no GMV Max LIVE campaign",
+  "Ada kempen GMV Max LIVE, tetapi tiada spend semasa LIVE ini": "Has a GMV Max LIVE campaign, but no spend during this LIVE",
+  "Tiada data spend ikut jam untuk LIVE ini": "No hourly spend data for this LIVE",
+
+  // ── /api/tiktok-ads/* ──
+  "Akaun iklan TikTok belum disambung.": "TikTok ad account not connected yet.",
+  "Akaun DEMO — tiada akaun iklan sebenar untuk disemak.": "SAMPLE DATA account — no real ad accounts to check.",
+  "App TikTok belum dikonfigurasi di server.": "The TikTok app is not configured on the server yet.",
+  "Tiada token — sila sambung semula.": "No token — please reconnect.",
+  "TikTok: tiada akaun iklan untuk akaun ini.": "TikTok: no ad accounts for this account.",
+  "1 akaun iklan": "1 ad account",
+  "{n} akaun iklan": "{n} ad accounts",
+  "1 kedai GMV Max": "1 GMV Max shop",
+  "{n} kedai GMV Max": "{n} GMV Max shops",
+  "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.":
+    "Waiting for TikTok app approval — connecting opens as soon as it is approved.",
+  "Akaun iklan tidak sah.": "Invalid ad account.",
+  "Akaun iklan tidak dijumpai.": "Ad account not found.",
+  "Kedai ini tiada GMV Max — tidak boleh dipilih.": "This shop has no GMV Max — it can't be selected.",
+  "Segerak sedang berjalan atau belum bersambung.": "A sync is already running, or nothing is connected yet.",
+
+  // ── /api/tiktok-shop/* ──
+  "Menunggu konfigurasi app TikTok Shop — sambungan akan dibuka sebaik siap.":
+    "Waiting for the TikTok Shop app setup — connecting opens as soon as it is ready.",
+  "Kedai tidak sah.": "Invalid shop.",
+  "TikTok Shop belum disambung.": "TikTok Shop not connected yet.",
+  "Segerak sedang berjalan — cuba sebentar lagi.": "Sync in progress — try again shortly.",
+  "1 hari": "1 day",
+  "{n} hari": "{n} days",
+  "1 LIVE": "1 LIVE",
+  "{n} LIVE": "{n} LIVEs",
+  "1 jam GMV kedai": "1 hour of shop GMV",
+  "{n} jam GMV kedai": "{n} hours of shop GMV",
+  "1 baris produk": "1 product row",
+  "{n} baris produk": "{n} product rows",
+  "1 baris video": "1 video row",
+  "{n} baris video": "{n} video rows",
+  "Selesai — 1 rekod dikemas kini ({parts})": "Done — 1 record updated ({parts})",
+  "Selesai — {n} rekod dikemas kini ({parts})": "Done — {n} records updated ({parts})",
+  "Selesai — tiada data baharu daripada TikTok lagi (analitik harian ialah T+1).":
+    "Done — no new data from TikTok yet (daily analytics are T+1).",
+  "{note} (sebahagian data gagal — lihat butiran)": "{note} (some data failed — see details)",
+  "Hanya akaun Brand boleh menyambung kedai TikTok Shop.": "Only Brand accounts can connect a TikTok Shop shop.",
+  "Pautan tidak sah.": "Invalid link.",
+  "Buka pautan ini dalam pelayar yang sama yang digunakan semasa memasang app dari TikTok Shop.":
+    "Open this link in the same browser you used to install the app from TikTok Shop.",
+  "Pautan ini tamat tempoh atau sudah digunakan. Sambung semula dari tab Sambungan.":
+    "This link has expired or has already been used. Reconnect from the Connections tab.",
+  "Kedai ini sudah disambung ke brand lain ({who}). Putuskan di sana dahulu.":
+    "This shop is already connected to another brand ({who}). Disconnect it there first.",
+  "Pautan ini baru sahaja digunakan. Sambung semula dari tab Sambungan.":
+    "This link was just used. Reconnect from the Connections tab.",
+
+  // ── Stored sync errors (last_error / reauth_reason / tiktok_gmv_post_daily.error) ──
+  "TIKTOK_ADS_APP_ID / TIKTOK_ADS_SECRET belum ditetapkan.": "TIKTOK_ADS_APP_ID / TIKTOK_ADS_SECRET is not set.",
+  "TIKTOK_TOKEN_KEY belum ditetapkan.": "TIKTOK_TOKEN_KEY is not set.",
+  "TIKTOK_SHOP_APP_SECRET belum ditetapkan.": "TIKTOK_SHOP_APP_SECRET is not set.",
+  "Token rosak.": "The token is corrupted.",
+  "TikTok tidak memulangkan access token.": "TikTok did not return an access token.",
+  "masa tamat": "timed out",
+  "Brand ini bukan akaun DEMO.": "This brand is not a SAMPLE DATA account.",
+  "Kedai tidak layak GMV Max (store/list)": "Shop not eligible for GMV Max (store/list)",
+  "Aplikasi TikTok Shop NL Affiliate Army telah dikemas kini — sila sambung semula TikTok Shop supaya segerak diteruskan.":
+    "The NL Affiliate Army TikTok Shop app has been updated — please reconnect TikTok Shop so syncing can continue.",
+  "Tiada token TikTok Shop — sila sambung semula.": "No TikTok Shop token — please reconnect.",
+  "Kebenaran TikTok Shop tamat — sila sambung semula di tab Sambungan.":
+    "TikTok Shop authorization has expired — please reconnect in the Connections tab.",
+  "Sila sambung semula TikTok Shop — TikTok menolak token semasa dibaharu.":
+    "Please reconnect TikTok Shop — TikTok refused the token while refreshing it.",
+  "Kebenaran TikTok Shop ditarik balik oleh penjual — sila sambung semula di tab Sambungan.":
+    "The seller revoked the TikTok Shop authorization — please reconnect in the Connections tab.",
+
+  // ── Login (label + /api/auth/login errors, translated on the login page) ──
+  "ID Staff": "Staff ID",
+  "ID Staff dan password diperlukan.": "Staff ID and password are required.",
+  "ID Staff atau password salah.": "Wrong Staff ID or password.",
+  "Akaun anda belum diaktifkan. Sila tunggu marketer mengaktifkan akaun anda.":
+    "Your account is not activated yet. Please wait for your marketer to activate it.",
+  "Akaun anda telah dinyahaktifkan. Sila hubungi admin.": "Your account has been deactivated. Please contact the admin.",
+
+  // ── TikTok Shop install claim page (/tiktok-shop/claim) ──
+  "Sambung TikTok Shop": "Connect TikTok Shop",
+  "Pemasangan app dibatalkan di TikTok Shop.": "The app installation was cancelled on TikTok Shop.",
+  "App TikTok Shop belum dikonfigurasi di server. Cuba lagi kemudian.":
+    "The TikTok Shop app is not configured on the server yet. Try again later.",
+  "TikTok Shop menolak kod kebenaran (mungkin sudah tamat tempoh). Pasang semula app, atau sambung dari tab Sambungan.":
+    "TikTok Shop refused the authorization code (it may have expired). Reinstall the app, or connect from the Connections tab.",
+  "Tidak dapat membaca kedai yang dibenarkan dari TikTok Shop. Sila cuba lagi.":
+    "Couldn't read the authorized shops from TikTok Shop. Please try again.",
+  "Akaun Seller Center ini tidak membenarkan sebarang kedai kepada app.":
+    "This Seller Center account did not authorize any shop for the app.",
+  "Pautan pemasangan tidak lengkap.": "The installation link is incomplete.",
+  "Sambung dari Sambungan": "Connect from Connections",
+  "Sambungan TikTok Shop gagal.": "TikTok Shop connection failed.",
+  "Pautan ini sudah tamat tempoh (30 minit) atau sudah digunakan.":
+    "This link has expired (30 minutes) or has already been used.",
+  "kedai anda": "your shop",
+  "Anda log masuk sebagai": "You are logged in as",
+  "Pilih brand yang memiliki kedai": "Choose the brand that owns the shop",
+  "Pautan sah sehingga {time}.": "Link valid until {time}.",
+  "Kedai TikTok Shop hanya boleh disambung ke akaun": "A TikTok Shop shop can only be connected to a",
+  "(BRD-###). Anda log masuk sebagai {who}.": "account (BRD-###). You are logged in as {who}.",
+  "Kedai ini sudah disambung ke brand lain ({who}). Putuskan sambungan di sana dahulu.":
+    "This shop is already connected to another brand ({who}). Disconnect it there first.",
+  "Sambung kedai ini?": "Connect this shop?",
+  "Sambungkan kedai": "Connect the shop",
+  "ke": "to",
+  "Penjual": "Seller",
+  "Kedai dibenarkan": "Authorized shops",
+  "{shop} dipaparkan dahulu; tukar di tab Sambungan.": "{shop} is shown first; change it in the Connections tab.",
+  "Anda (admin {name}) sedang mengurus brand ini.": "You (admin {name}) are managing this brand.",
+  "Data kedai DEMO brand ini akan diganti dengan data sebenar dari kedai ini.":
+    "This brand's sample shop data will be replaced with real data from this shop.",
+  "Analitik kedai sahaja (GMV, LIVE, video, produk) — tiada pesanan, kewangan atau data pembeli.":
+    "Shop analytics only (GMV, LIVE, videos, products) — no orders, finance or buyer data.",
+  "Sambungan gagal.": "Connection failed.",
+  "Menyambung & menarik data…": "Connecting & pulling data…",
+  "Ya, sambung kedai ini": "Yes, connect this shop",
+  "Batal": "Cancel",
+  "Gagal.": "Failed.",
+  "Pilih brand": "Select brand",
+  "— Pilih brand —": "— Select brand —",
+  "Teruskan sebagai brand ini": "Continue as this brand",
+  "Brand tidak dijumpai.": "Brand not found.", // /api/admin/act-as-brand error shown by the admin picker
+  "Log keluar & log masuk sebagai brand": "Log out & log in as the brand",
+};
+
+/** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */
+const ADS_STEP_LABELS: [string, string][] = [
+  ["Status kreatif", "Creative status"],
+  ["Kempen LIVE", "LIVE campaigns"],
+  ["Kempen Product", "Product campaigns"],
+  ["Room LIVE", "LIVE rooms"],
+  ["LIVE ikut jam", "LIVE by hour"],
+  ["Produk", "Products"],
+  ["Kreatif", "Creatives"],
+];
+
+/**
+ * Composed / stored messages: regex over the whole part → English ($1… = captured parts).
+ * Only the matched part is replaced, so a prefix pattern keeps the rest (TikTok's own message,
+ * request_id …) untouched. First match wins — specific patterns come before generic ones.
+ */
+export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  // TikTok Shop refresh-token refusal (reauth_reason)
+  [/^Token TikTok Shop ditolak semasa dibaharu: (.*) \(kod (-?\d+)\)$/, "TikTok Shop refused the token while refreshing it: $1 (code $2)"],
+  [/^Token TikTok Shop ditolak semasa dibaharu: /, "TikTok Shop refused the token while refreshing it: "],
+  // Ad-account listing (accounts_error / accounts_info, lib/adsAccounts.ts)
+  [/^TikTok menolak senarai akaun iklan: (.*) \(kod (-?\d+)/, "TikTok refused the ad account list: $1 (code $2"],
+  [/^TikTok menolak senarai akaun iklan: /, "TikTok refused the ad account list: "],
+  [/^Senarai kedai GMV Max \((.*?)\): (.*) \(kod (-?\d+)/, "GMV Max shop list ($1): $2 (code $3"],
+  [/^Senarai kedai GMV Max \((.*?)\): /, "GMV Max shop list ($1): "],
+  [/^advertiser\/get: 1 akaun iklan/, "advertiser/get: 1 ad account"],
+  [/^advertiser\/get: (\d+) akaun iklan/, "advertiser/get: $1 ad accounts"],
+  [/^advertiser\/get gagal; (\d+) ID akaun dari token$/, "advertiser/get failed; $1 account IDs from the token"],
+  [/^1 kedai GMV Max \((\d+) boleh dipilih\)$/, "1 GMV Max shop ($1 selectable)"],
+  [/^(\d+) kedai GMV Max \((\d+) boleh dipilih\)$/, "$1 GMV Max shops ($2 selectable)"],
+  // "Beg Kuning" post snapshot (tiktok_gmv_post_daily.error): one refused identity batch
+  [/^kumpulan (\d+): (.*) \(kod (-?\d+)/, "batch $1: $2 (code $3"],
+  [/^kumpulan (\d+): /, "batch $1: "],
+  // GMV Max sync steps: "<label>: masa tamat", then "<label>: <TikTok's message>"
+  ...ADS_STEP_LABELS.map(([bm, en]): [RegExp, string] => [new RegExp(`^${bm}: masa tamat$`), `${en}: timed out`]),
+  ...ADS_STEP_LABELS.map(([bm, en]): [RegExp, string] => [new RegExp(`^${bm}: `), `${en}: `]),
+  // Shop sync steps keep their English label: "<label>: masa tamat"
+  [/^([A-Za-z_ ]+): masa tamat$/, "$1: timed out"],
+  // Lib shopJoin reason with amounts
+  [/^Bajet harian kempen habis \(RM([\d.,]+) \/ RM([\d.,]+)\)$/, "Campaign daily budget used up (RM$1 / RM$2)"],
+  // Generic TikTok answer + our "(kod N, request_id …)" suffix
+  [/^(.*) \(kod (-?\d+)/, "$1 (code $2"],
+];

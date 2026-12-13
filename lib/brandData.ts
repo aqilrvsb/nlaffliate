@@ -1,6 +1,7 @@
 import db from "@/lib/db";
 import { tiktokConfigured } from "@/lib/tiktokAds";
 import { demoAllowed, syncBrand } from "@/lib/tiktokSync";
+import { serverText } from "@/lib/i18nServer";
 
 /**
  * What every Brand data response starts with: TikTok app status, the
@@ -50,10 +51,12 @@ export async function loadBrandBase(bid: number) {
     connection: conn
       ? {
           demo: !!conn.demo, scope: conn.scope, connected_at: conn.connected_at,
-          last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
+          // Stored sync / account-listing messages → the viewer's language (BM unchanged).
+          last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: serverText(conn.last_error),
           history_status: conn.history_status,
           links_total: Number(conn.links_total ?? 0), links_selected: Number(conn.links_selected ?? 0),
-          accounts_checked_at: conn.accounts_checked_at, accounts_info: conn.accounts_info, accounts_error: conn.accounts_error,
+          accounts_checked_at: conn.accounts_checked_at, accounts_info: serverText(conn.accounts_info),
+          accounts_error: serverText(conn.accounts_error),
         }
       : null,
   };

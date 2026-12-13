@@ -1,12 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, LogIn } from "lucide-react";
 import AuthShell from "@/components/AuthShell";
+import { LANG_COOKIE, makeT, parseLang, translateText, type Lang } from "@/lib/i18n";
 
 export default function LoginPage() {
   const router = useRouter();
+  // Language: ?lang= (the middleware also stores it) or the nl_lang cookie; BM by default.
+  const [lang, setLang] = useState<Lang>("bm");
+  useEffect(() => {
+    const cookie = document.cookie.match(new RegExp(`(?:^|; )${LANG_COOKIE}=([^;]*)`))?.[1];
+    setLang(parseLang(new URLSearchParams(window.location.search).get("lang")) ?? parseLang(cookie) ?? "bm");
+  }, []);
+  const t = makeT(lang);
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -23,7 +31,7 @@ export default function LoginPage() {
     });
     const data = await res.json();
     setLoading(false);
-    if (!res.ok) return setError(data.error || "Login failed");
+    if (!res.ok) return setError(translateText(lang, data.error) || "Login failed");
     // Only the TikTok Shop install claim may ask to come back here (no open redirect).
     const next = new URLSearchParams(window.location.search).get("next") || "";
     if (/^\/tiktok-shop\/claim\?c=[a-f0-9]{32}$/.test(next)) {
@@ -53,7 +61,7 @@ export default function LoginPage() {
         )}
 
         <div>
-          <label className="label" htmlFor="login">ID Staff</label>
+          <label className="label" htmlFor="login">{t("ID Staff")}</label>
           <input id="login" className="input font-mono" autoComplete="username"
             placeholder="MNL-001 / AFL-001"
             value={login} onChange={(e) => setLogin(e.target.value)} required autoFocus />

@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { decryptToken, revokeToken, tiktokConfigured } from "@/lib/tiktokAds";
 import { purgeBrandTikTok } from "@/lib/tiktokSync";
+import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +15,7 @@ export const maxDuration = 30;
  */
 export async function POST() {
   const ctx = await getBrandContext();
-  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  if (!ctx) return NextResponse.json({ error: serverT()("Brand sahaja.") }, { status: 403 });
 
   const conn = await db
     .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")

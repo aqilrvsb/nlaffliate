@@ -3,17 +3,27 @@ import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
 import { tiktokConfigured } from "@/lib/tiktokAds";
+import { serverLang } from "@/lib/i18nServer";
+import { LangProvider } from "@/lib/lang";
 import BrandShell from "./BrandShell";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+
+export async function generateMetadata({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }) {
+  return {
+    title: serverLang(searchParams?.lang) === "en"
+      ? "NL Affiliate Army — Brand dashboard (TikTok Shop & GMV Max analytics)"
+      : "NL Affiliate Army — Dashboard Brand (analitik TikTok Shop & GMV Max)",
+  };
+}
 
 /**
  * Brand (BRD-###) dashboard. The page itself only resolves who is looking and
  * which catalogue brands they own; every tab loads its TikTok data client-side
  * from /api/brand/data, so a slow sync can never block this render.
  */
-export default async function BrandPage() {
+export default async function BrandPage({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }) {
   const ctx = await getBrandContext();
   if (!ctx) {
     const real = await getRealSession();
@@ -28,5 +38,9 @@ export default async function BrandPage() {
   const conn = await db
     .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean }>(ctx.brandUserId);
-  return <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} />;
+  return (
+    <LangProvider lang={serverLang(searchParams?.lang)}>
+      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} />
+    </LangProvider>
+  );
 }

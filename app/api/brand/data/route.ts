@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { handleFromUrl } from "@/lib/tiktok";
+import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,8 +53,9 @@ async function affiliateLabels(): Promise<Map<string, { affiliate: string; marke
 }
 
 export async function GET(req: Request) {
+  const t = serverT();
   const ctx = await getBrandContext();
-  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "live";
@@ -100,7 +102,7 @@ export async function GET(req: Request) {
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");
     if (!isDate(from) || !isDate(to) || from > to)
-      return NextResponse.json({ error: "Tarikh tidak sah." }, { status: 400 });
+      return NextResponse.json({ error: t("Tarikh tidak sah.") }, { status: 400 });
     rooms = await db
       .prepare(
         `SELECT ${ROOM_COLS} FROM tiktok_live_rooms
@@ -133,7 +135,7 @@ export async function GET(req: Request) {
       targets: Object.fromEntries(targets.map((t) => [t.tt_account_name, t.roas_bid])),
     };
   } else {
-    return NextResponse.json({ error: "View tidak sah." }, { status: 400 });
+    return NextResponse.json({ error: t("View tidak sah.") }, { status: 400 });
   }
 
   const labels = rooms.length ? await affiliateLabels() : new Map();

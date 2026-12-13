@@ -1,6 +1,7 @@
 import db from "@/lib/db";
 import { shopAppKey, shopConfigured } from "@/lib/tiktokShop";
 import { shopDemoAllowed, syncShop } from "@/lib/tiktokShopSync";
+import { serverText } from "@/lib/i18nServer";
 
 /**
  * Phase 2 base for every TikTok Shop response: app status, the shop
@@ -86,12 +87,14 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
   }
   const shop: ShopConn | null = conn
     ? {
+        // Stored sync errors → the viewer's language; the English "<label>: " prefixes
+        // (live today, hourly, products …) are never translated, so failedFor() still parses them.
         demo: !!conn.demo, seller_name: conn.seller_name, connected_at: conn.connected_at,
-        last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: conn.last_error,
+        last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: serverText(conn.last_error),
         history_status: conn.history_status, latest_available_date: conn.latest_available_date,
         data_from: conn.data_from, shop_id: conn.shop_id, shop_name: conn.shop_name, shop_region: conn.shop_region,
         shops: Number(conn.shops ?? 0), today_live: conn.today_live ?? null, needs_reauth: !!conn.reauth,
-        reauth: conn.reauth ?? null, reauth_detail: conn.reauth_detail ?? null,
+        reauth: conn.reauth ?? null, reauth_detail: serverText(conn.reauth_detail),
         expiring: conn.expiring ?? null, today_shop,
       }
     : null;

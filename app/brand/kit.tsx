@@ -6,6 +6,8 @@ import {
   Loader2, AlertCircle, Plug, Link2, Clock, Download, ChevronDown, CalendarRange, History, Info,
 } from "lucide-react";
 import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
+import { useT, useText, useLang } from "@/lib/lang";
+import type { Lang } from "@/lib/i18n";
 
 /* ── Shared types ───────────────────────────────────────────────── */
 
@@ -74,6 +76,7 @@ function presets(): [string, string, string][] {
 
 /** Hari ini / Semalam / 7 hari / 30 hari / Bulan ini / Bulan lepas / custom. */
 export function DateBar({ from, to, onChange }: { from: string; to: string; onChange: (f: string, t: string) => void }) {
+  const tr = useT();
   return (
     <div className="glass flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
       <CalendarRange className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
@@ -82,15 +85,15 @@ export function DateBar({ from, to, onChange }: { from: string; to: string; onCh
           className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors duration-200 ${
             from === f && to === t ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"
           }`}>
-          {label}
+          {tr(label)}
         </button>
       ))}
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         <input type="date" className="input !w-[9.5rem] !py-1.5 text-xs" value={from} max={to}
-          onChange={(e) => e.target.value && onChange(e.target.value, to)} aria-label="Dari tarikh" />
+          onChange={(e) => e.target.value && onChange(e.target.value, to)} aria-label={tr("Dari tarikh")} />
         <span className="text-xs text-muted-fg">–</span>
         <input type="date" className="input !w-[9.5rem] !py-1.5 text-xs" value={to} min={from}
-          onChange={(e) => e.target.value && onChange(from, e.target.value)} aria-label="Hingga tarikh" />
+          onChange={(e) => e.target.value && onChange(from, e.target.value)} aria-label={tr("Hingga tarikh")} />
       </span>
     </div>
   );
@@ -99,6 +102,8 @@ export function DateBar({ from, to, onChange }: { from: string; to: string; onCh
 /* ── Fetching ───────────────────────────────────────────────────── */
 
 export function useJson<T>(url: string | null) {
+  const t = useT();
+  const tx = useText();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -109,14 +114,14 @@ export function useJson<T>(url: string | null) {
     try {
       const res = await fetch(url, { cache: "no-store" });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Gagal memuatkan data.");
+      if (!res.ok) throw new Error((typeof d.error === "string" ? tx(d.error) : d.error) || t("Gagal memuatkan data."));
       setData(d);
     } catch (e: any) {
-      setError(e?.message || "Gagal memuatkan data.");
+      setError(e?.message || t("Gagal memuatkan data."));
     } finally {
       setLoading(false);
     }
-  }, [url]);
+  }, [url, t, tx]);
   useEffect(() => { load(); }, [load]);
   return { data, loading, error, reload: load };
 }
@@ -131,38 +136,41 @@ export function Loading() {
   );
 }
 export function ErrorBox({ text, retry }: { text: string; retry: () => void }) {
+  const t = useT();
   return (
     <div className="flex items-center gap-3 rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger">
       <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
       <span className="flex-1">{text}</span>
-      <button className="btn-ghost !py-1" onClick={retry}>Cuba lagi</button>
+      <button className="btn-ghost !py-1" onClick={retry}>{t("Cuba lagi")}</button>
     </div>
   );
 }
 export function NotConnected({ goTab, pending }: { goTab: (k: string) => void; pending?: boolean }) {
+  const t = useT();
   return (
     <div className="glass rounded-2xl p-8 text-center">
       <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-      <p className="font-semibold text-ink">Belum disambung</p>
+      <p className="font-semibold text-ink">{t("Belum disambung")}</p>
       <p className="mb-4 text-sm text-muted-fg">
         {pending
-          ? "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan. Data akan muncul di sini secara automatik selepas akaun iklan disambung."
-          : "Sambung akaun iklan GMV Max anda untuk melihat data ini secara automatik."}
+          ? t("Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan. Data akan muncul di sini secara automatik selepas akaun iklan disambung.")
+          : t("Sambung akaun iklan GMV Max anda untuk melihat data ini secara automatik.")}
       </p>
       <button className="btn" onClick={() => goTab("sambungan")}>
-        <Link2 className="h-4 w-4" aria-hidden="true" />Pergi ke Sambungan
+        <Link2 className="h-4 w-4" aria-hidden="true" />{t("Pergi ke Sambungan")}
       </button>
     </div>
   );
 }
 export function SyncStamp({ c }: { c: Connection | null }) {
+  const t = useT();
   if (!c) return null;
   const at = c.last_sync_at;
   return (
     <span className="inline-flex items-center gap-1 text-xs text-muted-fg">
       <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-      Data TikTok dikemas kini {at ? `${at.slice(11, 16)} (${fmtDate(at.slice(0, 10))})` : "—"}
-      {c.last_sync_ok === false && <span className="ml-1 text-danger">· segerak terakhir ada ralat</span>}
+      {t("Data TikTok dikemas kini {at}", { at: at ? `${at.slice(11, 16)} (${fmtDate(at.slice(0, 10))})` : "—" })}
+      {c.last_sync_ok === false && <span className="ml-1 text-danger">{t("· segerak terakhir ada ralat")}</span>}
     </span>
   );
 }
@@ -181,6 +189,7 @@ export function rangeState(base: Base | null, from: string, to: string) {
   return { dataFrom, backfilling, noLinks, blocked: !!dataFrom && to < dataFrom, partial: !!dataFrom && from < dataFrom && to >= dataFrom };
 }
 export function RangeNotes({ base, from, to }: { base: Base | null; from: string; to: string }) {
+  const t = useT();
   const s = rangeState(base, from, to);
   return (
     <>
@@ -188,20 +197,22 @@ export function RangeNotes({ base, from, to }: { base: Base | null; from: string
         <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           {(base?.connection?.links_total ?? 0) === 0
-            ? "Akaun TikTok yang disambung tiada akaun iklan GMV Max — tiada data untuk ditarik. Semak tab Sambungan."
-            : "Tiada akaun iklan dipilih — tandakan akaun iklan & kedai anda di tab Sambungan."}
+            ? t("Akaun TikTok yang disambung tiada akaun iklan GMV Max — tiada data untuk ditarik. Semak tab Sambungan.")
+            : t("Tiada akaun iklan dipilih — tandakan akaun iklan & kedai anda di tab Sambungan.")}
         </p>
       )}
       {s.backfilling && (
         <p className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-          Sedang tarik sejarah data… (90 hari terakhir, sedikit demi sedikit setiap ~10 minit)
+          {t("Sedang tarik sejarah data… (90 hari terakhir, sedikit demi sedikit setiap ~10 minit)")}
         </p>
       )}
       {(s.blocked || s.partial) && s.dataFrom && (
         <p className="flex items-center gap-2 rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
           <History className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          Data bermula {fmtDate(s.dataFrom)}{s.partial ? " — hari sebelum itu tiada data TikTok." : "."}
+          {s.partial
+            ? t("Data bermula {d} — hari sebelum itu tiada data TikTok.", { d: fmtDate(s.dataFrom) })
+            : t("Data bermula {d}.", { d: fmtDate(s.dataFrom) })}
         </p>
       )}
     </>
@@ -218,6 +229,7 @@ export function Frame<T extends Base>({
   res: { data: T | null; loading: boolean; error: string; reload: () => void };
   from: string; to: string; goTab: (k: string) => void; children: (d: T) => ReactNode;
 }) {
+  const t = useT();
   const { data, loading, error, reload } = res;
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
@@ -227,7 +239,7 @@ export function Frame<T extends Base>({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SyncStamp c={data.connection} />
-        {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label="Memuatkan" />}
+        {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
       </div>
       <RangeNotes base={data} from={from} to={to} />
       {s.blocked ? null : children(data)}
@@ -248,6 +260,7 @@ export function Kpi({
 }: {
   Icon: any; label: string; value: string; cur?: number; prev?: number; neutral?: boolean; sub?: string;
 }) {
+  const t = useT();
   let delta: ReactNode = null;
   if (cur !== undefined && prev !== undefined) {
     if (prev > 0) {
@@ -255,12 +268,12 @@ export function Kpi({
       const up = pct >= 0;
       const tone = neutral || Math.abs(pct) < 0.05 ? "text-muted-fg" : up ? "text-emerald-700" : "text-red-700";
       delta = (
-        <span className={`text-xs font-semibold tabular-nums ${tone}`} title="Berbanding tempoh sebelum yang sama panjang">
-          {up ? "▲" : "▼"} {Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}% <span className="font-normal text-muted-fg">vs tempoh sebelum</span>
+        <span className={`text-xs font-semibold tabular-nums ${tone}`} title={t("Berbanding tempoh sebelum yang sama panjang")}>
+          {up ? "▲" : "▼"} {Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}% <span className="font-normal text-muted-fg">{t("vs tempoh sebelum")}</span>
         </span>
       );
     } else {
-      delta = <span className="text-xs text-muted-fg">tiada data tempoh sebelum</span>;
+      delta = <span className="text-xs text-muted-fg">{t("tiada data tempoh sebelum")}</span>;
     }
   }
   return (
@@ -310,14 +323,14 @@ export type Col<T> = {
   className?: string;
 };
 
-function show(v: unknown, fmt?: Col<unknown>["fmt"]): string {
+function show(v: unknown, fmt?: Col<unknown>["fmt"], lang: Lang = "bm"): string {
   if (v === null || v === undefined || v === "") return "—";
   switch (fmt) {
     case "rm": return fmtRM(Number(v));
     case "num": return fmtNum(Number(v));
     case "roas": return fmtRoas(Number(v));
     case "dec": return Number(v).toFixed(2);
-    case "dur": { const m = Math.round(Math.max(0, Number(v)) / 60); return `${Math.floor(m / 60)}j ${m % 60}m`; }
+    case "dur": { const m = Math.round(Math.max(0, Number(v)) / 60); return `${Math.floor(m / 60)}${lang === "en" ? "h" : "j"} ${m % 60}m`; }
     case "date": return fmtDate(String(v));
     default: return String(v);
   }
@@ -335,13 +348,16 @@ export function downloadCsv(name: string, head: string[], lines: (string | numbe
 }
 
 export function DataTable<T>({
-  title, subtitle, rows, cols, csvName, minWidth = 760, empty = "Tiada data dalam julat tarikh ini.",
+  title, subtitle, rows, cols, csvName, minWidth = 760, empty: emptyProp,
   defaultSort, rowKey, rowClass,
 }: {
   title?: string; subtitle?: ReactNode; rows: T[]; cols: Col<T>[]; csvName?: string; minWidth?: number;
   empty?: string; defaultSort?: { key: string; dir: 1 | -1 }; rowKey?: (r: T, i: number) => string;
   rowClass?: (r: T) => string;
 }) {
+  const t = useT();
+  const lang = useLang();
+  const empty = emptyProp === undefined ? t("Tiada data dalam julat tarikh ini.") : emptyProp;
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(defaultSort ?? null);
   const sorted = useMemo(() => {
     if (!sort) return rows;
@@ -409,7 +425,7 @@ export function DataTable<T>({
               <tr key={rowKey ? rowKey(r, i) : i} className={`border-b border-line/60 last:border-0 hover:bg-primary/[0.03] ${rowClass?.(r) ?? ""}`}>
                 {cols.map((c) => (
                   <td key={c.key} className={`px-3 py-2 ${c.right ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}>
-                    {c.render ? c.render(r) : show(c.get(r), c.fmt)}
+                    {c.render ? c.render(r) : show(c.get(r), c.fmt, lang)}
                   </td>
                 ))}
               </tr>
@@ -424,7 +440,7 @@ export function DataTable<T>({
                   else if (c.total) v = sum(sorted, (r) => Number(c.get(r)));
                   return (
                     <td key={c.key} className={`px-3 py-2 ${c.right ? "text-right tabular-nums" : ""}`}>
-                      {i === 0 && !c.total ? "Jumlah" : c.total ? show(v, c.fmt) : ""}
+                      {i === 0 && !c.total ? t("Jumlah") : c.total ? show(v, c.fmt, lang) : ""}
                     </td>
                   );
                 })}

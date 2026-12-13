@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { isDate, prevRange } from "@/lib/brandData";
 import { loadShopBase } from "@/lib/shopData";
 import { joinShopLives } from "@/lib/shopJoin";
+import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,8 +26,9 @@ export const maxDuration = 30;
  *   sheet      one day (&date=) as 20-min slots from per-minute LIVE curves (Reporting Sheet)
  */
 export async function GET(req: Request) {
+  const t = serverT();
   const ctx = await getBrandContext();
-  if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
+  if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "base";
@@ -38,7 +40,7 @@ export async function GET(req: Request) {
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
   if (!isDate(from) || !isDate(to) || from > to)
-    return NextResponse.json({ error: "Tarikh tidak sah." }, { status: 400 });
+    return NextResponse.json({ error: t("Tarikh tidak sah.") }, { status: 400 });
   const [pf, pt] = prevRange(from, to);
   const shop = base.shop.shop_id;
 
@@ -327,6 +329,6 @@ export async function GET(req: Request) {
     }
 
     default:
-      return NextResponse.json({ error: "View tidak sah." }, { status: 400 });
+      return NextResponse.json({ error: t("View tidak sah.") }, { status: 400 });
   }
 }

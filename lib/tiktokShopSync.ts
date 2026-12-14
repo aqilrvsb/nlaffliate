@@ -348,6 +348,13 @@ async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promi
     if (h) await putHourly(c.bid, false, mapHourly(h, c.shopId, day));
   }
 
+  // 1c) Today's LIVE list, every run: TikTok lists today's sessions intraday (numbers
+  //     are provisional and settle T+1 through the recent window below).
+  for (const t of ACCOUNT_TYPES) {
+    const r = await step(c, `live ${t}`, () => getShopLives(c.token, c.cipher, today, addDays(today, 1), t, 2)).catch(() => null);
+    if (r) await putLives(c.bid, false, r.sessions.map((s) => mapLive(s, c.shopId, t)).filter((x): x is Row => !!x));
+  }
+
   // 2) Last few days (T+1 settles), every ~3 h.
   if (st.recent_due && left(c) > 15000) {
     if (await pullShopWindow(c, addDays(today, -RECENT_DAYS), today, 2)) await set("last_recent_sync_at = now()");

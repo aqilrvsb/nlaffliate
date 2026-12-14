@@ -23,16 +23,40 @@ export type JoinedLive = {
   views: number; viewers: number; pcu: number; avg_view_secs: number; product_impressions: number; product_clicks: number;
   likes: number | null; comments: number | null; shares: number | null; new_followers: number | null;
   ad_cost: number; ad_gmv: number; ad_match: "id" | "akaun+masa" | null; campaign_name: string | null;
-  source: "Iklan" | "Organik"; organic_est: number;
+  /** "Iklan belum disambung" = no GMV Max data yet, so the LIVE is NOT classified (never a guessed "Organik"). */
+  source: "Iklan" | "Organik" | "Iklan belum disambung"; organic_est: number;
   gap_hours: string[]; gap_note: string | null; reasons: string[];
 };
+
+/**
+ * True when Organik vs Iklan can be told apart: a demo ads connection, or a real
+ * GMV Max connection with a selected ad account that has synced at least once
+ * (a successful sync, or campaign rows already stored). Without it every LIVE
+ * would look "Organik" only because there is no ad data.
+ */
+export async function adsReady(bid: number): Promise<boolean> {
+  const r = await db
+    .prepare(
+      `SELECT EXISTS (
+         SELECT 1 FROM tiktok_ads_connections c
+          WHERE c.brand_user_id = ?
+            AND (c.demo OR (
+              EXISTS (SELECT 1 FROM tiktok_ads_links l
+                       WHERE l.brand_user_id = c.brand_user_id AND l.selected AND l.store_id <> '')
+              AND (c.last_sync_ok IS TRUE
+                   OR EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id))))
+       ) AS ok`
+    )
+    .get<{ ok: boolean }>(bid);
+  return !!r?.ok;
+}
 
 type Room = { room_id: string; campaign_id: string; campaign_name: string | null; acc: string; start: string; end: string; cost: number; gmv: number };
 
 const ms = (wall: string) => new Date(`${wall.replace(" ", "T").slice(0, 19)}Z`).getTime();
 const hourKey = (t: number) => new Date(t).toISOString().slice(0, 13).replace("T", " ");
 
-export async function joinShopLives(bid: number, from: string, to: string): Promise<JoinedLive[]> {
+export async function joinShopLives(bid: number, from: string, to: string, ready?: boolean): Promise<JoinedLive[]> {
   const sessions = await db
     .prepare(
       `SELECT live_id, to_char(stat_date, 'YYYY-MM-DD') AS date, account_type, title,
@@ -47,6 +71,11 @@ export async function joinShopLives(bid: number, from: string, to: string): Prom
     )
     .all<Omit<JoinedLive, "ad_cost" | "ad_gmv" | "ad_match" | "campaign_name" | "source" | "organic_est" | "gap_hours" | "gap_note" | "reasons">>(bid, from, to);
   if (!sessions.length) return [];
+  if (!(ready ?? (await adsReady(bid))))
+    return sessions.map((s) => ({
+      ...s, ad_cost: 0, ad_gmv: 0, ad_match: null, campaign_name: null,
+      source: "Iklan belum disambung" as const, organic_est: 0, gap_hours: [], gap_note: null, reasons: [],
+    }));
 
   const lo = addDays(from, -1), hi = addDays(to, 2);
   const rooms = await db

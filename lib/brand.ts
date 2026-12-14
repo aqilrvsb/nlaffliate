@@ -56,7 +56,7 @@ export async function getBrandContext(): Promise<BrandContext | null> {
 }
 
 /** The admin catalogue brands (KIYORA, Gluvera…) a brand login owns. */
-export async function brandCatalogue(brandUserId: number): Promise<{ id: number; name: string }[]> {
+export async function brandCatalogue(brandUserId: number): Promise<{ id: number; name: string; own?: boolean }[]> {
   // The sample-persona demo (TikTok reviewer / listing images) never shows a real catalogue brand.
   if ((await demoPersona(brandUserId)) === "sample") return [{ id: 0, name: SAMPLE_BRAND }];
   const rows = await db
@@ -69,9 +69,10 @@ export async function brandCatalogue(brandUserId: number): Promise<{ id: number;
   if (rows.length) return rows.map((r) => ({ id: Number(r.id), name: r.name }));
   // No catalogue brand linked (e.g. a sandbox test login): show the login's own
   // name, without a trailing "(…)" note — "Test Brand (Sandbox Shop)" → "Test Brand".
+  // own = the login's name, not a product: never used as a LIVE's "Produk".
   const me = await db
     .prepare("SELECT name FROM users WHERE id = ? AND role = 'brand'")
     .get<{ name: string }>(brandUserId);
   const own = (me?.name ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim();
-  return own ? [{ id: 0, name: own }] : [];
+  return own ? [{ id: 0, name: own, own: true }] : [];
 }

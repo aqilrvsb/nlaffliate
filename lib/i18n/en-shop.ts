@@ -226,7 +226,20 @@ export const EN_SHOP: Record<string, string> = {
   "TikTok Shop Analytics (overview hari ini, semua akaun)": "TikTok Shop Analytics (today's overview, all accounts)",
   "TikTok tidak memberi jumlah views dalam data masa nyata hari ini.":
     "TikTok doesn't return a views total in today's real-time data.",
-  "Senarai setiap LIVE (termasuk organik) muncul esok (T+1) di LIVE → LIVE Organik & Iklan.": "Every LIVE (including organic) is listed tomorrow (T+1) under LIVE → Organic & Ad LIVEs.",
+  "LIVE hari ini disenaraikan dalam ~10 minit di LIVE → LIVE Organik & Iklan; angkanya sementara sehingga esok.":
+    "Today's LIVEs are listed within ~10 minutes under LIVE → Organic & Ad LIVEs; the numbers are provisional until the next day.",
+  "Tiada LIVE kedai dalam julat ini (LIVE hari ini disenaraikan dalam ~10 minit).":
+    "No shop LIVEs in this range (today's LIVEs are listed within ~10 minutes).",
+  // GMV Max not connected / not synced: no Organik vs Iklan split (lib/shopJoin adsReady).
+  "Iklan GMV Max belum disambung — pecahan Organik vs Iklan, spend dan jurang iklan dipaparkan selepas GMV Max disambung dan disegerakkan.":
+    "GMV Max ads aren't connected — the Organic vs Ads split, spend and ad gaps appear once GMV Max is connected and synced.",
+  "Sambung GMV Max": "Connect GMV Max",
+  "Sambung GMV Max dahulu": "Connect GMV Max first",
+  "Iklan belum disambung": "Ads not connected",
+  "GMV kedai {g} · {n} item": "Shop GMV {g} · {n} items",
+  "GMV kedai {g}": "Shop GMV {g}",
+  "Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate; LIVE hari ini disenaraikan dalam ~10 minit dan angkanya sementara sehingga esok. Tanda Iklan / Organik, spend dan jurang iklan hanya dikira selepas iklan GMV Max disambung dan disegerakkan (tab Sambungan) — tanpa data iklan, sesuatu LIVE tidak boleh dikatakan organik.":
+    "LIVE list from TikTok Shop Analytics (Get Shop LIVE Performance List) for official, marketing & affiliate accounts; today's LIVEs are listed within ~10 minutes and their numbers are provisional until the next day. The Ads / Organic label, spend and ad gaps are only worked out once GMV Max ads are connected and synced (Connections tab) — without ad data a LIVE can't be called organic.",
   "Belum ada bacaan hari ini — dikemas kini setiap ~10 minit.": "No reading yet today — updated every ~10 min.",
   "Seluruh kedai hari ini (semua sumber)": "Whole shop today (all sources)",
   "GMV kedai hari ini ikut jam": "Shop GMV today by hour",

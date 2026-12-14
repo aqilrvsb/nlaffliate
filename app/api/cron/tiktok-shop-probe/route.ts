@@ -71,6 +71,11 @@ export async function GET(req: Request) {
       next_page_token: d?.next_page_token ? "(present)" : null,
       total_count: d?.total_count ?? null,
       count: sessions.length,
+      // Every session, briefly (is an in-progress LIVE returned, and with what end_time?).
+      brief: sessions.slice(0, 100).map((s) => ({
+        id: s.id, start_time: s.start_time, end_time: s.end_time ?? "(absent)", user: s.creator?.user_name ?? null,
+        gmv: s.sales_performance?.live_attributed_gmv?.amount ?? null, views: s.traffic_performance?.views ?? null,
+      })),
       first: s0 ? {
         id: s0.id, start_time: s0.start_time, end_time: s0.end_time, title: s0.title,
         creator: s0.creator ? { user_name: s0.creator.user_name, author_type: s0.creator.author_type } : null,

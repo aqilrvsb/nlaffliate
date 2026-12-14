@@ -30,7 +30,17 @@ export type ShopConn = {
     hours: { hour: number; gmv: number; items_sold: number; visitors: number }[];
   } | null;
 };
-export type ShopBase = { shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null };
+export type ShopBase = {
+  shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null;
+  /** GMV Max connected + synced (or demo). False → nothing is labelled Organik / Iklan (it would only be a guess). */
+  ads_ready?: boolean;
+};
+/** No GMV Max data yet: every organic-vs-ads figure is unknown, not 0. */
+const adsOff = (d: ShopBase | null | undefined) => d?.ads_ready === false;
+/** Ad-split columns hidden while GMV Max is not connected (their values would read as RM0 / "Organik"). */
+const AD_COLS = new Set(["spend", "adg", "adc", "org", "broas", "gap", "match", "ac", "ag", "aroas", "roas", "roi", "src"]);
+const keepCols = <T,>(cols: Col<T>[], off: boolean, keep: string[] = []) =>
+  off ? cols.filter((c) => !AD_COLS.has(c.key) || keep.includes(c.key)) : cols;
 type Res<T> = { data: T | null; loading: boolean; error: string; reload: () => void };
 
 type DayRow = {
@@ -145,6 +155,22 @@ export function ShopHint({ base, goTab, what = "data organik" }: { base: ShopBas
       {!pendingApp(base) && (
         <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
           <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambung")}
+        </button>
+      )}
+    </p>
+  );
+}
+
+/** GMV Max not connected / not synced yet: the Organik vs Iklan split is unknown, so say so instead of guessing. */
+function AdsOffHint({ goTab }: { goTab?: (k: string) => void }) {
+  const t = useT();
+  return (
+    <p className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line bg-white/60 px-4 py-2 text-sm text-muted-fg">
+      <Megaphone className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      {t("Iklan GMV Max belum disambung — pecahan Organik vs Iklan, spend dan jurang iklan dipaparkan selepas GMV Max disambung dan disegerakkan.")}
+      {goTab && (
+        <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
+          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambung GMV Max")}
         </button>
       )}
     </p>
@@ -404,9 +430,10 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
   const res = useShop<SummaryResp>("summary", from, to);
   return (
     <ShopSection res={res} goTab={goTab} from={from} live uses={["shop", "hourly"]}
-      spend={(d) => { const a = (d.ads ?? []).find((x) => x.date === todayMY()); return a ? a.gmvmax_cost + a.ttam_cost : 0; }}
+      spend={(d) => { if (adsOff(d)) return undefined; const a = (d.ads ?? []).find((x) => x.date === todayMY()); return a ? a.gmvmax_cost + a.ttam_cost : 0; }}
       what="GMV seluruh kedai (termasuk organik) & ROAS gabungan" title={t("Seluruh kedai — organik + iklan (TikTok Shop)")}>
       {(d) => {
+        const off = adsOff(d);
         const rows = d.rows ?? [];
         const ads = new Map((d.ads ?? []).map((a) => [a.date, a]));
         // Blend only over days the shop has data for (T+1), so spend and GMV cover the same days.
@@ -434,15 +461,25 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
             total: (rs) => roas(sum(rs, (x) => x.gmv), sum(rs, (x) => x.spend)) },
           { key: "orders", label: t("Pesanan"), get: (r) => r.orders, fmt: "num", right: true, total: true },
         ];
+        const na = t("Sambung GMV Max dahulu");
         return (
           <>
+            {off && <AdsOffHint goTab={goTab} />}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
               <Kpi Icon={Store} label={t("GMV kedai")} value={fmtRM(gmv)} cur={gmv} prev={p.gmv} />
-              <Kpi Icon={Wallet} label={t("Spend iklan")} value={fmtRM(spend)} cur={spend} prev={p.spend} neutral sub="GMV Max + TTAM" />
-              <Kpi Icon={Gauge} label={t("ROAS gabungan")} value={fmtRoas(roas(gmv, spend))} cur={roas(gmv, spend)} prev={roas(p.gmv, p.spend)} sub={t("GMV kedai ÷ spend")} />
-              <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value={fmtPct(Math.min(100, pct(adGmv, gmv)))} sub={fmtRM(adGmv)} />
-              <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={fmtRM(organic)} sub={t("{p} daripada GMV kedai", { p: fmtPct(pct(organic, gmv)) })} />
-              <Kpi Icon={Percent} label="TACoS" value={fmtPct(pct(spend, gmv))} sub={t("Spend ÷ GMV kedai")} />
+              {off ? <>
+                <Kpi Icon={Wallet} label={t("Spend iklan")} value="—" sub={na} />
+                <Kpi Icon={Gauge} label={t("ROAS gabungan")} value="—" sub={na} />
+                <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value="—" sub={na} />
+                <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value="—" sub={na} />
+                <Kpi Icon={Percent} label="TACoS" value="—" sub={na} />
+              </> : <>
+                <Kpi Icon={Wallet} label={t("Spend iklan")} value={fmtRM(spend)} cur={spend} prev={p.spend} neutral sub="GMV Max + TTAM" />
+                <Kpi Icon={Gauge} label={t("ROAS gabungan")} value={fmtRoas(roas(gmv, spend))} cur={roas(gmv, spend)} prev={roas(p.gmv, p.spend)} sub={t("GMV kedai ÷ spend")} />
+                <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value={fmtPct(Math.min(100, pct(adGmv, gmv)))} sub={fmtRM(adGmv)} />
+                <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={fmtRM(organic)} sub={t("{p} daripada GMV kedai", { p: fmtPct(pct(organic, gmv)) })} />
+                <Kpi Icon={Percent} label="TACoS" value={fmtPct(pct(spend, gmv))} sub={t("Spend ÷ GMV kedai")} />
+              </>}
             </div>
             <SourceChart rows={rows} from={from} to={to} />
             <div className="grid gap-3 md:grid-cols-4">
@@ -460,8 +497,8 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
                 </div>
               ))}
             </div>
-            <DataTable title={t("Seluruh kedai — ikut hari")} rows={lines} cols={cols} csvName={`kedai-overall-${from}_${to}.csv`}
-              minWidth={1180} rowKey={(r) => r.date} defaultSort={{ key: "date", dir: -1 }}
+            <DataTable title={t("Seluruh kedai — ikut hari")} rows={lines} cols={keepCols(cols, off)} csvName={`kedai-overall-${from}_${to}.csv`}
+              minWidth={off ? 900 : 1180} rowKey={(r) => r.date} defaultSort={{ key: "date", dir: -1 }}
               empty={t("Tiada data kedai dalam julat ini (analitik TikTok Shop ialah T+1).")} />
             <Note>
               {t("GMV kedai, pecahan LIVE / Video / Kad produk dan pesanan dari TikTok Shop Analytics (Get Shop Performance). Spend & GMV iklan = GMV Max (LIVE + Product) + TTAM pada hari yang sama. Organik (anggaran) = GMV kedai − GMV iklan (minimum 0) — atribusi TikTok Shop dan iklan berbeza, jadi ia anggaran. Dikira hanya untuk hari yang ada data kedai.")}
@@ -491,17 +528,20 @@ export function ShopCardSection({ goTab }: { goTab: (k: string) => void }) {
   return (
     <ShopSection res={res} goTab={goTab} from={from} uses={["shop"]} what="GMV kad produk organik" title={t("Kad produk — seluruh kedai (organik + iklan)")}>
       {(d) => {
+        const off = adsOff(d);
         const rows = d.rows ?? [];
         const shop = sum(rows, (r) => r.shop_card_gmv), ad = sum(rows, (r) => r.ad_gmv), org = sum(rows, (r) => r.organic_est);
+        const na = t("Sambung GMV Max dahulu");
         return (
           <>
+            {off && <AdsOffHint goTab={goTab} />}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Kpi Icon={CreditCard} label={t("GMV kad (kedai)")} value={fmtRM(shop)} />
-              <Kpi Icon={Megaphone} label={t("GMV kad dari iklan")} value={fmtRM(ad)} sub={t("{p} daripada kad", { p: fmtPct(Math.min(100, pct(ad, shop))) })} />
-              <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={fmtRM(org)} />
-              <Kpi Icon={Wallet} label={t("Spend iklan kad")} value={fmtRM(sum(rows, (r) => r.ad_cost))} />
+              <Kpi Icon={Megaphone} label={t("GMV kad dari iklan")} value={off ? "—" : fmtRM(ad)} sub={off ? na : t("{p} daripada kad", { p: fmtPct(Math.min(100, pct(ad, shop))) })} />
+              <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={off ? "—" : fmtRM(org)} sub={off ? na : undefined} />
+              <Kpi Icon={Wallet} label={t("Spend iklan kad")} value={off ? "—" : fmtRM(sum(rows, (r) => r.ad_cost))} sub={off ? na : undefined} />
             </div>
-            <DataTable rows={rows} cols={cols} csvName={`kedai-kad-produk-${from}_${to}.csv`} minWidth={900} rowKey={(r) => r.date}
+            <DataTable rows={rows} cols={keepCols(cols, off)} csvName={`kedai-kad-produk-${from}_${to}.csv`} minWidth={off ? 600 : 900} rowKey={(r) => r.date}
               empty={t("Tiada data kedai dalam julat ini (T+1).")} />
             <Note>
               {t("GMV kad produk kedai (product_card_attributed_gmv) dari TikTok Shop Analytics; iklan kad = kreatif \"product card\" GMV Max (item -1). Organik = kedai − iklan, minimum 0 (anggaran).")}
@@ -557,7 +597,7 @@ function TodayLiveCard({ shop }: { shop: ShopConn }) {
           </dl>
           <p className="mt-1 text-xs text-muted-fg">
             {tr("TikTok Shop Analytics (overview hari ini, semua akaun)")}{t.updated_at ? ` · ${tr("dikemas kini")} ${String(t.updated_at).slice(11, 16)}` : ""}.
-            {" "}{tr("Senarai setiap LIVE (termasuk organik) muncul esok (T+1) di LIVE → LIVE Organik & Iklan.")}
+            {" "}{tr("LIVE hari ini disenaraikan dalam ~10 minit di LIVE → LIVE Organik & Iklan; angkanya sementara sehingga esok.")}
           </p>
         </>
       ) : (
@@ -667,6 +707,7 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
     <ShopSection res={res} goTab={goTab} from={from} realtime uses={["hourly"]}
       what="GMV seluruh kedai ikut jam (termasuk organik)" title={tr("Seluruh kedai ikut jam — GMV kedai vs spend GMV Max LIVE")}>
       {(d) => {
+        const off = adsOff(d);
         const rows = d.rows ?? [], spend = d.spend ?? [];
         const today = todayMY();
         // TikTok has nothing for today yet when its latest-ready stamp is from an earlier day.
@@ -703,16 +744,19 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
         const SER = [
           { k: "gmv" as const, label: tr("GMV kedai"), color: "#257de0" },
           { k: "cost" as const, label: tr("Spend GMV Max LIVE"), color: "#f47230" },
-        ];
+        ].filter((x) => !off || x.k === "gmv");
         return (
           <>
+            {off && <AdsOffHint goTab={goTab} />}
             {lag}
             <div className="grid gap-2 md:grid-cols-3">
               {top.map((s, i) => (
                 <div key={s.h} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
                   <p className="text-xs font-bold text-muted-fg">#{i + 1} {tr("jam kedai")}</p>
                   <p className="font-extrabold text-ink">{hh2(s.h)}–{String(s.h).padStart(2, "0")}:59</p>
-                  <p className="text-sm tabular-nums text-ink">{tr("GMV kedai {g} · spend LIVE {c}", { g: fmtRM(s.gmv), c: fmtRM(s.cost) })}</p>
+                  <p className="text-sm tabular-nums text-ink">{off
+                    ? tr("GMV kedai {g} · {n} item", { g: fmtRM(s.gmv), n: fmtNum(s.items) })
+                    : tr("GMV kedai {g} · spend LIVE {c}", { g: fmtRM(s.gmv), c: fmtRM(s.cost) })}</p>
                 </div>
               ))}
             </div>
@@ -747,15 +791,18 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
                     })}
                     {x.h % 3 === 0 && <text x={L + pw * x.h + pw / 2} y={H - 8} textAnchor="middle" fontSize={10} fill="#64748b">{hh2(x.h)}</text>}
                     <rect x={L + pw * x.h} y={T} width={pw} height={H - T} fill="transparent" tabIndex={0}
-                      onMouseEnter={() => setHover(x.h)} onFocus={() => setHover(x.h)} aria-label={`${hh2(x.h)}: ${tr("GMV kedai {g}, spend {c}", { g: fmtRM(x.gmv), c: fmtRM(x.cost) })}`} />
+                      onMouseEnter={() => setHover(x.h)} onFocus={() => setHover(x.h)}
+                      aria-label={`${hh2(x.h)}: ${off ? tr("GMV kedai {g}", { g: fmtRM(x.gmv) }) : tr("GMV kedai {g}, spend {c}", { g: fmtRM(x.gmv), c: fmtRM(x.cost) })}`} />
                   </g>
                 ))}
               </svg>
               </div>
               <p className="min-h-[1rem] text-xs text-ink">
-                {a ? <><b>{hh2(a.h)}–{String(a.h).padStart(2, "0")}:59</b> · {tr("GMV kedai {g} · spend GMV Max LIVE {c} · GMV iklan LIVE {ad} · ROAS gabungan {r} · {n} item", {
-                  g: fmtRM(a.gmv), c: fmtRM(a.cost), ad: fmtRM(a.adGmv), r: a.cost > 0 ? fmtRoas(roas(a.gmv, a.cost)) : "—", n: fmtNum(a.items),
-                })}</>
+                {a ? <><b>{hh2(a.h)}–{String(a.h).padStart(2, "0")}:59</b> · {off
+                  ? tr("GMV kedai {g} · {n} item", { g: fmtRM(a.gmv), n: fmtNum(a.items) })
+                  : tr("GMV kedai {g} · spend GMV Max LIVE {c} · GMV iklan LIVE {ad} · ROAS gabungan {r} · {n} item", {
+                    g: fmtRM(a.gmv), c: fmtRM(a.cost), ad: fmtRM(a.adGmv), r: a.cost > 0 ? fmtRoas(roas(a.gmv, a.cost)) : "—", n: fmtNum(a.items),
+                  })}</>
                   : <span className="text-muted-fg">{tr("Hala tetikus / tab ke jam untuk butiran.")}</span>}
               </p>
             </div>
@@ -813,8 +860,9 @@ export function ShopCreatorRanking({ goTab }: { goTab: (k: string) => void }) {
       what="ranking creator seluruh kedai (LIVE + video, organik + iklan)" title={t("Ranking creator — seluruh kedai (TikTok Shop)")}>
       {(d) => (
         <>
-          <DataTable title={t("Creator — LIVE & video (organik + iklan)")} rows={d.rows ?? []} cols={cols}
-            csvName={`ranking-creator-kedai-${from}_${to}.csv`} minWidth={1300} defaultSort={{ key: "gmv", dir: -1 }}
+          {adsOff(d) && <AdsOffHint goTab={goTab} />}
+          <DataTable title={t("Creator — LIVE & video (organik + iklan)")} rows={d.rows ?? []} cols={keepCols(cols, adsOff(d))}
+            csvName={`ranking-creator-kedai-${from}_${to}.csv`} minWidth={adsOff(d) ? 1000 : 1300} defaultSort={{ key: "gmv", dir: -1 }}
             rowKey={(r) => r.username} empty={t("Tiada LIVE atau video kedai dalam julat ini.")} />
           <Note>
             {t("Sumber: TikTok Shop Analytics — setiap LIVE (akaun rasmi, marketing & affiliate) dan setiap video kedai, ikut creator_username. Jam LIVE = tamat − mula. Penonton = jumlah penonton unik setiap LIVE. Spend iklan LIVE & ROAS iklan = room GMV Max LIVE pada akaun TikTok yang sama; GMV LIVE ÷ spend = semua GMV LIVE (organik + iklan) berbanding spend itu. Post video = bilangan video kedai creator itu yang ada data dalam julat.")}
@@ -1031,14 +1079,39 @@ export function ShopLiveShare({ goTab }: { goTab: (k: string) => void }) {
   const res = useShop<LivesResp>("lives", from, to);
   return (
     <ShopSection res={res} goTab={goTab} from={from} live uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE", "hourly"]} what="bahagian LIVE organik vs iklan" title={t("LIVE seluruh kedai — organik vs iklan")}>
-      {(d) => <LiveSplit rows={d.rows ?? []} goTab={goTab} />}
+      {(d) => <LiveSplit rows={d.rows ?? []} goTab={goTab} off={adsOff(d)} />}
     </ShopSection>
   );
 }
 
-function LiveSplit({ rows, goTab }: { rows: ShopLive[]; goTab?: (k: string) => void }) {
+function LiveSplit({ rows, goTab, off, connect }: {
+  rows: ShopLive[]; goTab?: (k: string) => void; off?: boolean; connect?: (k: string) => void;
+}) {
   const t = useT();
   const gmv = sum(rows, (r) => r.gmv);
+  if (off) {
+    // No GMV Max data: count + GMV are real; the ads / organic split is unknown (never shown as 0 or "Organik").
+    const na = t("Sambung GMV Max dahulu");
+    return (
+      <div className="space-y-3">
+        <AdsOffHint goTab={connect ?? goTab} />
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <Kpi Icon={Radio} label={t("LIVE kedai")} value={fmtNum(rows.length)} sub={`GMV ${fmtRM(gmv)}`} />
+          <Kpi Icon={Megaphone} label={t("LIVE dengan iklan")} value="—" sub={na} />
+          <Kpi Icon={ShoppingBag} label={t("LIVE organik")} value="—" sub={na} />
+          <Kpi Icon={Sprout} label={t("GMV organik (anggaran)")} value="—" sub={na} />
+          <Kpi Icon={AlertTriangle} label={t("Jurang iklan")} value="—" sub={na} />
+        </div>
+        {goTab && rows.length > 0 && (
+          <p className="flex text-xs">
+            <button className="ml-auto cursor-pointer text-primary underline-offset-2 hover:underline" onClick={() => goTab("live-organik")}>
+              {t("Lihat setiap LIVE →")}
+            </button>
+          </p>
+        )}
+      </div>
+    );
+  }
   const ads = rows.filter((r) => r.source === "Iklan");
   const org = rows.filter((r) => r.source === "Organik");
   const organicEst = sum(rows, (r) => r.organic_est);
@@ -1100,7 +1173,9 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
     ) },
     { key: "src", label: t("Sumber"), get: (r) => t(r.source), render: (r) => r.source === "Iklan"
       ? <span className="chip bg-sky-100 text-sky-800" title={r.campaign_name ?? ""}><Megaphone className="h-3 w-3" aria-hidden="true" />{t("Iklan")}</span>
-      : <span className="chip bg-yellow-100 text-yellow-800"><ShoppingBag className="h-3 w-3" aria-hidden="true" />{t("Organik")}</span> },
+      : r.source === "Organik"
+        ? <span className="chip bg-yellow-100 text-yellow-800"><ShoppingBag className="h-3 w-3" aria-hidden="true" />{t("Organik")}</span>
+        : <span className="chip bg-slate-100 text-slate-600" title={t("Sambung GMV Max dahulu")}>{t("Iklan belum disambung")}</span> },
     { key: "gmv", label: t("GMV kedai"), get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
     { key: "adg", label: t("GMV iklan"), get: (r) => r.ad_gmv, fmt: "rm", right: true, total: true },
     { key: "adc", label: t("Spend iklan"), get: (r) => r.ad_cost, fmt: "rm", right: true, total: true },
@@ -1128,23 +1203,26 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
       <ShopTodayCard goTab={goTab} quiet />
       <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
         {(d) => {
+          const off = adsOff(d);
           const all = d.rows ?? [];
           const rows = all.filter((r) =>
             (!acc || r.account_type === acc) &&
-            (!src || (src === "gap" ? r.gap_hours.length > 0 : r.source === src)));
+            (off || !src || (src === "gap" ? r.gap_hours.length > 0 : r.source === src)));
           const byAcc = Object.keys(ACC).map((k) => {
             const xs = all.filter((r) => r.account_type === k);
             return { k, n: xs.length, gmv: sum(xs, (r) => r.gmv), ads: xs.filter((r) => r.source === "Iklan").length };
           });
           return (
             <>
-              <LiveSplit rows={all} />
+              <LiveSplit rows={all} off={off} connect={goTab} />
               <div className="grid gap-3 md:grid-cols-3">
                 {byAcc.map((a) => (
                   <div key={a.k} className="glass min-w-0 rounded-2xl p-3">
                     <p className="text-xs font-semibold uppercase tracking-wide text-muted-fg">{t("Akaun {acc}", { acc: t(ACC[a.k]) })}</p>
                     <p className="text-lg font-extrabold tabular-nums text-ink">{fmtRM(a.gmv)}</p>
-                    <p className="text-xs text-muted-fg">{t("{n} LIVE · {a} dengan iklan · {o} organik", { n: a.n, a: a.ads, o: a.n - a.ads })}</p>
+                    <p className="text-xs text-muted-fg">{off
+                      ? t(a.n === 1 ? "1 LIVE" : "{n} LIVE", { n: a.n })
+                      : t("{n} LIVE · {a} dengan iklan · {o} organik", { n: a.n, a: a.ads, o: a.n - a.ads })}</p>
                   </div>
                 ))}
               </div>
@@ -1155,21 +1233,26 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
                     {t(l)}
                   </button>
                 ))}
-                <span className="mx-1 w-px self-stretch bg-line" aria-hidden="true" />
-                {([["", "Semua"], ["Iklan", "Iklan"], ["Organik", "Organik (beg kuning)"], ["gap", "Jurang iklan"]] as const).map(([k, l]) => (
-                  <button key={k || "all-src"} onClick={() => setSrc(k)} aria-pressed={src === k}
-                    className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold ${src === k ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
-                    {t(l)}
-                  </button>
-                ))}
+                {!off && <>
+                  <span className="mx-1 w-px self-stretch bg-line" aria-hidden="true" />
+                  {([["", "Semua"], ["Iklan", "Iklan"], ["Organik", "Organik (beg kuning)"], ["gap", "Jurang iklan"]] as const).map(([k, l]) => (
+                    <button key={k || "all-src"} onClick={() => setSrc(k)} aria-pressed={src === k}
+                      className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold ${src === k ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
+                      {t(l)}
+                    </button>
+                  ))}
+                </>}
               </div>
-              <DataTable title={t("Setiap LIVE kedai")} subtitle={t("{n} daripada {total} LIVE", { n: rows.length, total: all.length })} rows={rows} cols={cols}
-                csvName={`kedai-live-${from}_${to}.csv`} minWidth={1320} rowKey={(r) => r.live_id}
+              <DataTable title={t("Setiap LIVE kedai")} subtitle={t("{n} daripada {total} LIVE", { n: rows.length, total: all.length })} rows={rows}
+                cols={keepCols(cols, off, ["src"])}
+                csvName={`kedai-live-${from}_${to}.csv`} minWidth={off ? 900 : 1320} rowKey={(r) => r.live_id}
                 defaultSort={{ key: "date", dir: -1 }}
                 rowClass={(r) => (r.gap_hours.length ? "bg-red-50/40" : "")}
-                empty={t("Tiada LIVE kedai dalam julat ini (senarai LIVE TikTok Shop ialah T+1).")} />
+                empty={t("Tiada LIVE kedai dalam julat ini (LIVE hari ini disenaraikan dalam ~10 minit).")} />
               <Note>
-                {t("Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate. Dipadankan dengan LIVE GMV Max ikut ID LIVE, atau akaun TikTok + masa bertindih. Tiada spend GMV Max = Organik. Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Jurang iklan = jam dalam LIVE tanpa spend kempen selepas iklan sudah berjalan (laporan GMV Max ikut jam); sebab hanya dinyatakan jika ada dalam data (bajet harian habis / kempen DISABLE / tiada kempen).")}
+                {off
+                  ? t("Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate; LIVE hari ini disenaraikan dalam ~10 minit dan angkanya sementara sehingga esok. Tanda Iklan / Organik, spend dan jurang iklan hanya dikira selepas iklan GMV Max disambung dan disegerakkan (tab Sambungan) — tanpa data iklan, sesuatu LIVE tidak boleh dikatakan organik.")
+                  : t("Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate. Dipadankan dengan LIVE GMV Max ikut ID LIVE, atau akaun TikTok + masa bertindih. Tiada spend GMV Max = Organik. Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Jurang iklan = jam dalam LIVE tanpa spend kempen selepas iklan sudah berjalan (laporan GMV Max ikut jam); sebab hanya dinyatakan jika ada dalam data (bajet harian habis / kempen DISABLE / tiada kempen).")}
               </Note>
             </>
           );
@@ -1213,19 +1296,28 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["products"]} what="prestasi setiap produk (organik + iklan)">
       {(d) => {
+        const off = adsOff(d);
         const rows = d.rows ?? [];
         const gmv = sum(rows, (r) => r.gmv), spend = sum(rows, (r) => r.ad_cost), adGmv = sum(rows, (r) => r.ad_gmv);
+        const na = t("Sambung GMV Max dahulu");
         return (
           <>
+            {off && <AdsOffHint goTab={goTab} />}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
               <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(rows.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: rows.length })} />
               <Kpi Icon={Store} label={t("GMV produk (kedai)")} value={fmtRM(gmv)} cur={gmv} prev={d.prev.gmv} />
-              <Kpi Icon={Wallet} label={t("Spend GMV Max")} value={fmtRM(spend)} cur={spend} prev={d.prev.spend} neutral />
-              <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value={fmtRM(adGmv)} sub={t("{p} daripada GMV produk", { p: fmtPct(Math.min(100, pct(adGmv, gmv))) })} />
-              <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={fmtRM(Math.max(0, gmv - adGmv))} />
+              {off ? <>
+                <Kpi Icon={Wallet} label={t("Spend GMV Max")} value="—" sub={na} />
+                <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value="—" sub={na} />
+                <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value="—" sub={na} />
+              </> : <>
+                <Kpi Icon={Wallet} label={t("Spend GMV Max")} value={fmtRM(spend)} cur={spend} prev={d.prev.spend} neutral />
+                <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value={fmtRM(adGmv)} sub={t("{p} daripada GMV produk", { p: fmtPct(Math.min(100, pct(adGmv, gmv))) })} />
+                <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={fmtRM(Math.max(0, gmv - adGmv))} />
+              </>}
             </div>
-            <DataTable title={t("Produk — seluruh kedai")} rows={rows} cols={cols} csvName={`kedai-produk-${from}_${to}.csv`}
-              minWidth={1300} rowKey={(r) => r.product_id} defaultSort={{ key: "gmv", dir: -1 }} />
+            <DataTable title={t("Produk — seluruh kedai")} rows={rows} cols={keepCols(cols, off)} csvName={`kedai-produk-${from}_${to}.csv`}
+              minWidth={off ? 1000 : 1300} rowKey={(r) => r.product_id} defaultSort={{ key: "gmv", dir: -1 }} />
             <Note>
               {t("Prestasi produk dari TikTok Shop Analytics (Get Shop Product Performance List, semua sumber trafik — top 200 produk sehari). Spend & GMV iklan = laporan produk GMV Max untuk ID produk yang sama. Organik = GMV kedai − GMV iklan, minimum 0 (anggaran).")}
             </Note>
@@ -1265,27 +1357,31 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["videos"]} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
       {(d) => {
+        const off = adsOff(d);
         const all = d.rows ?? [];
-        const rows = all.filter((r) => !only || (only === "ads" ? r.ad_cost > 0 : r.ad_cost <= 0));
+        const rows = all.filter((r) => off || !only || (only === "ads" ? r.ad_cost > 0 : r.ad_cost <= 0));
         const promoted = all.filter((r) => r.ad_cost > 0);
         return (
           <>
+            {off && <AdsOffHint goTab={goTab} />}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(all.length)} />
               <Kpi Icon={Store} label={t("GMV video")} value={fmtRM(sum(all, (r) => r.gmv))} />
-              <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value={fmtNum(promoted.length)} sub={`GMV ${fmtRM(sum(promoted, (r) => r.gmv))}`} />
+              {off
+                ? <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value="—" sub={t("Sambung GMV Max dahulu")} />
+                : <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value={fmtNum(promoted.length)} sub={`GMV ${fmtRM(sum(promoted, (r) => r.gmv))}`} />}
               <Kpi Icon={Eye} label="Views" value={fmtNum(sum(all, (r) => r.views))} />
             </div>
-            <div className="flex flex-wrap gap-2">
+            {!off && <div className="flex flex-wrap gap-2">
               {([["", "Semua"], ["ads", "Diiklankan"], ["organic", "Organik"]] as const).map(([k, l]) => (
                 <button key={k || "all"} onClick={() => setOnly(k)} aria-pressed={only === k}
                   className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold ${only === k ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
                   {t(l)}
                 </button>
               ))}
-            </div>
-            <DataTable title={t("Video — seluruh kedai")} subtitle={t("{n} video", { n: rows.length })} rows={rows} cols={cols}
-              csvName={`kedai-video-${from}_${to}.csv`} minWidth={1320} rowKey={(r) => r.video_id}
+            </div>}
+            <DataTable title={t("Video — seluruh kedai")} subtitle={t("{n} video", { n: rows.length })} rows={rows} cols={keepCols(cols, off)}
+              csvName={`kedai-video-${from}_${to}.csv`} minWidth={off ? 1100 : 1320} rowKey={(r) => r.video_id}
               defaultSort={{ key: "gmv", dir: -1 }} />
             <Note>
               {t("Video dari TikTok Shop Analytics (Get Shop Video Performance List, semua jenis akaun termasuk affiliate — top 200 sehari). \"Iklan\" = video yang sama ada spend dalam laporan kreatif GMV Max pada julat ini.")}

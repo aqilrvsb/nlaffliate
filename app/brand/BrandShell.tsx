@@ -34,7 +34,7 @@ type LinkRow = {
   gmv_max_available: boolean; selected: boolean; rooms: number; last_row: string | null;
 };
 type RoomsResp = Base & { rooms?: Room[]; links?: LinkRow[]; prev?: Prev & { lives: number; views: number } };
-type Cat = { id: number; name: string };
+type Cat = { id: number; name: string; own?: boolean };
 type TabDef = { key: string; label: string; icon: any; dated?: boolean };
 
 /* ── Navigation (same shape as the Marketer sidebar) ───────────── */
@@ -92,11 +92,15 @@ const TITLES: Record<string, string> = {
 /** "2026-12-12T14:03:00" -> "14:03" (wall-clock, already Malaysia time). */
 const hm = (s: string | null) => (s ? s.slice(11, 16) : "");
 
-/** The "Produk" of a room: the catalogue brand named in its campaign, else the first one. */
+/**
+ * The "Produk" of a room: the catalogue brand named in its campaign, else the first one.
+ * A login with no catalogue brand (only its own name, `own`) has no known product → "—".
+ */
 function productOf(r: Room, catalogue: Cat[]): string {
+  const real = catalogue.filter((c) => !c.own);
   const name = (r.campaign_name || r.live_name || "").toLowerCase();
-  const hit = catalogue.find((c) => name.includes(c.name.toLowerCase()));
-  return (hit ?? catalogue[0])?.name?.toUpperCase() ?? "—";
+  const hit = real.find((c) => name.includes(c.name.toLowerCase()));
+  return (hit ?? real[0])?.name?.toUpperCase() ?? "—";
 }
 
 async function copyText(text: string, t: TFn) {

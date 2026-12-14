@@ -2,6 +2,7 @@ import db from "@/lib/db";
 import { shopAppKey, shopConfigured } from "@/lib/tiktokShop";
 import { shopDemoAllowed, syncShop } from "@/lib/tiktokShopSync";
 import { serverText } from "@/lib/i18nServer";
+import { adsReady } from "@/lib/shopJoin";
 
 /**
  * Phase 2 base for every TikTok Shop response: app status, the shop
@@ -28,7 +29,11 @@ export type TodayShop = {
   date: string; gmv: number; items_sold: number; customers: number; visitors: number; ready_at: string | null;
   hours: { hour: number; gmv: number; items_sold: number; visitors: number }[];
 };
-export type ShopBase = { shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null };
+export type ShopBase = {
+  shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null;
+  /** GMV Max ads connected + synced (or demo): only then is a LIVE/product/video split into Organik vs Iklan. */
+  ads_ready: boolean;
+};
 
 // latest_available_date (T+1 readiness) = TikTok's date, or the newest day the
 // selected shop already has rows for if later, so a day we hold is never hidden.
@@ -102,6 +107,7 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
     shop_configured: shopConfigured(),
     shop_demo_allowed: await shopDemoAllowed(bid),
     shop,
+    ads_ready: await adsReady(bid),
   };
 }
 

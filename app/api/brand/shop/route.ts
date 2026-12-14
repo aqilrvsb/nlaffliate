@@ -253,7 +253,7 @@ export async function GET(req: Request) {
     }
 
     case "lives": {
-      const rows = await joinShopLives(bid, from, to);
+      const rows = await joinShopLives(bid, from, to, base.ads_ready);
       const prev = await db
         .prepare(
           `SELECT COUNT(*)::int AS lives, COALESCE(SUM(gmv), 0)::float8 AS gmv

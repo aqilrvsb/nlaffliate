@@ -17,6 +17,7 @@ import {
 } from "./kit";
 import { SyncBars, useSyncProgress } from "./syncProgress";
 import { type PlayableVideo, VideoCard, VideoModal, VideoStats, VideoThumb, mmss, ttUrl, useMore } from "./videoPlayer";
+import { CreatorAvatar } from "./avatar";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -922,8 +923,9 @@ export function ShopCreatorRanking({ goTab, counts }: { goTab: (k: string) => vo
   const lv = useJson<LivesResp>(win.on ? `/api/brand/shop?view=lives&from=${from}&to=${to}` : null);
   const cols: Col<ShopCreator>[] = [
     { key: "acc", label: "Creator", get: (r) => r.username,
-      render: (r) => (<div className="max-w-[200px]"><p className="truncate font-semibold text-ink">@{r.username}</p>
-        {r.nickname && r.nickname !== r.username && <p className="truncate text-xs text-muted-fg">{r.nickname}</p>}</div>) },
+      render: (r) => (<div className="flex max-w-[220px] items-center gap-2"><CreatorAvatar username={r.username} />
+        <div className="min-w-0"><p className="truncate font-semibold text-ink">@{r.username}</p>
+        {r.nickname && r.nickname !== r.username && <p className="truncate text-xs text-muted-fg">{r.nickname}</p>}</div></div>) },
     { key: "type", label: t("Jenis"), get: (r) => (r.types ? r.types.split(",").map((x) => accLabel(t, x)).join(", ") : r.author_type ? accLabel(t, r.author_type) : "—") },
     { key: "lives", label: "LIVE", get: (r) => r.lives, fmt: "num", right: true, total: true },
     { key: "hours", label: t("Jam LIVE"), get: (r) => r.secs, fmt: "dur", right: true, total: true },
@@ -1190,9 +1192,12 @@ function SheetSessions({ from, to }: { from: string; to: string }) {
       render: (r) => <span className="whitespace-nowrap tabular-nums">{hm(r.started_at)}–{r.ended_at ? hm(r.ended_at) : t("sedang LIVE")}</span> },
     { key: "acc", label: "Live User", get: (r) => r.creator_username || r.creator_nickname,
       render: (r) => (
-        <div className="min-w-0">
-          <p className="font-semibold text-ink">@{r.creator_username || r.creator_nickname || "—"}</p>
-          {r.affiliate && <p className="text-xs text-muted-fg">Affiliate: {r.affiliate}</p>}
+        <div className="flex min-w-0 items-center gap-2">
+          <CreatorAvatar username={r.creator_username || r.creator_nickname} />
+          <div className="min-w-0">
+            <p className="font-semibold text-ink">@{r.creator_username || r.creator_nickname || "—"}</p>
+            {r.affiliate && <p className="text-xs text-muted-fg">Affiliate: {r.affiliate}</p>}
+          </div>
         </div>
       ) },
     { key: "cv", label: "C.Viewers", get: (r) => r.cv, fmt: "num", right: true, total: true },
@@ -1361,9 +1366,12 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
     ) },
     { key: "dur", label: t("Tempoh"), get: (r) => liveSecs(r), fmt: "dur", right: true, total: true },
     { key: "acc", label: t("Akaun"), get: (r) => r.creator_username, render: (r) => (
-      <span className="block max-w-[200px]">
-        <span className="block truncate font-semibold text-ink">@{r.creator_username || "—"}</span>
-        <span className="text-xs text-muted-fg">{ACC[r.account_type] ? t(ACC[r.account_type]) : r.account_type}</span>
+      <span className="flex max-w-[220px] items-center gap-2">
+        <CreatorAvatar username={r.creator_username} />
+        <span className="block min-w-0">
+          <span className="block truncate font-semibold text-ink">@{r.creator_username || "—"}</span>
+          <span className="text-xs text-muted-fg">{ACC[r.account_type] ? t(ACC[r.account_type]) : r.account_type}</span>
+        </span>
       </span>
     ) },
     { key: "src", label: t("Sumber"), get: (r) => t(r.source), render: (r) => r.source === "Iklan"
@@ -1568,6 +1576,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const more = useMore();
   const demo = !!res.data?.shop?.demo;
   const vc = videoCols(t, demo, setOpen);
+  const inRange = t("Dikira dalam julat tarikh dipilih sahaja — bukan jumlah sepanjang hayat video di TikTok.");
   const cols: Col<VideoRow>[] = [
     vc.play,
     { key: "title", label: "Video", get: (r) => r.title, render: (r) => (
@@ -1585,9 +1594,9 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "sku", label: t("Pesanan SKU"), get: (r) => r.sku_orders, fmt: "num", right: true, total: true },
     { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
     { key: "clk", label: t("Klik produk"), get: (r) => r.clicks, fmt: "num", right: true, total: true },
-    { key: "likes", label: "Likes", get: (r) => r.likes, fmt: "num", right: true, total: true },
-    { key: "comments", label: t("Komen"), get: (r) => r.comments, fmt: "num", right: true, total: true },
-    { key: "shares", label: t("Share"), get: (r) => r.shares, fmt: "num", right: true, total: true },
+    { key: "likes", label: t("Likes (dalam tempoh)"), hint: inRange, get: (r) => r.likes, fmt: "num", right: true, total: true },
+    { key: "comments", label: t("Komen (dalam tempoh)"), hint: inRange, get: (r) => r.comments, fmt: "num", right: true, total: true },
+    { key: "shares", label: t("Share (dalam tempoh)"), hint: inRange, get: (r) => r.shares, fmt: "num", right: true, total: true },
     { key: "ac", label: t("Spend GMV Max"), get: (r) => r.ad_cost, fmt: "rm", right: true, total: true },
     vc.url,
   ];
@@ -1635,6 +1644,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
             <VideoDialog row={open} demo={demo} onClose={close} />
             <Note>
               {t("Video dari TikTok Shop Analytics (Get Shop Video Performance List, semua jenis akaun termasuk affiliate — top 200 sehari). \"Iklan\" = video yang sama ada spend dalam laporan kreatif GMV Max pada julat ini.")}
+              {" "}{t("Likes, Komen & Share (dalam tempoh) = dikira dalam julat tarikh dipilih sahaja, bukan jumlah sepanjang hayat video di TikTok.")}
             </Note>
           </>
         );

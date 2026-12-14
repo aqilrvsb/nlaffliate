@@ -554,6 +554,8 @@ export type Col<T> = {
   /** true = sum of get(); a function = custom footer value (e.g. ROAS). */
   total?: boolean | ((rows: T[]) => string | number | null);
   className?: string;
+  /** Header tooltip (what the column counts). */
+  hint?: string;
 };
 
 function show(v: unknown, fmt?: Col<unknown>["fmt"], lang: Lang = "bm"): string {
@@ -647,7 +649,7 @@ export function DataTable<T>({
                 return (
                   <th key={c.key} className={`whitespace-nowrap px-3 py-2.5 font-semibold ${c.right ? "text-right" : ""}`}
                     aria-sort={on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}>
-                    <button onClick={() => toggle(c.key)}
+                    <button onClick={() => toggle(c.key)} title={c.hint}
                       className={`inline-flex cursor-pointer items-center gap-1 uppercase tracking-wide hover:text-ink ${on ? "text-ink" : ""} ${c.right ? "flex-row-reverse" : ""}`}>
                       {c.label}
                       <ChevronDown aria-hidden="true"

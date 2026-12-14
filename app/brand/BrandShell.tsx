@@ -25,6 +25,7 @@ import {
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
+import { CreatorAvatar } from "./avatar";
 import { SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
@@ -695,9 +696,12 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
   return (
     <div className={`glass flex min-w-0 flex-col rounded-2xl p-3 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
       <div className="flex items-start justify-between gap-1.5">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-extrabold text-ink" title={`@${c.account}`}>@{c.account}</p>
-          {c.nickname && c.nickname !== c.account && <p className="truncate text-xs text-muted-fg">{c.nickname}</p>}
+        <div className="flex min-w-0 items-center gap-2">
+          <CreatorAvatar username={c.username || c.account} size="lg" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-extrabold text-ink" title={`@${c.account}`}>@{c.account}</p>
+            {c.nickname && c.nickname !== c.account && <p className="truncate text-xs text-muted-fg">{c.nickname}</p>}
+          </div>
         </div>
         <span className="chip shrink-0 bg-red-100 !px-1.5 text-red-700">
           <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
@@ -820,9 +824,12 @@ function roomRow(r: Room, catalogue: Cat[]): RepRow {
 function repCols(t: TFn, brand: string): Col<RepRow>[] {
   return [
     { key: "user", label: "Live User", get: (r) => r.user, render: (r) => (
-      <span className="block max-w-[220px]">
-        <span className="block truncate font-semibold text-ink" title={`@${r.user}`}>@{r.user}</span>
-        {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
+      <span className="flex max-w-[220px] items-center gap-2">
+        <CreatorAvatar username={r.user} />
+        <span className="block min-w-0">
+          <span className="block truncate font-semibold text-ink" title={`@${r.user}`}>@{r.user}</span>
+          {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
+        </span>
       </span>
     ) },
     { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },

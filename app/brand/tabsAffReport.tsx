@@ -7,6 +7,7 @@ import { confirmDialog, toast } from "@/lib/swal";
 import { useLang, useT } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import { Note, downloadCsv, useBrandName, useRange } from "./kit";
+import { CreatorAvatar } from "./avatar";
 import { type ShopBase, ShopFrame, accLabel, useShop } from "./tabsShop";
 
 /* ── Types (lib/affReport.ts) ───────────────────────────────────── */
@@ -134,13 +135,18 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
             {rows.map((r) => (
               <tr key={r.id} className="odd:bg-white even:bg-[#fff5f7]">
                 <th scope="row" className="sticky left-0 z-[1] w-[45vw] min-w-[120px] max-w-[45vw] sm:w-auto sm:min-w-[150px] sm:max-w-[320px] border border-line bg-inherit px-3 py-2 text-left font-normal">
-                  <span className="flex flex-wrap items-center gap-x-1.5 font-semibold text-ink">
-                    <span className="line-clamp-2 min-w-0 break-words">{r.name}</span>
-                    {r.kind === "label" && <span className="chip !py-0 bg-violet-100 text-xs lg:text-[10px] text-violet-800">{t("Nama brand")}</span>}
-                  </span>
-                  <span className="block max-w-full truncate text-xs text-muted-fg"
-                    title={(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ")}>
-                    {(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ") || "—"}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <CreatorAvatar username={(r.accounts.length ? r.accounts : r.handles)[0] ?? r.name} />
+                    <span className="block min-w-0">
+                      <span className="flex flex-wrap items-center gap-x-1.5 font-semibold text-ink">
+                        <span className="line-clamp-2 min-w-0 break-words">{r.name}</span>
+                        {r.kind === "label" && <span className="chip !py-0 bg-violet-100 text-xs lg:text-[10px] text-violet-800">{t("Nama brand")}</span>}
+                      </span>
+                      <span className="block max-w-full truncate text-xs text-muted-fg"
+                        title={(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ")}>
+                        {(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ") || "—"}
+                      </span>
+                    </span>
                   </span>
                 </th>
                 {cells(r).map((v, i) => (
@@ -201,9 +207,14 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
                 {shownUn.map((a) => (
                   <tr key={a.acc}>
                     <td className="sticky left-0 z-[1] bg-white py-1.5 pr-3">
-                      <span className="block max-w-[150px] truncate font-semibold text-ink sm:max-w-[260px]" title={`@${a.username}`}>@{a.username}</span>
-                      <span className="block max-w-[150px] truncate text-xs text-muted-fg sm:max-w-[260px]">
-                        {[a.nickname, ...a.types.map((x) => accLabel(t, x))].filter(Boolean).join(" · ") || "—"}
+                      <span className="flex items-center gap-2">
+                        <CreatorAvatar username={a.username} />
+                        <span className="block min-w-0">
+                          <span className="block max-w-[150px] truncate font-semibold text-ink sm:max-w-[260px]" title={`@${a.username}`}>@{a.username}</span>
+                          <span className="block max-w-[150px] truncate text-xs text-muted-fg sm:max-w-[260px]">
+                            {[a.nickname, ...a.types.map((x) => accLabel(t, x))].filter(Boolean).join(" · ") || "—"}
+                          </span>
+                        </span>
                       </span>
                     </td>
                     <td className="py-1.5 pr-3 text-right tabular-nums">{fmtNum(a.lives)}</td>

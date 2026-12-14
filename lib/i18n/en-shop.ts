@@ -31,6 +31,13 @@ export const EN_SHOP: Record<string, string> = {
   "Klik produk": "Product clicks",
   "Komen": "Comments",
   "Share": "Shares",
+  "Likes (dalam tempoh)": "Likes (in range)",
+  "Komen (dalam tempoh)": "Comments (in range)",
+  "Share (dalam tempoh)": "Shares (in range)",
+  "Dikira dalam julat tarikh dipilih sahaja — bukan jumlah sepanjang hayat video di TikTok.":
+    "Counted within the selected date range only — not the video's lifetime total on TikTok.",
+  "Likes, Komen & Share (dalam tempoh) = dikira dalam julat tarikh dipilih sahaja, bukan jumlah sepanjang hayat video di TikTok.":
+    "Likes, Comments & Shares (in range) = counted within the selected date range only, not the video's lifetime total on TikTok.",
   "Dipos": "Posted",
   "Pesanan": "Orders",
   "Pesanan SKU": "SKU orders",

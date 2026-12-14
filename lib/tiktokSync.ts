@@ -673,8 +673,70 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
     const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -2), { rooms: true, hourlyDays: [], deep: true, backfill: false });
     if (ok2) await set("last_week_sync_at = now()");
   }
+  if (left(c) > 15000) await syncAvatars(c, links).catch(() => null);
   if (left(c) > 15000) await syncPosts(c, links, today);
   return c;
+}
+
+/**
+ * Creator avatars for the LIVE cards / report rows: profile_image of every identity that
+ * /gmv_max/identity/get/ returns for the brand's shops (affiliates authorised to the BC + the
+ * shop's own accounts), keyed by lower(user_name). Only the URL is kept, never the image. The
+ * URL is signed and expires after ~48 h, so it is re-read about once a day (3 h after an error).
+ * One store/list + one identity/get per shop — every ad account of a shop sees the same list.
+ */
+async function syncAvatars(c: SyncCtx, links: Link[]) {
+  const st = await db
+    .prepare(
+      `SELECT checked_at > now() - CASE WHEN ok THEN interval '20 hours' ELSE interval '3 hours' END AS fresh
+         FROM brand_avatar_sync WHERE brand_user_id = ?`
+    )
+    .get<{ fresh: boolean }>(c.bid);
+  if (st?.fresh) return;
+  const byStore = new Map<string, Link[]>();
+  for (const l of links) byStore.set(l.store_id, [...(byStore.get(l.store_id) ?? []), l]);
+  const found = new Map<string, { u: string; n: string | null; url: string }>();
+  let okStores = 0;
+  let lastErr: string | null = null;
+  for (const [store, ls] of byStore) {
+    for (const l of ls.slice(0, 3)) {
+      if (left(c) < 8000) break;
+      try {
+        const s = (await listGmvMaxStores(c.token, l.advertiser_id)).find((x) => x.store_id === store);
+        if (s && !s.is_gmv_max_available) continue;
+        const ids = await getGmvMaxIdentities(c.token, l.advertiser_id, store, s?.store_authorized_bc_id ?? null);
+        for (const i of ids) {
+          const u = acct(i.user_name)?.replace(/^@/, "").toLowerCase();
+          const url = typeof i.profile_image === "string" && /^https:\/\//.test(i.profile_image) ? i.profile_image : null;
+          if (u && url && !found.has(u)) found.set(u, { u, n: i.display_name ? String(i.display_name).slice(0, 120) : null, url });
+        }
+        okStores++;
+        break;
+      } catch (e: any) {
+        lastErr = (e instanceof TikTokError ? `${e.message} (kod ${e.code})` : String(e?.message || e)).slice(0, 300);
+      }
+    }
+  }
+  const rows = [...found.values()];
+  if (rows.length) {
+    await db
+      .prepare(
+        `INSERT INTO brand_creator_avatars (brand_user_id, username, display_name, image_url, fetched_at)
+         SELECT ?, x.u, x.n, x.url, now() FROM json_to_recordset(?::text::json) AS x(u text, n text, url text)
+         ON CONFLICT (brand_user_id, username) DO UPDATE
+           SET display_name = EXCLUDED.display_name, image_url = EXCLUDED.image_url, fetched_at = EXCLUDED.fetched_at`
+      )
+      .run(c.bid, JSON.stringify(rows));
+  }
+  // Links past their ~48 h life only break images — drop them.
+  await db.prepare(`DELETE FROM brand_creator_avatars WHERE brand_user_id = ? AND fetched_at < now() - interval '2 days'`).run(c.bid);
+  await db
+    .prepare(
+      `INSERT INTO brand_avatar_sync (brand_user_id, checked_at, ok, avatars, error) VALUES (?, now(), ?, ?, ?)
+       ON CONFLICT (brand_user_id) DO UPDATE
+         SET checked_at = now(), ok = EXCLUDED.ok, avatars = EXCLUDED.avatars, error = EXCLUDED.error`
+    )
+    .run(c.bid, okStores > 0, rows.length, okStores > 0 ? null : lastErr ?? "Tiada kedai GMV Max");
 }
 
 /**

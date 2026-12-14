@@ -211,6 +211,8 @@ export async function listGmvMaxStores(token: string, advertiserId: string): Pro
 export type GmvIdentity = {
   identity_id: string; identity_type: string; identity_authorized_bc_id?: string; identity_authorized_shop_id?: string;
   user_name?: string; display_name?: string; product_gmv_max_available?: boolean;
+  /** Avatar URL (signed TikTok CDN link, expires after ~48 h). */
+  profile_image?: string;
 };
 
 /** GET /gmv_max/identity/get/ — TikTok identities usable by GMV Max for one store. */

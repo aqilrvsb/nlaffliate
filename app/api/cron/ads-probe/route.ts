@@ -98,43 +98,43 @@ async function handle(req: Request) {
         .all<{ live_id: string; u: string | null }>(bid, today);
       const ourIds = new Set(ourLives.map((l) => String(l.live_id)));
       const out: unknown[] = [];
-      const seen = new Set<string>();
-      let calls = 0;
-      for (const p of links.slice(0, 6)) {
+      // All identities across the linked pairs, one per identity id (first pair that lists it).
+      const all = new Map<string, { adv: string; i: any }>();
+      const perPair: unknown[] = [];
+      for (const p of links.slice(0, 8)) {
         const b = await bc(p.advertiser_id, p.store_id);
-        const ids = await getGmvMaxIdentities(token, p.advertiser_id, p.store_id, b);
-        if (kind === "identities") {
-          const info = ids[0]
-            ? await ttFetch("/identity/info/", {
-                token, query: { advertiser_id: p.advertiser_id, identity_id: ids[0].identity_id, identity_type: ids[0].identity_type,
-                  identity_authorized_bc_id: ids[0].identity_type === "BC_AUTH_TT" ? ids[0].identity_authorized_bc_id : undefined },
-              }).catch((e) => ({ error: err(e) }))
-            : null;
-          out.push({ pair: `${p.advertiser_id.slice(-4)}/${p.store_id.slice(-4)}`, identities: ids.length,
-            types: [...new Set(ids.map((i) => i.identity_type))], first: ids[0] ? shape(ids[0]) : null, info_first: info ? shape(info) : null });
-          continue;
-        }
-        for (const i of ids) {
-          if (!["TT_USER", "BC_AUTH_TT"].includes(String(i.identity_type))) continue;
-          const key = `${p.advertiser_id}|${i.identity_id}`;
-          if (seen.has(key) || calls >= 24) continue;
-          seen.add(key);
-          calls++;
-          const d = await ttFetch("/identity/live/get/", {
-            token, query: { advertiser_id: p.advertiser_id, identity_id: i.identity_id, identity_type: i.identity_type,
-              identity_authorized_bc_id: i.identity_type === "BC_AUTH_TT" ? i.identity_authorized_bc_id : undefined, cursor: 0 },
-          }).catch((e) => ({ error: err(e) }));
-          const list: any[] = (d as any).live_list ?? (d as any).list ?? (d as any).live_videos ?? [];
-          const idsOf = (x: any) => [x?.room_id, x?.live_id, x?.item_id, x?.id].filter(Boolean).map(String);
-          out.push({
-            pair: `${p.advertiser_id.slice(-4)}/${p.store_id.slice(-4)}`, type: i.identity_type,
-            user: i.user_name ?? i.display_name ?? null, error: (d as any).error, keys: Object.keys(d as any),
-            n: list.length, match_today: list.filter((x) => idsOf(x).some((v) => ourIds.has(v))).length,
-            first: list[0] ? shape(list[0]) : null,
-          });
-        }
+        const ids = await getGmvMaxIdentities(token, p.advertiser_id, p.store_id, b).catch(() => []);
+        perPair.push({ pair: `${p.advertiser_id.slice(-4)}/${p.store_id.slice(-4)}`, identities: ids.length,
+          types: [...new Set(ids.map((i) => i.identity_type))], first: kind === "identities" && ids[0] ? shape(ids[0]) : undefined });
+        for (const i of ids) if (!all.has(String(i.identity_id))) all.set(String(i.identity_id), { adv: p.advertiser_id, i });
       }
-      return NextResponse.json({ kind, today, our_lives_today: ourLives.length, our_creators_today: [...new Set(ourLives.map((l) => l.u))].slice(0, 30), out });
+      const creators = new Set(ourLives.map((l) => l.u).filter(Boolean) as string[]);
+      const byUser = new Map<string, any>();
+      for (const { i } of all.values()) if (i.user_name) byUser.set(String(i.user_name).toLowerCase(), i);
+      const withAvatar = [...creators].filter((c) => byUser.get(c)?.profile_image);
+      const livesWithAvatar = ourLives.filter((l) => l.u && byUser.get(l.u)?.profile_image).length;
+      const coverage = { identities: all.size, creators_today: creators.size, creators_with_identity: [...creators].filter((c) => byUser.has(c)).length,
+        creators_with_avatar: withAvatar.length, lives_today: ourLives.length, lives_with_avatar: livesWithAvatar,
+        missing: [...creators].filter((c) => !byUser.get(c)?.profile_image) };
+      if (kind === "identities") return NextResponse.json({ kind, today, coverage, perPair });
+      // /identity/live/get/ — today's creators first, then the rest, at most 24 calls.
+      const order = [...all.values()].filter(({ i }) => ["TT_USER", "BC_AUTH_TT"].includes(String(i.identity_type)))
+        .sort((x, y) => Number(creators.has(String(y.i.user_name).toLowerCase())) - Number(creators.has(String(x.i.user_name).toLowerCase())));
+      let calls = 0;
+      for (const { adv, i } of order) {
+        if (calls >= 24) break;
+        calls++;
+        const d = await ttFetch("/identity/live/get/", {
+          token, query: { advertiser_id: adv, identity_id: i.identity_id, identity_type: i.identity_type,
+            identity_authorized_bc_id: i.identity_type === "BC_AUTH_TT" ? i.identity_authorized_bc_id : undefined, cursor: 0 },
+        }).catch((e) => ({ error: err(e) }));
+        const list: any[] = (d as any).live_list ?? (d as any).list ?? (d as any).live_videos ?? (d as any).lives ?? [];
+        const idsOf = (x: any) => [x?.room_id, x?.live_id, x?.item_id, x?.id].filter(Boolean).map(String);
+        out.push({ type: i.identity_type, user: i.user_name ?? null, today_creator: creators.has(String(i.user_name).toLowerCase()),
+          error: (d as any).error, keys: Object.keys(d as any), n: list.length,
+          match_today: list.filter((x) => idsOf(x).some((v) => ourIds.has(v))).length, first: list[0] ? shape(list[0]) : null });
+      }
+      return NextResponse.json({ kind, today, coverage, out });
     }
     return NextResponse.json({ error: "kind?" }, { status: 400 });
   } catch (e) {

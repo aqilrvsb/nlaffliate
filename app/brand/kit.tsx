@@ -19,7 +19,7 @@ export type Connection = {
 };
 export type Base = {
   configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;
-  /** An active TikTok Shop connection with a shop picked: tabs show shop data instead of "Belum disambung". */
+  /** An active TikTok Shop connection with a shop picked (with or without GMV Max). */
   shop_active?: boolean;
   /** GMV Max has data to show (demo, or an ad account picked + synced). */
   ads_ready?: boolean;
@@ -30,8 +30,16 @@ export type Base = {
 export const Approx = createContext<string | null>(null);
 /** No GMV Max data (not linked, or linked with no ad account picked yet) but an active TikTok Shop: shop data. */
 export const shopMode = (d: Base | null | undefined) => !!d && !!d.shop_active && !d.ads_ready;
+/**
+ * Seller Center is the main LIVE source (Report LIVE, Ranking): a TikTok Shop is connected and the GMV Max
+ * side is not the seeded demo (demo logins keep their GMV Max demo rooms, unchanged).
+ */
+export const shopMain = (d: Base | null | undefined) => !!d && !!d.shop_active && !d.connection?.demo;
 /** GMV Max is linked but has no ad data yet (no ad account picked) — the ads hint says what to do. */
 export const AdsLinked = createContext(false);
+/** The brand's catalogue name(s) — the marketer tables' "Brand" column. */
+export const BrandName = createContext("");
+export const useBrandName = () => useContext(BrandName);
 export type Prev = { spend: number; gmv: number; orders: number; views?: number; lives?: number };
 
 /* ── Dates (Malaysia) ───────────────────────────────────────────── */
@@ -539,7 +547,8 @@ export function DataTable<T>({
                 {cols.map((c, i) => {
                   let v: unknown = null;
                   if (typeof c.total === "function") v = c.total(sorted);
-                  else if (c.total) v = sum(sorted, (r) => Number(c.get(r)));
+                  // A column with no value in any row (e.g. Seller Center figures without a shop) totals "—", not 0.
+                  else if (c.total) v = sorted.some((r) => c.get(r) != null) ? sum(sorted, (r) => Number(c.get(r) ?? 0)) : null;
                   return (
                     <td key={c.key} className={`px-3 py-2 ${c.right ? "text-right tabular-nums" : ""}`}>
                       {i === 0 && !c.total ? t("Jumlah") : c.total ? show(v, c.fmt, lang) : ""}

@@ -66,6 +66,10 @@ export type ShopLive = {
   shares: number | null; new_followers: number | null; ad_cost: number; ad_gmv: number; ad_match: string | null;
   campaign_name: string | null; source: "Iklan" | "Organik" | "Iklan belum disambung"; organic_est: number; gap_hours: string[];
   gap_note: string | null; reasons: string[];
+  /** GMV Max match: room LIVE views, campaign daily budget, ad account(s). */
+  ad_views?: number; ad_budget?: number | null; ad_account?: string | null;
+  /** Registered affiliate for this TikTok account (display only). */
+  affiliate?: string | null; marketer?: string | null;
 };
 export type LivesResp = ShopBase & { rows: ShopLive[]; prev: { lives: number; gmv: number } };
 type ProductRow = {
@@ -1143,8 +1147,16 @@ export function ShopLiveShare({ goTab }: { goTab: (k: string) => void }) {
 }
 
 /** Seconds a shop LIVE ran (end − start); 0 while TikTok has no end time for it. */
-export const liveSecs = (r: { started_at: string; ended_at: string | null }) =>
-  r.ended_at ? Math.max(0, (Date.parse(`${r.ended_at.replace(" ", "T")}Z`) - Date.parse(`${r.started_at.replace(" ", "T")}Z`)) / 1000) : 0;
+/**
+ * LIVE duration in seconds. Times are Malaysia wall clock; a LIVE still on air counts up to now (MYT),
+ * but only if it started in the last 24 h — an old row TikTok never closed must not inflate totals.
+ */
+export const liveSecs = (r: { started_at: string; ended_at: string | null }) => {
+  const start = Date.parse(`${r.started_at.replace(" ", "T").slice(0, 19)}Z`);
+  if (r.ended_at) return Math.max(0, (Date.parse(`${r.ended_at.replace(" ", "T").slice(0, 19)}Z`) - start) / 1000);
+  const nowWall = Date.now() + 8 * 3600_000;
+  return nowWall - start < 24 * 3600_000 ? Math.max(0, (nowWall - start) / 1000) : 0;
+};
 export const hoursMins = (secs: number) => { const m = Math.round(secs / 60); return { h: Math.floor(m / 60), m: m % 60 }; };
 
 function LiveSplit({ rows, goTab, off, connect }: {

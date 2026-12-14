@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertOctagon, AlertTriangle, Rocket, Star, GraduationCap, Target, Radio, Wallet, TrendingUp, Gauge, ShoppingBag,
   Eye, Film, Package, Users, UserX, Layers, Trophy, Link2, ClipboardList, BadgeCheck,
@@ -8,11 +8,13 @@ import {
 import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import { useT, useText, useLang } from "@/lib/lang";
 import {
-  type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMode, sum, useJson, useRange,
+  type Base, type Col, type Prev, AdsHint, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMain, shopMode, sum, useJson, useRange,
 } from "./kit";
 import {
-  type LivesResp, ShopBaseHint, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking, ShopTopPV,
+  type LivesResp, type ShopLive, ShopBaseHint, ShopFrame, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking, ShopTopPV,
+  accLabel, liveSecs, useShop,
 } from "./tabsShop";
+import type { TFn } from "@/lib/i18n";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -105,89 +107,187 @@ export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
 
 /* ── Ranking Akaun LIVE ───────────────────────────────────────────── */
 
+/** One TikTok account over the range — the marketer's "Reporting Live User" columns. */
 type Rank = {
-  acc: string; lives: number; secs: number; views: number; spend: number; gmv: number; orders: number;
-  roas: number; perHour: number; target: number | null; label: RankLabel;
+  acc: string; sub: string | null; types: string | null; lives: number; secs: number;
+  sales: number | null; viewers: number | null; items: number | null;
+  spend: number | null; gross: number | null; target: number | null; label: RankLabel;
 };
 type RankLabel = "Bintang" | "Atas sasaran" | "Perlu coaching" | "";
+const rankRoi = (r: Rank) => (r.spend && r.gross != null ? r.gross / r.spend : null);
 
 export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
-  const en = useLang() === "en";
   const { from, to } = useRange();
   const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
-  const cols: Col<Rank>[] = [
-    { key: "acc", label: t("Akaun TikTok"), get: (r) => r.acc, render: (r) => <span className="font-semibold text-ink">@{r.acc}</span> },
-    { key: "label", label: "Label", get: (r) => (r.label ? t(r.label) : null),
-      render: (r) => r.label === "Bintang"
-        ? <span className="chip bg-amber-100 text-amber-900"><Star className="h-3 w-3" aria-hidden="true" />{t("Bintang")}</span>
-        : r.label === "Atas sasaran"
-          ? <span className="chip bg-emerald-100 text-emerald-800"><Target className="h-3 w-3" aria-hidden="true" />{t("Atas sasaran")}</span>
-        : r.label === "Perlu coaching"
-          ? <span className="chip bg-red-100 text-red-800"><GraduationCap className="h-3 w-3" aria-hidden="true" />{t("Perlu coaching")}</span>
-          : <span className="text-muted-fg">—</span> },
-    { key: "lives", label: "LIVE", get: (r) => r.lives, fmt: "num", right: true, total: true },
-    // "Jam" here is a number of hours (the Reporting Sheet's "Jam" is an hour slot → t("Jam") = "Hour").
-    { key: "hours", label: en ? "Hours" : "Jam", get: (r) => r.secs / 3600, fmt: "dec", right: true, total: true },
-    { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
-    { key: "spend", label: "Spend", get: (r) => r.spend, fmt: "rm", right: true, total: true },
-    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
-    { key: "roas", label: "ROAS", get: (r) => r.roas, fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.spend) },
-    { key: "target", label: t("Sasaran ROI"), get: (r) => r.target, fmt: "dec", right: true },
-    { key: "perHour", label: t("GMV / jam"), get: (r) => r.perHour, fmt: "rm", right: true,
-      total: (rows) => { const s = sum(rows, (r) => r.secs); return s > 0 ? sum(rows, (r) => r.gmv) / (s / 3600) : 0; } },
-    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
-  ];
+  // A connected TikTok Shop is the main source (every LIVE, ads or not); GMV Max adds Spend / Gross / ROI.
+  if (shopMain(res.data))
+    return <ShopRanking goTab={goTab} targets={res.data?.targets ?? {}} linked={!!res.data?.connection} />;
   return (
-    <div className="space-y-4">
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopCreatorRanking goTab={goTab} />}>
+    <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
         const rooms = d.rooms ?? [];
-        const ranks = rankAccounts(rooms, d.targets ?? {});
-        const tot = { spend: sum(rooms, (r) => r.cost), gmv: sum(rooms, (r) => r.gross_revenue), orders: sum(rooms, (r) => r.orders) };
+        const ranks = rankRooms(rooms, d.targets ?? {});
         return (
           <>
-            <KpiRow {...tot} prev={d.prev} icons={ICONS}
-              extra={[{ Icon: Users, label: t("Akaun LIVE"), value: fmtNum(ranks.length), sub: t("{a} Bintang · {b} atas sasaran · {c} perlu coaching", { a: count(ranks, "Bintang"), b: count(ranks, "Atas sasaran"), c: count(ranks, "Perlu coaching") }) }]} />
-            <DataTable title={t("Ranking akaun LIVE (klik tajuk lajur untuk susun)")} rows={ranks} cols={cols}
-              csvName={`ranking-akaun-live-${from}_${to}.csv`} minWidth={1080} defaultSort={{ key: "gmv", dir: -1 }}
-              rowKey={(r) => r.acc} empty={t("Tiada LIVE GMV Max dalam julat tarikh ini.")} />
+            <RankKpis ranks={ranks} prev={d.prev} ads />
+            <RankTable ranks={ranks} from={from} to={to} />
             <Note>
-              {t("Sumber: room LIVE dari TikTok GMV Max (tempoh = live_duration). Sasaran = sasaran ROI TikTok akaun itu (jika tiada sasaran: 1).")}{" "}
-              <b>{t("Bintang")}</b> {t("= GMV dalam suku teratas dan ROAS ≥ sasaran.")}{" "}
-              <b>{t("Atas sasaran")}</b> {t("= ROAS ≥ sasaran tetapi GMV bukan suku teratas.")}{" "}
-              <b>{t("Perlu coaching")}</b> {t("= ada spend dan ROAS < 0.7 × sasaran, atau ROAS < 1.")}
+              {t("Tiada TikTok Shop disambung: setiap akaun dari room LIVE GMV Max (tempoh = live_duration). Sambung TikTok Shop untuk Jenis, Total Sales, Viewers & Items.")}{" "}
+              <RankLegend by="Gross Revenue" />
             </Note>
           </>
         );
       }}
     </Frame>
-    {!shopMode(res.data) && <ShopCreatorRanking goTab={goTab} />}
+  );
+}
+
+/** Ranking from the Seller Center LIVE list (same matched rows as Report LIVE, so the totals agree). */
+function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; targets: Record<string, number>; linked: boolean }) {
+  const t = useT();
+  const { from, to } = useRange();
+  const res = useShop<LivesResp>("lives", from, to);
+  const ads = !!res.data?.ads_ready;
+  const ranks = useMemo(() => rankLives(res.data?.rows ?? [], ads, targets, t), [res.data, ads, targets, t]);
+  return (
+    <div className="space-y-4">
+      {res.data && !ads && <AdsHint goTab={goTab} linked={linked} />}
+      <ShopFrame res={res} goTab={goTab} from={from} to={to} lives uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]}
+        what="ranking akaun LIVE kedai">
+        {(d) => (
+          <>
+            <RankKpis ranks={ranks} prev={d.prev} ads={ads} />
+            <RankTable ranks={ranks} from={from} to={to} />
+            <Note>
+              {t("Total Sales, Viewers, Items & Tempoh = Seller Center (setiap LIVE kedai, ikut @akaun). Spend, Gross Revenue & ROI = GMV Max yang dipadankan pada LIVE yang sama (seperti Report LIVE). ROI = Gross Revenue ÷ Spend.")}{" "}
+              {ads && <RankLegend by="Total Sales" />}
+            </Note>
+          </>
+        )}
+      </ShopFrame>
     </div>
   );
 }
 
-function rankAccounts(rooms: Room[], targets: Record<string, number>): Rank[] {
+function RankLegend({ by }: { by: string }) {
+  const t = useT();
+  return (
+    <>
+      {t("Sasaran = sasaran ROI TikTok akaun itu (jika tiada sasaran: 1).")}{" "}
+      <b>{t("Bintang")}</b> {t("= {by} dalam suku teratas dan ROI ≥ sasaran.", { by })}{" "}
+      <b>{t("Atas sasaran")}</b> {t("= ROI ≥ sasaran tetapi {by} bukan suku teratas.", { by })}{" "}
+      <b>{t("Perlu coaching")}</b> {t("= ada spend dan ROI < 0.7 × sasaran, atau ROI < 1.")}
+    </>
+  );
+}
+
+function RankKpis({ ranks, prev, ads }: { ranks: Rank[]; prev?: { lives?: number; gmv?: number; spend?: number }; ads: boolean }) {
+  const t = useT();
+  const shop = ranks.some((r) => r.sales != null);
+  const lives = sum(ranks, (r) => r.lives), sales = sum(ranks, (r) => r.sales ?? 0);
+  const spend = sum(ranks, (r) => r.spend ?? 0), gross = sum(ranks, (r) => r.gross ?? 0);
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <Kpi Icon={Users} label={t("Akaun LIVE")} value={fmtNum(ranks.length)} sub={ads
+        ? t("{a} Bintang · {b} atas sasaran · {c} perlu coaching", { a: count(ranks, "Bintang"), b: count(ranks, "Atas sasaran"), c: count(ranks, "Perlu coaching") })
+        : undefined} />
+      <Kpi Icon={Radio} label="Total Live" value={fmtNum(lives)} cur={prev?.lives != null ? lives : undefined} prev={prev?.lives} />
+      {shop && <Kpi Icon={TrendingUp} label="Total Sales" value={fmtRM(sales)} cur={prev?.gmv != null ? sales : undefined} prev={prev?.gmv} />}
+      {ads && <Kpi Icon={Wallet} label="Spend" value={fmtRM(spend)} neutral />}
+      {ads && <Kpi Icon={Gauge} label="ROI" value={spend > 0 ? fmtRoas(roas(gross, spend)) : "—"} sub={`Gross Revenue ${fmtRM(gross)}`} />}
+    </div>
+  );
+}
+
+function RankTable({ ranks, from, to }: { ranks: Rank[]; from: string; to: string }) {
+  const t = useT();
+  const cols: Col<Rank>[] = [
+    { key: "acc", label: "Live User", get: (r) => r.acc, render: (r) => (
+      <span className="block max-w-[230px]">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-semibold text-ink" title={`@${r.acc}`}>@{r.acc}</span>
+          {r.label === "Bintang" && <Star className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label={t("Bintang")} />}
+        </span>
+        {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
+        {r.label && r.label !== "Bintang" && (
+          <span className={`chip mt-0.5 !py-0 text-[10px] ${r.label === "Atas sasaran" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
+            {r.label === "Atas sasaran" ? <Target className="h-3 w-3" aria-hidden="true" /> : <GraduationCap className="h-3 w-3" aria-hidden="true" />}{t(r.label)}
+          </span>
+        )}
+      </span>
+    ) },
+    { key: "types", label: t("Jenis"), get: (r) => r.types, className: "whitespace-nowrap text-xs" },
+    { key: "lives", label: "Total Live", get: (r) => r.lives, fmt: "num", right: true, total: true },
+    { key: "sales", label: "Total Sales", get: (r) => r.sales, fmt: "rm", right: true, total: true, className: "font-semibold" },
+    { key: "viewers", label: "Viewers", get: (r) => r.viewers, fmt: "num", right: true, total: true },
+    { key: "items", label: "Items", get: (r) => r.items, fmt: "num", right: true, total: true },
+    { key: "secs", label: t("Tempoh"), get: (r) => r.secs, fmt: "dur", right: true, total: true },
+    { key: "spend", label: "Spend", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "gross", label: "Gross Revenue", get: (r) => r.gross, fmt: "rm", right: true, total: true },
+    { key: "roi", label: "ROI", get: rankRoi, fmt: "roas", right: true,
+      total: (rows) => { const s = sum(rows, (r) => r.spend ?? 0); return s > 0 ? roas(sum(rows, (r) => r.gross ?? 0), s) : null; } },
+  ];
+  const hasSales = ranks.some((r) => r.sales != null);
+  return (
+    <DataTable title={t("Ranking akaun LIVE (klik tajuk lajur untuk susun)")} rows={ranks} cols={cols}
+      csvName={`ranking-akaun-live-${from}_${to}.csv`} minWidth={1180}
+      defaultSort={{ key: hasSales ? "sales" : "gross", dir: -1 }}
+      rowKey={(r) => r.acc} empty={t("Tiada LIVE dalam julat tarikh ini.")} />
+  );
+}
+
+/** Seller Center LIVEs (with their GMV Max match) → one row per @account. */
+function rankLives(rows: ShopLive[], ads: boolean, targets: Record<string, number>, t: TFn): Rank[] {
+  const m = new Map<string, Rank & { typeSet: Set<string> }>();
+  for (const l of rows) {
+    const acc = l.creator_username || l.creator_nickname || "—";
+    const k = acc.toLowerCase();
+    const a = m.get(k) ?? {
+      acc, sub: null, types: null, typeSet: new Set<string>(), lives: 0, secs: 0, sales: 0, viewers: 0, items: 0,
+      spend: ads ? 0 : null, gross: ads ? 0 : null,
+      target: targets[l.creator_nickname ?? ""] ?? targets[acc] ?? null, label: "" as RankLabel,
+    };
+    a.lives += 1; a.secs += liveSecs(l);
+    a.sales! += l.gmv; a.viewers! += l.viewers; a.items! += l.items_sold;
+    if (ads && l.ad_match) { a.spend! += l.ad_cost; a.gross! += l.ad_gmv; }
+    if (l.account_type) a.typeSet.add(l.account_type);
+    a.sub = a.sub ?? (l.affiliate ? `Affiliate: ${l.affiliate}` : l.creator_nickname && l.creator_nickname !== acc ? l.creator_nickname : null);
+    m.set(k, a);
+  }
+  const list = [...m.values()].map(({ typeSet, ...a }) => ({ ...a, types: [...typeSet].map((x) => accLabel(t, x)).join(", ") || null }));
+  return withLabels(list, (a) => a.sales ?? 0);
+}
+
+/** GMV Max rooms (no TikTok Shop connected) → one row per account. */
+function rankRooms(rooms: Room[], targets: Record<string, number>): Rank[] {
   const m = new Map<string, Rank>();
   for (const r of rooms) {
     const acc = r.tt_account_name || "—";
-    const a = m.get(acc) ?? { acc, lives: 0, secs: 0, views: 0, spend: 0, gmv: 0, orders: 0, roas: 0, perHour: 0, target: targets[acc] ?? null, label: "" as const };
-    a.lives += 1; a.secs += durationToSeconds(r.duration); a.views += r.live_views;
-    a.spend += r.cost; a.gmv += r.gross_revenue; a.orders += r.orders;
+    const a = m.get(acc) ?? {
+      acc, sub: r.affiliate ? `Affiliate: ${r.affiliate}` : null, types: null, lives: 0, secs: 0,
+      sales: null, viewers: null, items: null, spend: 0, gross: 0, target: targets[acc] ?? null, label: "" as RankLabel,
+    };
+    a.lives += 1; a.secs += durationToSeconds(r.duration);
+    a.spend! += r.cost; a.gross! += r.gross_revenue;
     m.set(acc, a);
   }
-  const list = [...m.values()].map((a) => ({ ...a, roas: roas(a.gmv, a.spend), perHour: a.secs > 0 ? a.gmv / (a.secs / 3600) : 0 }));
-  const byGmv = [...list].map((a) => a.gmv).sort((x, y) => y - x);
-  const q = byGmv.length ? byGmv[Math.max(0, Math.ceil(byGmv.length / 4) - 1)] : 0;
-  return list.map((a) => ({ ...a, label: rankLabel(a, q) }));
+  return withLabels([...m.values()], (a) => a.gross ?? 0);
 }
 
-/** Star / on-target / needs-coaching, against the account's own TikTok target ROI (1 when none). */
-function rankLabel(a: { gmv: number; spend: number; roas: number; target: number | null }, topQuartileGmv: number): RankLabel {
-  if (a.spend <= 0) return "";
+/** Star / on-target / needs-coaching: ROI against the account's own TikTok target ROI (1 when none). */
+function withLabels(list: Rank[], size: (a: Rank) => number): Rank[] {
+  const sizes = list.map(size).sort((x, y) => y - x);
+  const q = sizes.length ? sizes[Math.max(0, Math.ceil(sizes.length / 4) - 1)] : 0;
+  return list.map((a) => ({ ...a, label: rankLabel(a, size(a), q) }));
+}
+
+function rankLabel(a: Rank, size: number, topQuartile: number): RankLabel {
+  const roi = rankRoi(a);
+  if (!a.spend || a.spend <= 0 || roi == null) return "";
   const target = a.target ?? 1;
-  if (a.roas >= target) return a.gmv > 0 && a.gmv >= topQuartileGmv ? "Bintang" : "Atas sasaran";
-  if (a.roas < 1 || a.roas < 0.7 * target) return "Perlu coaching";
+  if (roi >= target) return size > 0 && size >= topQuartile ? "Bintang" : "Atas sasaran";
+  if (roi < 1 || roi < 0.7 * target) return "Perlu coaching";
   return "";
 }
 

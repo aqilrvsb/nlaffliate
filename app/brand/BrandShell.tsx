@@ -16,7 +16,7 @@ import { LangToggle, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
   type Base, type Col, type Prev, AdsHint, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
-  SpendGmvChart, SyncStamp, fmtRoas, roas, shopMode, sum, todayMY, useJson, useRange,
+  BrandName, SpendGmvChart, SyncStamp, fmtRoas, roas, shopMain, shopMode, sum, todayMY, useBrandName, useJson, useRange,
 } from "./kit";
 import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
 import {
@@ -114,9 +114,13 @@ const hm = (s: string | null) => (s ? s.slice(11, 16) : "");
  * A login with no catalogue brand (only its own name, `own`) has no known product → "—".
  */
 function productOf(r: Room, catalogue: Cat[]): string {
+  return productName(r.campaign_name || r.live_name, catalogue);
+}
+/** Same, from a campaign / LIVE name (no ad campaign → the first catalogue brand). */
+function productName(name: string | null | undefined, catalogue: Cat[]): string {
   const real = catalogue.filter((c) => !c.own);
-  const name = (r.campaign_name || r.live_name || "").toLowerCase();
-  const hit = real.find((c) => name.includes(c.name.toLowerCase()));
+  const n = (name || "").toLowerCase();
+  const hit = real.find((c) => n.includes(c.name.toLowerCase()));
   return (hit ?? real[0])?.name?.toUpperCase() ?? "—";
 }
 
@@ -155,6 +159,8 @@ export default function BrandShell({
   const active = ALL_TABS.find((tab) => tab.key === key) ?? ALL_TABS[0];
   const [navOpen, setNavOpen] = useState(false);
   const [demo, setDemo] = useState<boolean>(initialDemo);
+  // "Brand" column of the marketer tables: the catalogue brand(s), else the login's own name.
+  const brandLabel = (catalogue.filter((c) => !c.own).map((c) => c.name).join(" / ") || catalogue[0]?.name || "").toUpperCase();
   const { from, to, setRange } = useRange();
   const [open, setOpen] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(GROUPS.map((g) => [g.key, g.children.some((c) => c.key === key) || g.key === "g-live"]))
@@ -314,6 +320,7 @@ export default function BrandShell({
 
           {active.dated && <DateBar from={from} to={to} onChange={setRange} />}
 
+          <BrandName.Provider value={brandLabel}>
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
           {active.key === "tindakan" && <ActionsTab goTab={goTab} />}
           {active.key === "report" && <ReportTab catalogue={catalogue} goTab={goTab} />}
@@ -336,6 +343,7 @@ export default function BrandShell({
           {active.key === "ttam" && <TtamTab goTab={goTab} />}
           {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
+          </BrandName.Provider>
         </div>
       </main>
     </div>
@@ -433,12 +441,20 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     }
   }, [reloadAds, reloadShop, t]);
 
-  // Pull once on open, then every 60 s (the server throttles TikTok calls per brand).
+  // Pull once on open, then every 60 s (the server throttles TikTok calls per brand). The effect runs
+  // once (latest refresh via a ref); a remount / reload within 10 s of the last open-pull skips it.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   useEffect(() => {
-    refresh(false);
-    const id = setInterval(() => refresh(false), 60_000);
+    let recent = false;
+    try {
+      recent = Date.now() - Number(sessionStorage.getItem("nl-live-pull") || 0) < 10_000;
+      sessionStorage.setItem("nl-live-pull", String(Date.now()));
+    } catch {}
+    if (!recent) refreshRef.current(false);
+    const id = setInterval(() => refreshRef.current(false), 60_000);
     return () => clearInterval(id);
-  }, [refresh]);
+  }, []);
   useTick(1000);
 
   const data = ads.data;
@@ -464,7 +480,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       if (s && !onAir(s, now)) continue; // Seller Center already has its end time
       const upd = [s?.synced_at ? wallT(s.synced_at) : null, r.synced_at].filter(Boolean).sort().pop() ?? null;
       out.push({
-        key: s ? `s${s.live_id}` : `r${r.id}`, account: s?.creator_username || r.tt_account_name || "—",
+        key: `l${s?.live_id ?? r.room_id ?? r.id}`, account: s?.creator_username || r.tt_account_name || "—",
         nickname: s?.creator_nickname ?? (s ? null : null), username: s?.creator_username ?? null,
         type: s?.account_type ?? null, started: r.launched_at || wallT(s?.started_at) || now,
         gmv: Math.max(r.gross_revenue, s?.gmv ?? 0), views: Math.max(r.live_views, s?.views ?? 0),
@@ -476,7 +492,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       if (used.has(s.live_id) || !onAir(s, now)) continue;
       used.add(s.live_id);
       out.push({
-        key: `s${s.live_id}`, account: s.creator_username || "—", nickname: s.creator_nickname ?? null,
+        key: `l${s.live_id}`, account: s.creator_username || "—", nickname: s.creator_nickname ?? null,
         username: s.creator_username ?? null, type: s.account_type,
         started: wallT(s.started_at)!, gmv: s.gmv, views: s.views, viewers: s.viewers, orders: s.orders, items: s.items_sold,
         room: null, product: "—", updated: wallT(s.synced_at), demo: !!shop?.shop?.demo,
@@ -533,7 +549,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
           </p>
         </div>
         <button className="btn-ghost !py-2" onClick={() => refresh(true)} disabled={pulling} aria-busy={pulling}>
-          <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{pulling ? t("Memuat…") : t("Muat semula")}
+          <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{pulling ? t("Memuat semula…") : t("Muat semula")}
         </button>
       </div>
 
@@ -653,133 +669,203 @@ function slotLabel(h: number, t: TFn): string {
 const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
 
 /**
- * Group finished rooms by the hour they ended (rounded to the nearest hour),
- * producing the owner's WhatsApp format, one block per account.
+ * One LIVE in the report — the marketer's "Reporting Affiliate" columns. Seller Center is the main
+ * source (Total Sales, Viewers, Items, time); GMV Max only adds Budget / Spend / Gross / ROI.
  */
-function waGroups(rooms: Room[], catalogue: Cat[], t: TFn, noAds = false) {
-  const groups = new Map<string, { key: string; title: string; rooms: Room[] }>();
-  for (const r of rooms) {
-    if (r.live_status !== "END" || !r.ended_at) continue;
-    const e = new Date(`${r.ended_at}Z`);
+type RepRow = {
+  key: string; user: string; sub: string | null; date: string; start: string; end: string | null;
+  sales: number | null; viewers: number | null; items: number | null; secs: number;
+  budget: number | null; spend: number | null; gross: number | null;
+  /** WhatsApp "View": GMV Max LIVE views when the LIVE has an ad match (as in Ads Manager), else the shop's. */
+  views: number; adAccount: string | null; product: string;
+};
+const repRoi = (r: RepRow) => (r.spend && r.gross != null ? r.gross / r.spend : null);
+
+/** A Seller Center LIVE (+ its GMV Max match when ads are connected). */
+function scRow(l: ShopLive, ads: boolean, catalogue: Cat[]): RepRow {
+  const matched = ads && !!l.ad_match;
+  const nick = l.creator_nickname && l.creator_nickname !== l.creator_username ? l.creator_nickname : null;
+  return {
+    key: `s${l.live_id}`, user: l.creator_username || l.creator_nickname || "—",
+    sub: l.affiliate ? `Affiliate: ${l.affiliate}` : nick,
+    date: l.date, start: l.started_at, end: l.ended_at,
+    sales: l.gmv, viewers: l.viewers, items: l.items_sold, secs: liveSecs(l),
+    budget: matched ? l.ad_budget ?? null : null, spend: matched ? l.ad_cost : null, gross: matched ? l.ad_gmv : null,
+    views: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views, adAccount: matched ? l.ad_account ?? null : null,
+    product: productName(l.campaign_name, catalogue),
+  };
+}
+
+/** A GMV Max room (brand with ads but no TikTok Shop connected: no Seller Center figures). */
+function roomRow(r: Room, catalogue: Cat[]): RepRow {
+  const start = (r.launched_at || "").replace("T", " ");
+  const end = r.live_status === "END" && r.ended_at ? r.ended_at.replace("T", " ") : null;
+  const secs = start ? Math.max(0, ((end ? wallMs(end) : wallMs(nowWall())) - wallMs(start)) / 1000) : 0;
+  return {
+    key: `r${r.id}`, user: r.tt_account_name || "—", sub: r.affiliate ? `Affiliate: ${r.affiliate}` : null,
+    date: start.slice(0, 10), start, end, sales: null, viewers: null, items: null, secs,
+    budget: null, spend: r.cost, gross: r.gross_revenue, views: r.live_views,
+    adAccount: r.advertiser_name || r.advertiser_id, product: productOf(r, catalogue),
+  };
+}
+
+/** The marketer columns, in the marketer's order (+ Ad Account last). */
+function repCols(t: TFn, brand: string): Col<RepRow>[] {
+  return [
+    { key: "user", label: "Live User", get: (r) => r.user, render: (r) => (
+      <span className="block max-w-[220px]">
+        <span className="block truncate font-semibold text-ink" title={`@${r.user}`}>@{r.user}</span>
+        {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
+      </span>
+    ) },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap tabular-nums" },
+    { key: "time", label: t("Masa"), get: (r) => `${hm(r.start.replace(" ", "T"))}–${r.end ? hm(r.end.replace(" ", "T")) : "LIVE"}`,
+      render: (r) => (
+        <span className="whitespace-nowrap tabular-nums">
+          {fmtTime(r.start.slice(11, 16))} – {r.end ? fmtTime(r.end.slice(11, 16)) : <span className="chip bg-red-100 text-red-700">LIVE</span>}
+        </span>
+      ) },
+    { key: "sales", label: "Total Sales", get: (r) => r.sales, fmt: "rm", right: true, total: true, className: "font-semibold" },
+    { key: "viewers", label: "Viewers", get: (r) => r.viewers, fmt: "num", right: true, total: true },
+    { key: "items", label: "Items", get: (r) => r.items, fmt: "num", right: true, total: true },
+    { key: "dur", label: t("Tempoh"), get: (r) => r.secs, fmt: "dur", right: true, total: true },
+    { key: "budget", label: "Budget", get: (r) => r.budget, fmt: "rm", right: true },
+    { key: "spend", label: "Spend", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "gross", label: "Gross", get: (r) => r.gross, fmt: "rm", right: true, total: true },
+    { key: "roi", label: "ROI", get: repRoi, fmt: "roas", right: true, className: "font-semibold",
+      total: (rows) => { const s = sum(rows, (r) => r.spend ?? 0); return s > 0 ? roas(sum(rows, (r) => r.gross ?? 0), s) : null; } },
+    { key: "adacc", label: t("Akaun Iklan"), get: (r) => r.adAccount, className: "max-w-[180px] truncate text-xs text-muted-fg" },
+  ];
+}
+
+/**
+ * Group finished LIVEs by the hour they ended (rounded to the nearest hour) into the owner's
+ * WhatsApp format, one block per account. GMV = Total Sales (Seller Center) when the shop is
+ * connected; ROAS = ROI (GMV Max Gross ÷ Spend).
+ */
+function waGroups(rows: RepRow[], t: TFn) {
+  const groups = new Map<string, { key: string; title: string; rows: RepRow[] }>();
+  for (const r of rows) {
+    if (!r.end) continue;
+    const e = new Date(`${r.end.replace(" ", "T").slice(0, 19)}Z`);
     e.setUTCMinutes(e.getUTCMinutes() + 30);
     const h = e.getUTCHours();
     const key = `${e.toISOString().slice(0, 10)} ${String(h).padStart(2, "0")}`;
     const title = t("REPORT TAMAT LIVE {slot} ({d}/{m})", { slot: slotLabel(h, t), d: e.getUTCDate(), m: e.getUTCMonth() + 1 });
-    if (!groups.has(key)) groups.set(key, { key, title, rooms: [] });
-    groups.get(key)!.rooms.push(r);
+    if (!groups.has(key)) groups.set(key, { key, title, rows: [] });
+    groups.get(key)!.rows.push(r);
   }
   return [...groups.values()]
     .sort((a, b) => b.key.localeCompare(a.key))
     .map((g) => ({
-      ...g,
+      key: g.key, title: g.title, n: g.rows.length,
       text: [
         g.title,
-        ...g.rooms.map((r) => [
-          "",
-          `${t("Produk")}: ${productOf(r, catalogue)}`,
-          `Acc : ${r.tt_account_name || "—"}`,
-          `View : ${Math.round(r.live_views)}`,
-          `Spend: ${noAds ? "—" : `RM${r.cost.toFixed(2)}`}`,
-          `GMV: ${waMoney(r.gross_revenue)}`,
-          `ROAS: ${noAds ? "—" : fmtRoas(r.roi)}`,
-        ].join("\n")),
+        ...g.rows.map((r) => {
+          const roi = repRoi(r);
+          return [
+            "",
+            `${t("Produk")}: ${r.product}`,
+            `Acc : ${r.user}`,
+            `View : ${Math.round(r.views)}`,
+            `Spend: ${r.spend == null ? "—" : `RM${r.spend.toFixed(2)}`}`,
+            `GMV: ${waMoney(r.sales ?? r.gross ?? 0)}`,
+            `ROAS: ${roi == null ? "—" : fmtRoas(roi)}`,
+          ].join("\n");
+        }),
       ].join("\n"),
     }));
 }
 
-function exportCsv(rooms: Room[], catalogue: Cat[], from: string, to: string, t: TFn) {
-  const head = ["Tarikh", "Mula", "Tamat", "Status", "Produk", "Akaun TikTok", "Akaun Iklan", "Kempen", "Room ID",
-    "Views", "Spend (RM)", "GMV (RM)", "ROAS", "Orders", "Affiliate (padanan)", "Data"].map((h) => t(h));
-  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = rooms.map((r) => [
-    r.launched_at?.slice(0, 10), hm(r.launched_at), hm(r.ended_at), r.live_status, productOf(r, catalogue),
-    r.tt_account_name, r.advertiser_name || r.advertiser_id, r.campaign_name, r.room_id,
-    Math.round(r.live_views), r.cost.toFixed(2), r.gross_revenue.toFixed(2), r.roi.toFixed(2), r.orders,
-    r.affiliate ?? "", r.demo ? t("DEMO") : "TikTok API",
-  ].map(esc).join(","));
-  const blob = new Blob(["﻿" + [head.map(esc).join(","), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `report-live-${from}_${to}.csv`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+/** LIVE count, Total Sales, Viewers, hours; + Spend / Gross / ROI / Items once GMV Max is in. */
+function ReportKpis({ rows, prev, ads }: { rows: RepRow[]; prev?: { lives?: number; gmv?: number; spend?: number }; ads: boolean }) {
+  const t = useT();
+  const shop = rows.some((r) => r.sales != null);
+  const sales = sum(rows, (r) => r.sales ?? 0), spend = sum(rows, (r) => r.spend ?? 0), gross = sum(rows, (r) => r.gross ?? 0);
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <Kpi Icon={Radio} label="LIVE" value={fmtNum(rows.length)} cur={prev?.lives != null ? rows.length : undefined} prev={prev?.lives} />
+      {shop && <Kpi Icon={TrendingUp} label="Total Sales" value={fmtRM(sales)} cur={prev?.gmv != null ? sales : undefined} prev={prev?.gmv} />}
+      {shop && <Kpi Icon={Users} label="Viewers" value={fmtNum(sum(rows, (r) => r.viewers ?? 0))} />}
+      <Kpi Icon={Clock} label={t("Jam LIVE")} value={t("{h}j {m}m", hoursMins(sum(rows, (r) => r.secs)))} />
+      {ads && <Kpi Icon={Wallet} label="Spend" value={fmtRM(spend)} cur={prev?.spend != null ? spend : undefined} prev={prev?.spend} neutral />}
+      {ads && <Kpi Icon={TrendingUp} label="Gross" value={fmtRM(gross)} />}
+      {ads && <Kpi Icon={Gauge} label="ROI" value={spend > 0 ? fmtRoas(roas(gross, spend)) : "—"} />}
+      {shop && <Kpi Icon={ShoppingBag} label="Items" value={fmtNum(sum(rows, (r) => r.items ?? 0))} />}
+    </div>
+  );
+}
+
+/** Buttons + WhatsApp block + KPIs + table, shared by both sources. */
+function ReportBody({ rows, prev, ads, from, to }: {
+  rows: RepRow[]; prev?: { lives?: number; gmv?: number; spend?: number }; ads: boolean; from: string; to: string;
+}) {
+  const t = useT();
+  const brand = useBrandName();
+  const [showWa, setShowWa] = useState(false);
+  const groups = useMemo(() => waGroups(rows, t), [rows, t]);
+  const cols = useMemo(() => repCols(t, brand), [t, brand]);
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn !py-2" onClick={() => setShowWa((v) => !v)} disabled={groups.length === 0}
+          title={groups.length === 0 ? t("Tiada LIVE yang sudah tamat dalam julat ini") : ""}>
+          <Copy className="h-4 w-4" aria-hidden="true" />{t("Salin format WhatsApp")}
+        </button>
+      </div>
+      {showWa && groups.length > 0 && <WaBlock groups={groups} />}
+      <ReportKpis rows={rows} prev={prev} ads={ads} />
+      <DataTable title={t("Report LIVE — setiap sesi")} rows={rows} cols={cols} rowKey={(r) => r.key} minWidth={1320}
+        csvName={`report-live-${from}_${to}.csv`} empty={t("Tiada LIVE dalam julat tarikh ini.")} />
+    </>
+  );
 }
 
 function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
-  const [showWa, setShowWa] = useState(false);
-  const rooms = res.data?.rooms ?? [];
-  const groups = useMemo(() => waGroups(rooms, catalogue, t), [rooms, catalogue, t]);
-
+  const rows = useMemo(() => (res.data?.rooms ?? []).map((r) => roomRow(r, catalogue)), [res.data, catalogue]);
+  // A connected TikTok Shop is the main source: every LIVE (ads or not), GMV Max matched onto it.
+  if (shopMain(res.data))
+    return <ScReport catalogue={catalogue} goTab={goTab} linked={!!res.data?.connection} />;
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopReport catalogue={catalogue} goTab={goTab} />}>
+    <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => (
         <>
-          <div className="flex flex-wrap gap-2">
-            <button className="btn !py-2" onClick={() => setShowWa((v) => !v)} disabled={groups.length === 0}
-              title={groups.length === 0 ? t("Tiada LIVE yang sudah tamat dalam julat ini") : ""}>
-              <Copy className="h-4 w-4" aria-hidden="true" />{t("Salin format WhatsApp")}
-            </button>
-            <button className="btn-ghost !py-2" onClick={() => exportCsv(rooms, catalogue, from, to, t)} disabled={rooms.length === 0}>
-              <Download className="h-4 w-4" aria-hidden="true" />Export CSV
-            </button>
-          </div>
-
-          {showWa && groups.length > 0 && <WaBlock groups={groups} />}
-
-          <RoomTotals rooms={rooms} prev={d.prev} />
-
-          <div className="glass overflow-x-auto rounded-2xl">
-            <table className="w-full min-w-[980px] text-sm">
-              <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
-                <tr>
-                  <th className="px-3 py-3 font-semibold">{t("Tarikh")}</th>
-                  <th className="px-3 py-3 font-semibold">{t("Produk")}</th>
-                  <th className="px-3 py-3 font-semibold">Acc</th>
-                  <th className="px-3 py-3 text-right font-semibold">View</th>
-                  <th className="px-3 py-3 text-right font-semibold">Spend</th>
-                  <th className="px-3 py-3 text-right font-semibold">GMV</th>
-                  <th className="px-3 py-3 text-right font-semibold">ROAS</th>
-                  <th className="px-3 py-3 text-right font-semibold">Orders</th>
-                  <th className="px-3 py-3 font-semibold">{t("Mula – Tamat")}</th>
-                  <th className="px-3 py-3 font-semibold">{t("Akaun Iklan")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rooms.length === 0 ? (
-                  <tr><td colSpan={10} className="px-4 py-8 text-center text-muted-fg">{t("Tiada LIVE GMV Max dalam julat tarikh ini.")}</td></tr>
-                ) : rooms.map((r) => (
-                  <tr key={r.id} className="border-b border-line/60 last:border-0 hover:bg-primary/[0.03]">
-                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{fmtDate(r.launched_at?.slice(0, 10))}</td>
-                    <td className="px-3 py-2.5">
-                      <p className="font-semibold text-ink">{productOf(r, catalogue)}</p>
-                      <p className="max-w-[200px] truncate text-xs text-muted-fg" title={r.campaign_name ?? ""}>{r.campaign_name}</p>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <p className="font-semibold text-ink">@{r.tt_account_name || "—"}</p>
-                      {r.affiliate && <p className="max-w-[200px] truncate text-xs text-muted-fg">Affiliate: {r.affiliate}</p>}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(r.live_views)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtRM(r.cost)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtRM(r.gross_revenue)}</td>
-                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmtRoas(r.roi)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(r.orders)}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
-                      {fmtTime(hm(r.launched_at))} – {r.live_status === "ONGOING"
-                        ? <span className="chip bg-red-100 text-red-700">LIVE</span>
-                        : fmtTime(hm(r.ended_at)) || "—"}
-                    </td>
-                    <td className="max-w-[180px] truncate px-3 py-2.5 text-xs text-muted-fg" title={r.advertiser_id}>{r.advertiser_name || r.advertiser_id}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ReportBody rows={rows} prev={d.prev} ads from={from} to={to} />
+          <Note>{t("Tiada TikTok Shop disambung: setiap LIVE datang dari GMV Max (Spend, Gross, ROI). Sambung TikTok Shop untuk Total Sales, Viewers & Items dari Seller Center.")}</Note>
         </>
       )}
     </Frame>
+  );
+}
+
+/** Report LIVE from the Seller Center LIVE list, with GMV Max spend / gross / ROI matched in. */
+function ScReport({ catalogue, goTab, linked }: { catalogue: Cat[]; goTab: (k: string) => void; linked: boolean }) {
+  const t = useT();
+  const { from, to } = useRange();
+  const res = useShop<LivesResp>("lives", from, to);
+  const ads = !!res.data?.ads_ready;
+  const rows = useMemo(() => (res.data?.rows ?? []).map((l) => scRow(l, ads, catalogue)), [res.data, ads, catalogue]);
+  return (
+    <div className="space-y-4">
+      {res.data && !ads && <AdsHint goTab={goTab} linked={linked} />}
+      <ShopFrame res={res} goTab={goTab} from={from} to={to} lives uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]}
+        what="setiap LIVE kedai (rasmi, marketing & affiliate)">
+        {(d) => (
+          <>
+            <ReportBody rows={rows} prev={d.prev} ads={ads} from={from} to={to} />
+            <Note>
+              {ads
+                ? t("Total Sales, Viewers & Items = Seller Center (setiap LIVE kedai). Budget, Spend, Gross & ROI = GMV Max, dipadankan ikut ID LIVE, atau akaun + masa; \"—\" = LIVE tanpa iklan. ROI = Gross ÷ Spend. Format WhatsApp: GMV = Total Sales, ROAS = ROI.")
+                : t("Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga GMV Max disambung.")}
+            </Note>
+          </>
+        )}
+      </ShopFrame>
+    </div>
   );
 }
 
@@ -928,7 +1014,7 @@ function AggTable({ title, rows, label }: { title: string; rows: Agg[]; label: (
 /* ── Report LIVE & Ringkasan from the TikTok Shop LIVE list (no GMV Max) ── */
 
 /** The WhatsApp copy block (one card per end-of-LIVE slot). */
-function WaBlock({ groups }: { groups: { key: string; title: string; rooms: Room[]; text: string }[] }) {
+function WaBlock({ groups }: { groups: { key: string; title: string; n: number; text: string }[] }) {
   const t = useT();
   return (
     <div className="glass space-y-3 rounded-2xl p-4">
@@ -942,7 +1028,7 @@ function WaBlock({ groups }: { groups: { key: string; title: string; rooms: Room
         {groups.map((g) => (
           <div key={g.key} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <p className="min-w-0 text-xs font-bold text-ink">{g.title} · {t("{n} akaun", { n: g.rooms.length })}</p>
+              <p className="min-w-0 text-xs font-bold text-ink">{g.title} · {t("{n} akaun", { n: g.n })}</p>
               <button className="btn shrink-0 !px-2.5 !py-1 text-xs" onClick={() => copyText(g.text, t)}>
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin")}
               </button>
@@ -954,39 +1040,6 @@ function WaBlock({ groups }: { groups: { key: string; title: string; rooms: Room
       <p className="text-xs text-muted-fg">{t("Hanya menyalin teks — tiada mesej dihantar.")}</p>
     </div>
   );
-}
-
-/** A shop LIVE as a report "room" (for the WhatsApp format): View + GMV from the shop, no spend. */
-function shopRoom(s: ShopLive): Room {
-  const w = (x: string | null) => (x ? x.replace(" ", "T").slice(0, 19) : null);
-  return {
-    id: 0, advertiser_id: "", advertiser_name: null, store_id: null, campaign_id: "", campaign_name: null, room_id: s.live_id,
-    tt_account_name: s.creator_username, live_name: s.title, live_status: s.ended_at ? "END" : "ONGOING", duration: null,
-    demo: false, launched_at: w(s.started_at), ended_at: w(s.ended_at), synced_at: null, live_views: s.views, cost: 0,
-    gross_revenue: s.gmv, roi: 0, orders: s.orders, affiliate: null, marketer: null,
-  };
-}
-
-/** Columns of a per-session shop LIVE table (Report LIVE without GMV Max). */
-function shopSessionCols(t: TFn): Col<ShopLive>[] {
-  return [
-    { key: "start", label: t("Tarikh"), get: (r) => r.started_at, render: (r) => (
-      <span className="whitespace-nowrap tabular-nums">{fmtDate(r.date)}<br />
-        <span className="text-xs text-muted-fg">{r.started_at.slice(11, 16)}–{r.ended_at ? r.ended_at.slice(11, 16) : "?"}</span></span>
-    ) },
-    { key: "acc", label: t("Akaun"), get: (r) => r.creator_username, render: (r) => (
-      <span className="block max-w-[200px]">
-        <span className="block truncate font-semibold text-ink">@{r.creator_username || "—"}</span>
-        <span className="text-xs text-muted-fg">{accLabel(t, r.account_type)}</span>
-      </span>
-    ) },
-    { key: "dur", label: t("Tempoh"), get: (r) => liveSecs(r), fmt: "dur", right: true, total: true },
-    { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
-    { key: "viewers", label: t("Penonton"), get: (r) => r.viewers, fmt: "num", right: true, total: true },
-    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
-    { key: "items", label: t("Item"), get: (r) => r.items_sold, fmt: "num", right: true, total: true },
-    { key: "orders", label: t("Pesanan"), get: (r) => r.orders, fmt: "num", right: true, total: true },
-  ];
 }
 
 /** LIVE totals from shop sessions (no spend / ROAS). */
@@ -1003,37 +1056,6 @@ function ShopLiveKpis({ rows, prev }: { rows: ShopLive[]; prev?: { lives: number
       <Kpi Icon={TrendingUp} label="GMV" value={fmtRM(gmv)} cur={prev && gmv} prev={prev?.gmv} />
       <Kpi Icon={ShoppingBag} label="Orders" value={fmtNum(sum(rows, (r) => r.orders))} />
     </div>
-  );
-}
-
-/** Report LIVE from the TikTok Shop LIVE list (no GMV Max): one row per session + the WhatsApp copy. */
-function ShopReport({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
-  const t = useT();
-  const { from, to } = useRange();
-  const res = useShop<LivesResp>("lives", from, to);
-  const [showWa, setShowWa] = useState(false);
-  const lives = useMemo(() => res.data?.rows ?? [], [res.data]);
-  const groups = useMemo(() => waGroups(lives.map(shopRoom), catalogue, t, true), [lives, catalogue, t]);
-  return (
-    <ShopFrame res={res} goTab={goTab} from={from} to={to} lives uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]}
-      what="setiap LIVE kedai (rasmi, marketing & affiliate)">
-      {(d) => (
-        <>
-          <div className="flex flex-wrap gap-2">
-            <button className="btn !py-2" onClick={() => setShowWa((v) => !v)} disabled={groups.length === 0}
-              title={groups.length === 0 ? t("Tiada LIVE yang sudah tamat dalam julat ini") : ""}>
-              <Copy className="h-4 w-4" aria-hidden="true" />{t("Salin format WhatsApp")}
-            </button>
-          </div>
-          {showWa && groups.length > 0 && <WaBlock groups={groups} />}
-          <ShopLiveKpis rows={lives} prev={d.prev} />
-          <DataTable title={t("Report LIVE — setiap sesi (TikTok Shop)")} rows={lives} cols={shopSessionCols(t)}
-            rowKey={(r) => r.live_id} defaultSort={{ key: "start", dir: -1 }} minWidth={820}
-            csvName={`report-live-${from}_${to}.csv`} empty={t("Tiada LIVE kedai dalam julat ini.")} />
-          <Note>{t("Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga GMV Max disambung.")}</Note>
-        </>
-      )}
-    </ShopFrame>
   );
 }
 
@@ -1132,6 +1154,75 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   const shops = data?.shops ?? [];
   const rates = data?.rates ?? [];
   const shopNames = shops.map((s) => s.shop_name || s.shop_id).join(", ");
+  // This shop's ad accounts first; the rest of the TikTok login (other shops / no GMV Max shop) is listed
+  // collapsed, as not counted. No shop connected (e.g. demo) → everything is "this shop".
+  // (A demo ads connection is never split: its sample accounts don't carry a real shop id.)
+  const shopIds = new Set(shops.map((x) => x.shop_id));
+  const split = shopIds.size > 0 && !conn?.demo;
+  const mine = split ? links.filter((l) => shopIds.has(l.store_id)) : links;
+  const others = split ? links.filter((l) => !shopIds.has(l.store_id)) : [];
+  const linkRow = (l: LinkRow) => {
+                const k = `${l.advertiser_id}:${l.store_id}`;
+                const cur = l.currency || "MYR";
+                const foreign = cur !== "MYR";
+                const rate = rates.find((r) => r.currency === cur);
+                const status = l.link_status ?? (l.selected ? "linked" : null);
+                return (
+                  <tr key={k} className={`border-t border-line/60 ${l.selected ? "" : "text-muted-fg"}`}>
+                    <td className="px-4 py-2.5">
+                      <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.advertiser_name || l.advertiser_id}</p>
+                      <p className="font-mono text-xs text-muted-fg">{l.advertiser_id}</p>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      {l.store_id ? (
+                        <>
+                          <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.store_name || l.store_id}</p>
+                          <p className="font-mono text-xs text-muted-fg">
+                            {l.store_id}{!l.gmv_max_available && ` · ${t("GMV Max tidak tersedia")}`}
+                          </p>
+                        </>
+                      ) : <span className="text-xs">{t("Tiada kedai GMV Max")}</span>}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs">
+                      <p>{l.timezone ? `${l.timezone} · ${utcLabel(l.timezone)}` : "—"}</p>
+                      <p className="font-semibold">{l.currency ?? "—"}</p>
+                    </td>
+                    <td className="px-4 py-2.5 text-xs">
+                      {status === "linked" ? (
+                        <>
+                          <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{foreign ? t("Disambung · ditukar") : t("Disambung")}</span>
+                          {!l.gmv_max_available && <p className="mt-1">{t("Laporan sahaja — GMV Max tidak tersedia untuk akaun ini")}</p>}
+                          {foreign && (
+                            <p className="mt-1">
+                              <Link href="/profile#currency" className="underline decoration-dotted hover:text-primary">
+                                {rate ? t("{cur} · ditukar pada 1 MYR = {rate} {cur}", { cur, rate: fmtNum(rate.per_myr) }) : t("{cur} · ditukar", { cur })}
+                              </Link>
+                            </p>
+                          )}
+                        </>
+                      ) : status === "no_rate" ? (
+                        <>
+                          <span className="chip bg-danger/10 text-danger">{t("Tidak dikira")}</span>
+                          <p className="mt-1">
+                            <Link href="/profile#currency" className="font-semibold text-danger underline">
+                              {t("Tetapkan kadar untuk {cur} di Profil → Tukaran Mata Wang", { cur })}
+                            </Link>
+                          </p>
+                        </>
+                      ) : status === "other_shop" ? <span>{t("Kedai lain — tidak disambung")}</span>
+                        : status === "no_store" ? <span>{t("Tiada kedai GMV Max")}</span>
+                        : status === "no_shop" ? <span>{t("Menunggu TikTok Shop disambung")}</span>
+                        : status === "unknown" ? <span>{t("Mata wang akaun belum diketahui — disemak setiap jam")}</span>
+                        : <span>—</span>}
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">
+                      {l.selected ? <span title={foreign && rate ? t("Ditukar dari {cur} pada 1 MYR = {rate} {cur}", { cur, rate: fmtNum(rate.per_myr) }) : undefined}>{foreign ? "≈ " : ""}{fmtRM(l.spend_30d ?? 0)}</span> : "—"}
+                    </td>
+                    <td className="px-4 py-2.5 text-right text-xs tabular-nums">{l.last_spend ? fmtDate(l.last_spend) : "—"}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{fmtNum(l.rooms)}</td>
+                  </tr>
+                );
+  };
   const cbErr = params.get("err");
   // A real (non-demo) brand while the TikTok app is unapproved: nothing to connect yet.
   const pending = !configured && !data?.demo_allowed;
@@ -1369,72 +1460,38 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
               </tr>
             </thead>
             <tbody>
-              {links.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-6 text-center text-muted-fg">{t("Tiada akaun iklan ditemui untuk akaun TikTok ini.")}</td></tr>
-              ) : links.map((l) => {
-                const k = `${l.advertiser_id}:${l.store_id}`;
-                const cur = l.currency || "MYR";
-                const foreign = cur !== "MYR";
-                const rate = rates.find((r) => r.currency === cur);
-                const status = l.link_status ?? (l.selected ? "linked" : null);
-                return (
-                  <tr key={k} className={`border-t border-line/60 ${l.selected ? "" : "text-muted-fg"}`}>
-                    <td className="px-4 py-2.5">
-                      <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.advertiser_name || l.advertiser_id}</p>
-                      <p className="font-mono text-xs text-muted-fg">{l.advertiser_id}</p>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      {l.store_id ? (
-                        <>
-                          <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.store_name || l.store_id}</p>
-                          <p className="font-mono text-xs text-muted-fg">
-                            {l.store_id}{!l.gmv_max_available && ` · ${t("GMV Max tidak tersedia")}`}
-                          </p>
-                        </>
-                      ) : <span className="text-xs">{t("Tiada kedai GMV Max")}</span>}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs">
-                      <p>{l.timezone ? `${l.timezone} · ${utcLabel(l.timezone)}` : "—"}</p>
-                      <p className="font-semibold">{l.currency ?? "—"}</p>
-                    </td>
-                    <td className="px-4 py-2.5 text-xs">
-                      {status === "linked" ? (
-                        <>
-                          <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{foreign ? t("Disambung · ditukar") : t("Disambung")}</span>
-                          {!l.gmv_max_available && <p className="mt-1">{t("Laporan sahaja — GMV Max tidak tersedia untuk akaun ini")}</p>}
-                          {foreign && (
-                            <p className="mt-1">
-                              <Link href="/profile#currency" className="underline decoration-dotted hover:text-primary">
-                                {rate ? t("{cur} · ditukar pada 1 MYR = {rate} {cur}", { cur, rate: fmtNum(rate.per_myr) }) : t("{cur} · ditukar", { cur })}
-                              </Link>
-                            </p>
-                          )}
-                        </>
-                      ) : status === "no_rate" ? (
-                        <>
-                          <span className="chip bg-danger/10 text-danger">{t("Tidak dikira")}</span>
-                          <p className="mt-1">
-                            <Link href="/profile#currency" className="font-semibold text-danger underline">
-                              {t("Tetapkan kadar untuk {cur} di Profil → Tukaran Mata Wang", { cur })}
-                            </Link>
-                          </p>
-                        </>
-                      ) : status === "other_shop" ? <span>{t("Kedai lain — tidak disambung")}</span>
-                        : status === "no_store" ? <span>{t("Tiada kedai GMV Max")}</span>
-                        : status === "no_shop" ? <span>{t("Menunggu TikTok Shop disambung")}</span>
-                        : status === "unknown" ? <span>{t("Mata wang akaun belum diketahui — disemak setiap jam")}</span>
-                        : <span>—</span>}
-                    </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">
-                      {l.selected ? <span title={foreign && rate ? t("Ditukar dari {cur} pada 1 MYR = {rate} {cur}", { cur, rate: fmtNum(rate.per_myr) }) : undefined}>{foreign ? "≈ " : ""}{fmtRM(l.spend_30d ?? 0)}</span> : "—"}
-                    </td>
-                    <td className="px-4 py-2.5 text-right text-xs tabular-nums">{l.last_spend ? fmtDate(l.last_spend) : "—"}</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">{fmtNum(l.rooms)}</td>
-                  </tr>
-                );
-              })}
+              {mine.length === 0 ? (
+                <tr><td colSpan={7} className="px-4 py-6 text-center text-muted-fg">
+                  {links.length === 0 ? t("Tiada akaun iklan ditemui untuk akaun TikTok ini.") : t("Tiada akaun iklan untuk kedai ini dalam log masuk TikTok ini.")}
+                </td></tr>
+              ) : mine.map(linkRow)}
             </tbody>
           </table>
+          )}
+          {others.length > 0 && (
+            <details className="border-t border-line">
+              <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-muted-fg hover:text-ink">
+                {t("Akaun iklan lain dalam log masuk TikTok ini — tidak dikira ({n})", { n: others.length })}
+              </summary>
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-sm opacity-80">
+                <thead className="text-left text-xs uppercase tracking-wide text-muted-fg">
+                  <tr>
+                    <th className="px-4 py-2 font-semibold">{t("Akaun Iklan")}</th>
+                    <th className="px-4 py-2 font-semibold">{t("Kedai (GMV Max)")}</th>
+                    <th className="px-4 py-2 font-semibold">{t("Zon waktu · Mata wang")}</th>
+                    <th className="px-4 py-2 font-semibold">{t("Status")}</th>
+                    <th className="px-4 py-2 text-right font-semibold">{t("Spend 30 hari")}</th>
+                    <th className="px-4 py-2 text-right font-semibold">{t("Spend terakhir")}</th>
+                    <th className="px-4 py-2 text-right font-semibold">{t("LIVE disegerak")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {others.map(linkRow)}
+                </tbody>
+              </table>
+              </div>
+            </details>
           )}
         </div>
       )}

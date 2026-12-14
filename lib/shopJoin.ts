@@ -25,6 +25,14 @@ export type JoinedLive = {
   views: number; viewers: number; pcu: number; avg_view_secs: number; product_impressions: number; product_clicks: number;
   likes: number | null; comments: number | null; shares: number | null; new_followers: number | null;
   ad_cost: number; ad_gmv: number; ad_match: "id" | "akaun+masa" | null; campaign_name: string | null;
+  /** GMV Max LIVE views of the matched room(s); 0 = no ad match. */
+  ad_views: number;
+  /** Daily budget of the matched GMV Max campaign(s) that day (null = no match / no budget). */
+  ad_budget: number | null;
+  /** Ad account(s) of the matched room(s). */
+  ad_account: string | null;
+  /** Registered affiliate for this TikTok account (display only). */
+  affiliate?: string | null; marketer?: string | null;
   /** "Iklan belum disambung" = no GMV Max data yet, so the LIVE is NOT classified (never a guessed "Organik"). */
   source: "Iklan" | "Organik" | "Iklan belum disambung"; organic_est: number;
   gap_hours: string[]; gap_note: string | null; reasons: string[];
@@ -64,7 +72,10 @@ export async function adsState(bid: number): Promise<{ linked: boolean; ready: b
   return { linked: !!r?.linked, ready: !!r?.ok };
 }
 
-type Room = { room_id: string; campaign_id: string; campaign_name: string | null; acc: string; start: string; end: string; cost: number; gmv: number };
+type Room = {
+  room_id: string; campaign_id: string; campaign_name: string | null; acc: string; start: string; end: string;
+  cost: number; gmv: number; views: number; advertiser: string | null;
+};
 
 const ms = (wall: string) => new Date(`${wall.replace(" ", "T").slice(0, 19)}Z`).getTime();
 const hourKey = (t: number) => new Date(t).toISOString().slice(0, 13).replace("T", " ");
@@ -83,11 +94,11 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
         WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date
         ORDER BY started_at DESC`
     )
-    .all<Omit<JoinedLive, "ad_cost" | "ad_gmv" | "ad_match" | "campaign_name" | "source" | "organic_est" | "gap_hours" | "gap_note" | "reasons">>(bid, from, to);
+    .all<Omit<JoinedLive, "ad_cost" | "ad_gmv" | "ad_match" | "campaign_name" | "source" | "organic_est" | "gap_hours" | "gap_note" | "reasons" | "ad_views" | "ad_budget" | "ad_account">>(bid, from, to);
   if (!sessions.length) return [];
   if (!(ready ?? (await adsReady(bid))))
     return sessions.map((s) => ({
-      ...s, ad_cost: 0, ad_gmv: 0, ad_match: null, campaign_name: null,
+      ...s, ad_cost: 0, ad_gmv: 0, ad_match: null, campaign_name: null, ad_views: 0, ad_budget: null, ad_account: null,
       source: "Iklan belum disambung" as const, organic_est: 0, gap_hours: [], gap_note: null, reasons: [],
     }));
 
@@ -97,7 +108,8 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
       `SELECT room_id, campaign_id, campaign_name, lower(COALESCE(tt_account_name, '')) AS acc,
               to_char(launched_at, 'YYYY-MM-DD HH24:MI:SS') AS start,
               to_char(COALESCE(ended_at, launched_at + interval '3 hours'), 'YYYY-MM-DD HH24:MI:SS') AS "end",
-              cost::float8 AS cost, gross_revenue::float8 AS gmv
+              cost::float8 AS cost, gross_revenue::float8 AS gmv, live_views::float8 AS views,
+              COALESCE(advertiser_name, advertiser_id) AS advertiser
          FROM tiktok_live_rooms
         WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < ?::date`
     )
@@ -149,6 +161,10 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
     }
     const adCost = matched.reduce((a, r) => a + r.cost, 0);
     const adGmv = matched.reduce((a, r) => a + r.gmv, 0);
+    const adViews = matched.reduce((a, r) => a + r.views, 0);
+    const budgets = [...new Set(matched.map((r) => r.campaign_id))]
+      .map((c) => campDay.get(`${c}|${s.date}`)?.budget ?? 0).filter((b) => b > 0);
+    const adAccount = [...new Set(matched.map((r) => r.advertiser).filter(Boolean))].join(", ") || null;
     const source: JoinedLive["source"] = adCost > 0 ? "Iklan" : "Organik";
     const organic = Math.max(0, Math.round((s.gmv - (adCost > 0 ? adGmv : 0)) * 100) / 100);
 
@@ -190,6 +206,8 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
       ...s,
       ad_cost: Math.round(adCost * 100) / 100, ad_gmv: Math.round(adGmv * 100) / 100, ad_match: how,
       campaign_name: matched[0]?.campaign_name ?? null, source, organic_est: organic,
+      ad_views: Math.round(adViews), ad_budget: budgets.length ? Math.round(budgets.reduce((a, b) => a + b, 0) * 100) / 100 : null,
+      ad_account: adAccount,
       gap_hours: gap, gap_note: note, reasons: [...new Set(reasons)],
     };
   });

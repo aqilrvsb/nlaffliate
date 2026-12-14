@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { getRates } from "@/lib/fx";
-import { handleFromUrl } from "@/lib/tiktok";
+import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
 import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -32,26 +32,6 @@ const ROOM_COLS = `
   live_views::float8 AS live_views, cost::float8 AS cost,
   gross_revenue::float8 AS gross_revenue, roi::float8 AS roi, orders,
   to_char(synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at`;
-
-async function affiliateLabels(): Promise<Map<string, { affiliate: string; marketer: string | null }>> {
-  const rows = await db
-    .prepare(
-      `SELECT p.url, p.label, u.name AS aff, u.staff_id AS aff_staff, m.name AS mk
-         FROM tiktok_profiles p
-         JOIN users u ON u.id = p.user_id
-         LEFT JOIN users m ON m.id = u.marketer_id`
-    )
-    .all<{ url: string | null; label: string | null; aff: string; aff_staff: string | null; mk: string | null }>();
-  const map = new Map<string, { affiliate: string; marketer: string | null }>();
-  for (const r of rows) {
-    const v = { affiliate: `${r.aff}${r.aff_staff ? ` (${r.aff_staff})` : ""}`, marketer: r.mk };
-    for (const h of [handleFromUrl(r.url), r.label ?? ""]) {
-      const k = h.replace(/^@/, "").trim().toLowerCase();
-      if (k && k !== "tiktok" && !map.has(k)) map.set(k, v);
-    }
-  }
-  return map;
-}
 
 export async function GET(req: Request) {
   const t = serverT();
@@ -175,7 +155,7 @@ export async function GET(req: Request) {
     ...base,
     ...extra,
     rooms: rooms.map((r) => {
-      const hit = labels.get(String(r.tt_account_name ?? "").toLowerCase());
+      const hit = labelFor(labels, r.tt_account_name);
       return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null };
     }),
   });

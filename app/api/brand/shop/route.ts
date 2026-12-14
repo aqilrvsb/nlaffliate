@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { isDate, prevRange } from "@/lib/brandData";
 import { loadShopBase } from "@/lib/shopData";
 import { joinShopLives } from "@/lib/shopJoin";
+import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
 import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -265,7 +266,12 @@ export async function GET(req: Request) {
     }
 
     case "lives": {
-      const rows = await joinShopLives(bid, from, to, base.ads_ready);
+      const joined = await joinShopLives(bid, from, to, base.ads_ready);
+      const labels = joined.length ? await affiliateLabels() : new Map();
+      const rows = joined.map((r) => {
+        const hit = labelFor(labels, r.creator_username, r.creator_nickname);
+        return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null };
+      });
       const prev = await db
         .prepare(
           `SELECT COUNT(*)::int AS lives, COALESCE(SUM(gmv), 0)::float8 AS gmv

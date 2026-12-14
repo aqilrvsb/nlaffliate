@@ -48,9 +48,9 @@ export async function loadBrandBase(bid: number, range?: { from: string; to: str
   // A connected TikTok Shop (shop picked) + no GMV Max data yet (not linked, or linked with no ad
   // account picked / synced): tabs run on Seller Center data instead of "Belum disambung" / empty ad views.
   const ads_ready = conn ? (conn.demo ? true : await adsReady(bid)) : false;
-  const shop = ads_ready
-    ? null
-    : await db
+  // shop_active = a TikTok Shop is connected (with or without GMV Max): Seller Center is then the main
+  // LIVE source (Report LIVE, Ranking), GMV Max only adds spend / gross / ROI.
+  const shop = await db
         .prepare(
           `SELECT EXISTS (
              SELECT 1 FROM tiktok_shop_connections c

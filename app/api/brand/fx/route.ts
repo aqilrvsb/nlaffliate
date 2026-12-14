@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { HOME_CURRENCY, getRates, isCurrency } from "@/lib/fx";
 import { applyRate } from "@/lib/tiktokSync";
 import { serverT } from "@/lib/i18nServer";
+import { dropBrandCache } from "@/lib/brandCache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,6 +55,7 @@ export async function POST(req: Request) {
     )
     .run(ctx.brandUserId, currency, perMyr);
   await applyRate(ctx.brandUserId, currency, perMyr);
+  dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, ...(await payload(ctx.brandUserId)) });
 }
 
@@ -68,5 +70,6 @@ export async function DELETE(req: Request) {
     .prepare("UPDATE brand_fx_rates SET per_myr = NULL, updated_at = now() WHERE brand_user_id = ? AND currency = ?")
     .run(ctx.brandUserId, currency);
   await applyRate(ctx.brandUserId, currency, null);
+  dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, ...(await payload(ctx.brandUserId)) });
 }

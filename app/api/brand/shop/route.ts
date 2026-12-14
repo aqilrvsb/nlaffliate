@@ -6,7 +6,9 @@ import { loadShopBase } from "@/lib/shopData";
 import { joinShopLives } from "@/lib/shopJoin";
 import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
 import { affiliateReport } from "@/lib/affReport";
-import { serverT } from "@/lib/i18nServer";
+import { serverLang, serverT } from "@/lib/i18nServer";
+import { brandCached, memoBrand } from "@/lib/brandCache";
+import type { TFn } from "@/lib/i18n";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,10 +35,17 @@ export async function GET(req: Request) {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
+  // Connection status (?view=base) is always read fresh; the analytics views are cached per sync stamp.
+  const v = new URL(req.url).searchParams.get("view") || "base";
+  return v === "base" ? read(req, bid, t) : brandCached(bid, req, () => read(req, bid, t));
+}
+
+async function read(req: Request, bid: number, t: TFn): Promise<Response> {
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "base";
 
-  const base = await loadShopBase(bid);
+  const base =
+    view === "base" ? await loadShopBase(bid) : await memoBrand(bid, `shopBase|${serverLang()}`, () => loadShopBase(bid));
   const out = (body: Record<string, unknown>) => NextResponse.json({ ...base, ...body });
   if (view === "base" || !base.shop?.shop_id) return out({ rows: [] });
 

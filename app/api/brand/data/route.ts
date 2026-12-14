@@ -4,7 +4,9 @@ import { brandCatalogue, getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { getRates } from "@/lib/fx";
 import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
-import { serverT } from "@/lib/i18nServer";
+import { serverLang, serverT } from "@/lib/i18nServer";
+import { brandCached, memoBrand } from "@/lib/brandCache";
+import type { TFn } from "@/lib/i18n";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,11 +40,21 @@ export async function GET(req: Request) {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
+  // LIVE Sekarang (polled) and Sambungan status are always read fresh; the rest are cached per sync stamp.
+  const v = new URL(req.url).searchParams.get("view") || "live";
+  return v === "live" || v === "connection" ? read(req, bid, t) : brandCached(bid, req, () => read(req, bid, t));
+}
+
+async function read(req: Request, bid: number, t: TFn): Promise<Response> {
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "live";
 
   const rf = url.searchParams.get("from"), rt = url.searchParams.get("to");
-  const base = await loadBrandBase(bid, isDate(rf) && isDate(rt) ? { from: rf, to: rt } : undefined);
+  const range = isDate(rf) && isDate(rt) ? { from: rf, to: rt } : undefined;
+  const base =
+    view === "connection"
+      ? await loadBrandBase(bid, range)
+      : await memoBrand(bid, `brandBase|${serverLang()}|${range?.from}|${range?.to}`, () => loadBrandBase(bid, range));
 
   if (view === "connection") {
     const links = await db

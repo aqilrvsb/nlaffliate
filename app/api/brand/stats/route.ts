@@ -4,7 +4,9 @@ import { getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { joinShopLives } from "@/lib/shopJoin";
 import { shopActions } from "@/lib/shopActions";
-import { serverT, serverText } from "@/lib/i18nServer";
+import { serverLang, serverT, serverText } from "@/lib/i18nServer";
+import { brandCached, memoBrand } from "@/lib/brandCache";
+import type { TFn } from "@/lib/i18n";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,6 +85,11 @@ export async function GET(req: Request) {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
+  // Pure reads of synced tables: cached per brand sync stamp (lib/brandCache.ts).
+  return brandCached(bid, req, () => read(req, bid, t));
+}
+
+async function read(req: Request, bid: number, t: TFn): Promise<Response> {
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "";
   const from = url.searchParams.get("from");
@@ -92,7 +99,7 @@ export async function GET(req: Request) {
   const type = url.searchParams.get("type") === "PRODUCT" ? "PRODUCT" : "LIVE";
   const [pf, pt] = prevRange(from, to);
 
-  const base = await loadBrandBase(bid, { from, to });
+  const base = await memoBrand(bid, `brandBase|${serverLang()}|${from}|${to}`, () => loadBrandBase(bid, { from, to }));
   if (!base.connection || (base.shop_active && !base.ads_ready)) {
     // No GMV Max data (not linked / no ad account picked yet), TikTok Shop connected: Tindakan from
     // shop data alone; other views are GMV Max only.

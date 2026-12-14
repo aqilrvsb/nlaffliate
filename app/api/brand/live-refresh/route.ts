@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { pullLiveNow } from "@/lib/livePull";
 import { serverT } from "@/lib/i18nServer";
+import { dropBrandCache } from "@/lib/brandCache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,5 +18,6 @@ export async function POST() {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const r = await pullLiveNow(ctx.brandUserId);
+  dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, ...r });
 }

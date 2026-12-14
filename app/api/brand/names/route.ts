@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { accKey, pickableAffiliates } from "@/lib/affiliateLabels";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
+import { dropBrandCache } from "@/lib/brandCache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,6 +50,7 @@ export async function POST(req: Request) {
                      updated_by = EXCLUDED.updated_by, updated_at = now()`
     )
     .run(ctx.brandUserId, acc, affId, label, who?.id ?? null);
+  dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, acc });
 }
 
@@ -59,5 +61,6 @@ export async function DELETE(req: Request) {
   const acc = accKey(new URL(req.url).searchParams.get("acc"));
   if (!acc) return NextResponse.json({ error: t("Akaun TikTok tidak sah.") }, { status: 400 });
   await db.prepare("DELETE FROM brand_account_names WHERE brand_user_id = ? AND acc_key = ?").run(ctx.brandUserId, acc);
+  dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, acc });
 }

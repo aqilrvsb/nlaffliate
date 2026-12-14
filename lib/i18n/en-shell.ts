@@ -131,7 +131,7 @@ export const EN_SHELL: Record<string, string> = {
   "Jawapan TikTok:": "TikTok's response:",
   "disemak {d} {h}": "checked {d} {h}",
   "Sebahagian senarai gagal dibaca:": "Part of the list could not be read:",
-  "Segerak sekarang": "Sync now",
+  "Refresh": "Refresh",
   "Sambung akaun sebenar": "Connect real account",
   "Semak semula akaun iklan": "Recheck ad accounts",
   "Putuskan": "Disconnect",

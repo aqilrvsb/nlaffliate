@@ -1,8 +1,7 @@
 import db from "@/lib/db";
-import { handleFromUrl } from "@/lib/tiktok";
 import { aggUsable } from "@/lib/brandCache";
 import { creatorVideos, joinedLives } from "@/lib/brandAgg";
-import { accKey, affName, affiliateLabels, brandAffiliates, labelFor, pickableAffiliates } from "@/lib/affiliateLabels";
+import { type AffLabel, accKey, affName, affiliateLabels, pickableAffiliates } from "@/lib/affiliateLabels";
 
 /** Totals of one TikTok account (or one named group of accounts) over the range. */
 export type AffTotals = {
@@ -10,9 +9,12 @@ export type AffTotals = {
 };
 /** One @account from the shop data that no name is attached to yet. */
 export type AffAccount = AffTotals & { acc: string; username: string; nickname: string | null; types: string[] };
-/** One row of the owner's REPORT Affiliate sheet: a registered affiliate or a brand label. */
+/**
+ * One row of the owner's Affiliate sheet: a name the brand set ("Tetapkan nama") — an affiliate
+ * or a brand label. `keys` = the brand_account_names keys behind it ("Buang nama").
+ */
 export type AffRow = AffTotals & {
-  id: string; name: string; kind: "affiliate" | "label"; affiliate_id: number | null; accounts: string[]; handles: string[];
+  id: string; name: string; kind: "affiliate" | "label"; affiliate_id: number | null; accounts: string[]; keys: string[];
 };
 export type AffMapping = { acc: string; affiliate_id: number | null; label: string | null; name: string };
 
@@ -32,10 +34,11 @@ function liveSecs(started: string, ended: string | null): number {
 }
 
 /**
- * REPORT Affiliate — per affiliate over the range, from TikTok Shop analytics only:
- * LIVE (every shop LIVE by @creator; near real time today) + shop videos ("Beg Kuning",
- * T+1). Accounts are named by the automatic affiliate match first, then the brand's
- * own "Tetapkan nama" mappings; the rest are returned as `unmatched`.
+ * Affiliate — per name over the range, from TikTok Shop analytics only: LIVE (every shop
+ * LIVE by @creator; near real time today) + shop videos ("Beg Kuning", T+1). Only accounts
+ * the brand named ("Tetapkan nama") make rows — no automatic match to affiliate logins;
+ * every other account is returned as `unmatched`. Same accounts either way, so main +
+ * unmatched always add up to the same totals.
  */
 export async function affiliateReport(bid: number, shop: string, from: string, to: string, adsReady: boolean, useAgg?: boolean) {
   const accs = new Map<string, AffAccount>();
@@ -77,44 +80,30 @@ export async function affiliateReport(bid: number, shop: string, from: string, t
     .prepare(`SELECT to_char(MAX(stat_date), 'YYYY-MM-DD') AS d FROM tiktok_shop_video_daily WHERE brand_user_id = ? AND shop_id = ?`)
     .get<{ d: string | null }>(bid, shop);
 
-  // Names: affiliates on the brand's catalogue (shown even at zero) + every match in the data.
+  // Names: only the brand's own mappings (affiliateLabels with a brand id = brandNames).
   const labels = await affiliateLabels(bid);
-  const affs = await brandAffiliates(bid);
-  const handles = new Map<number, string[]>();
-  if (affs.length) {
-    const prof = await db
-      .prepare(`SELECT user_id, url, label FROM tiktok_profiles WHERE user_id IN (${affs.map(() => "?").join(",")})`)
-      .all<{ user_id: number; url: string | null; label: string | null }>(...affs.map((a) => a.id));
-    for (const p of prof) {
-      const h = accKey(handleFromUrl(p.url) || p.label);
-      if (!h || h === "tiktok") continue;
-      const list = handles.get(Number(p.user_id)) ?? [];
-      if (!list.includes(h)) list.push(h);
-      handles.set(Number(p.user_id), list);
-    }
-  }
   const rows = new Map<string, AffRow>();
-  for (const a of affs) {
-    rows.set(`a:${a.id}`, {
-      ...zero(), id: `a:${a.id}`, name: affName(a.name, a.staff_id), kind: "affiliate", affiliate_id: a.id,
-      accounts: [], handles: handles.get(a.id) ?? [],
-    });
-  }
   const unmatched: AffAccount[] = [];
   for (const a of accs.values()) {
-    const hit = labelFor(labels, a.username, a.nickname);
+    let hit: AffLabel | undefined;
+    let key = "";
+    for (const n of [a.username, a.nickname]) {
+      const k = accKey(n);
+      if (k && (hit = labels.get(k))) { key = k; break; }
+    }
     if (!hit) { unmatched.push(a); continue; }
     const id = hit.affiliate_id ? `a:${hit.affiliate_id}` : `l:${hit.affiliate.toLowerCase()}`;
     let r = rows.get(id);
     if (!r) {
       r = {
         ...zero(), id, name: hit.affiliate, kind: hit.custom ? "label" : "affiliate", affiliate_id: hit.affiliate_id,
-        accounts: [], handles: [],
+        accounts: [], keys: [],
       };
       rows.set(id, r);
     }
     add(r, a);
     r.accounts.push(a.username);
+    if (!r.keys.includes(key)) r.keys.push(key);
   }
 
   const mappings = await db

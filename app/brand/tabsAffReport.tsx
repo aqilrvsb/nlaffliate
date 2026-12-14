@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ClipboardCopy, Download, Link2, Pencil, Tag, Trash2, UserCheck, Users, X } from "lucide-react";
+import { ChevronDown, ClipboardCopy, Download, Link2, Pencil, Tag, Trash2, UserCheck, UserMinus, Users, X } from "lucide-react";
 import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
 import { confirmDialog, toast } from "@/lib/swal";
 import { useLang, useT } from "@/lib/lang";
@@ -13,7 +13,7 @@ import { type ShopBase, ShopFrame, accLabel, useShop } from "./tabsShop";
 /* ── Types (lib/affReport.ts) ───────────────────────────────────── */
 
 type Totals = { lives: number; secs: number; live_gmv: number; video_gmv: number; orders: number; viewers: number; contents: number };
-type Row = Totals & { id: string; name: string; kind: "affiliate" | "label"; affiliate_id: number | null; accounts: string[]; handles: string[] };
+type Row = Totals & { id: string; name: string; kind: "affiliate" | "label"; affiliate_id: number | null; accounts: string[]; keys: string[] };
 type Acc = Totals & { acc: string; username: string; nickname: string | null; types: string[] };
 type Mapping = { acc: string; affiliate_id: number | null; label: string | null; name: string };
 type Resp = ShopBase & {
@@ -58,7 +58,7 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
   const brand = useBrandName();
   const [sel, setSel] = useState<string[]>([]);
   const [assign, setAssign] = useState<{ acc: string; current?: Mapping } | null>(null);
-  const [manage, setManage] = useState(false);
+  const [manage, setManage] = useState<{ keys: string[] | null; name?: string } | null>(null);
   const [allUnmatched, setAllUnmatched] = useState(false);
 
   // A selection that no longer exists (other range) is dropped, never kept as a hidden filter.
@@ -70,6 +70,28 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
   const unTot = totalOf(un);
   const shownUn = allUnmatched ? un : un.slice(0, 25);
   const range = from === to ? fmtDate(from) : `${fmtDate(from)} – ${fmtDate(to)}`;
+  const [busy, setBusy] = useState("");
+  const unname = async (r: Row) => {
+    if (r.keys.length > 1) { setManage({ keys: r.keys, name: r.name }); return; }
+    const acc = r.keys[0];
+    const yes = await confirmDialog({
+      title: t("Buang nama @{acc}?", { acc }),
+      text: t("Akaun kembali ke \"Belum dipadankan\". Angka tidak berubah."),
+      confirmText: t("Buang"), danger: true,
+    });
+    if (!yes) return;
+    setBusy(r.id);
+    try {
+      const res = await fetch(`/api/brand/names?acc=${encodeURIComponent(acc)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+      toast(t("Nama dibuang."));
+      reload();
+    } catch {
+      toast(t("Gagal membuang nama."), "error");
+    } finally {
+      setBusy("");
+    }
+  };
   const videoLate = !d.video_to || d.video_to < to;
 
   const csv = () => {
@@ -81,14 +103,14 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
       lines.push([t("Belum dipadankan")]);
       for (const a of un) lines.push([`@${a.username}`, ...csvCells(a)]);
     }
-    downloadCsv(`report-affiliate-${from}_${to}.csv`, head, lines);
+    downloadCsv(`affiliate-${from}_${to}.csv`, head, lines);
   };
 
   const wa = async () => {
     const list = rows.filter(active);
     const idle = rows.length - list.length;
     const text = [
-      `*${t("REPORT AFFILIATE")}*`,
+      "*AFFILIATE*",
       [brand, range].filter(Boolean).join(" · "),
       ...list.map((r, i) => waBlock(`${i + 1}. *${r.name}*`, r, t)),
       idle > 0 ? `\n${t("{n} affiliate tiada aktiviti dalam julat ini.", { n: idle })}` : "",
@@ -108,10 +130,10 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
       <div className="flex flex-wrap items-center gap-2">
         <AffPicker rows={d.rows} sel={picked} onChange={setSel} />
         <div className="ml-auto flex flex-wrap gap-2">
-          <button className="btn-ghost" onClick={() => setManage(true)}>
+          <button className="btn-ghost" onClick={() => setManage({ keys: null })}>
             <Tag className="h-4 w-4" aria-hidden="true" />{t("Urus padanan")}{d.mappings.length ? ` (${d.mappings.length})` : ""}
           </button>
-          <button className="btn-ghost" onClick={csv} disabled={!rows.length}>
+          <button className="btn-ghost" onClick={csv} disabled={!rows.length && !un.length}>
             <Download className="h-4 w-4" aria-hidden="true" />{t("Export CSV")}
           </button>
           <button className="btn" onClick={wa} disabled={!rows.length}>
@@ -122,7 +144,7 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
 
       <div className="glass relative overflow-x-auto rounded-2xl">
         <table className="w-full min-w-[980px] border-collapse text-sm">
-          <caption className="sr-only">{t("REPORT Affiliate")} · {range}</caption>
+          <caption className="sr-only">{t("Affiliate")} · {range}</caption>
           <thead>
             <tr>
               <th scope="col" className="th-sheet w-[45vw] min-w-[120px] max-w-[45vw] sm:w-auto sm:min-w-[150px] sm:max-w-[320px] border border-pink-600 px-3 py-2 text-left font-bold">{t("NAMA AKAUN")}</th>
@@ -136,17 +158,23 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
               <tr key={r.id} className="odd:bg-white even:bg-[#fff5f7]">
                 <th scope="row" className="sticky left-0 z-[1] w-[45vw] min-w-[120px] max-w-[45vw] sm:w-auto sm:min-w-[150px] sm:max-w-[320px] border border-line bg-inherit px-3 py-2 text-left font-normal">
                   <span className="flex min-w-0 items-center gap-2">
-                    <CreatorAvatar username={(r.accounts.length ? r.accounts : r.handles)[0] ?? r.name} />
-                    <span className="block min-w-0">
+                    <CreatorAvatar username={r.accounts[0] ?? r.name} />
+                    <span className="block min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-x-1.5 font-semibold text-ink">
                         <span className="line-clamp-2 min-w-0 break-words">{r.name}</span>
                         {r.kind === "label" && <span className="chip !py-0 bg-violet-100 text-xs lg:text-[10px] text-violet-800">{t("Nama brand")}</span>}
                       </span>
-                      <span className="block max-w-full truncate text-xs text-muted-fg"
-                        title={(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ")}>
-                        {(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ") || "—"}
+                      <span className="block max-w-full truncate text-xs text-muted-fg" title={r.accounts.map((a) => `@${a}`).join(", ")}>
+                        {r.accounts.map((a) => `@${a}`).join(", ") || "—"}
                       </span>
                     </span>
+                    {r.keys.length > 0 && (
+                      <button className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-fg hover:bg-red-50 hover:text-danger disabled:opacity-50 sm:h-8 sm:w-8"
+                        onClick={() => unname(r)} disabled={busy === r.id}
+                        title={t("Buang nama")} aria-label={t("Buang nama {name}", { name: r.name })}>
+                        <UserMinus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </span>
                 </th>
                 {cells(r).map((v, i) => (
@@ -158,7 +186,7 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
               <tr>
                 <td colSpan={8} className="border border-line px-3 py-6 text-center text-sm text-muted-fg">
                   {un.length
-                    ? t("Belum ada affiliate berdaftar untuk brand ini — tetapkan nama akaun di bahagian \"Belum dipadankan\" di bawah.")
+                    ? t("Belum ada akaun yang diberi nama — tetapkan nama akaun di bahagian \"Belum dipadankan\" di bawah.")
                     : t("Tiada LIVE atau video affiliate dalam julat ini.")}
                 </td>
               </tr>
@@ -188,7 +216,7 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
             </p>
           </div>
           <p className="mb-3 text-xs text-muted-fg">
-            {t("Akaun TikTok dalam data kedai yang tiada pautan affiliate sepadan. Tetapkan nama sekali — ia dipakai untuk semua tarikh dan tab (Report LIVE, Ranking, WhatsApp).")}
+            {t("Akaun TikTok dalam data kedai yang belum diberi nama. Tetapkan nama sekali — ia dipakai untuk semua tarikh dan tab (Report LIVE, Ranking, WhatsApp).")}
           </p>
           <div className="relative overflow-x-auto">
             <table className="w-full min-w-[860px] text-sm">
@@ -245,7 +273,7 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
         {t("LIVE (Tempoh, GMV LIVE, Viewer) hampir masa nyata; LIVE hari ini dikemas kini setiap ~10 minit.")}{" "}
         {t("Beg Kuning, Order video & Bil Content ialah data TikTok T+1 (sehingga {d}).", { d: d.video_to ? fmtDate(d.video_to) : "—" })}{" "}
         {t("TOTAL ORDER = pesanan SKU LIVE + video. VIEWER = LIVE views GMV Max bila LIVE itu beriklan, jika tidak views Seller Center (sama seperti Report LIVE). Bil Content = video yang dipos dalam julat ini.")}{" "}
-        {t("Nama dipadankan automatik dari pautan TikTok affiliate; akaun lain ditetapkan oleh brand (Tetapkan nama).")}
+        {t("Nama akaun hanya dari \"Tetapkan nama\" oleh brand — tiada padanan automatik. Buang nama untuk kembalikan akaun ke \"Belum dipadankan\"; angka tidak berubah.")}
       </Note>
 
       {assign && (
@@ -254,7 +282,8 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
           onClose={() => setAssign(null)} onSaved={() => { setAssign(null); reload(); }} />
       )}
       {manage && !assign && (
-        <ManageDialog mappings={d.mappings} onClose={() => setManage(false)}
+        <ManageDialog mappings={manage.keys ? d.mappings.filter((m) => manage.keys!.includes(m.acc)) : d.mappings}
+          name={manage.name} onClose={() => setManage(null)}
           onEdit={(m) => setAssign({ acc: m.acc, current: m })} onChanged={reload} />
       )}
     </>
@@ -415,8 +444,8 @@ function AssignDialog({ acc, current, affiliates, labels, onClose, onSaved }: {
   );
 }
 
-function ManageDialog({ mappings, onClose, onEdit, onChanged }: {
-  mappings: Mapping[]; onClose: () => void; onEdit: (m: Mapping) => void; onChanged: () => void;
+function ManageDialog({ mappings, name, onClose, onEdit, onChanged }: {
+  mappings: Mapping[]; name?: string; onClose: () => void; onEdit: (m: Mapping) => void; onChanged: () => void;
 }) {
   const t = useT();
   const [busy, setBusy] = useState("");
@@ -440,8 +469,8 @@ function ManageDialog({ mappings, onClose, onEdit, onChanged }: {
     }
   };
   return (
-    <Modal title={t("Urus padanan nama")} onClose={onClose}>
-      <p className="mb-3 text-sm text-muted-fg">{t("Nama yang brand tetapkan untuk akaun TikTok. Padanan automatik dari pautan affiliate tidak disenaraikan.")}</p>
+    <Modal title={name ? t("Buang nama — {name}", { name }) : t("Urus padanan nama")} onClose={onClose}>
+      <p className="mb-3 text-sm text-muted-fg">{t("Nama yang brand tetapkan untuk akaun TikTok. Buang nama untuk kembalikan akaun ke \"Belum dipadankan\" (angka tidak berubah).")}</p>
       {mappings.length ? (
         <ul className="divide-y divide-line">
           {mappings.map((m) => (
@@ -452,10 +481,10 @@ function ManageDialog({ mappings, onClose, onEdit, onChanged }: {
                   → {m.name}{m.label ? ` · ${t("Nama brand")}` : ""}
                 </span>
               </span>
-              <button className="btn-ghost !px-2 !py-1 text-xs" onClick={() => onEdit(m)} aria-label={t("Ubah @{acc}", { acc: m.acc })}>
+              <button className="btn-ghost min-h-[40px] !px-2 !py-1 text-xs" onClick={() => onEdit(m)} aria-label={t("Ubah @{acc}", { acc: m.acc })}>
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Ubah")}
               </button>
-              <button className="btn-ghost !px-2 !py-1 text-xs text-danger" onClick={() => remove(m)} disabled={busy === m.acc}
+              <button className="btn-ghost min-h-[40px] !px-2 !py-1 text-xs text-danger" onClick={() => remove(m)} disabled={busy === m.acc}
                 aria-label={t("Buang @{acc}", { acc: m.acc })}>
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Buang")}
               </button>
@@ -463,7 +492,9 @@ function ManageDialog({ mappings, onClose, onEdit, onChanged }: {
           ))}
         </ul>
       ) : (
-        <p className="rounded-xl bg-muted/50 p-4 text-center text-sm text-muted-fg">{t("Belum ada padanan. Guna \"Tetapkan nama\" pada akaun di bahagian Belum dipadankan.")}</p>
+        <p className="rounded-xl bg-muted/50 p-4 text-center text-sm text-muted-fg">
+          {name ? t("Semua nama untuk baris ini sudah dibuang.") : t("Belum ada padanan. Guna \"Tetapkan nama\" pada akaun di bahagian Belum dipadankan.")}
+        </p>
       )}
       <div className="mt-4 flex justify-end">
         <button className="btn-ghost" onClick={onClose}>{t("Tutup")}</button>

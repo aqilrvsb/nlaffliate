@@ -9,12 +9,16 @@ import { brandAccountKeys } from "@/lib/brandAgg";
 export type AffLabel = { affiliate: string; marketer: string | null; affiliate_id: number | null; custom?: boolean };
 
 /**
- * TikTok handle (lowercase, no "@") → the affiliate registered with that TikTok link.
- * With a brand id, the brand's own "Tetapkan nama" mappings fill every account the
- * automatic match left empty (the automatic match always wins).
- * Display only — never used in any total.
+ * The names a TikTok account is shown under. Display only — never used in any total.
+ *   - With a brand id (every Brand dashboard caller): ONLY the brand's own "Tetapkan nama"
+ *     mappings. Owner rule: no automatic matching to affiliate logins on the brand side — an
+ *     account gets a name only when the brand sets one (Report LIVE, LIVE cards, Ranking,
+ *     Affiliate, WhatsApp all follow it).
+ *   - Without (pickableAffiliates): TikTok handle (lowercase, no "@") → the affiliate
+ *     registered with that TikTok link — only to offer names in the "Tetapkan nama" picker.
  */
 export async function affiliateLabels(brandUserId?: number): Promise<Map<string, AffLabel>> {
+  if (brandUserId) return brandNames(brandUserId);
   const rows = await db
     .prepare(
       `SELECT p.url, p.label, u.id AS aff_id, u.name AS aff, u.staff_id AS aff_staff, m.name AS mk
@@ -30,9 +34,6 @@ export async function affiliateLabels(brandUserId?: number): Promise<Map<string,
       const k = accKey(h);
       if (k && k !== "tiktok" && !map.has(k)) map.set(k, v);
     }
-  }
-  if (brandUserId) {
-    for (const [k, v] of await brandNames(brandUserId)) if (!map.has(k)) map.set(k, v);
   }
   return map;
 }

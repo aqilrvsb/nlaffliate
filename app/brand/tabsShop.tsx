@@ -1909,7 +1909,7 @@ export function ShopConnectCard() {
           )}
           <div className="flex flex-wrap gap-2">
             <button className="btn !py-2" onClick={syncNow} disabled={!!busy || conn.needs_reauth}>
-              <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{busy === "sync" ? t("Sedang segerak…") : t("Segerak sekarang")}
+              <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{busy === "sync" ? t("Refreshing…") : t("Refresh")}
             </button>
             {d?.shop_configured && (conn.demo || conn.expiring) && !conn.needs_reauth && (
               <button className="btn-ghost !py-2" onClick={connect} disabled={!!busy}>

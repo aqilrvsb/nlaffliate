@@ -28,7 +28,7 @@ export const maxDuration = 30;
  *   videos     videos over the range + whether GMV Max promoted them
  *   hourly     whole-shop GMV per hour + GMV Max LIVE spend per hour (Masa Terbaik)
  *   sheet      one day (&date=) as 20-min slots from per-minute LIVE curves (Reporting Sheet)
- *   affreport  REPORT Affiliate: per affiliate (LIVE + shop videos), unmatched @accounts, name mappings
+ *   affreport  Affiliate tab: per affiliate (LIVE + shop videos), unmatched @accounts, name mappings
  */
 export async function GET(req: Request) {
   const t = serverT();

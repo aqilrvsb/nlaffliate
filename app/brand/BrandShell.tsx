@@ -97,7 +97,7 @@ const BOTTOM: TabDef[] = [
   { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
   { key: "ringkasan", label: "Ringkasan", icon: Gauge, dated: true },
   { key: "sambungan", label: "Sambungan", icon: Plug },
-  { key: "affiliate-report", label: "REPORT Affiliate", icon: ClipboardList, dated: true },
+  { key: "affiliate-report", label: "Affiliate", icon: ClipboardList, dated: true },
 ];
 const ALL_TABS: TabDef[] = [...TOP, ...GROUPS.flatMap((g) => g.children), ...BOTTOM];
 /** Tabs that follow the time-of-day window (?wf=&wt=): per-LIVE-session tables + LIVE sales. */
@@ -161,7 +161,7 @@ export default function BrandShell({
   const router = useRouter();
   const params = useSearchParams();
   // Old ?tab=tindakan links (the removed "Tindakan hari ini" section) land on LIVE Sekarang.
-  // "Unknown" became the "Belum dipadankan" part of REPORT Affiliate.
+  // "Unknown" became the "Belum dipadankan" part of the Affiliate tab.
   const rawTab = params.get("tab") || "live";
   const key = rawTab === "tindakan" ? "live" : rawTab === "unknown" ? "affiliate-report" : rawTab;
   useEffect(() => {
@@ -1481,7 +1481,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
               )}
               <div className="flex flex-wrap gap-2">
                 <button className="btn !py-2" onClick={syncNow} disabled={!!busy}>
-                  <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{t("Segerak sekarang")}
+                  <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{t("Refresh")}
                 </button>
                 {configured && conn.demo && (
                   <button className="btn-ghost !py-2" onClick={connect} disabled={!!busy}>

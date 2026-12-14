@@ -12,7 +12,7 @@ import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
-  type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
+  type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, labelEvery, roas, sum, todayMY, useWidth,
   TtamOn, addDays, downloadCsv, inWindow, spanInWindow, useBrandName, useJson, useRange, useWindow, type TimeWin,
 } from "./kit";
 import { SyncBars, useSyncProgress } from "./syncProgress";
@@ -106,7 +106,7 @@ function videoCols(t: TFn, demo: boolean, open: (r: VideoRow) => void): { play: 
   return {
     play: { key: "play", label: t("Tempoh"), get: (r) => r.duration_secs, render: (r) => <VideoThumb v={playable(r, demo)} onOpen={() => open(r)} /> },
     url: { key: "url", label: "URL", get: (r) => (demo ? "" : ttUrl({ id: r.video_id, creator: r.creator })), render: (r) => demo ? <span className="text-muted-fg">—</span> : (
-      <a className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary hover:underline" target="_blank" rel="noopener noreferrer"
+      <a className="touch-link inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary hover:underline" target="_blank" rel="noopener noreferrer"
         href={ttUrl({ id: r.video_id, creator: r.creator })} title={ttUrl({ id: r.video_id, creator: r.creator })}>TikTok ↗</a>
     ) },
   };
@@ -398,12 +398,13 @@ type SrcKey = (typeof SRC)[number]["key"];
 function SourceChart({ rows, from, to }: { rows: DayRow[]; from: string; to: string }) {
   const tr = useT();
   const [hover, setHover] = useState<number | null>(null);
+  const [box, boxW] = useWidth<HTMLDivElement>(720);
   const byDate = useMemo(() => new Map(rows.map((r) => [r.date, r])), [rows]);
   const last = rows.reduce((m, r) => (r.date > m ? r.date : m), "");
   if (!rows.length || !last) return null;
   const first = rows.reduce((m, r) => (r.date < m ? r.date : m), last);
   const days = daysIn(from < first ? first : from, to > last ? last : to);
-  const W = 720, H = 240, L = 56, R = 8, T = 12, B = 28;
+  const W = Math.max(200, boxW), H = 240, L = 56, R = 8, T = 12, B = 28;
   const vals = days.map((d) => SRC.map((s) => Number(byDate.get(d)?.[s.key as SrcKey] ?? 0)));
   const max = Math.max(1, ...vals.map((v) => v.reduce((a, b) => a + b, 0)));
   const raw = max / 4;
@@ -414,12 +415,12 @@ function SourceChart({ rows, from, to }: { rows: DayRow[]; from: string; to: str
   const pw = (W - L - R) / days.length;
   const bw = Math.max(3, Math.min(26, pw - 4));
   const scale = (H - T - B) / top;
-  const every = Math.ceil(days.length / 10);
+  const every = labelEvery(days.length, W - L - R);
   const hv = hover != null ? vals[hover] : null;
   return (
     <div className="glass rounded-2xl p-4">
       <p className="mb-1 text-sm font-bold text-ink">{tr("GMV kedai ikut sumber — harian (RM)")}</p>
-      <div className="relative">
+      <div className="relative" ref={box}>
         <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink">
           {SRC.map((s) => (
             <span key={s.key} className="flex items-center gap-1.5">
@@ -432,7 +433,7 @@ function SourceChart({ rows, from, to }: { rows: DayRow[]; from: string; to: str
           {ticks.map((t) => (
             <g key={t}>
               <line x1={L} x2={W - R} y1={H - B - t * scale} y2={H - B - t * scale} stroke="#e2e8f0" strokeWidth={1} />
-              <text x={L - 6} y={H - B - t * scale + 4} textAnchor="end" fontSize={10} fill="#64748b">
+              <text x={L - 6} y={H - B - t * scale + 4} textAnchor="end" fontSize={12} fill="#64748b">
                 {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : Number.isInteger(t) ? t : t.toFixed(1)}
               </text>
             </g>
@@ -461,7 +462,7 @@ function SourceChart({ rows, from, to }: { rows: DayRow[]; from: string; to: str
                       d={`M${x},${yb} V${segY + r} Q${x},${segY} ${x + r},${segY} H${x + bw - r} Q${x + bw},${segY} ${x + bw},${segY + r} V${yb} Z`} />
                   );
                 })}
-                {i % every === 0 && <text x={L + pw * i + pw / 2} y={H - 10} textAnchor="middle" fontSize={10} fill="#64748b">{dayLabel(d)}</text>}
+                {i % every === 0 && <text x={L + pw * i + pw / 2} y={H - 9} textAnchor="middle" fontSize={12} fill="#64748b">{dayLabel(d)}</text>}
                 <rect x={L + pw * i} y={T} width={pw} height={H - T} fill="transparent" tabIndex={0}
                   onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} />
               </g>
@@ -662,11 +663,11 @@ function TodayLiveCard({ shop, listed }: { shop: ShopConn; listed?: boolean }) {
       {t ? (
         <>
           <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
-            <div><dt className="text-[11px] uppercase text-muted-fg">GMV LIVE</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(t.gmv)}</dd></div>
-            <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Pesanan SKU")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.sku_orders)}</dd></div>
-            <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Item terjual")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.items_sold)}</dd></div>
+            <div><dt className="text-xs uppercase text-muted-fg">GMV LIVE</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(t.gmv)}</dd></div>
+            <div><dt className="text-xs uppercase text-muted-fg">{tr("Pesanan SKU")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.sku_orders)}</dd></div>
+            <div><dt className="text-xs uppercase text-muted-fg">{tr("Item terjual")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.items_sold)}</dd></div>
             <div>
-              <dt className="text-[11px] uppercase text-muted-fg">Views</dt>
+              <dt className="text-xs uppercase text-muted-fg">Views</dt>
               {t.views == null ? (
                 <dd className="text-lg font-extrabold text-muted-fg" title={tr("TikTok tidak memberi jumlah views dalam data masa nyata hari ini.")}>—</dd>
               ) : (
@@ -706,10 +707,11 @@ function TodayShopCard({ shop, spend }: { shop: ShopConn; spend?: number }) {
   const stale = raw && !t ? raw.ready_at : null;
   const lastH = t ? Math.min(hourMY(), Number(t.ready_at!.slice(11, 13))) : -1;
   const [hover, setHover] = useState<number | null>(null);
+  const [box, boxW] = useWidth<HTMLDivElement>(480);
   const hours = t ? Array.from({ length: 24 }, (_, h) => (h <= lastH ? t.hours.find((x) => x.hour === h) ?? null : null)) : [];
   const max = Math.max(1, ...hours.map((x) => x?.gmv ?? 0));
   const hv = hover != null ? hours[hover] : null;
-  const W = 480, H = 64, pw = W / 24, bw = pw - 4;
+  const W = Math.min(576, Math.max(200, boxW)), H = 64, pw = W / 24, bw = Math.max(2, pw - 4);
   return (
     <div className="glass min-w-0 rounded-2xl border border-primary/15 p-4">
       <p className="flex flex-wrap items-center gap-2 text-sm font-extrabold text-ink">
@@ -721,17 +723,17 @@ function TodayShopCard({ shop, spend }: { shop: ShopConn; spend?: number }) {
       {t ? (
         <>
           <dl className={`mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm ${spend !== undefined ? "sm:grid-cols-3 xl:grid-cols-6" : "sm:grid-cols-4"}`}>
-            <div><dt className="text-[11px] uppercase text-muted-fg">{tr("GMV kedai")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(t.gmv)}</dd></div>
-            <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Pelanggan")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.customers)}</dd></div>
-            <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Item terjual")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.items_sold)}</dd></div>
-            <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Pelawat")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.visitors)}</dd></div>
+            <div><dt className="text-xs uppercase text-muted-fg">{tr("GMV kedai")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(t.gmv)}</dd></div>
+            <div><dt className="text-xs uppercase text-muted-fg">{tr("Pelanggan")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.customers)}</dd></div>
+            <div><dt className="text-xs uppercase text-muted-fg">{tr("Item terjual")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.items_sold)}</dd></div>
+            <div><dt className="text-xs uppercase text-muted-fg">{tr("Pelawat")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.visitors)}</dd></div>
             {spend !== undefined && <>
-              <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Spend iklan")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(spend)}</dd></div>
-              <div><dt className="text-[11px] uppercase text-muted-fg">{tr("ROAS gabungan")}</dt><dd className="text-lg font-extrabold tabular-nums">{spend > 0 ? fmtRoas(roas(t.gmv, spend)) : "—"}</dd></div>
+              <div><dt className="text-xs uppercase text-muted-fg">{tr("Spend iklan")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(spend)}</dd></div>
+              <div><dt className="text-xs uppercase text-muted-fg">{tr("ROAS gabungan")}</dt><dd className="text-lg font-extrabold tabular-nums">{spend > 0 ? fmtRoas(roas(t.gmv, spend)) : "—"}</dd></div>
             </>}
           </dl>
-          <div className="mt-3">
-            <svg viewBox={`0 0 ${W} ${H + 14}`} className="h-auto w-full max-w-xl" role="img"
+          <div className="mt-3" ref={box}>
+            <svg viewBox={`0 0 ${W} ${H + 16}`} className="h-auto w-full max-w-xl" role="img"
               aria-label={tr("GMV kedai hari ini ikut jam")} onMouseLeave={() => setHover(null)}>
               <line x1={0} x2={W} y1={H} y2={H} stroke="#e2e8f0" strokeWidth={1} />
               {hours.map((x, h) => {
@@ -744,7 +746,7 @@ function TodayShopCard({ shop, spend }: { shop: ShopConn; spend?: number }) {
                     {bh > 0 && (
                       <path fill="#257de0" d={`M${xx},${H} V${H - bh + r} Q${xx},${H - bh} ${xx + r},${H - bh} H${xx + bw - r} Q${xx + bw},${H - bh} ${xx + bw},${H - bh + r} V${H} Z`} />
                     )}
-                    {h % 6 === 0 && <text x={h ? h * pw + pw / 2 : 0} y={H + 11} textAnchor={h ? "middle" : "start"} fontSize={9} fill="#64748b">{hh2(h)}</text>}
+                    {h % 6 === 0 && <text x={h ? h * pw + pw / 2 : 0} y={H + 13} textAnchor={h ? "middle" : "start"} fontSize={12} fill="#64748b">{hh2(h)}</text>}
                     <rect x={h * pw} y={0} width={pw} height={H + 14} fill="transparent" tabIndex={0}
                       onMouseEnter={() => setHover(h)} onFocus={() => setHover(h)} aria-label={`${hh2(h)}: ${fmtRM(v)}`} />
                   </g>
@@ -779,6 +781,7 @@ type HourShopRow = { date: string; hour: number; gmv: number; items_sold: number
 type HourSpendRow = { date: string; hour: number; cost: number; ad_gmv: number };
 
 export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
+  const [chartBox, chartW] = useWidth<HTMLDivElement>(720);
   const tr = useT();
   const { from, to } = useRange();
   const res = useShop<ShopBase & { rows: HourShopRow[]; spend: HourSpendRow[]; hourly_from: string | null; hourly_ready: string | null }>("hourly", from, to);
@@ -817,7 +820,7 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
         const stepV = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
         const top2 = Math.ceil(max / stepV) * stepV;
         const ticks = Array.from({ length: Math.round(top2 / stepV) + 1 }, (_, i) => i * stepV);
-        const W = 720, H = 220, L = 52, R = 8, T = 10, B = 24;
+        const W = Math.max(200, chartW), H = 220, L = 52, R = 8, T = 10, B = 24;
         const pw = (W - L - R) / 24, bw = Math.max(3, (pw - 6) / 2);
         const sc = (H - T - B) / top2;
         const a = hover != null ? agg[hover] : null;
@@ -849,13 +852,13 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
                   </span>
                 ))}
               </div>
-              <div className="overflow-x-auto">
-              <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full min-w-[600px]" role="img" aria-label={tr("GMV kedai dan spend GMV Max LIVE ikut jam")}
+              <div ref={chartBox}>
+              <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={tr("GMV kedai dan spend GMV Max LIVE ikut jam")}
                 onMouseLeave={() => setHover(null)}>
                 {ticks.map((t) => (
                   <g key={t}>
                     <line x1={L} x2={W - R} y1={H - B - t * sc} y2={H - B - t * sc} stroke="#e2e8f0" strokeWidth={1} />
-                    <text x={L - 6} y={H - B - t * sc + 4} textAnchor="end" fontSize={10} fill="#64748b">
+                    <text x={L - 6} y={H - B - t * sc + 4} textAnchor="end" fontSize={12} fill="#64748b">
                       {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : Number.isInteger(t) ? t : t.toFixed(1)}
                     </text>
                   </g>
@@ -869,7 +872,7 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
                       const bh = Math.max(1.5, v * sc), xx = L + pw * x.h + 2 + j * (bw + 2), y = H - B - bh, r = Math.min(3, bh, bw / 2);
                       return <path key={s.k} fill={s.color} d={`M${xx},${H - B} V${y + r} Q${xx},${y} ${xx + r},${y} H${xx + bw - r} Q${xx + bw},${y} ${xx + bw},${y + r} V${H - B} Z`} />;
                     })}
-                    {x.h % 3 === 0 && <text x={L + pw * x.h + pw / 2} y={H - 8} textAnchor="middle" fontSize={10} fill="#64748b">{hh2(x.h)}</text>}
+                    {x.h % (W - L - R < 480 ? 6 : 3) === 0 && <text x={L + pw * x.h + pw / 2} y={H - 7} textAnchor="middle" fontSize={12} fill="#64748b">{hh2(x.h)}</text>}
                     <rect x={L + pw * x.h} y={T} width={pw} height={H - T} fill="transparent" tabIndex={0}
                       onMouseEnter={() => setHover(x.h)} onFocus={() => setHover(x.h)}
                       aria-label={`${hh2(x.h)}: ${off ? tr("GMV kedai {g}", { g: fmtRM(x.gmv) }) : tr("GMV kedai {g}, spend {c}", { g: fmtRM(x.gmv), c: fmtRM(x.cost) })}`} />
@@ -1190,7 +1193,7 @@ function SheetSessions({ from, to }: { from: string; to: string }) {
       render: (r) => (
         <div className="min-w-0">
           <p className="font-semibold text-ink">@{r.creator_username || r.creator_nickname || "—"}</p>
-          {r.affiliate && <p className="text-[11px] text-muted-fg">Affiliate: {r.affiliate}</p>}
+          {r.affiliate && <p className="text-xs text-muted-fg">Affiliate: {r.affiliate}</p>}
         </div>
       ) },
     { key: "cv", label: "C.Viewers", get: (r) => r.cv, fmt: "num", right: true, total: true },
@@ -1469,7 +1472,7 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
           : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted"><PackageSearch className="h-4 w-4 text-muted-fg" aria-hidden="true" /></span>}
         <span className="min-w-0">
           <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.product_id}</span>
-          <span className="block font-mono text-[11px] text-muted-fg">{r.product_id}{r.status && r.status !== "LIVE" ? ` · ${r.status}` : ""}</span>
+          <span className="block font-mono text-xs text-muted-fg">{r.product_id}{r.status && r.status !== "LIVE" ? ` · ${r.status}` : ""}</span>
         </span>
       </span>
     ) },
@@ -2035,7 +2038,7 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
     { key: "title", label: t("Produk"), get: (r) => r.title, render: (r) => (
       <span className="block max-w-[300px]">
         <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.product_id}</span>
-        <span className="block font-mono text-[11px] text-muted-fg">{r.product_id}</span>
+        <span className="block font-mono text-xs text-muted-fg">{r.product_id}</span>
       </span>
     ) },
     { key: "gmv", label: t("GMV kedai"), get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },

@@ -218,7 +218,7 @@ export default function BrandShell({
   };
 
   return (
-    <div className="flex min-h-screen">
+    <div className="touch-40 flex min-h-screen">
       <aside className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-line bg-white/80 backdrop-blur transition-transform duration-200 md:sticky md:top-0 md:h-screen md:translate-x-0 ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex h-full flex-col p-4">
           <div className="mb-4 flex items-center gap-2.5 px-2">
@@ -227,7 +227,7 @@ export default function BrandShell({
             </span>
             <span className="truncate text-base font-extrabold tracking-tight text-ink">NL Affiliate Army</span>
           </div>
-          <span className="mb-1 px-2 text-[11px] font-bold uppercase tracking-widest text-muted-fg">Brand</span>
+          <span className="mb-1 px-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Brand</span>
           <div className="mb-3 flex flex-wrap gap-1 px-2">
             {catalogue.map((c) => (
               <span key={c.id} className="chip bg-primary/10 text-primary">{c.name}</span>
@@ -291,7 +291,7 @@ export default function BrandShell({
       <main className="min-w-0 flex-1">
         <div className="glass sticky top-0 z-20 flex items-center gap-3 rounded-none border-x-0 border-t-0 px-4 py-3">
           <button onClick={() => setNavOpen(true)}
-            className="cursor-pointer rounded-lg p-2 text-ink hover:bg-primary/10 md:hidden" aria-label="Menu">
+            className="cursor-pointer rounded-lg p-2.5 text-ink hover:bg-primary/10 md:hidden" aria-label="Menu">
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
           <div className="min-w-0">
@@ -608,7 +608,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
           {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} acts={cardActs(c)} />)}
         </div>
       )}
@@ -689,7 +689,7 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
   const secs = (wallMs(nowWall()) - wallMs(c.started)) / 1000;
   const r = c.room;
   const cell = (label: string, value: string, n?: number | null) => (
-    <div className="min-w-0"><dt className="truncate text-[10px] uppercase text-muted-fg">{label}</dt>
+    <div className="min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{label}</dt>
       <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd></div>
   );
   return (
@@ -697,7 +697,7 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
       <div className="flex items-start justify-between gap-1.5">
         <div className="min-w-0">
           <p className="truncate text-sm font-extrabold text-ink" title={`@${c.account}`}>@{c.account}</p>
-          {c.nickname && c.nickname !== c.account && <p className="truncate text-[11px] text-muted-fg">{c.nickname}</p>}
+          {c.nickname && c.nickname !== c.account && <p className="truncate text-xs text-muted-fg">{c.nickname}</p>}
         </div>
         <span className="chip shrink-0 bg-red-100 !px-1.5 text-red-700">
           <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
@@ -707,18 +707,18 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
         </span>
       </div>
       <div className="mt-1 flex flex-wrap gap-1">
-        {c.type && <span className="chip bg-slate-100 !px-1.5 !py-0 text-[10px] text-slate-700">{accLabel(t, c.type)}</span>}
+        {c.type && <span className="chip bg-slate-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-slate-700">{accLabel(t, c.type)}</span>}
         {withAds && (r
-          ? <span className="chip bg-sky-100 !px-1.5 !py-0 text-[10px] text-sky-800" title={r.campaign_name ?? ""}>{t("Iklan GMV Max")}</span>
-          : <span className="chip bg-yellow-100 !px-1.5 !py-0 text-[10px] text-yellow-800">{t("Tiada iklan")}</span>)}
-        {c.demo && <span className="chip bg-amber-100 !px-1.5 !py-0 text-[10px] text-amber-800">{t("DEMO")}</span>}
+          ? <span className="chip bg-sky-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-sky-800" title={r.campaign_name ?? ""}>{t("Iklan GMV Max")}</span>
+          : <span className="chip bg-yellow-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-yellow-800">{t("Tiada iklan")}</span>)}
+        {c.demo && <span className="chip bg-amber-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-amber-800">{t("DEMO")}</span>}
       </div>
       {acts.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {acts.map((a) => (
             <button key={a.badge} type="button" onClick={() => setTip((v) => (v === a.badge ? null : a.badge!))}
               title={`${a.kind}: ${a.action}`} aria-expanded={tip === a.badge}
-              className={`chip cursor-pointer !px-1.5 !py-0 text-[10px] font-semibold ${BADGE[a.badge!].cls}`}>
+              className={`chip cursor-pointer !px-1.5 !py-0 text-xs lg:text-[10px] font-semibold ${BADGE[a.badge!].cls}`}>
               {t(BADGE[a.badge!].label)}
             </button>
           ))}
@@ -726,10 +726,10 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
       )}
       {tip && (() => {
         const a = acts.find((x) => x.badge === tip);
-        return a ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-[11px] text-ink"><b>{a.kind}</b> — {a.action}</p> : null;
+        return a ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink"><b>{a.kind}</b> — {a.action}</p> : null;
       })()}
       <p className="mt-2 text-xl font-extrabold tabular-nums text-ink"><Flash value={c.gmv}>{fmtRM(c.gmv)}</Flash></p>
-      <p className="text-[11px] text-muted-fg tabular-nums">
+      <p className="text-xs text-muted-fg tabular-nums">
         {t("Mula")} {fmtTime(c.started.slice(11, 16))} · <span className="font-semibold text-ink" title={t("Tempoh setakat ini")}>{clock(secs)}</span>
       </p>
       <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
@@ -740,17 +740,17 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
         {withAds && cell("ROAS", r ? fmtRoas(r.roi) : "—", r?.roi)}
       </dl>
-      {c.product !== "—" && <p className="mt-2 truncate text-[11px] text-muted-fg" title={c.product}>{t("Produk")}: {c.product}</p>}
+      {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: {c.product}</p>}
       {r?.affiliate && (
-        <p className="truncate text-[11px] text-muted-fg" title={`${affText(r)}${r.marketer ? ` · Marketer: ${r.marketer}` : ""}`}>
+        <p className="truncate text-xs text-muted-fg" title={`${affText(r)}${r.marketer ? ` · Marketer: ${r.marketer}` : ""}`}>
           {affText(r)}
         </p>
       )}
       <div className="mt-auto flex items-center justify-between gap-1 pt-1">
-        <p className="text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>
+        <p className="text-xs lg:text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>
         {c.username && !c.demo && (
           <a href={`https://www.tiktok.com/@${encodeURIComponent(c.username)}/live`} target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-primary hover:underline" title={t("Buka LIVE di TikTok")}>
+            className="touch-link inline-flex items-center gap-0.5 text-xs lg:text-[10px] font-semibold text-primary hover:underline" title={t("Buka LIVE di TikTok")}>
             TikTok<ExternalLink className="h-3 w-3" aria-hidden="true" />
           </a>
         )}
@@ -1614,13 +1614,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="glass rounded-2xl p-5 text-sm">
-          <p className="mb-2 flex items-center gap-2 font-bold text-ink"><Info className="h-4 w-4 text-accent" aria-hidden="true" />{t("Perkara belum disahkan")}</p>
+          <p className="mb-2 flex items-center gap-2 font-bold text-ink"><Info className="h-4 w-4 text-accent" aria-hidden="true" />{t("Nota data")}</p>
           <ul className="list-disc space-y-1 pl-5 text-muted-fg">
             <li>{inline(t("Kependaman data: laporan GMV Max mungkin lewat beberapa minit; {el} boleh lewat sehingga 11 jam."), <i>net cost</i>)}</li>
-            <li>{inline(t('Sama ada {el} API sama dengan angka "views" di dashboard LIVE TikTok.'), <i>live_views</i>)}</li>
             <li>{t("Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.")}</li>
             <li>{t("Semua masa dalam waktu Malaysia (MYT): masa LIVE GMV Max ditukar dari UTC, jam laporan ditukar dari zon waktu setiap akaun iklan; akaun bermata wang lain ditukar ke RM pada kadar tetap di Profil → Tukaran Mata Wang.")}</li>
-            <li>{t("Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.")}</li>
             <li>{t("TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.")}</li>
           </ul>
         </div>

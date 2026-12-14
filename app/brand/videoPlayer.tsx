@@ -43,7 +43,7 @@ export function VideoThumb({ v, onOpen }: { v: PlayableVideo; onOpen: () => void
       <Play className="h-5 w-5 fill-white" aria-hidden="true" />
       <span className="sr-only">{t("Main video")}</span>
       {v.duration_secs != null && (
-        <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1 text-[9px] font-semibold tabular-nums">{mmss(v.duration_secs)}</span>
+        <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1 text-xs lg:text-[9px] font-semibold tabular-nums">{mmss(v.duration_secs)}</span>
       )}
     </button>
   );
@@ -83,21 +83,21 @@ export function VideoCard({ v, children, onExpand }: { v: PlayableVideo; childre
       <div className="relative aspect-[9/16] w-full overflow-hidden bg-black">
         <Player v={v} autoplay={false} />
         {v.duration_secs != null && (
-          <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-1.5 text-[10px] font-semibold tabular-nums text-white">{mmss(v.duration_secs)}</span>
+          <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-1.5 text-xs lg:text-[10px] font-semibold tabular-nums text-white">{mmss(v.duration_secs)}</span>
         )}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1 p-3">
         <p className="line-clamp-2 text-xs font-semibold text-ink" title={v.title ?? ""}>{v.title || v.id}</p>
-        <p className="truncate text-[11px] text-muted-fg">@{v.creator || "—"}</p>
+        <p className="truncate text-xs text-muted-fg">@{v.creator || "—"}</p>
         {children}
         <div className="mt-auto flex flex-wrap gap-1.5 pt-1">
           {onExpand && (
-            <button type="button" className="btn-ghost !px-2 !py-1 text-[11px]" onClick={onExpand}>
+            <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={onExpand}>
               <Play className="h-3 w-3" aria-hidden="true" />{t("Besarkan")}
             </button>
           )}
           {!v.demo && (
-            <a className="btn-ghost !px-2 !py-1 text-[11px]" href={url} target="_blank" rel="noopener noreferrer">
+            <a className="touch-link btn-ghost !px-2 !py-1 text-xs" href={url} target="_blank" rel="noopener noreferrer">
               <ExternalLink className="h-3 w-3" aria-hidden="true" />TikTok
             </a>
           )}
@@ -141,7 +141,7 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
           {children}
           {!v.demo && (
             <div className="space-y-2">
-              <p className="break-all rounded-lg bg-slate-50 px-2 py-1.5 font-mono text-[11px] text-ink">{url}</p>
+              <p className="break-all rounded-lg bg-slate-50 px-2 py-1.5 font-mono text-xs text-ink">{url}</p>
               <div className="flex flex-wrap gap-2">
                 <a className="btn !py-1.5 text-xs" href={url} target="_blank" rel="noopener noreferrer">
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t("Buka di TikTok")}
@@ -152,7 +152,7 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
               </div>
             </div>
           )}
-          <p className="text-[11px] text-muted-fg">{t("Dimainkan dengan pemain rasmi TikTok. Video peribadi atau dipadam tidak boleh dimainkan.")}</p>
+          <p className="text-xs text-muted-fg">{t("Dimainkan dengan pemain rasmi TikTok. Video peribadi atau dipadam tidak boleh dimainkan.")}</p>
         </div>
       </div>
     </div>
@@ -165,7 +165,7 @@ export function VideoStats({ items }: { items: [string, string][] }) {
     <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
       {items.map(([k, val]) => (
         <div key={k} className="min-w-0">
-          <dt className="truncate text-[10px] uppercase text-muted-fg">{k}</dt>
+          <dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{k}</dt>
           <dd className="truncate font-semibold tabular-nums text-ink">{val}</dd>
         </div>
       ))}

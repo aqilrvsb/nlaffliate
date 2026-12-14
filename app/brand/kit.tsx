@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Loader2, AlertCircle, Plug, Link2, Clock, Download, ChevronDown, CalendarRange, History, Info,
@@ -105,17 +105,17 @@ export function DateBar({ from, to, onChange }: { from: string; to: string; onCh
       <CalendarRange className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
       {presets().map(([label, f, t]) => (
         <button key={label} onClick={() => onChange(f, t)}
-          className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors duration-200 ${
+          className={`min-h-[40px] cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-200 ${
             from === f && to === t ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"
           }`}>
           {tr(label)}
         </button>
       ))}
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <input type="date" className="input !w-[9.5rem] !py-1.5 text-xs" value={from} max={to}
+        <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={from} max={to}
           onChange={(e) => e.target.value && onChange(e.target.value, to)} aria-label={tr("Dari tarikh")} />
         <span className="text-xs text-muted-fg">–</span>
-        <input type="date" className="input !w-[9.5rem] !py-1.5 text-xs" value={to} min={from}
+        <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={to} min={from}
           onChange={(e) => e.target.value && onChange(from, e.target.value)} aria-label={tr("Hingga tarikh")} />
       </span>
     </div>
@@ -209,13 +209,13 @@ export function WindowBar() {
     <div className="glass flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
       <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
       <button onClick={() => setWin(null, null)} aria-pressed={!win.on}
-        className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors duration-200 ${
+        className={`min-h-[40px] cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-200 ${
           !win.on ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
         {t("Sepanjang hari")}
       </button>
       <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
         {t("Dari")}
-        <select className="input !w-auto !py-1.5 text-xs" value={win.on ? win.from : ""}
+        <select className="input min-h-[40px] !w-auto !py-1.5 text-xs" value={win.on ? win.from : ""}
           onChange={(e) => { const v = e.target.value; if (!v) setWin(null, null); else setWin(v, win.on && win.to !== v ? win.to : addMins(v, 120), win.started); }}>
           {!win.on && <option value="">—</option>}
           {STEPS.map((s) => <option key={s} value={s}>{lab(s)}</option>)}
@@ -223,7 +223,7 @@ export function WindowBar() {
       </label>
       <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
         {t("Hingga")}
-        <select className="input !w-auto !py-1.5 text-xs" value={win.on ? win.to : ""}
+        <select className="input min-h-[40px] !w-auto !py-1.5 text-xs" value={win.on ? win.to : ""}
           onChange={(e) => { const v = e.target.value; if (!v) setWin(null, null); else setWin(win.on && win.from !== v ? win.from : addMins(v, -120), v, win.started); }}>
           {!win.on && <option value="">—</option>}
           {[...STEPS.slice(1), "24:00"].map((s) => <option key={s} value={s}>{lab(s)}</option>)}
@@ -290,19 +290,17 @@ export function ErrorBox({ text, retry }: { text: string; retry: () => void }) {
     </div>
   );
 }
-export function NotConnected({ goTab, pending }: { goTab: (k: string) => void; pending?: boolean }) {
+export function NotConnected({ goTab }: { goTab: (k: string) => void; pending?: boolean }) {
   const t = useT();
   return (
     <div className="glass rounded-2xl p-8 text-center">
       <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-      <p className="font-semibold text-ink">{t("Belum disambung")}</p>
-      <p className="mb-4 text-sm text-muted-fg">
-        {pending
-          ? t("Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan. Data akan muncul di sini secara automatik selepas akaun iklan disambung.")
-          : t("Sambung akaun iklan GMV Max anda untuk melihat data ini secara automatik.")}
+      <p className="font-semibold text-ink">{t("Sambung TikTok Shop (Seller Center) dahulu")}</p>
+      <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">
+        {t("Data LIVE, jualan, produk & video datang terus dari kedai TikTok anda. GMV Max ialah pilihan — ia menambah Spend & ROAS iklan.")}
       </p>
       <button className="btn" onClick={() => goTab("sambungan")}>
-        <Link2 className="h-4 w-4" aria-hidden="true" />{t("Pergi ke Sambungan")}
+        <Link2 className="h-4 w-4" aria-hidden="true" />{t("Sambung TikTok Shop")}
       </button>
     </div>
   );
@@ -464,7 +462,7 @@ export function FxNote({ fx }: { fx: Base["fx"] }) {
       {conv && (
         <p className="rounded-lg bg-sky-50 px-3 py-2 text-sky-900">
           {t("≈ Angka iklan dalam RM termasuk akaun bermata wang lain yang ditukar pada kadar tetap: {rates}.", { rates: fxRates(fx) })}{" "}
-          <a href="/profile#currency" className="font-semibold underline">{t("Ubah di Profil → Tukaran Mata Wang")}</a>
+          <a href="/profile#currency" className="touch-link font-semibold underline">{t("Ubah di Profil → Tukaran Mata Wang")}</a>
         </p>
       )}
       {fx.missing.map((cur) => (
@@ -511,7 +509,7 @@ export function Kpi({
   return (
     <div className="glass min-w-0 rounded-2xl p-4">
       <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
-        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{label}</span>
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words lg:truncate">{label}</span>
       </p>
       <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl" title={approx && value.startsWith("≈") ? approx : undefined}>{value}</p>
       {sub && <p className="text-xs text-muted-fg">{sub}</p>}
@@ -696,14 +694,39 @@ export function DataTable<T>({
   );
 }
 
+/**
+ * Rendered width of a chart box. Charts draw in real pixels (viewBox width = this width), so
+ * their 12 px axis labels stay 12 px on a phone instead of shrinking with a scaled-down SVG.
+ */
+export function useWidth<T extends HTMLElement>(fallback: number): [(el: T | null) => void, number] {
+  const [w, setW] = useState(fallback);
+  const ro = useRef<ResizeObserver | null>(null);
+  // A callback ref, not useRef + mount effect: chart boxes often mount only once their data has
+  // loaded, after the component's first render — a mount-time effect would never see them.
+  const ref = useCallback((el: T | null) => {
+    ro.current?.disconnect();
+    ro.current = null;
+    if (!el) return;
+    const set = () => { if (el.clientWidth > 0) setW(Math.round(el.clientWidth)); };
+    set();
+    ro.current = new ResizeObserver(set);
+    ro.current.observe(el);
+  }, []);
+  useEffect(() => () => ro.current?.disconnect(), []);
+  return [ref, w];
+}
+/** Every n-th x label so labels keep ≥ px apart. */
+export const labelEvery = (n: number, plotW: number, px = 48) => Math.max(1, Math.ceil(n / 10), Math.ceil((n * px) / Math.max(1, plotW)));
+
 /* ── Spend vs GMV chart (one RM axis; validated blue/rose pair) ──── */
 
 export type Period = { key: string; label: string; spend: number; gmv: number; note?: string };
 
 export function SpendGmvChart({ periods, title, gmvOnly }: { periods: Period[]; title: string; gmvOnly?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
+  const [box, boxW] = useWidth<HTMLDivElement>(720);
   if (periods.length === 0) return null;
-  const W = 720, H = 240, L = 56, R = 8, T = 12, B = 28;
+  const W = Math.max(200, boxW), H = 240, L = 56, R = 8, T = 12, B = 28;
   const max = Math.max(1, ...periods.map((p) => Math.max(p.spend, p.gmv)));
   const raw = max / 4;
   const mag = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -719,12 +742,12 @@ export function SpendGmvChart({ periods, title, gmvOnly }: { periods: Period[]; 
     const r = Math.min(4, h, bw / 2);
     return `M${x},${y0} V${y1 + r} Q${x},${y1} ${x + r},${y1} H${x + bw - r} Q${x + bw},${y1} ${x + bw},${y1 + r} V${y0} Z`;
   };
-  const every = Math.ceil(periods.length / 10);
+  const every = labelEvery(periods.length, W - L - R);
   const hp = hover != null ? periods[hover] : null;
   return (
     <div className="glass rounded-2xl p-4">
       <p className="mb-1 text-sm font-bold text-ink">{title}</p>
-      <div className="relative">
+      <div className="relative" ref={box}>
         <div className="mb-2 flex gap-4 text-xs text-ink">
           {!gmvOnly && <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#2563eb" }} />Spend</span>}
           <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#e11d48" }} />GMV</span>
@@ -733,7 +756,7 @@ export function SpendGmvChart({ periods, title, gmvOnly }: { periods: Period[]; 
           {ticks.map((t) => (
             <g key={t}>
               <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#e2e8f0" strokeWidth={1} />
-              <text x={L - 6} y={y(t) + 4} textAnchor="end" fontSize={10} fill="#64748b">
+              <text x={L - 6} y={y(t) + 4} textAnchor="end" fontSize={12} fill="#64748b">
                 {t >= 1000 ? `${(t / 1000).toFixed(t % 1000 ? 1 : 0)}k` : Number.isInteger(t) ? t : t.toFixed(1)}
               </text>
             </g>
@@ -745,7 +768,7 @@ export function SpendGmvChart({ periods, title, gmvOnly }: { periods: Period[]; 
                 {hover === i && <rect x={L + pw * i} y={T} width={pw} height={H - T - B} fill="#0f172a" opacity={0.04} />}
                 {!gmvOnly && <path d={bar(cx - bw - 1, p.spend)} fill="#2563eb" />}
                 <path d={bar(gmvOnly ? cx - bw / 2 : cx + 1, p.gmv)} fill="#e11d48" />
-                {i % every === 0 && <text x={cx} y={H - 10} textAnchor="middle" fontSize={10} fill="#64748b">{p.label}</text>}
+                {i % every === 0 && <text x={cx} y={H - 9} textAnchor="middle" fontSize={12} fill="#64748b">{p.label}</text>}
                 <rect x={L + pw * i} y={T} width={pw} height={H - T} fill="transparent"
                   onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} />
               </g>

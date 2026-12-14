@@ -124,7 +124,7 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
           <caption className="sr-only">{t("REPORT Affiliate")} · {range}</caption>
           <thead>
             <tr>
-              <th scope="col" className="th-sheet border border-pink-600 px-3 py-2 text-left font-bold">{t("NAMA AKAUN")}</th>
+              <th scope="col" className="th-sheet w-[45vw] min-w-[120px] max-w-[45vw] sm:w-auto sm:min-w-[150px] sm:max-w-[320px] border border-pink-600 px-3 py-2 text-left font-bold">{t("NAMA AKAUN")}</th>
               {COLS.map((c) => (
                 <th key={c} scope="col" className="th-sheet border border-pink-600 px-3 py-2 text-right font-bold">{t(c)}</th>
               ))}
@@ -133,12 +133,12 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="odd:bg-white even:bg-[#fff5f7]">
-                <th scope="row" className="sticky left-0 z-[1] min-w-[150px] border border-line bg-inherit px-3 py-2 text-left font-normal">
-                  <span className="flex items-center gap-1.5 font-semibold text-ink">
-                    {r.name}
-                    {r.kind === "label" && <span className="chip !py-0 bg-violet-100 text-[10px] text-violet-800">{t("Nama brand")}</span>}
+                <th scope="row" className="sticky left-0 z-[1] w-[45vw] min-w-[120px] max-w-[45vw] sm:w-auto sm:min-w-[150px] sm:max-w-[320px] border border-line bg-inherit px-3 py-2 text-left font-normal">
+                  <span className="flex flex-wrap items-center gap-x-1.5 font-semibold text-ink">
+                    <span className="line-clamp-2 min-w-0 break-words">{r.name}</span>
+                    {r.kind === "label" && <span className="chip !py-0 bg-violet-100 text-xs lg:text-[10px] text-violet-800">{t("Nama brand")}</span>}
                   </span>
-                  <span className="block max-w-[150px] truncate text-xs text-muted-fg sm:max-w-[280px]"
+                  <span className="block max-w-full truncate text-xs text-muted-fg"
                     title={(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ")}>
                     {(r.accounts.length ? r.accounts : r.handles).map((a) => `@${a}`).join(", ") || "—"}
                   </span>
@@ -161,7 +161,7 @@ function Report({ d, from, to, reload }: { d: Resp; from: string; to: string; re
           {rows.length > 0 && (
             <tfoot>
               <tr className="bg-slate-900 font-bold text-white">
-                <th scope="row" className="sticky left-0 z-[1] border border-slate-700 bg-slate-900 px-3 py-2 text-left">
+                <th scope="row" className="sticky left-0 z-[1] w-[45vw] min-w-[120px] max-w-[45vw] sm:w-auto sm:min-w-[150px] sm:max-w-[320px] border border-slate-700 bg-slate-900 px-3 py-2 text-left">
                   {t("TOTAL")}{picked.length ? ` · ${t("{n} dipilih", { n: picked.length })}` : ""}
                 </th>
                 {cells(tot).map((v, i) => <td key={i} className="border border-slate-700 px-3 py-2 text-right tabular-nums">{v}</td>)}

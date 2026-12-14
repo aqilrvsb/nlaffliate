@@ -247,7 +247,7 @@ function RankTable({ ranks, from, to }: { ranks: Rank[]; from: string; to: strin
         </span>
         {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
         {r.label && r.label !== "Bintang" && (
-          <span className={`chip mt-0.5 !py-0 text-[10px] ${r.label === "Atas sasaran" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
+          <span className={`chip mt-0.5 !py-0 text-xs lg:text-[10px] ${r.label === "Atas sasaran" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
             {r.label === "Atas sasaran" ? <Target className="h-3 w-3" aria-hidden="true" /> : <GraduationCap className="h-3 w-3" aria-hidden="true" />}{t(r.label)}
           </span>
         )}
@@ -407,7 +407,7 @@ export function BestTimeTab({ goTab }: { goTab: (k: string) => void }) {
                 </div>
               </div>
               <div className="overflow-x-auto">
-                <table className="border-separate text-[10px]" style={{ borderSpacing: 2, minWidth: 700 }} onMouseLeave={() => setHover(null)}>
+                <table className="border-separate text-xs lg:text-[10px]" style={{ borderSpacing: 2, minWidth: 700 }} onMouseLeave={() => setHover(null)}>
                   <thead>
                     <tr>
                       <th className="w-14" />
@@ -502,7 +502,7 @@ function ShopHeatmap() {
       <div className="glass rounded-2xl p-4">
         <p className="mb-3 text-sm font-bold text-ink">{t("Peta haba kedai: hari × jam (GMV kedai, semua sumber)")}</p>
         <div className="overflow-x-auto">
-          <table className="border-separate text-[10px]" style={{ borderSpacing: 2, minWidth: 700 }} onMouseLeave={() => setHover(null)}>
+          <table className="border-separate text-xs lg:text-[10px]" style={{ borderSpacing: 2, minWidth: 700 }} onMouseLeave={() => setHover(null)}>
             <thead>
               <tr>
                 <th className="w-14" />
@@ -643,7 +643,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
         const pCols: Col<ProductAgg>[] = [
           { key: "label", label: t("Prestasi"), get: (p) => pKind(p), render: (p) => <PerfChip kind={pKind(p)} /> },
           { key: "name", label: t("Produk"), get: (p) => p.product_name || p.item_group_id,
-            render: (p) => (<div className="max-w-[280px]"><p className="truncate font-semibold text-ink" title={p.product_name ?? ""}>{p.product_name || "—"}</p><p className="font-mono text-[11px] text-muted-fg">{p.item_group_id}{p.product_status === "unavailable" ? " · unavailable" : ""}</p></div>) },
+            render: (p) => (<div className="max-w-[280px]"><p className="truncate font-semibold text-ink" title={p.product_name ?? ""}>{p.product_name || "—"}</p><p className="font-mono text-xs text-muted-fg">{p.item_group_id}{p.product_status === "unavailable" ? " · unavailable" : ""}</p></div>) },
           // A count of campaigns (t("Kempen") = "Campaign" names one campaign elsewhere).
           { key: "camps", label: en ? "Campaigns" : "Kempen", get: (p) => p.campaigns, fmt: "num", right: true },
           { key: "cost", label: "Spend", get: (p) => p.cost, fmt: "rm", right: true, total: true },
@@ -654,7 +654,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
         const cCols: Col<CreativeAgg>[] = [
           { key: "label", label: t("Prestasi"), get: (c) => cKind(c), render: (c) => <PerfChip kind={cKind(c)} /> },
           { key: "video", label: "Video", get: (c) => c.title || c.item_id,
-            render: (c) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={c.title ?? ""}>{c.title || "—"}</p><p className="font-mono text-[11px] text-muted-fg">{c.item_id}</p></div>) },
+            render: (c) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={c.title ?? ""}>{c.title || "—"}</p><p className="font-mono text-xs text-muted-fg">{c.item_id}</p></div>) },
           { key: "creator", label: "Creator", get: (c) => c.tt_account_name, render: (c) => (c.tt_account_name ? `@${c.tt_account_name}` : "—") },
           { key: "product", label: t("Produk"), get: (c) => c.product_name, className: "max-w-[200px] truncate text-xs" },
           { key: "status", label: "Status", get: (c) => c.delivery_status, render: (c) => <StatusChip s={c.delivery_status} /> },
@@ -730,7 +730,7 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
         const dCols: Col<QualityRow>[] = [
           { key: "product", label: t("Produk"), get: (r) => r.product_name, className: "max-w-[200px] truncate text-xs" },
           { key: "title", label: t("Kreatif"), get: (r) => r.title || r.item_id,
-            render: (r) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || "—"}</p><p className="font-mono text-[11px] text-muted-fg">{r.item_id === "-1" ? "Product Card" : r.item_id}</p></div>) },
+            render: (r) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || "—"}</p><p className="font-mono text-xs text-muted-fg">{r.item_id === "-1" ? "Product Card" : r.item_id}</p></div>) },
           { key: "type", label: t("Jenis"), get: (r) => (r.shop_content_type === "PRODUCT_CARD" ? "Product Card" : r.shop_content_type === "VIDEO" ? "Video" : r.shop_content_type) },
           { key: "creator", label: "Creator", get: (r) => r.tt_account_name, render: (r) => (r.tt_account_name ? `@${r.tt_account_name}` : "—") },
           { key: "status", label: "Status", get: (r) => r.delivery_status, render: (r) => <StatusChip s={r.delivery_status} /> },

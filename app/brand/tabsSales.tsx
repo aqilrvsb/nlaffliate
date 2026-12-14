@@ -157,7 +157,7 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
       render: (r) => (
         <div className="max-w-[280px]">
           <p className="truncate font-semibold text-ink" title={r.campaign_name ?? ""}>{r.campaign_name || "—"}</p>
-          <p className="truncate font-mono text-[11px] text-muted-fg" title={r.advertiser_name}>
+          <p className="truncate font-mono text-xs text-muted-fg" title={r.advertiser_name}>
             {r.campaign_id}{live && r.tt_account_name ? ` · @${r.tt_account_name}` : ""}
           </p>
         </div>
@@ -230,7 +230,7 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
       render: (r) => (
         <span className="block max-w-[220px]">
           <span className="block font-mono text-xs">{r.item_group_id}</span>
-          {r.product_name && <span className="block truncate text-[11px] text-muted-fg" title={r.product_name}>{r.product_name}</span>}
+          {r.product_name && <span className="block truncate text-xs text-muted-fg" title={r.product_name}>{r.product_name}</span>}
         </span>
       ) },
     { key: "cost", label: "Cost", get: (r) => r.cost, fmt: "rm", right: true, total: true },

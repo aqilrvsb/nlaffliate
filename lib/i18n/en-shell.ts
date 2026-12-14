@@ -271,4 +271,8 @@ export const EN_SHELL: Record<string, string> = {
   "Sejarah TikTok Shop": "TikTok Shop history",
   "Sejarah iklan GMV Max": "GMV Max ads history",
   "Semakan kreatif (Data Quality)": "Creative check (Data Quality)",
+  // Mobile pass: empty state + Sambungan notes
+  "Nota data": "Data notes",
+  "Sambung TikTok Shop (Seller Center) dahulu": "Connect TikTok Shop (Seller Center) first",
+  "Data LIVE, jualan, produk & video datang terus dari kedai TikTok anda. GMV Max ialah pilihan — ia menambah Spend & ROAS iklan.": "LIVE, sales, product & video data come straight from your TikTok shop. GMV Max is optional — it adds ad Spend & ROAS.",
 };

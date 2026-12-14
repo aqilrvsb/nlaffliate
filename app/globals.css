@@ -101,6 +101,29 @@
   }
 }
 
+/* Phones: every control in the Brand dashboard is at least a 40px touch target (owner rule,
+   checked at 360/390/430). Desktop keeps its compact sizes. Inline text links inside
+   sentences are exempt; standalone links get the same height via .touch-link. */
+@media (max-width: 639px) {
+  .touch-40 :is(button, select, summary, [role="button"], a.touch-link,
+                input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])) {
+    min-height: 40px;
+  }
+  .touch-40 a.touch-link {
+    display: inline-flex;
+    align-items: center;
+  }
+  .touch-40 :is(input[type="checkbox"], input[type="radio"]) {
+    width: 20px;
+    height: 20px;
+  }
+  .touch-40 label:has(> input[type="checkbox"], > input[type="radio"]) {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
 /* Indeterminate sweep for the navigation bar: the duration of a navigation
    isn't knowable up front, so it animates rather than filling to a value. */
 @keyframes nav-progress-sweep {

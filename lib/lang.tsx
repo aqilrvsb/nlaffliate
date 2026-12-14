@@ -76,7 +76,7 @@ export function LangToggle({ className = "" }: { className?: string }) {
       type="button"
       onClick={() => l !== lang && switchLang(l)}
       aria-pressed={lang === l}
-      className={`rounded-md px-2 py-0.5 text-xs font-bold transition ${lang === l ? "bg-primary text-primary-fg" : "text-muted-fg hover:text-ink"}`}
+      className={`inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-md px-2 text-xs font-bold transition ${lang === l ? "bg-primary text-primary-fg" : "text-muted-fg hover:text-ink"}`}
     >
       {label}
     </button>

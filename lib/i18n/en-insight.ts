@@ -174,8 +174,8 @@ export const EN_INSIGHT: Record<string, string> = {
   "Salin format WhatsApp": "Copy WhatsApp format",
   "{n} dipilih": "{n} selected",
   "Tetapkan nama": "Set name",
-  "Sales, Order, Viewer & Content dari TikTok Shop (Seller Center). TOTAL SPEND dari GMV Max: spend LIVE yang dipadankan (sama seperti Report LIVE) + spend video kempen produk bagi akaun itu (mata wang lain ditukar ikut kadar Profile). ROI (%) = TOTAL SALES ÷ TOTAL SPEND × 100.":
-    "Sales, Orders, Viewers & Content come from TikTok Shop (Seller Center). TOTAL SPEND comes from GMV Max: matched LIVE spend (same as Report LIVE) + that account's product-campaign video spend (other currencies converted at the Profile rate). ROI (%) = TOTAL SALES ÷ TOTAL SPEND × 100.",
+  "Sales, Order, Viewer & Content dari TikTok Shop (Seller Center). TOTAL SPEND dari GMV Max: spend LIVE yang dipadankan (sama seperti Report LIVE) + spend video kempen produk bagi akaun itu (mata wang lain ditukar ikut kadar Profile). ROI (%) = TOTAL SPEND ÷ TOTAL SALES × 100.":
+    "Sales, Orders, Viewers & Content come from TikTok Shop (Seller Center). TOTAL SPEND comes from GMV Max: matched LIVE spend (same as Report LIVE) + that account's product-campaign video spend (other currencies converted at the Profile rate). ROI (%) = TOTAL SPEND ÷ TOTAL SALES × 100.",
   "Spend video {rm} tidak dapat dipadankan dengan mana-mana akaun (tidak dikira dalam baris).": "Video spend of {rm} could not be tied to any account (not counted in the rows).",
   "LIVE (Tempoh, GMV LIVE, Viewer) hampir masa nyata; LIVE hari ini dikemas kini setiap ~10 minit.": "LIVE (Duration, LIVE GMV, Viewers) is near real time; today's LIVEs update every ~10 minutes.",
   "Beg Kuning, Order video & Bil Content ialah data TikTok T+1 (sehingga {d}).": "Yellow Basket, video orders & No. of Content are TikTok T+1 data (up to {d}).",

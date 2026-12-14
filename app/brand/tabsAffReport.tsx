@@ -20,8 +20,14 @@ const accName = (r: Row) => (r.aff ? `${r.aff} · @${r.username}` : `@${r.userna
 type Resp = ShopBase & { rows: Row[]; video_to: string | null; spend_unmatched?: number };
 
 const sales = (r: Totals) => r.live_gmv + r.video_gmv;
-/** Owner's ROI: Total Sales ÷ Total Spend × 100 (null when there is no spend). */
-const roiPct = (r: Totals) => (r.spend > 0 ? (sales(r) / r.spend) * 100 : null);
+/**
+ * Owner's ROI (%): Total Spend ÷ Total Sales × 100, rounded to 2 decimals (null when there are no
+ * sales; 0 when sales came with no spend). E.g. RM43.21 ÷ RM4,165.52 × 100 = 1.0373 → 1.04.
+ */
+const roiPct = (r: Totals) => {
+  const s = sales(r);
+  return s > 0 ? Math.round(((r.spend / s) * 100 + Number.EPSILON) * 100) / 100 : null;
+};
 const roiTxt = (r: Totals) => {
   const v = roiPct(r);
   return v == null ? "—" : v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -175,7 +181,7 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
       </div>
 
       <Note>
-        {t("Sales, Order, Viewer & Content dari TikTok Shop (Seller Center). TOTAL SPEND dari GMV Max: spend LIVE yang dipadankan (sama seperti Report LIVE) + spend video kempen produk bagi akaun itu (mata wang lain ditukar ikut kadar Profile). ROI (%) = TOTAL SALES ÷ TOTAL SPEND × 100.")}{" "}
+        {t("Sales, Order, Viewer & Content dari TikTok Shop (Seller Center). TOTAL SPEND dari GMV Max: spend LIVE yang dipadankan (sama seperti Report LIVE) + spend video kempen produk bagi akaun itu (mata wang lain ditukar ikut kadar Profile). ROI (%) = TOTAL SPEND ÷ TOTAL SALES × 100.")}{" "}
         {(d.spend_unmatched ?? 0) > 0 && <>{t("Spend video {rm} tidak dapat dipadankan dengan mana-mana akaun (tidak dikira dalam baris).", { rm: fmtRM(d.spend_unmatched ?? 0) })}{" "}</>}
         {t("LIVE (Tempoh, GMV LIVE, Viewer) hampir masa nyata; LIVE hari ini dikemas kini setiap ~10 minit.")}{" "}
         {t("Beg Kuning, Order video & Bil Content ialah data TikTok T+1 (sehingga {d}).", { d: d.video_to ? fmtDate(d.video_to) : "—" })}{" "}

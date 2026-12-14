@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { syncBrand } from "@/lib/tiktokSync";
 import { syncShop } from "@/lib/tiktokShopSync";
+import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +27,18 @@ async function handle(req: Request) {
   );
   if (!given || !expected.includes(given))
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+
+  // ?live=1 (pg_cron every 2 min): only brands with a LIVE on air → today's LIVEs (throttled per brand).
+  if (new URL(req.url).searchParams.get("live") === "1") {
+    const t0 = Date.now();
+    const out: { brand: number; pulled: boolean; changed: boolean }[] = [];
+    for (const bid of await brandsOnAir()) {
+      if (48_000 - (Date.now() - t0) < 14_000) break;
+      const r = await pullLiveNow(bid, 20_000).catch(() => null);
+      if (r) out.push({ brand: bid, pulled: r.pulled, changed: r.changed });
+    }
+    return NextResponse.json({ ok: true, live: out });
+  }
 
   const started = Date.now();
   const shopDue = await db

@@ -415,7 +415,8 @@ export type Col<T> = {
   get: (r: T) => string | number | null | undefined;
   render?: (r: T) => ReactNode;
   /** "dur" = get() returns seconds, shown "16j 44m" (same as the Reporting Sheet); CSV gets decimal hours. */
-  fmt?: "rm" | "num" | "roas" | "text" | "date" | "dec" | "dur";
+  /** "no" = running row number (1, 2, 3…) in the shown order. */
+  fmt?: "rm" | "num" | "roas" | "text" | "date" | "dec" | "dur" | "no";
   right?: boolean;
   /** true = sum of get(); a function = custom footer value (e.g. ROAS). */
   total?: boolean | ((rows: T[]) => string | number | null);
@@ -475,7 +476,8 @@ export function DataTable<T>({
     setSort((s) => (s && s.key === k ? (s.dir === -1 ? { key: k, dir: 1 } : null) : { key: k, dir: -1 }));
 
   function exportCsv() {
-    downloadCsv(csvName || "brand.csv", cols.map((c) => c.label), sorted.map((r) => cols.map((c) => {
+    downloadCsv(csvName || "brand.csv", cols.map((c) => c.label), sorted.map((r, i) => cols.map((c) => {
+      if (c.fmt === "no") return i + 1;
       const v = c.get(r);
       if (typeof v === "number" && c.fmt === "dur") return Math.round(v / 36) / 100; // seconds → hours, 2dp
       if (typeof v === "string" && c.fmt === "date") return fmtDate(v); // DD-MM-YYYY, as on screen
@@ -525,7 +527,7 @@ export function DataTable<T>({
               <tr key={rowKey ? rowKey(r, i) : i} className={`border-b border-line/60 last:border-0 hover:bg-primary/[0.03] ${rowClass?.(r) ?? ""}`}>
                 {cols.map((c) => (
                   <td key={c.key} className={`px-3 py-2 ${c.right ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}>
-                    {c.render ? c.render(r) : show(c.get(r), c.fmt, lang)}
+                    {c.fmt === "no" ? i + 1 : c.render ? c.render(r) : show(c.get(r), c.fmt, lang)}
                   </td>
                 ))}
               </tr>

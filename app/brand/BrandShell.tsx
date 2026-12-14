@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
   Link2, ChevronDown, Siren, FileSpreadsheet, Trophy, CalendarClock, UserX, List, PackageSearch, CreditCard,
-  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
@@ -379,7 +379,7 @@ const onAir = (r: ShopLive, now: string) => !r.ended_at || (wallT(r.ended_at) ??
 const accKey = (s: string | null | undefined) => (s ?? "").trim().replace(/^@/, "").toLowerCase();
 
 type WallCard = {
-  key: string; account: string; nickname: string | null; type: string | null; started: string;
+  key: string; account: string; nickname: string | null; username: string | null; type: string | null; started: string;
   gmv: number; views: number; viewers: number | null; orders: number; items: number | null;
   /** GMV Max room for this LIVE (spend / ROAS); null = no ad room matched. */
   room: Room | null; product: string; updated: string | null; demo: boolean;
@@ -397,14 +397,48 @@ function useTick(ms: number) {
 function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
   const t = useT();
   const today = todayMY();
-  const ads = useJson<RoomsResp>("/api/brand/data?view=live");
+  const ads = useJson<RoomsResp & { pulled_at?: string | null }>("/api/brand/data?view=live");
   const shopRes = useShop<LivesResp>("lives", today, today);
   const reloadAds = ads.reload, reloadShop = shopRes.reload;
-  // Our own API (DB) every 60 s — the sync reads TikTok in the background.
+  const [pulling, setPulling] = useState(false);
+  const pullingRef = useRef(false);
+
+  /**
+   * Ask TikTok for this brand's LIVEs now (server-side: once a minute per brand), then
+   * re-read. Manual clicks get a toast; the 60 s auto-refresh stays quiet.
+   */
+  const refresh = useCallback(async (manual: boolean) => {
+    if (pullingRef.current) return;
+    pullingRef.current = true;
+    setPulling(true);
+    const t0 = Date.now();
+    try {
+      const res = await fetch("/api/brand/live-refresh", { method: "POST", signal: AbortSignal.timeout(28_000) });
+      const j = await res.json().catch(() => ({}));
+      await Promise.all([reloadAds(), reloadShop()]);
+      if (manual) {
+        if (!res.ok) toast(t("Gagal menghubungi TikTok — cuba lagi"));
+        else if (!j.pulled) toast(t("Data terkini — cuba lagi dalam {n}s", { n: j.wait ?? 60 }));
+        else if (j.changed) toast(t("Dikemas kini {at}", { at: String(j.at ?? "").slice(11, 19) }));
+        else toast(t("Tiada data baru dari TikTok"));
+      }
+    } catch {
+      if (manual) toast(t("Gagal menghubungi TikTok — cuba lagi"));
+    } finally {
+      // Keep the spinner visible long enough to be seen.
+      const wait = 600 - (Date.now() - t0);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      pullingRef.current = false;
+      setPulling(false);
+    }
+  }, [reloadAds, reloadShop, t]);
+
+  // Pull once on open, then every 60 s (the server throttles TikTok calls per brand).
   useEffect(() => {
-    const id = setInterval(() => { reloadAds(); reloadShop(); }, 60_000);
+    refresh(false);
+    const id = setInterval(() => refresh(false), 60_000);
     return () => clearInterval(id);
-  }, [reloadAds, reloadShop]);
+  }, [refresh]);
   useTick(1000);
 
   const data = ads.data;
@@ -413,8 +447,9 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
   const rooms = useMemo(() => data?.rooms ?? [], [data]);
   const now = nowWall();
 
-  // Merge GMV Max rooms (B) with the shop LIVE list (A) on account + start (±15 min): one card per LIVE.
-  const { cards, ended } = useMemo(() => {
+  // Merge GMV Max rooms (ONGOING) with the shop's on-air LIVEs: one card per LIVE. A LIVE leaves the
+  // wall as soon as either source gives it an end time.
+  const cards = useMemo(() => {
     const used = new Set<string>();
     const near = (a: string | null, b: string | null) => !!a && !!b && Math.abs(wallMs(a) - wallMs(b)) <= 15 * 60_000;
     const out: WallCard[] = [];
@@ -426,9 +461,11 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
           && [accKey(x.creator_username), accKey(x.creator_nickname)].includes(accKey(r.tt_account_name))
           && near(wallT(x.started_at), r.launched_at));
       if (s) used.add(s.live_id);
+      if (s && !onAir(s, now)) continue; // Seller Center already has its end time
       const upd = [s?.synced_at ? wallT(s.synced_at) : null, r.synced_at].filter(Boolean).sort().pop() ?? null;
       out.push({
-        key: `r${r.id}`, account: r.tt_account_name || s?.creator_username || "—", nickname: s?.creator_nickname ?? null,
+        key: s ? `s${s.live_id}` : `r${r.id}`, account: s?.creator_username || r.tt_account_name || "—",
+        nickname: s?.creator_nickname ?? (s ? null : null), username: s?.creator_username ?? null,
         type: s?.account_type ?? null, started: r.launched_at || wallT(s?.started_at) || now,
         gmv: Math.max(r.gross_revenue, s?.gmv ?? 0), views: Math.max(r.live_views, s?.views ?? 0),
         viewers: s ? s.viewers : null, orders: Math.max(r.orders, s?.orders ?? 0), items: s ? s.items_sold : null,
@@ -439,16 +476,28 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       if (used.has(s.live_id) || !onAir(s, now)) continue;
       used.add(s.live_id);
       out.push({
-        key: `s${s.live_id}`, account: s.creator_username || "—", nickname: s.creator_nickname ?? null, type: s.account_type,
+        key: `s${s.live_id}`, account: s.creator_username || "—", nickname: s.creator_nickname ?? null,
+        username: s.creator_username ?? null, type: s.account_type,
         started: wallT(s.started_at)!, gmv: s.gmv, views: s.views, viewers: s.viewers, orders: s.orders, items: s.items_sold,
         room: null, product: "—", updated: wallT(s.synced_at), demo: !!shop?.shop?.demo,
       });
     }
     out.sort((a, b) => b.gmv - a.gmv);
-    return { cards: out, ended: lives.filter((s) => !used.has(s.live_id)) };
+    return out;
     // `now` moves every second; the merge only needs to follow the data (an end time passing is picked up on the next poll).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms, lives, catalogue, shop]);
+
+  // Ended LIVEs fade out before they drop off; new ones fade in (live-card-in).
+  const [shown, setShown] = useState<(WallCard & { leaving?: boolean })[]>([]);
+  useEffect(() => {
+    setShown((prev) => {
+      const keep = new Set(cards.map((c) => c.key));
+      return [...cards, ...prev.filter((c) => !keep.has(c.key) && !c.leaving).map((c) => ({ ...c, leaving: true }))];
+    });
+    const id = setTimeout(() => setShown((p) => p.filter((c) => !c.leaving)), 700);
+    return () => clearTimeout(id);
+  }, [cards]);
 
   if (ads.loading && !data) return <Loading />;
   if (ads.error && !data) return <ErrorBox text={ads.error} retry={ads.reload} />;
@@ -462,26 +511,8 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     );
   // GMV Max with ad data (not just linked): spend / ROAS on the cards.
   const withAds = !!data?.connection && !shopOnly;
-  const busy = ads.loading || shopRes.loading;
-  const reload = () => { ads.reload(); shopRes.reload(); };
-
-  const endCols: Col<ShopLive>[] = [
-    { key: "acc", label: t("Akaun"), get: (r) => r.creator_username, render: (r) => (
-      <span className="block max-w-[200px]">
-        <span className="block truncate font-semibold text-ink">@{r.creator_username || "—"}</span>
-        <span className="text-xs text-muted-fg">{accLabel(t, r.account_type)}</span>
-      </span>
-    ) },
-    { key: "start", label: t("Mula – Tamat"), get: (r) => r.started_at, render: (r) => (
-      <span className="whitespace-nowrap tabular-nums">{r.started_at.slice(11, 16)}–{r.ended_at ? r.ended_at.slice(11, 16) : "?"}</span>
-    ) },
-    { key: "dur", label: t("Tempoh"), get: (r) => liveSecs(r), fmt: "dur", right: true, total: true },
-    { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
-    { key: "viewers", label: t("Penonton"), get: (r) => r.viewers, fmt: "num", right: true, total: true },
-    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
-    { key: "items", label: t("Item"), get: (r) => r.items_sold, fmt: "num", right: true, total: true },
-    { key: "orders", label: t("Pesanan"), get: (r) => r.orders, fmt: "num", right: true, total: true },
-  ];
+  const busy = pulling || ads.loading || shopRes.loading;
+  const pulledAt = data?.pulled_at ?? null;
 
   return (
     <div className="space-y-4">
@@ -489,66 +520,86 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <p className="text-3xl font-extrabold tracking-tight text-ink">
-            <span className="mr-2 inline-block h-3 w-3 animate-pulse rounded-full bg-red-500 align-middle" aria-hidden="true" />
+            <span className="relative mr-2 inline-flex h-3 w-3 align-middle" aria-hidden="true">
+              {cards.length > 0 && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />}
+              <span className={`relative inline-flex h-3 w-3 rounded-full ${cards.length > 0 ? "bg-red-500" : "bg-slate-300"}`} />
+            </span>
             {t("{n} LIVE sedang berjalan", { n: cards.length })}
           </p>
-          {withAds && <SyncStamp c={data!.connection} />}
+          <p className="mt-1 text-xs text-muted-fg tabular-nums">
+            {pulledAt
+              ? t("Data TikTok dikemas kini {at} (MYT)", { at: `${pulledAt.slice(11, 19)} · ${fmtDate(pulledAt.slice(0, 10))}` })
+              : t("Belum ada data dari TikTok")}
+          </p>
         </div>
-        <button className="btn-ghost !py-2" onClick={reload} disabled={busy}>
-          <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
+        <button className="btn-ghost !py-2" onClick={() => refresh(true)} disabled={pulling} aria-busy={pulling}>
+          <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{pulling ? t("Memuat…") : t("Muat semula")}
         </button>
       </div>
 
-      {cards.length === 0 ? (
+      {shown.length === 0 ? (
         <div className="glass rounded-2xl p-8 text-center">
           <Radio className="mx-auto mb-2 h-7 w-7 text-muted-fg" aria-hidden="true" />
           <p className="font-semibold text-ink">{t("Tiada LIVE sedang berjalan")}</p>
           <p className="mx-auto mt-1 max-w-xl text-sm text-muted-fg">
-            {shop
-              ? t("TikTok Shop menyenaraikan LIVE kedai setiap ~10 minit — kad LIVE muncul di sini sebaik TikTok melaporkannya.")
-              : t("Tiada LIVE GMV Max yang sedang berjalan menurut TikTok.")}
+            {withAds
+              ? t("LIVE beriklan GMV Max muncul serta-merta; LIVE tanpa iklan muncul dalam ~5 minit dari TikTok Shop (GMV-nya keluar selepas LIVE tamat).")
+              : shop
+                ? t("LIVE muncul dalam ~5 minit dari TikTok Shop (GMV-nya keluar selepas LIVE tamat).")
+                : t("Tiada LIVE GMV Max yang sedang berjalan menurut TikTok.")}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {cards.map((c) => <WallTile key={c.key} c={c} withAds={withAds} />)}
+          {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} />)}
         </div>
       )}
 
-      <ShopTodayCard goTab={goTab} quiet={!withAds} listed={!!shop} />
-
-      {shop && (
-        <DataTable title={t("Tamat hari ini")} subtitle={t("{n} LIVE · terbaru di atas", { n: ended.length })}
-          rows={ended} cols={endCols} rowKey={(r) => r.live_id} defaultSort={{ key: "start", dir: -1 }} minWidth={720}
-          csvName={`live-tamat-${today}.csv`} empty={t("Belum ada LIVE yang tamat hari ini.")} />
-      )}
-
       <div className="space-y-1">
-        {shop && <Note>{t("Senarai LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics, dikemas kini setiap ~10 minit; angka hari ini sementara sehingga esok.")}</Note>}
-        {withAds && <Note>{t("Status LIVE (ONGOING/END), spend & ROAS terus dari laporan GMV Max TikTok.")}</Note>}
-        <Note>{t("Halaman ini dimuat semula setiap 60 saat.")}</Note>
+        {withAds && <Note>{t("Spend, GMV & ROAS terus dari GMV Max (masa hampir nyata); LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
+        <Note>{t("Halaman ini bertanya TikTok setiap 60 saat semasa dibuka (sekali seminit setiap brand); semasa ada LIVE, data juga ditarik setiap 2 minit di latar.")}</Note>
+        <Note>{t("LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.")}</Note>
       </div>
     </div>
   );
 }
 
+/** A number that flashes green (up) / red (down) for a moment when it changes. */
+function Flash({ value, children }: { value: number | null | undefined; children: ReactNode }) {
+  const prev = useRef(value);
+  const [cls, setCls] = useState("");
+  useEffect(() => {
+    const p = prev.current;
+    prev.current = value;
+    if (p == null || value == null || p === value) return;
+    setCls(value > p ? "live-flash-up" : "live-flash-down");
+    const id = setTimeout(() => setCls(""), 1600);
+    return () => clearTimeout(id);
+  }, [value]);
+  return <span className={cls}>{children}</span>;
+}
+
 /** One LIVE on the wall. */
-function WallTile({ c, withAds }: { c: WallCard; withAds: boolean }) {
+function WallTile({ c, withAds, loading }: { c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean }) {
   const t = useT();
   const secs = (wallMs(nowWall()) - wallMs(c.started)) / 1000;
   const r = c.room;
-  const cell = (label: string, value: string) => (
-    <div className="min-w-0"><dt className="truncate text-[10px] uppercase text-muted-fg">{label}</dt><dd className="truncate font-semibold tabular-nums">{value}</dd></div>
+  const cell = (label: string, value: string, n?: number | null) => (
+    <div className="min-w-0"><dt className="truncate text-[10px] uppercase text-muted-fg">{label}</dt>
+      <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd></div>
   );
   return (
-    <div className="glass flex min-w-0 flex-col rounded-2xl p-3">
+    <div className={`glass flex min-w-0 flex-col rounded-2xl p-3 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
       <div className="flex items-start justify-between gap-1.5">
         <div className="min-w-0">
           <p className="truncate text-sm font-extrabold text-ink" title={`@${c.account}`}>@{c.account}</p>
           {c.nickname && c.nickname !== c.account && <p className="truncate text-[11px] text-muted-fg">{c.nickname}</p>}
         </div>
         <span className="chip shrink-0 bg-red-100 !px-1.5 text-red-700">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />LIVE
+          <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-red-500" />
+          </span>LIVE
         </span>
       </div>
       <div className="mt-1 flex flex-wrap gap-1">
@@ -558,25 +609,33 @@ function WallTile({ c, withAds }: { c: WallCard; withAds: boolean }) {
           : <span className="chip bg-yellow-100 !px-1.5 !py-0 text-[10px] text-yellow-800">{t("Tiada iklan")}</span>)}
         {c.demo && <span className="chip bg-amber-100 !px-1.5 !py-0 text-[10px] text-amber-800">{t("DEMO")}</span>}
       </div>
-      <p className="mt-2 text-xl font-extrabold tabular-nums text-ink">{fmtRM(c.gmv)}</p>
+      <p className="mt-2 text-xl font-extrabold tabular-nums text-ink"><Flash value={c.gmv}>{fmtRM(c.gmv)}</Flash></p>
       <p className="text-[11px] text-muted-fg tabular-nums">
         {t("Mula")} {fmtTime(c.started.slice(11, 16))} · <span className="font-semibold text-ink" title={t("Tempoh setakat ini")}>{clock(secs)}</span>
       </p>
       <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
-        {cell("Views", fmtNum(c.views))}
-        {cell(t("Penonton"), c.viewers == null ? "—" : fmtNum(c.viewers))}
-        {cell(t("Pesanan"), fmtNum(c.orders))}
-        {cell(t("Item"), c.items == null ? "—" : fmtNum(c.items))}
-        {withAds && cell("Spend", r ? fmtRM(r.cost) : "—")}
-        {withAds && cell("ROAS", r ? fmtRoas(r.roi) : "—")}
+        {cell("Views", fmtNum(c.views), c.views)}
+        {cell(t("Penonton"), c.viewers == null ? "—" : fmtNum(c.viewers), c.viewers)}
+        {cell(t("Pesanan"), fmtNum(c.orders), c.orders)}
+        {cell(t("Item"), c.items == null ? "—" : fmtNum(c.items), c.items)}
+        {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
+        {withAds && cell("ROAS", r ? fmtRoas(r.roi) : "—", r?.roi)}
       </dl>
-      <p className="mt-2 truncate text-[11px] text-muted-fg" title={c.product}>{t("Produk")}: {c.product}</p>
+      {c.product !== "—" && <p className="mt-2 truncate text-[11px] text-muted-fg" title={c.product}>{t("Produk")}: {c.product}</p>}
       {r?.affiliate && (
         <p className="truncate text-[11px] text-muted-fg" title={`Affiliate: ${r.affiliate}${r.marketer ? ` · Marketer: ${r.marketer}` : ""}`}>
           Affiliate: {r.affiliate}
         </p>
       )}
-      <p className="mt-auto pt-1 text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>
+      <div className="mt-auto flex items-center justify-between gap-1 pt-1">
+        <p className="text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>
+        {c.username && !c.demo && (
+          <a href={`https://www.tiktok.com/@${encodeURIComponent(c.username)}/live`} target="_blank" rel="noopener noreferrer"
+            className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-primary hover:underline" title={t("Buka LIVE di TikTok")}>
+            TikTok<ExternalLink className="h-3 w-3" aria-hidden="true" />
+          </a>
+        )}
+      </div>
     </div>
   );
 }

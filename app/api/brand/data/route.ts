@@ -119,6 +119,17 @@ export async function GET(req: Request) {
           ORDER BY launched_at`
       )
       .all(bid);
+    // When TikTok was last asked (cron, on-air pass or "Muat semula") — the wall's "updated" stamp.
+    const p = await db
+      .prepare(
+        `SELECT to_char(GREATEST(
+                  (SELECT pulled_at FROM brand_live_pulls WHERE brand_user_id = ?),
+                  (SELECT last_sync_at FROM tiktok_ads_connections WHERE brand_user_id = ?),
+                  (SELECT last_sync_at FROM tiktok_shop_connections WHERE brand_user_id = ?)
+                ) AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at`
+      )
+      .get<{ at: string | null }>(bid, bid, bid);
+    extra = { pulled_at: p?.at ?? null };
   } else if (view === "report") {
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");

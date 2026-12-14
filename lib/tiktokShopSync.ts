@@ -325,7 +325,9 @@ async function freshToken(bid: number, st: ShopState): Promise<string> {
   return t.access_token;
 }
 
-async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promise<{ errors: string[]; ok: number }> {
+async function syncShopReal(
+  bid: number, st: ShopState, budgetMs: number, mode: "full" | "live" = "full"
+): Promise<{ errors: string[]; ok: number }> {
   const token = await freshToken(bid, st);
   const shop = await db
     .prepare("SELECT shop_id, cipher FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
@@ -354,6 +356,9 @@ async function syncShopReal(bid: number, st: ShopState, budgetMs: number): Promi
     const r = await step(c, `live ${t}`, () => getShopLives(c.token, c.cipher, today, addDays(today, 1), t, 2)).catch(() => null);
     if (r) await putLives(c.bid, false, r.sessions.map((s) => mapLive(s, c.shopId, t)).filter((x): x is Row => !!x));
   }
+
+  // "live" (LIVE Sekarang refresh / 2-minute on-air pass): today's total + LIVE list only.
+  if (mode === "live") return c;
 
   // 2) Last few days (T+1 settles), every ~3 h.
   if (st.recent_due && left(c) > 15000) {
@@ -409,7 +414,7 @@ async function pullLiveMinutes(c: Ctx, today: string) {
 
 /** Sync one brand's TikTok Shop (or rebuild its DEMO rows). Locked so runs never overlap. */
 export async function syncShop(
-  bid: number, budgetMs = 25_000
+  bid: number, budgetMs = 25_000, mode: "full" | "live" = "full"
 ): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
   const st = await db
     .prepare(
@@ -443,7 +448,7 @@ export async function syncShop(
           .run(bid);
         throw new Error(SHOP_APP_CHANGED);
       }
-      const r = await syncShopReal(bid, st, budgetMs);
+      const r = await syncShopReal(bid, st, budgetMs, mode);
       if (r.errors.length) {
         error = [...new Set(r.errors)].join(" · ").slice(0, 300);
         ok = r.ok > 0;

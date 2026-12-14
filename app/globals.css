@@ -163,3 +163,35 @@
   background: var(--color-primary);
   background-clip: padding-box;
 }
+
+/* ── LIVE Sekarang wall ───────────────────────────────────────────── */
+/* A card joining the wall fades in; one whose LIVE ended fades out before it is dropped. */
+@keyframes live-card-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+.live-card-in { animation: live-card-in 0.45s ease-out both; }
+.live-card-out { opacity: 0; transform: scale(0.96); transition: opacity 0.6s ease, transform 0.6s ease; }
+
+/* Subtle shimmer over the cards while TikTok is being asked. */
+@keyframes live-shimmer {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(100%); }
+}
+.live-shimmer { position: relative; overflow: hidden; }
+.live-shimmer::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  animation: live-shimmer 1.2s ease-in-out infinite;
+}
+
+/* A number that changed since the last refresh flashes (green = up, red = down). */
+@keyframes live-flash-up   { 0% { background: rgb(16 185 129 / 0.28); } 100% { background: transparent; } }
+@keyframes live-flash-down { 0% { background: rgb(239 68 68 / 0.22); } 100% { background: transparent; } }
+.live-flash-up   { animation: live-flash-up 1.6s ease-out; border-radius: 4px; }
+.live-flash-down { animation: live-flash-down 1.6s ease-out; border-radius: 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .live-card-in, .live-shimmer::after, .live-flash-up, .live-flash-down { animation: none; }
+  .live-card-out { transition: none; }
+}

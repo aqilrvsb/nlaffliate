@@ -1,0 +1,21 @@
+import { NextResponse } from "next/server";
+import { getBrandContext } from "@/lib/brand";
+import { pullLiveNow } from "@/lib/livePull";
+import { serverT } from "@/lib/i18nServer";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+/**
+ * LIVE Sekarang "Muat semula" (and its 60 s auto-refresh): pull this brand's
+ * LIVEs from TikTok now — once a minute at most (lib/livePull.ts); within the
+ * cooldown nothing is asked from TikTok and the page just re-reads.
+ */
+export async function POST() {
+  const t = serverT();
+  const ctx = await getBrandContext();
+  if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
+  const r = await pullLiveNow(ctx.brandUserId);
+  return NextResponse.json({ ok: true, ...r });
+}

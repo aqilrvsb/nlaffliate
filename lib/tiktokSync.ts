@@ -432,7 +432,7 @@ async function syncCreativeAttrs(c: SyncCtx, limit = 40) {
   }
 }
 
-type PullOpts = { rooms: boolean; hourlyDays: string[]; deep: boolean; backfill: boolean };
+type PullOpts = { rooms: boolean; hourlyDays: string[]; deep: boolean; backfill: boolean; liveOnly?: boolean };
 
 /** Pull one date window for every ticked pair. Returns false if time ran out. */
 async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o: PullOpts): Promise<boolean> {
@@ -441,7 +441,7 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
     if (left(c) < 6000) return false;
     advertisers.add(l.advertiser_id);
     const live = (await step(c, "Kempen LIVE", () => pullCampaigns(c, l, "LIVE", from, to))) ?? [];
-    const prod = (await step(c, "Kempen Product", () => pullCampaigns(c, l, "PRODUCT", from, to))) ?? [];
+    const prod = o.liveOnly ? [] : (await step(c, "Kempen Product", () => pullCampaigns(c, l, "PRODUCT", from, to))) ?? [];
 
     if (o.rooms) {
       const info = new Map<string, { name: string | null; acc: string | null; active: boolean }>();
@@ -605,7 +605,7 @@ const HISTORY_DAYS = 90;
 const HOURLY_HISTORY_DAYS = 30;
 const CHUNK_DAYS = 7;
 
-async function syncReal(bid: number, token: string, st: SyncState, budgetMs: number) {
+async function syncReal(bid: number, token: string, st: SyncState, budgetMs: number, mode: "full" | "live" = "full") {
   const links = await db
     .prepare(
       `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
@@ -630,6 +630,12 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   const yest = addDays(today, -1);
   const set = (sql: string, ...args: unknown[]) =>
     db.prepare(`UPDATE tiktok_ads_connections SET ${sql} WHERE brand_user_id = ?`).run(...args, bid);
+
+  // "live" (LIVE Sekarang refresh / 2-minute on-air pass): today's LIVE campaigns, rooms + hours only.
+  if (mode === "live") {
+    await pullWindow(c, links, today, today, { rooms: true, hourlyDays: [today], deep: false, backfill: false, liveOnly: true });
+    return c;
+  }
 
   // 1) Every run: yesterday..today (+ deep pass once an hour).
   const hourlyDays = now.getUTCHours() < 3 ? [yest, today] : [today];
@@ -705,7 +711,7 @@ async function pullHistory(
  * "Segerak sekarang" never run the same brand at once.
  */
 export async function syncBrand(
-  brandUserId: number, budgetMs = 45_000
+  brandUserId: number, budgetMs = 45_000, mode: "full" | "live" = "full"
 ): Promise<{ ok: boolean; rooms: number; error?: string; skipped?: boolean }> {
   const st = await db
     .prepare(
@@ -730,8 +736,8 @@ export async function syncBrand(
       if (!tiktokConfigured()) throw new Error("TIKTOK_ADS_APP_ID / TIKTOK_ADS_SECRET belum ditetapkan.");
       if (!st.access_token_enc) throw new Error("Tiada token — sila sambung semula.");
       const token = decryptToken(st.access_token_enc);
-      if (st.accounts_due) await relinkAdAccounts(brandUserId, token).catch(() => null);
-      const c = await syncReal(brandUserId, token, st, budgetMs);
+      if (st.accounts_due && mode === "full") await relinkAdAccounts(brandUserId, token).catch(() => null);
+      const c = await syncReal(brandUserId, token, st, budgetMs, mode);
       rooms = c.rooms;
       if (c.errors.length) error = [...new Set(c.errors)].join(" · ").slice(0, 300);
     }

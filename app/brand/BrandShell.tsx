@@ -21,7 +21,7 @@ import {
 } from "./kit";
 import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
 import {
-  type Room, ActionsTab, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
+  type Room, type Action, ActionsPanel, BADGE, SEV, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
   CreatorsTab, UnknownTab,
 } from "./tabsInsight";
 import {
@@ -59,7 +59,6 @@ type TabDef = { key: string; label: string; icon: any; dated?: boolean };
 
 const TOP: TabDef[] = [
   { key: "live", label: "LIVE Sekarang", icon: Radio },
-  { key: "tindakan", label: "Tindakan Hari Ini", icon: Siren, dated: true },
 ];
 const GROUPS: { key: string; label: string; icon: any; children: TabDef[] }[] = [
   {
@@ -158,7 +157,16 @@ export default function BrandShell({
   const t = useT();
   const router = useRouter();
   const params = useSearchParams();
-  const key = params.get("tab") || "live";
+  // "Tindakan Hari Ini" now lives under the LIVE Sekarang wall: old ?tab=tindakan links land there.
+  const rawTab = params.get("tab") || "live";
+  const key = rawTab === "tindakan" ? "live" : rawTab;
+  useEffect(() => {
+    if (rawTab !== "tindakan") return;
+    try { sessionStorage.setItem("nl-goto-actions", "1"); } catch {}
+    const q = new URLSearchParams(params.toString());
+    q.delete("tab");
+    router.replace(q.toString() ? `/brand?${q.toString()}` : "/brand", { scroll: false });
+  }, [rawTab, params, router]);
   const active = ALL_TABS.find((tab) => tab.key === key) ?? ALL_TABS[0];
   const [navOpen, setNavOpen] = useState(false);
   const [demo, setDemo] = useState<boolean>(initialDemo);
@@ -327,7 +335,6 @@ export default function BrandShell({
 
           <BrandName.Provider value={brandLabel}>
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
-          {active.key === "tindakan" && <ActionsTab goTab={goTab} />}
           {active.key === "report" && <ReportTab catalogue={catalogue} goTab={goTab} />}
           {active.key === "live-organik" && <ShopLivesTab goTab={goTab} />}
           {active.key === "reporting-sheet" && <ReportingSheetTab goTab={goTab} />}
@@ -412,7 +419,8 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
   const today = todayMY();
   const ads = useJson<RoomsResp & { pulled_at?: string | null }>("/api/brand/data?view=live");
   const shopRes = useShop<LivesResp>("lives", today, today);
-  const reloadAds = ads.reload, reloadShop = shopRes.reload;
+  const acts = useJson<Base & { rows: Action[] }>(`/api/brand/stats?view=actions&from=${today}&to=${today}`);
+  const reloadAds = ads.reload, reloadShop = shopRes.reload, reloadActs = acts.reload;
   const [pulling, setPulling] = useState(false);
   const pullingRef = useRef(false);
 
@@ -428,7 +436,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     try {
       const res = await fetch("/api/brand/live-refresh", { method: "POST", signal: AbortSignal.timeout(28_000) });
       const j = await res.json().catch(() => ({}));
-      await Promise.all([reloadAds(), reloadShop()]);
+      await Promise.all([reloadAds(), reloadShop(), reloadActs()]);
       if (manual) {
         if (!res.ok) toast(t("Gagal menghubungi TikTok — cuba lagi"));
         else if (!j.pulled) toast(t("Data terkini — cuba lagi dalam {n}s", { n: j.wait ?? 60 }));
@@ -444,7 +452,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       pullingRef.current = false;
       setPulling(false);
     }
-  }, [reloadAds, reloadShop, t]);
+  }, [reloadAds, reloadShop, reloadActs, t]);
 
   // Pull once on open, then every 60 s (the server throttles TikTok calls per brand). The effect runs
   // once (latest refresh via a ref); a remount / reload within 10 s of the last open-pull skips it.
@@ -509,6 +517,25 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms, lives, catalogue, shop]);
 
+  // Today's LIVE-account actions → badges on that account's card (any of its names).
+  const badges = useMemo(() => {
+    const m = new Map<string, Action[]>();
+    for (const a of acts.data?.rows ?? []) {
+      if (!a.badge || !BADGE[a.badge] || !a.acc) continue;
+      const k = accKey(a.acc);
+      const list = m.get(k) ?? [];
+      if (!list.some((x) => x.badge === a.badge)) list.push(a);
+      m.set(k, list);
+    }
+    return m;
+  }, [acts.data]);
+  const cardActs = (c: WallCard) => {
+    const out: Action[] = [];
+    for (const k of new Set([c.username, c.account, c.nickname, c.room?.tt_account_name].map(accKey).filter(Boolean)))
+      for (const a of badges.get(k) ?? []) if (!out.some((x) => x.badge === a.badge)) out.push(a);
+    return out;
+  };
+
   // Ended LIVEs fade out before they drop off; new ones fade in (live-card-in).
   const [shown, setShown] = useState<(WallCard & { leaving?: boolean })[]>([]);
   useEffect(() => {
@@ -572,9 +599,11 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} />)}
+          {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} acts={cardActs(c)} />)}
         </div>
       )}
+
+      <TodayActions res={acts} goTab={goTab} today={today} />
 
       <div className="space-y-1">
         {withAds && <Note>{t("Spend, GMV & ROAS terus dari GMV Max (masa hampir nyata); LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
@@ -582,6 +611,49 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         <Note>{t("LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.")}</Note>
       </div>
     </div>
+  );
+}
+
+/**
+ * "Tindakan hari ini" under the LIVE wall — always today (MYT), refreshed with the wall's 60 s cycle.
+ * Collapsible; open by default when there is at least one High item. ?tab=tindakan scrolls here.
+ */
+function TodayActions({ res, goTab, today }: {
+  res: { data: (Base & { rows: Action[] }) | null; loading: boolean; error: string; reload: () => void }; goTab: (k: string) => void; today: string;
+}) {
+  const t = useT();
+  const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState<boolean | null>(null);
+  const rows = res.data?.rows ?? [];
+  const high = rows.filter((a) => a.severity === "tinggi").length;
+  const isOpen = open ?? high > 0;
+  useEffect(() => {
+    if (!res.data) return;
+    let go = false;
+    try { go = sessionStorage.getItem("nl-goto-actions") === "1"; sessionStorage.removeItem("nl-goto-actions"); } catch {}
+    if (go) { setOpen(true); setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }
+  }, [res.data]);
+  return (
+    <section id="tindakan" className="scroll-mt-4" aria-label={t("Tindakan hari ini")}>
+      <details ref={ref} open={isOpen} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+        className="glass rounded-2xl p-3">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2">
+          <ChevronDown className={`h-4 w-4 shrink-0 text-muted-fg transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} aria-hidden="true" />
+          <Siren className="h-4 w-4 text-primary" aria-hidden="true" />
+          <span className="font-extrabold text-ink">{t("Tindakan hari ini")}</span>
+          {res.data && (Object.keys(SEV) as Action["severity"][]).map((s) => {
+            const n = rows.filter((a) => a.severity === s).length;
+            return n > 0 ? <span key={s} className={`chip ${SEV[s].chip}`}>{t(SEV[s].label)} {n}</span> : null;
+          })}
+          {res.loading && <RefreshCw className="h-3.5 w-3.5 animate-spin text-muted-fg" aria-hidden="true" />}
+        </summary>
+        <div className="mt-3 space-y-3">
+          {res.error && !res.data ? <ErrorBox text={res.error} retry={res.reload} />
+            : !res.data ? <Loading />
+            : <ActionsPanel d={res.data} shop={shopMode(res.data)} goTab={goTab} from={today} />}
+        </div>
+      </details>
+    </section>
   );
 }
 
@@ -601,8 +673,9 @@ function Flash({ value, children }: { value: number | null | undefined; children
 }
 
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading }: { c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean }) {
+function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[] }) {
   const t = useT();
+  const [tip, setTip] = useState<string | null>(null);
   const secs = (wallMs(nowWall()) - wallMs(c.started)) / 1000;
   const r = c.room;
   const cell = (label: string, value: string, n?: number | null) => (
@@ -630,6 +703,21 @@ function WallTile({ c, withAds, loading }: { c: WallCard & { leaving?: boolean }
           : <span className="chip bg-yellow-100 !px-1.5 !py-0 text-[10px] text-yellow-800">{t("Tiada iklan")}</span>)}
         {c.demo && <span className="chip bg-amber-100 !px-1.5 !py-0 text-[10px] text-amber-800">{t("DEMO")}</span>}
       </div>
+      {acts.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {acts.map((a) => (
+            <button key={a.badge} type="button" onClick={() => setTip((v) => (v === a.badge ? null : a.badge!))}
+              title={`${a.kind}: ${a.action}`} aria-expanded={tip === a.badge}
+              className={`chip cursor-pointer !px-1.5 !py-0 text-[10px] font-semibold ${BADGE[a.badge!].cls}`}>
+              {t(BADGE[a.badge!].label)}
+            </button>
+          ))}
+        </div>
+      )}
+      {tip && (() => {
+        const a = acts.find((x) => x.badge === tip);
+        return a ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-[11px] text-ink"><b>{a.kind}</b> — {a.action}</p> : null;
+      })()}
       <p className="mt-2 text-xl font-extrabold tabular-nums text-ink"><Flash value={c.gmv}>{fmtRM(c.gmv)}</Flash></p>
       <p className="text-[11px] text-muted-fg tabular-nums">
         {t("Mula")} {fmtTime(c.started.slice(11, 16))} · <span className="font-semibold text-ink" title={t("Tempoh setakat ini")}>{clock(secs)}</span>

@@ -15,6 +15,8 @@ import type { TFn } from "@/lib/i18n";
 export type ShopAction = {
   severity: "tinggi" | "sederhana" | "peluang"; kind: string; date: string; subject: string;
   detail: string; action: string; spend: number;
+  /** LIVE-account actions: the TikTok account + the badge shown on its LIVE Sekarang card. */
+  acc?: string | null; badge?: string;
 };
 
 const rm = (n: number) => `RM${Number(n).toFixed(2)}`;
@@ -56,7 +58,7 @@ export async function shopActions(bid: number, from: string, to: string, t: TFn)
   for (const [acc, a] of byAcc) {
     if (a.gmv > 0 || a.secs < 2 * 3600) continue;
     out.push({
-      severity: "sederhana", kind: t("LIVE tanpa jualan"), date: a.last, subject: `@${acc}`,
+      severity: "sederhana", kind: t("LIVE tanpa jualan"), date: a.last, subject: `@${acc}`, acc, badge: "nosale",
       detail: t("{n} LIVE · {h} jam · GMV kedai RM0 · {views} views · akaun {type}", {
         n: a.n, h: hrs(a.secs), views: Math.round(a.views), type: accType(a.type),
       }),
@@ -72,7 +74,7 @@ export async function shopActions(bid: number, from: string, to: string, t: TFn)
   if (best) {
     const [acc, a] = best;
     out.push({
-      severity: "peluang", kind: t("Akaun LIVE terbaik"), date: a.last, subject: `@${acc}`,
+      severity: "peluang", kind: t("Akaun LIVE terbaik"), date: a.last, subject: `@${acc}`, acc, badge: "top",
       detail: t("{n} LIVE · {h} jam · GMV kedai {gmv} · {perHour} sejam · akaun {type}", {
         n: a.n, h: hrs(a.secs), gmv: rm(a.gmv), perHour: rm(a.gmv / (a.secs / 3600)), type: accType(a.type),
       }),

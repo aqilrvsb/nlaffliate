@@ -179,6 +179,9 @@ export const EN_SERVER: Record<string, string> = {
   "Teruskan sebagai brand ini": "Continue as this brand",
   "Brand tidak dijumpai.": "Brand not found.", // /api/admin/act-as-brand error shown by the admin picker
   "Log keluar & log masuk sebagai brand": "Log out & log in as the brand",
+  "Bajet hampir habis (LIVE)": "Budget almost used (LIVE)",
+  "Spend {spend} daripada bajet {budget} ({pct}%) · ROI {roi} vs sasaran {target}": "Spend {spend} of budget {budget} ({pct}%) · ROI {roi} vs target {target}",
+  "Naikkan bajet harian kempen LIVE ini supaya iklan tidak berhenti semasa LIVE masih berjalan.": "Raise this LIVE campaign's daily budget so the ads don't stop while the LIVE is still running.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

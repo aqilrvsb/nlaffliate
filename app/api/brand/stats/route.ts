@@ -67,6 +67,8 @@ async function ttamTotals(bid: number, from: string, to: string): Promise<Totals
 const sev = { tinggi: 0, sederhana: 1, peluang: 2 } as const;
 type Action = {
   severity: keyof typeof sev; kind: string; date: string; subject: string; detail: string; action: string; spend: number;
+  /** LIVE-account actions: the TikTok account + the badge shown on its LIVE Sekarang card. */
+  acc?: string | null; badge?: string;
 };
 const rm = (n: number) => `RM${Number(n).toFixed(2)}`;
 const STATUS_ACTION: Record<string, { severity: keyof typeof sev; label: string; action: string }> = {
@@ -452,6 +454,7 @@ export async function GET(req: Request) {
       for (const r of burnRooms)
         actions.push({
           severity: "tinggi", kind: t("Bakar duit (LIVE)"), date: r.date, subject: `@${r.tt_account_name ?? "—"}`,
+          acc: r.tt_account_name, badge: "burn",
           detail: `LIVE ${r.start}–${r.live_status === "ONGOING" ? t("sedang berjalan") : r.end ?? "?"} · Spend ${rm(r.cost)} · GMV RM0 · ${Math.round(r.views)} views`,
           action: r.live_status === "ONGOING"
             ? t("LIVE masih berjalan tanpa jualan — semak hos, produk yang dipin & harga sekarang; pertimbang hentikan iklan.")
@@ -483,11 +486,14 @@ export async function GET(req: Request) {
             WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date AND roas_bid > 0 AND cost > 0`
         )
         .all<{ date: string; promotion_type: string; campaign_id: string; campaign_name: string | null; tt_account_name: string | null; roas_bid: number; budget: number; cost: number; gmv: number; roi: number }>(bid, from, to);
+      const todayMyt = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
       for (const c of camps) {
         const roi = c.cost > 0 ? c.gmv / c.cost : 0;
-        const subject = c.promotion_type === "LIVE" && c.tt_account_name ? `@${c.tt_account_name}` : c.campaign_name || c.campaign_id;
+        const liveAcc = c.promotion_type === "LIVE" ? c.tt_account_name : null;
+        const subject = liveAcc ? `@${liveAcc}` : c.campaign_name || c.campaign_id;
         if (c.cost >= 100 && c.gmv > 0 && roi < c.roas_bid) {
           actions.push({
+            acc: liveAcc, badge: liveAcc ? "low_roas" : undefined,
             severity: "sederhana", kind: t("ROI bawah sasaran ({type})", { type: c.promotion_type === "LIVE" ? "LIVE" : "Product" }), date: c.date, subject,
             detail: t("ROI {roi} vs sasaran {target} · Spend {spend} · GMV {gmv}", {
               roi: roi.toFixed(2), target: c.roas_bid.toFixed(2), spend: rm(c.cost), gmv: rm(c.gmv),
@@ -497,12 +503,24 @@ export async function GET(req: Request) {
           });
         } else if (c.budget > 0 && roi >= 1.3 * c.roas_bid && c.cost >= 0.8 * c.budget) {
           actions.push({
+            acc: liveAcc, badge: liveAcc ? "scale" : undefined,
             severity: "peluang", kind: t("SKALA — naikkan bajet"), date: c.date, subject,
             detail: t("ROI {roi} ≥ 1.3× sasaran {target} · Spend {spend} daripada bajet {budget} ({pct}%)", {
               roi: roi.toFixed(2), target: c.roas_bid.toFixed(2), spend: rm(c.cost), budget: rm(c.budget),
               pct: Math.round((c.cost / c.budget) * 100),
             }),
             action: t("SKALA — naikkan bajet harian ~20–30% selagi ROI kekal atas sasaran."),
+            spend: c.cost,
+          });
+        } else if (liveAcc && c.date === todayMyt && c.budget > 0 && c.cost >= 0.9 * c.budget && roi >= c.roas_bid) {
+          // Today only: a LIVE campaign about to run out of daily budget while it still earns its target.
+          actions.push({
+            acc: liveAcc, badge: "budget",
+            severity: "sederhana", kind: t("Bajet hampir habis (LIVE)"), date: c.date, subject,
+            detail: t("Spend {spend} daripada bajet {budget} ({pct}%) · ROI {roi} vs sasaran {target}", {
+              spend: rm(c.cost), budget: rm(c.budget), pct: Math.round((c.cost / c.budget) * 100), roi: roi.toFixed(2), target: c.roas_bid.toFixed(2),
+            }),
+            action: t("Naikkan bajet harian kempen LIVE ini supaya iklan tidak berhenti semasa LIVE masih berjalan."),
             spend: c.cost,
           });
         }
@@ -544,7 +562,7 @@ export async function GET(req: Request) {
       for (const [acc, a] of organicAcc) {
         if (a.gmv < 300) continue;
         actions.push({
-          severity: "peluang", kind: t("LIVE organik laku"), date: a.date, subject: `@${acc}`,
+          severity: "peluang", kind: t("LIVE organik laku"), date: a.date, subject: `@${acc}`, acc, badge: "organic",
           detail: t(a.n === 1
             ? "1 LIVE tanpa iklan dalam julat ini · GMV kedai {gmv} · {views} views · akaun {type}"
             : "{n} LIVE tanpa iklan dalam julat ini · GMV kedai {gmv} · {views} views · akaun {type}", {
@@ -559,7 +577,7 @@ export async function GET(req: Request) {
         const when = `${l.started_at.slice(11, 16)}–${l.ended_at ? l.ended_at.slice(11, 16) : "?"}`;
         if (l.source === "Iklan" && l.gap_hours.length) {
           actions.push({
-            severity: "sederhana", kind: t("Jurang iklan (LIVE)"), date: l.date, subject: who,
+            severity: "sederhana", kind: t("Jurang iklan (LIVE)"), date: l.date, subject: who, acc: l.creator_username, badge: "gap",
             detail: t("LIVE {when} · iklan GMV Max tiada spend jam {hours} · GMV kedai {gmv} vs GMV iklan {adGmv}", {
               when, hours: l.gap_hours.join(", "), gmv: rm(l.gmv), adGmv: rm(l.ad_gmv),
             }) +

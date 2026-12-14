@@ -35,74 +35,83 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
 /* ── Tindakan Hari Ini ────────────────────────────────────────────── */
 
-type Action = { severity: "tinggi" | "sederhana" | "peluang"; kind: string; date: string; subject: string; detail: string; action: string; spend: number };
-const SEV = {
+export type Action = {
+  severity: "tinggi" | "sederhana" | "peluang"; kind: string; date: string; subject: string; detail: string; action: string; spend: number;
+  /** LIVE-account actions: the TikTok account + the badge on its LIVE Sekarang card. */
+  acc?: string | null; badge?: string;
+};
+export const SEV = {
   tinggi: { label: "Tinggi", Icon: AlertOctagon, chip: "bg-red-100 text-red-800", bar: "border-l-red-500" },
   sederhana: { label: "Sederhana", Icon: AlertTriangle, chip: "bg-amber-100 text-amber-900", bar: "border-l-amber-500" },
   peluang: { label: "Peluang", Icon: Rocket, chip: "bg-emerald-100 text-emerald-800", bar: "border-l-emerald-500" },
 } as const;
+/** The badge a LIVE-account action puts on that account's LIVE Sekarang card. */
+export const BADGE: Record<string, { label: string; cls: string }> = {
+  burn: { label: "Spend tanpa jualan", cls: "bg-red-100 text-red-800" },
+  low_roas: { label: "ROAS rendah", cls: "bg-red-100 text-red-800" },
+  nosale: { label: "Tiada jualan", cls: "bg-red-100 text-red-800" },
+  budget: { label: "Bajet hampir habis", cls: "bg-amber-100 text-amber-900" },
+  gap: { label: "Iklan berhenti", cls: "bg-amber-100 text-amber-900" },
+  scale: { label: "Prestasi tinggi — tambah bajet", cls: "bg-emerald-100 text-emerald-800" },
+  organic: { label: "Laku tanpa iklan", cls: "bg-emerald-100 text-emerald-800" },
+  top: { label: "Akaun terbaik", cls: "bg-emerald-100 text-emerald-800" },
+};
 
-export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
+/**
+ * Today's actions (counts + list + rules) — shown under the LIVE Sekarang wall.
+ * shop = no GMV Max yet: the actions come from TikTok Shop data alone (lib/shopActions).
+ */
+export function ActionsPanel({ d, shop, goTab, from }: { d: Base & { rows: Action[] }; shop: boolean; goTab: (k: string) => void; from: string }) {
   const t = useT();
-  const { from, to } = useRange();
-  const res = useJson<Base & { rows: Action[] }>(`/api/brand/stats?view=actions&from=${from}&to=${to}`);
   const [only, setOnly] = useState<Action["severity"] | "">("");
-  // shop = no GMV Max yet: the actions come from TikTok Shop data alone (lib/shopActions).
-  const body = (d: Base & { rows: Action[] }, shop = false) => {
-        const all = d.rows ?? [];
-        const rows = only ? all.filter((a) => a.severity === only) : all;
-        const count = (s: Action["severity"]) => all.filter((a) => a.severity === s).length;
-        return (
-          <>
-            <div className="grid grid-cols-3 gap-3">
-              {(Object.keys(SEV) as Action["severity"][]).map((s) => {
-                const v = SEV[s];
-                const on = only === s;
-                return (
-                  <button key={s} onClick={() => setOnly(on ? "" : s)} aria-pressed={on}
-                    className={`glass min-w-0 cursor-pointer rounded-2xl p-3 text-left transition ${on ? "ring-2 ring-primary" : ""}`}>
-                    <span className={`chip ${v.chip}`}><v.Icon className="h-3 w-3" aria-hidden="true" />{t(v.label)}</span>
-                    <p className="mt-1 text-2xl font-extrabold tabular-nums text-ink">{count(s)}</p>
-                  </button>
-                );
-              })}
-            </div>
-            {rows.length === 0 ? (
-              <div className="glass rounded-2xl p-8 text-center text-sm text-muted-fg">
-                {t("Tiada tindakan diperlukan dalam julat ini menurut data TikTok.")}
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                {rows.map((a, i) => {
-                  const v = SEV[a.severity];
-                  return (
-                    <li key={i} className={`glass min-w-0 rounded-2xl border-l-4 p-4 ${v.bar}`}>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={`chip ${v.chip}`}><v.Icon className="h-3 w-3" aria-hidden="true" />{t(v.label)}</span>
-                        <span className="text-xs font-bold uppercase tracking-wide text-muted-fg">{a.kind}</span>
-                        <span className="ml-auto text-xs tabular-nums text-muted-fg">{fmtDate(a.date)}</span>
-                      </div>
-                      <p className="mt-1 break-words font-extrabold text-ink">{a.subject}</p>
-                      <p className="break-words text-sm text-muted-fg">{a.detail}</p>
-                      <p className="mt-1 break-words text-sm text-ink"><b>{t("Cadangan:")}</b> {a.action}</p>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <Note>
-              {shop
-                ? t("Peraturan (data TikTok Shop sahaja): LIVE tanpa jualan = akaun LIVE ≥ 2 jam dalam julat dengan GMV kedai RM0 · Akaun LIVE terbaik = GMV sejam tertinggi (≥ 2 LIVE, ≥ 2 jam, GMV ≥ RM300) · Jam laku tanpa LIVE = antara 6 jam paling laku (GMV kedai ikut jam) tanpa LIVE kedai berjalan · Produk laris = 3 produk teratas ikut GMV · Video laku = video dengan GMV ≥ RM200 (5 teratas). Amaran iklan (spend tanpa GMV, ROI bawah sasaran, jurang iklan) muncul selepas GMV Max disambung.")
-                : t("Peraturan (semua dari data TikTok): spend ≥ RM50 dengan GMV RM0 · ROI di bawah sasaran ROI TikTok (roas_bid) selepas spend ≥ RM100 · ROI ≥ 1.3× sasaran dengan ≥ 80% bajet harian digunakan · kreatif berstatus Authorization needed / Rejected / Not delivering / Unavailable. Dengan TikTok Shop disambung: Jurang iklan (LIVE masih berjalan selepas spend GMV Max berhenti) & LIVE organik laku (akaun tanpa kempen GMV Max LIVE, GMV kedai ≥ RM300 dalam julat).")}
-            </Note>
-            {!shop && <ShopBaseHint goTab={goTab} what={t("amaran Jurang iklan & LIVE organik laku")} from={from} />}
-          </>
-        );
-  };
+  const all = d.rows ?? [];
+  const rows = only ? all.filter((a) => a.severity === only) : all;
+  const count = (s: Action["severity"]) => all.filter((a) => a.severity === s).length;
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={(d) => body(d, true)}>
-      {(d) => body(d)}
-    </Frame>
+    <>
+      <div className="grid grid-cols-3 gap-3">
+        {(Object.keys(SEV) as Action["severity"][]).map((s) => {
+          const v = SEV[s];
+          const on = only === s;
+          return (
+            <button key={s} onClick={() => setOnly(on ? "" : s)} aria-pressed={on}
+              className={`glass min-w-0 cursor-pointer rounded-2xl p-3 text-left transition ${on ? "ring-2 ring-primary" : ""}`}>
+              <span className={`chip ${v.chip}`}><v.Icon className="h-3 w-3" aria-hidden="true" />{t(v.label)}</span>
+              <p className="mt-1 text-2xl font-extrabold tabular-nums text-ink">{count(s)}</p>
+            </button>
+          );
+        })}
+      </div>
+      {rows.length === 0 ? (
+        <div className="glass rounded-2xl p-8 text-center text-sm text-muted-fg">
+          {t("Tiada tindakan diperlukan hari ini menurut data TikTok.")}
+        </div>
+      ) : (
+        <ul className="space-y-2">
+          {rows.map((a, i) => {
+            const v = SEV[a.severity];
+            return (
+              <li key={i} className={`glass min-w-0 rounded-2xl border-l-4 p-4 ${v.bar}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`chip ${v.chip}`}><v.Icon className="h-3 w-3" aria-hidden="true" />{t(v.label)}</span>
+                  <span className="text-xs font-bold uppercase tracking-wide text-muted-fg">{a.kind}</span>
+                  <span className="ml-auto text-xs tabular-nums text-muted-fg">{fmtDate(a.date)}</span>
+                </div>
+                <p className="mt-1 break-words font-extrabold text-ink">{a.subject}</p>
+                <p className="break-words text-sm text-muted-fg">{a.detail}</p>
+                <p className="mt-1 break-words text-sm text-ink"><b>{t("Cadangan:")}</b> {a.action}</p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <Note>
+        {shop
+          ? t("Peraturan (data TikTok Shop sahaja): LIVE tanpa jualan = akaun LIVE ≥ 2 jam dalam julat dengan GMV kedai RM0 · Akaun LIVE terbaik = GMV sejam tertinggi (≥ 2 LIVE, ≥ 2 jam, GMV ≥ RM300) · Jam laku tanpa LIVE = antara 6 jam paling laku (GMV kedai ikut jam) tanpa LIVE kedai berjalan · Produk laris = 3 produk teratas ikut GMV · Video laku = video dengan GMV ≥ RM200 (5 teratas). Amaran iklan (spend tanpa GMV, ROI bawah sasaran, jurang iklan) muncul selepas GMV Max disambung.")
+          : t("Peraturan (semua dari data TikTok): spend ≥ RM50 dengan GMV RM0 · ROI di bawah sasaran ROI TikTok (roas_bid) selepas spend ≥ RM100 · ROI ≥ 1.3× sasaran dengan ≥ 80% bajet harian digunakan · kreatif berstatus Authorization needed / Rejected / Not delivering / Unavailable. Dengan TikTok Shop disambung: Jurang iklan (LIVE masih berjalan selepas spend GMV Max berhenti) & LIVE organik laku (akaun tanpa kempen GMV Max LIVE, GMV kedai ≥ RM300 dalam julat).")}
+      </Note>
+      {!shop && <ShopBaseHint goTab={goTab} what={t("amaran Jurang iklan & LIVE organik laku")} from={from} />}
+    </>
   );
 }
 

@@ -403,7 +403,7 @@ export default function LiveWaCard() {
             Tambah
           </button>
         </div>
-        <p className="mt-1.5 text-[11px] text-muted-fg">Tulis nama penuh group (seperti dalam WhatsApp). Nombor instance di atas mesti ahli group itu.</p>
+        <p className="mt-1.5 text-[11px] text-muted-fg">Salin nama group sama tepat seperti dalam WhatsApp (huruf besar/kecil dan jarak), contoh: HQ HostLive Besut Ai Global. Nombor instance di atas mesti ahli group itu.</p>
       </div>
 
       {/* Produk */}

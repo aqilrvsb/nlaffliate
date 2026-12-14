@@ -177,17 +177,19 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, names: [...new Set(r.groups.filter((g) => g.member && !have.has(g.jid)).map((g) => g.subject))].sort() });
     }
     case "add_group": {
-      const name = String(body.name ?? "").replace(/\s+/g, " ").trim();
+      // Exact group name as in WhatsApp (only leading / trailing whitespace from copy-paste is dropped).
+      const name = String(body.name ?? "").trim();
       if (!name) return NextResponse.json({ error: "Tulis nama penuh group WhatsApp." }, { status: 400 });
       const dev = cfgDevice(cfg);
       if (!dev) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
       if (cfg.groups.length >= 10) return NextResponse.json({ error: "Maksimum 10 group." }, { status: 400 });
       const r = await findGroups(dev, name);
       if (!r.ok) return NextResponse.json({ error: r.error || "Tidak dapat baca group." }, { status: 400 });
-      const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
-      const hit = r.groups.filter((g) => norm(g.subject) === norm(name));
+      const hit = r.groups.filter((g) => g.subject.trim() === name);
       if (!hit.length)
-        return NextResponse.json({ error: `Group "${name}" tidak dijumpai. Pastikan nama penuh tepat dan nombor instance ini ahli group itu.` }, { status: 400 });
+        return NextResponse.json({
+          error: `Group "${name}" tidak dijumpai. Nama mesti sama tepat seperti dalam WhatsApp (huruf besar/kecil dan jarak), dan nombor instance ini mesti ahli group itu.`,
+        }, { status: 400 });
       if (hit.length > 1) return NextResponse.json({ error: `Ada ${hit.length} group bernama "${name}". Tukar nama salah satu di WhatsApp dahulu.` }, { status: 400 });
       const g = hit[0];
       if (!g.member) return NextResponse.json({ error: `Nombor instance ini bukan ahli group "${g.subject}".` }, { status: 400 });

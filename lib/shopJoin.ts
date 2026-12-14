@@ -37,20 +37,31 @@ export type JoinedLive = {
  * would look "Organik" only because there is no ad data.
  */
 export async function adsReady(bid: number): Promise<boolean> {
+  return (await adsState(bid)).ready;
+}
+
+/**
+ * linked = a TikTok Ads (GMV Max) authorisation exists; ready = it has ad data to show
+ * (demo, or an ad account + shop picked and synced). Linked but not ready → the brand still
+ * runs on TikTok Shop data, with a hint to pick the ad account.
+ */
+export async function adsState(bid: number): Promise<{ linked: boolean; ready: boolean }> {
   const r = await db
     .prepare(
-      `SELECT EXISTS (
+      `SELECT EXISTS (SELECT 1 FROM tiktok_ads_connections c WHERE c.brand_user_id = ?) AS linked,
+              EXISTS (
          SELECT 1 FROM tiktok_ads_connections c
           WHERE c.brand_user_id = ?
             AND (c.demo OR (
               EXISTS (SELECT 1 FROM tiktok_ads_links l
                        WHERE l.brand_user_id = c.brand_user_id AND l.selected AND l.store_id <> '')
-              AND (c.last_sync_ok IS TRUE
-                   OR EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id))))
+              -- real GMV Max rows, not just a successful sync (one may run before any ad account is picked)
+              AND (EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id)
+                   OR EXISTS (SELECT 1 FROM tiktok_live_rooms r WHERE r.brand_user_id = c.brand_user_id AND NOT r.demo))))
        ) AS ok`
     )
-    .get<{ ok: boolean }>(bid);
-  return !!r?.ok;
+    .get<{ linked: boolean; ok: boolean }>(bid, bid);
+  return { linked: !!r?.linked, ready: !!r?.ok };
 }
 
 type Room = { room_id: string; campaign_id: string; campaign_name: string | null; acc: string; start: string; end: string; cost: number; gmv: number };

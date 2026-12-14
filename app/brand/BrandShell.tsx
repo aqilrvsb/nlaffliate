@@ -440,7 +440,8 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         <ShopTodayCard goTab={goTab} quiet />
       </div>
     );
-  const withAds = !!data?.connection;
+  // GMV Max with ad data (not just linked): spend / ROAS on the cards.
+  const withAds = !!data?.connection && !shopOnly;
   const busy = ads.loading || shopRes.loading;
   const reload = () => { ads.reload(); shopRes.reload(); };
 
@@ -464,7 +465,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
 
   return (
     <div className="space-y-4">
-      {shopOnly && <AdsHint goTab={goTab} />}
+      {shopOnly && <AdsHint goTab={goTab} linked={!!data?.connection} />}
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <p className="text-3xl font-extrabold tracking-tight text-ink">

@@ -2,6 +2,7 @@ import db from "@/lib/db";
 import { tiktokConfigured } from "@/lib/tiktokAds";
 import { demoAllowed, syncBrand } from "@/lib/tiktokSync";
 import { serverText } from "@/lib/i18nServer";
+import { adsReady } from "@/lib/shopJoin";
 
 /**
  * What every Brand data response starts with: TikTok app status, the
@@ -43,8 +44,10 @@ export async function loadBrandBase(bid: number) {
     await syncBrand(bid).catch(() => null);
     conn = await db.prepare(CONN_SQL).get<BrandConn & { stale: boolean; data_from: string | null }>(bid);
   }
-  // No GMV Max but a connected TikTok Shop (shop picked): tabs run on Seller Center data instead of "Belum disambung".
-  const shop = conn
+  // A connected TikTok Shop (shop picked) + no GMV Max data yet (not linked, or linked with no ad
+  // account picked / synced): tabs run on Seller Center data instead of "Belum disambung" / empty ad views.
+  const ads_ready = conn ? (conn.demo ? true : await adsReady(bid)) : false;
+  const shop = ads_ready
     ? null
     : await db
         .prepare(
@@ -59,6 +62,7 @@ export async function loadBrandBase(bid: number) {
     // Only a demo-flagged login (BRD-001) may ever see seeded data.
     demo_allowed: await demoAllowed(bid),
     shop_active: !!shop?.ok,
+    ads_ready,
     data_from: conn?.data_from ?? null,
     connection: conn
       ? {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Store, ShoppingBag, Radio, Video, CreditCard, Wallet, TrendingUp, Gauge, Users, Eye, Link2, Clock, Info,
@@ -12,9 +12,10 @@ import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
-  type Col, AdsHint, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
-  useJson, useRange,
+  type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
+  downloadCsv, useJson, useRange,
 } from "./kit";
+import { type PlayableVideo, VideoCard, VideoModal, VideoStats, VideoThumb, mmss, ttUrl, useMore } from "./videoPlayer";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -35,6 +36,8 @@ export type ShopBase = {
   shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null;
   /** GMV Max connected + synced (or demo). False → nothing is labelled Organik / Iklan (it would only be a guess). */
   ads_ready?: boolean;
+  /** A GMV Max authorisation exists (it may still have no ad account picked). */
+  ads_linked?: boolean;
 };
 /** No GMV Max data yet: every organic-vs-ads figure is unknown, not 0. */
 const adsOff = (d: ShopBase | null | undefined) => d?.ads_ready === false;
@@ -76,6 +79,35 @@ type VideoRow = {
   items_sold: number; views: number; impressions: number; clicks: number; likes: number; comments: number; shares: number;
   new_followers: number; ad_cost: number; ad_gmv: number;
 };
+/** A shop video as a playable post (the shop video id is the TikTok post id). */
+const playable = (r: VideoRow, demo: boolean): PlayableVideo =>
+  ({ id: r.video_id, creator: r.creator, title: r.title, duration_secs: r.duration_secs, demo });
+/** The numbers shown beside a playing video. */
+function videoStats(t: TFn, r: VideoRow): [string, string][] {
+  return [
+    ["GMV", fmtRM(r.gmv)], ["Views", fmtNum(r.views)], [t("Pesanan SKU"), fmtNum(r.sku_orders)], [t("Item terjual"), fmtNum(r.items_sold)],
+    [t("Klik produk"), fmtNum(r.clicks)], ["CTR", r.impressions > 0 ? `${((r.clicks / r.impressions) * 100).toFixed(1)}%` : "—"],
+    ["Likes", fmtNum(r.likes)], [t("Komen"), fmtNum(r.comments)], [t("Share"), fmtNum(r.shares)],
+    [t("Tempoh"), mmss(r.duration_secs) || "—"], [t("Dipos"), r.posted_at ? fmtDate(r.posted_at.slice(0, 10)) : "—"],
+    [t("Produk"), r.product_name || "—"],
+  ];
+}
+/** Play tile + TikTok link columns of a video table. */
+function videoCols(t: TFn, demo: boolean, open: (r: VideoRow) => void): { play: Col<VideoRow>; url: Col<VideoRow> } {
+  return {
+    play: { key: "play", label: t("Tempoh"), get: (r) => r.duration_secs, render: (r) => <VideoThumb v={playable(r, demo)} onOpen={() => open(r)} /> },
+    url: { key: "url", label: "URL", get: (r) => (demo ? "" : ttUrl({ id: r.video_id, creator: r.creator })), render: (r) => demo ? <span className="text-muted-fg">—</span> : (
+      <a className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary hover:underline" target="_blank" rel="noopener noreferrer"
+        href={ttUrl({ id: r.video_id, creator: r.creator })} title={ttUrl({ id: r.video_id, creator: r.creator })}>TikTok ↗</a>
+    ) },
+  };
+}
+/** The modal player for one of a tab's videos. */
+function VideoDialog({ row, demo, onClose }: { row: VideoRow | null; demo: boolean; onClose: () => void }) {
+  const t = useT();
+  const v = useMemo(() => (row ? playable(row, demo) : null), [row, demo]);
+  return <VideoModal v={v} onClose={onClose}>{row && <VideoStats items={videoStats(t, row)} />}</VideoModal>;
+}
 type CardRow = { date: string; shop_card_gmv: number; affiliate_card_gmv: number; seller_card_gmv: number; ad_cost: number; ad_gmv: number; organic_est: number };
 
 /* ── Fetch + shared states ──────────────────────────────────────── */
@@ -252,9 +284,11 @@ function ShopSection<T extends ShopBase>({
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
       </div>
       <ShopStamp shop={data!.shop!} uses={uses} />
-      {!realtime && t1Pending(data!.shop!, from)
-        ? <T1Pending shop={data!.shop!} live={live} spend={spend?.(data!)} />
-        : children(data!)}
+      <AdsLinked.Provider value={!!data!.ads_linked}>
+        {!realtime && t1Pending(data!.shop!, from)
+          ? <T1Pending shop={data!.shop!} live={live} spend={spend?.(data!)} />
+          : children(data!)}
+      </AdsLinked.Provider>
     </section>
   );
 }
@@ -310,7 +344,7 @@ export function ShopFrame<T extends ShopBase>({
       {today && to >= todayMY() && !blocked && (
         <p className="text-xs text-muted-fg">{t("LIVE hari ini dikemas kini setiap ~10 minit; angkanya sementara sehingga esok.")}</p>
       )}
-      {blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}
+      <AdsLinked.Provider value={!!data!.ads_linked}>{blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}</AdsLinked.Provider>
     </div>
   );
 }
@@ -1352,12 +1386,56 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
   );
 }
 
+/** Video cards that play in place (TikTok embed player), GMV first; "more" pages 12 at a time. */
+function VideoGrid({ rows, demo, n, onMore, onOpen, title, subtitle, csv }: {
+  rows: VideoRow[]; demo: boolean; n: number; onMore?: () => void; onOpen: (r: VideoRow) => void;
+  title: string; subtitle?: string; csv?: () => void;
+}) {
+  const t = useT();
+  return (
+    <section className="space-y-3" aria-label={title}>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <p className="text-sm font-bold text-ink">{title}</p>
+          <p className="text-xs text-muted-fg">{subtitle ?? t("{n} video", { n: rows.length })} · {t("tekan ▶ pada kad untuk main di sini")}</p>
+        </div>
+        {csv && (
+          <button className="btn-ghost !py-1.5 text-xs" onClick={csv}>Export CSV</button>
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <p className="glass rounded-2xl p-6 text-center text-sm text-muted-fg">{t("Tiada data dalam julat tarikh ini.")}</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+          {rows.slice(0, n).map((r) => (
+            <VideoCard key={r.video_id} v={playable(r, demo)} onExpand={() => onOpen(r)}>
+              <VideoStats items={[["GMV", fmtRM(r.gmv)], ["Views", fmtNum(r.views)], [t("Pesanan SKU"), fmtNum(r.sku_orders)], [t("Produk"), r.product_name || "—"]]} />
+            </VideoCard>
+          ))}
+        </div>
+      )}
+      {onMore && rows.length > n && (
+        <div className="text-center">
+          <button className="btn-ghost !py-2 text-xs" onClick={onMore}>{t("Tunjuk lagi ({n} lagi)", { n: rows.length - n })}</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useShop<ShopBase & { rows: VideoRow[] }>("videos", from, to);
   const [only, setOnly] = useState<"" | "ads" | "organic">("");
+  const [asCards, setAsCards] = useState(false);
+  const [open, setOpen] = useState<VideoRow | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  const more = useMore();
+  const demo = !!res.data?.shop?.demo;
+  const vc = videoCols(t, demo, setOpen);
   const cols: Col<VideoRow>[] = [
+    vc.play,
     { key: "title", label: "Video", get: (r) => r.title, render: (r) => (
       <span className="block max-w-[260px]">
         <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.video_id}</span>
@@ -1377,6 +1455,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "comments", label: t("Komen"), get: (r) => r.comments, fmt: "num", right: true, total: true },
     { key: "shares", label: t("Share"), get: (r) => r.shares, fmt: "num", right: true, total: true },
     { key: "ac", label: t("Spend GMV Max"), get: (r) => r.ad_cost, fmt: "rm", right: true, total: true },
+    vc.url,
   ];
   return (
     <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["videos"]} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
@@ -1396,17 +1475,30 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
                 : <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value={fmtNum(promoted.length)} sub={`GMV ${fmtRM(sum(promoted, (r) => r.gmv))}`} />}
               <Kpi Icon={Eye} label="Views" value={fmtNum(sum(all, (r) => r.views))} />
             </div>
-            {!off && <div className="flex flex-wrap gap-2">
-              {([["", "Semua"], ["ads", "Diiklankan"], ["organic", "Organik"]] as const).map(([k, l]) => (
+            <div className="flex flex-wrap gap-2">
+              {([[false, "Jadual"], [true, "Kad video"]] as const).map(([k, l]) => (
+                <button key={l} onClick={() => setAsCards(k)} aria-pressed={asCards === k}
+                  className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold ${asCards === k ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
+                  {t(l)}
+                </button>
+              ))}
+              {!off && <span className="mx-1 w-px self-stretch bg-line" aria-hidden="true" />}
+              {!off && ([["", "Semua"], ["ads", "Diiklankan"], ["organic", "Organik"]] as const).map(([k, l]) => (
                 <button key={k || "all"} onClick={() => setOnly(k)} aria-pressed={only === k}
                   className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold ${only === k ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
                   {t(l)}
                 </button>
               ))}
-            </div>}
-            <DataTable title={t("Video — seluruh kedai")} subtitle={t("{n} video", { n: rows.length })} rows={rows} cols={keepCols(cols, off)}
-              csvName={`kedai-video-${from}_${to}.csv`} minWidth={off ? 1100 : 1320} rowKey={(r) => r.video_id}
-              defaultSort={{ key: "gmv", dir: -1 }} />
+            </div>
+            {asCards ? (
+              <VideoGrid rows={[...rows].sort((a, b) => b.gmv - a.gmv)} demo={demo} n={more.n} onMore={more.more} onOpen={setOpen}
+                title={t("Video — seluruh kedai")} />
+            ) : (
+              <DataTable title={t("Video — seluruh kedai")} subtitle={t("{n} video · klik ▶ untuk main", { n: rows.length })} rows={rows} cols={keepCols(cols, off)}
+                csvName={`kedai-video-${from}_${to}.csv`} minWidth={off ? 1200 : 1420} rowKey={(r) => r.video_id}
+                defaultSort={{ key: "gmv", dir: -1 }} />
+            )}
+            <VideoDialog row={open} demo={demo} onClose={close} />
             <Note>
               {t("Video dari TikTok Shop Analytics (Get Shop Video Performance List, semua jenis akaun termasuk affiliate — top 200 sehari). \"Iklan\" = video yang sama ada spend dalam laporan kreatif GMV Max pada julat ini.")}
             </Note>
@@ -1804,6 +1896,9 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useShop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number } }>("products", from, to);
   const vr = useJson<ShopBase & { rows: VideoRow[] }>(`/api/brand/shop?view=videos&from=${from}&to=${to}`);
+  const [open, setOpen] = useState<VideoRow | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  const demo = !!res.data?.shop?.demo;
   const pCols: Col<ProductRow>[] = [
     { key: "title", label: t("Produk"), get: (r) => r.title, render: (r) => (
       <span className="block max-w-[300px]">
@@ -1845,9 +1940,12 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
             <DataTable title={t("Produk terbaik (ikut GMV)")} subtitle={t("10 teratas daripada {n}", { n: products.length })} rows={products.slice(0, 10)} cols={pCols}
               csvName={`produk-terbaik-kedai-${from}_${to}.csv`} minWidth={760} rowKey={(r) => r.product_id} />
             {vr.loading && !vr.data ? <Loading /> : (
-              <DataTable title={t("Video terbaik (ikut GMV)")} subtitle={t("10 teratas daripada {n}", { n: videos.length })} rows={videos.slice(0, 10)} cols={vCols}
-                csvName={`video-terbaik-kedai-${from}_${to}.csv`} minWidth={820} rowKey={(r) => r.video_id} />
+              <VideoGrid rows={videos.slice(0, 10)} demo={demo} n={10} onOpen={setOpen} title={t("Video terbaik (ikut GMV)")}
+                subtitle={t("10 teratas daripada {n}", { n: videos.length })}
+                csv={() => downloadCsv(`video-terbaik-kedai-${from}_${to}.csv`, vCols.map((c) => c.label).concat("URL"),
+                  videos.slice(0, 10).map((r) => [...vCols.map((c) => c.get(r)), demo ? "" : ttUrl({ id: r.video_id, creator: r.creator })]))} />
             )}
+            <VideoDialog row={open} demo={demo} onClose={close} />
             <Note>
               {t("Sumber: TikTok Shop Analytics — prestasi produk dan video seluruh kedai (semua sumber, organik + iklan, termasuk affiliate). Senarai penuh di Produk Kedai & Video Kedai.")}
             </Note>

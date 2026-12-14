@@ -21,9 +21,13 @@ export type Base = {
   configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;
   /** An active TikTok Shop connection with a shop picked: tabs show shop data instead of "Belum disambung". */
   shop_active?: boolean;
+  /** GMV Max has data to show (demo, or an ad account picked + synced). */
+  ads_ready?: boolean;
 };
-/** No GMV Max connection but an active TikTok Shop: the tab runs on shop (Seller Center) data. */
-export const shopMode = (d: Base | null | undefined) => !!d && !d.connection && !!d.shop_active;
+/** No GMV Max data (not linked, or linked with no ad account picked yet) but an active TikTok Shop: shop data. */
+export const shopMode = (d: Base | null | undefined) => !!d && !!d.shop_active && !d.ads_ready;
+/** GMV Max is linked but has no ad data yet (no ad account picked) — the ads hint says what to do. */
+export const AdsLinked = createContext(false);
 export type Prev = { spend: number; gmv: number; orders: number; views?: number; lives?: number };
 
 /* ── Dates (Malaysia) ───────────────────────────────────────────── */
@@ -170,13 +174,18 @@ export function NotConnected({ goTab, pending }: { goTab: (k: string) => void; p
 export const HintShown = createContext(false);
 
 /** The one small, non-blocking hint while GMV Max is not connected (shop data is shown regardless). */
-export function AdsHint({ goTab }: { goTab?: (k: string) => void }) {
+export function AdsHint({ goTab, linked: linkedProp }: { goTab?: (k: string) => void; linked?: boolean }) {
   const t = useT();
-  if (useContext(HintShown)) return null;
+  const shown = useContext(HintShown);
+  const linkedCtx = useContext(AdsLinked);
+  if (shown) return null;
+  const linked = linkedProp ?? linkedCtx;
   return (
     <p className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line bg-white/60 px-4 py-2 text-sm text-muted-fg">
       <Info className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-      {t("Spend & ROAS keluar selepas GMV Max disambung.")}
+      {linked
+        ? t("GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan disegerak.")
+        : t("Spend & ROAS keluar selepas GMV Max disambung.")}
       {goTab && (
         <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
           <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambungan")}
@@ -187,17 +196,17 @@ export function AdsHint({ goTab }: { goTab?: (k: string) => void }) {
 }
 
 /** A tab that is GMV Max data only (campaigns, TTAM, creative status…), while the shop is connected. */
-export function AdsOnly({ goTab }: { goTab: (k: string) => void }) {
+export function AdsOnly({ goTab, linked }: { goTab: (k: string) => void; linked?: boolean }) {
   const t = useT();
   return (
     <div className="glass rounded-2xl p-8 text-center">
       <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-      <p className="font-semibold text-ink">{t("Tersedia selepas GMV Max disambung")}</p>
+      <p className="font-semibold text-ink">{linked ? t("Tersedia selepas akaun iklan GMV Max dipilih & disegerak") : t("Tersedia selepas GMV Max disambung")}</p>
       <p className="mb-4 text-sm text-muted-fg">
         {t("Tab ini ialah data iklan GMV Max (kempen, spend, ROAS). Data TikTok Shop anda ada di tab LIVE, Sales, Produk & Kreatif dan Overall.")}
       </p>
       <button className="btn" onClick={() => goTab("sambungan")}>
-        <Link2 className="h-4 w-4" aria-hidden="true" />{t("Sambung GMV Max")}
+        <Link2 className="h-4 w-4" aria-hidden="true" />{linked ? t("Pilih akaun iklan") : t("Sambung GMV Max")}
       </button>
     </div>
   );
@@ -279,8 +288,8 @@ export function Frame<T extends Base>({
   if (shopMode(data))
     return (
       <div className="space-y-4">
-        {shop && <AdsHint goTab={goTab} />}
-        <HintShown.Provider value={true}>{shop ? shop(data!) : <AdsOnly goTab={goTab} />}</HintShown.Provider>
+        {shop && <AdsHint goTab={goTab} linked={!!data?.connection} />}
+        <HintShown.Provider value={true}>{shop ? shop(data!) : <AdsOnly goTab={goTab} linked={!!data?.connection} />}</HintShown.Provider>
       </div>
     );
   if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;

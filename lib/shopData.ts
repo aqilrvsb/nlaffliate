@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { shopAppKey, shopConfigured } from "@/lib/tiktokShop";
 import { shopDemoAllowed, syncShop } from "@/lib/tiktokShopSync";
 import { serverText } from "@/lib/i18nServer";
-import { adsReady } from "@/lib/shopJoin";
+import { adsState } from "@/lib/shopJoin";
 
 /**
  * Phase 2 base for every TikTok Shop response: app status, the shop
@@ -107,7 +107,7 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
     shop_configured: shopConfigured(),
     shop_demo_allowed: await shopDemoAllowed(bid),
     shop,
-    ads_ready: await adsReady(bid),
+    ...(await adsState(bid).then((a) => ({ ads_ready: a.ready, ads_linked: a.linked }))),
   };
 }
 

@@ -435,4 +435,25 @@ export const EN_SHOP: Record<string, string> = {
   "LIVE kedai — GMV ikut bulan (RM)": "Shop LIVEs — GMV by month (RM)",
   "LIVE kedai ikut tempoh": "Shop LIVEs by period",
   "Top akaun LIVE (ikut GMV)": "Top LIVE accounts (by GMV)",
+
+  // ── Video player (in-page TikTok embed)
+  "Main video": "Play video",
+  "Video contoh (demo) — tiada video sebenar": "Sample video (demo) — no real video",
+  "Video tidak tersedia": "Video unavailable",
+  "Video TikTok": "TikTok video",
+  "Besarkan": "Enlarge",
+  "Tutup": "Close",
+  "Buka di TikTok": "Open in TikTok",
+  "Salin URL": "Copy URL",
+  "Dimainkan dengan pemain rasmi TikTok. Video peribadi atau dipadam tidak boleh dimainkan.":
+    "Played with TikTok's official player. Private or deleted videos can't be played.",
+  "Jadual": "Table",
+  "Kad video": "Video cards",
+  "{n} video · klik ▶ untuk main": "{n} videos · click ▶ to play",
+  "tekan ▶ pada kad untuk main di sini": "press ▶ on a card to play it here",
+  "Tunjuk lagi ({n} lagi)": "Show more ({n} more)",
+  "GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan disegerak.":
+    "GMV Max is linked — pick your ad account & shop in the Connections tab; spend & ROAS appear once the ad data has synced.",
+  "Tersedia selepas akaun iklan GMV Max dipilih & disegerak": "Available once a GMV Max ad account is picked & synced",
+  "Pilih akaun iklan": "Pick ad account",
 };

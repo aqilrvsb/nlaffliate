@@ -14,7 +14,8 @@ export const maxDuration = 20;
 /**
  * GET ?id=<TikTok post id> — a playable preview of one of the brand's videos, from TikTok's
  * official Business API: /gmv_max/video/get/ (keyword = item id, exact match) returns
- * video_info.preview_url (MP4) + video_cover_url for posts that are authorized for GMV Max.
+ * video_info.preview_url (MP4) + video_cover_url for posts that are authorized for GMV Max
+ * (our post list, or — e.g. affiliate videos — any post a GMV Max product campaign has run).
  *
  * Read fresh when a player opens (the URLs expire); only the URLs are passed on — the file is
  * never downloaded or stored. Answers { ok: false } (the player then shows "Main di TikTok")
@@ -47,28 +48,41 @@ async function preview(bid: number, id: string): Promise<Preview | Miss> {
         WHERE brand_user_id = ? AND item_id = ? AND NOT demo ORDER BY last_seen DESC NULLS LAST LIMIT 1`
     )
     .get<{ advertiser_id: string; store_id: string; identity_id: string | null; identity_type: string | null }>(bid, id);
-  if (!post) return { ok: false, reason: "not_gmv" };
+  // Not in our GMV Max post list (e.g. an affiliate's video): if a GMV Max product campaign has
+  // run it, its creative row tells us the ad account + shop to ask.
+  const src = post ?? (await db
+    .prepare(
+      `SELECT advertiser_id, store_id FROM tiktok_gmv_creative_daily
+        WHERE brand_user_id = ? AND item_id = ? AND NOT demo ORDER BY stat_date DESC LIMIT 1`
+    )
+    .get<{ advertiser_id: string; store_id: string }>(bid, id));
+  if (!src) return { ok: false, reason: "not_gmv" };
   const conn = await db
     .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
   if (!conn || conn.demo || !conn.access_token_enc) return { ok: false, reason: "no_ads" };
   const token = decryptToken(conn.access_token_enc);
-  const adv = post.advertiser_id, store = post.store_id;
+  const adv = src.advertiser_id, store = src.store_id;
 
   const stores = await cached(`st|${bid}|${adv}`, HOUR, () => listGmvMaxStores(token, adv));
   const bc = stores.find((s) => s.store_id === store)?.store_authorized_bc_id ?? null;
+  const ids = () => cached(`id|${bid}|${adv}|${store}`, HOUR, () => getGmvMaxIdentities(token, adv, store, bc));
   // identity_list needs the identity as identity/get returns it (BC id, shop id…); AUTH_CODE posts
-  // are only reachable with need_auth_code_video.
-  let identity: GmvIdentity | undefined;
-  if (post.identity_id && VIDEO_IDENTITY_TYPES.includes(String(post.identity_type))) {
-    const ids = await cached(`id|${bid}|${adv}|${store}`, HOUR, () => getGmvMaxIdentities(token, adv, store, bc));
-    identity = ids.find((i) => String(i.identity_id) === String(post.identity_id));
+  // are only reachable with need_auth_code_video. A video known only from a creative row: ask
+  // with every video identity of the shop (max 20) plus AUTH_CODE posts.
+  let list: GmvIdentity[] = [];
+  if (post?.identity_id && VIDEO_IDENTITY_TYPES.includes(String(post.identity_type))) {
+    const one = (await ids()).find((i) => String(i.identity_id) === String(post.identity_id));
+    if (one) list = [one];
+  } else if (!post) {
+    list = (await ids()).filter((i) => VIDEO_IDENTITY_TYPES.includes(String(i.identity_type))).slice(0, 20);
   }
   const d = await ttFetch("/gmv_max/video/get/", {
     token,
     query: {
       advertiser_id: adv, store_id: store, store_authorized_bc_id: bc ?? undefined, keyword: id, page: 1, page_size: 5,
-      ...(identity ? { identity_list: [identityRef(identity, store)] } : { need_auth_code_video: true }),
+      ...(list.length ? { identity_list: list.map((i) => identityRef(i, store)) } : {}),
+      ...(!list.length || !post ? { need_auth_code_video: true } : {}),
     },
   });
   const item = ((d?.item_list ?? []) as any[]).find((x) => String(x?.item_id) === id);

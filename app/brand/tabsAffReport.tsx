@@ -7,14 +7,16 @@ import { toast } from "@/lib/swal";
 import { useT } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import { Note, downloadCsv, useBrandName, useRange } from "./kit";
-import { CreatorAvatar } from "./avatar";
+import { AccLabel, CreatorAvatar } from "./avatar";
 import { type ShopBase, ShopFrame, accLabel, useShop } from "./tabsShop";
 
 /* ── Types (lib/affReport.ts) ───────────────────────────────────── */
 
 type Totals = { lives: number; secs: number; live_gmv: number; video_gmv: number; orders: number; viewers: number; contents: number };
 /** One TikTok account (@username) over the range. */
-type Row = Totals & { acc: string; username: string; nickname: string | null; types: string[] };
+type Row = Totals & { acc: string; username: string; nickname: string | null; types: string[]; aff?: string | null };
+/** CSV name: "Name (AFL-…) · @username" for a linked affiliate, else "@username". */
+const accName = (r: Row) => (r.aff ? `${r.aff} · @${r.username}` : `@${r.username}`);
 type Resp = ShopBase & { rows: Row[]; video_to: string | null };
 
 const sales = (r: Totals) => r.live_gmv + r.video_gmv;
@@ -64,7 +66,7 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
 
   const csv = () => {
     const head = [t("NAMA AKAUN"), ...COLS.map((c) => t(c))];
-    const lines: (string | number)[][] = rows.map((r) => [`@${r.username}`, ...csvCells(r)]);
+    const lines: (string | number)[][] = rows.map((r) => [accName(r), ...csvCells(r)]);
     lines.push([t("TOTAL"), ...csvCells(tot)]);
     downloadCsv(`affiliate-${from}_${to}.csv`, head, lines);
   };
@@ -75,7 +77,7 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
     const text = [
       "*AFFILIATE*",
       [brand, range].filter(Boolean).join(" · "),
-      ...list.map((r, i) => waBlock(`${i + 1}. *@${r.username}*`, r, t)),
+      ...list.map((r, i) => waBlock(r.aff ? `${i + 1}. *${r.aff}* @${r.username}` : `${i + 1}. *@${r.username}*`, r, t)),
       idle > 0 ? `\n${t("{n} akaun tiada aktiviti dalam julat ini.", { n: idle })}` : "",
       waBlock(`*${t("TOTAL")}*`, tot, t),
       videoLate ? `\n_${t("Beg Kuning & Content: data TikTok T+1 (sehingga {d}).", { d: d.video_to ? fmtDate(d.video_to) : "—" })}_` : "",
@@ -121,10 +123,7 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
                   <th scope="row" className="sticky left-0 z-[1] w-[45vw] min-w-[120px] max-w-[45vw] sm:w-auto sm:min-w-[150px] sm:max-w-[320px] border border-line bg-inherit px-3 py-2 text-left font-normal">
                     <span className="flex min-w-0 items-center gap-2">
                       <CreatorAvatar username={r.username} />
-                      <span className="block min-w-0">
-                        <span className="block truncate font-semibold text-ink" title={`@${r.username}`}>@{r.username}</span>
-                        <span className="block max-w-full truncate text-xs text-muted-fg" title={sub || undefined}>{sub || "—"}</span>
-                      </span>
+                      <AccLabel username={r.username} aff={r.aff} sub={sub || "—"} />
                     </span>
                   </th>
                   {cells(r).map((v, i) => (
@@ -192,7 +191,8 @@ function AccPicker({ rows, sel, onChange }: { rows: Row[]; sel: string[]; onChan
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
   }, [open]);
   const needle = q.trim().replace(/^@/, "").toLowerCase();
-  const list = rows.filter((r) => !needle || r.acc.includes(needle) || (r.nickname ?? "").toLowerCase().includes(needle));
+  const list = rows.filter((r) => !needle || r.acc.includes(needle) || (r.nickname ?? "").toLowerCase().includes(needle)
+    || (r.aff ?? "").toLowerCase().includes(needle));
   const toggle = (acc: string) => onChange(sel.includes(acc) ? sel.filter((s) => s !== acc) : [...sel, acc]);
   return (
     <div className="relative" ref={box}>
@@ -210,7 +210,9 @@ function AccPicker({ rows, sel, onChange }: { rows: Row[]; sel: string[]; onChan
               <li key={r.acc}>
                 <label className="flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-pink-50">
                   <input type="checkbox" checked={sel.includes(r.acc)} onChange={() => toggle(r.acc)} />
-                  <span className="min-w-0 flex-1 truncate" title={r.nickname ? `@${r.username} · ${r.nickname}` : `@${r.username}`}>@{r.username}</span>
+                  <span className="min-w-0 flex-1 truncate" title={[r.aff, `@${r.username}`, r.nickname].filter(Boolean).join(" · ")}>
+                    {r.aff ? <>{r.aff} <span className="text-muted-fg">@{r.username}</span></> : `@${r.username}`}
+                  </span>
                   <span className="text-xs tabular-nums text-muted-fg">{fmtRM(sales(r))}</span>
                 </label>
               </li>

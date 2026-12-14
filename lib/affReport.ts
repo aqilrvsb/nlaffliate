@@ -1,14 +1,18 @@
 import db from "@/lib/db";
 import { aggUsable } from "@/lib/brandCache";
 import { creatorVideos, joinedLives } from "@/lib/brandAgg";
-import { accKey } from "@/lib/affiliateLabels";
+import { accKey, affiliateTags, affTag } from "@/lib/affiliateLabels";
 
 /** Totals of one TikTok account over the range. */
 export type AffTotals = {
   lives: number; secs: number; live_gmv: number; video_gmv: number; orders: number; viewers: number; contents: number;
 };
 /** One row of the owner's Affiliate sheet: one TikTok account (@username) from the shop data. */
-export type AffAccount = AffTotals & { acc: string; username: string; nickname: string | null; types: string[] };
+export type AffAccount = AffTotals & {
+  acc: string; username: string; nickname: string | null; types: string[];
+  /** "Name (AFL-…)" of the registered affiliate whose TikTok link this account is (display only). */
+  aff?: string | null;
+};
 
 const zero = (): AffTotals => ({ lives: 0, secs: 0, live_gmv: 0, video_gmv: 0, orders: 0, viewers: 0, contents: 0 });
 const add = (a: AffTotals, b: AffTotals) => {
@@ -28,8 +32,9 @@ function liveSecs(started: string, ended: string | null): number {
 /**
  * Affiliate tab — one row per TikTok account (@username) over the range, from TikTok Shop
  * analytics only: LIVE (every shop LIVE by @creator; near real time today) + shop videos
- * ("Beg Kuning", T+1). No name mapping and no match to affiliate logins (owner rule): every
- * account in the data is a row, zero-sales ones included, sorted by Total Sales.
+ * ("Beg Kuning", T+1). Every account in the data is its own row (zero-sales ones included),
+ * sorted by Total Sales; never grouped. An account whose TikTok link belongs to a registered
+ * affiliate carries `aff` = "Name (AFL-…)" for display (owner's format), nothing else.
  */
 export async function affiliateReport(bid: number, shop: string, from: string, to: string, adsReady: boolean, useAgg?: boolean) {
   const accs = new Map<string, AffAccount>();
@@ -72,6 +77,8 @@ export async function affiliateReport(bid: number, shop: string, from: string, t
     .get<{ d: string | null }>(bid, shop);
 
   const total = (r: AffTotals) => r.live_gmv + r.video_gmv;
+  const tags = accs.size ? await affiliateTags() : new Map<string, string>();
+  for (const a of accs.values()) a.aff = affTag(tags, a.username, a.nickname);
   return {
     rows: [...accs.values()].sort((x, y) => total(y) - total(x) || x.username.localeCompare(y.username)),
     video_to: videoTo?.d ?? null,

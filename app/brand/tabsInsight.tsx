@@ -27,6 +27,8 @@ export type Room = {
   live_name: string | null; live_status: string | null; duration: string | null; demo: boolean;
   launched_at: string | null; ended_at: string | null; synced_at: string | null;
   live_views: number; cost: number; gross_revenue: number; roi: number; orders: number;
+  /** "Name (AFL-…)" of the registered affiliate linked to tt_account_name (display only). */
+  aff?: string | null;
 };
 type RoomsResp = Base & { rooms: Room[]; prev?: Prev & { lives: number; views: number }; targets?: Record<string, number> };
 
@@ -119,8 +121,8 @@ export function ActionsPanel({ d, shop, goTab, from }: { d: Base & { rows: Actio
 
 /** One TikTok account over the range — the marketer's "Reporting Live User" columns. */
 type Rank = {
-  /** @account (without "@"). */
-  acc: string; sub: string | null; types: string | null; lives: number; secs: number;
+  /** @account (without "@"); aff = linked affiliate's "Name (AFL-…)". */
+  acc: string; aff: string | null; sub: string | null; types: string | null; lives: number; secs: number;
   sales: number | null; viewers: number | null; items: number | null;
   spend: number | null; gross: number | null; target: number | null; label: RankLabel;
 };
@@ -224,10 +226,12 @@ function RankTable({ ranks, from, to }: { ranks: Rank[]; from: string; to: strin
         <CreatorAvatar username={r.acc} />
         <span className="block min-w-0">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-semibold text-ink" title={`@${r.acc}`}>@{r.acc}</span>
+            <span className="truncate font-semibold text-ink" title={r.aff ?? `@${r.acc}`}>{r.aff ?? `@${r.acc}`}</span>
             {r.label === "Bintang" && <Star className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label={t("Bintang")} />}
           </span>
-          {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
+          {(r.aff ? `@${r.acc}` : r.sub) && (
+            <span className="block truncate text-xs text-muted-fg" title={r.aff ? `@${r.acc}` : r.sub!}>{r.aff ? `@${r.acc}` : r.sub}</span>
+          )}
           {r.label && r.label !== "Bintang" && (
             <span className={`chip mt-0.5 !py-0 text-xs lg:text-[10px] ${r.label === "Atas sasaran" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
               {r.label === "Atas sasaran" ? <Target className="h-3 w-3" aria-hidden="true" /> : <GraduationCap className="h-3 w-3" aria-hidden="true" />}{t(r.label)}
@@ -263,7 +267,7 @@ function rankLives(rows: ShopLive[], ads: boolean, targets: Record<string, numbe
     const acc = l.creator_username || l.creator_nickname || "—";
     const k = acc.toLowerCase();
     const a = m.get(k) ?? {
-      acc,
+      acc, aff: l.aff ?? null,
       sub: null, types: null, typeSet: new Set<string>(), lives: 0, secs: 0, sales: 0, viewers: 0, items: 0,
       spend: ads ? 0 : null, gross: ads ? 0 : null,
       target: targets[l.creator_nickname ?? ""] ?? targets[acc] ?? null, label: "" as RankLabel,
@@ -274,6 +278,7 @@ function rankLives(rows: ShopLive[], ads: boolean, targets: Record<string, numbe
     if (ads && l.ad_match) { a.spend! += l.ad_cost; a.gross! += l.ad_gmv; }
     if (l.account_type) a.typeSet.add(l.account_type);
     a.sub = a.sub ?? (l.creator_nickname && l.creator_nickname !== acc ? l.creator_nickname : null);
+    a.aff = a.aff ?? l.aff ?? null;
     m.set(k, a);
   }
   const list = [...m.values()].map(({ typeSet, ...a }) => ({
@@ -288,7 +293,7 @@ function rankRooms(rooms: Room[], targets: Record<string, number>): Rank[] {
   for (const r of rooms) {
     const acc = r.tt_account_name || "—";
     const a = m.get(acc) ?? {
-      acc, sub: null, types: null, lives: 0, secs: 0,
+      acc, aff: r.aff ?? null, sub: null, types: null, lives: 0, secs: 0,
       sales: null, viewers: null, items: null, spend: 0, gross: 0, target: targets[acc] ?? null, label: "" as RankLabel,
     };
     a.lives += 1; a.secs += durationToSeconds(r.duration);

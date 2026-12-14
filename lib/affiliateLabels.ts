@@ -10,8 +10,8 @@ export type AffLabel = { affiliate: string; marketer: string | null; affiliate_i
 
 /**
  * The names a TikTok account is shown under. Display only — never used in any total.
- * The Brand dashboard no longer calls this: brands see @username only (no name mapping, no
- * match to affiliate logins). Kept with /api/brand/names (unused by the UI) for a later cleanup.
+ * The Brand dashboard no longer calls this (brand "Tetapkan nama" names are retired; it uses
+ * affiliateTags below). Kept with /api/brand/names (unused by the UI) for a later cleanup.
  *   - With a brand id: only the brand's own brand_account_names mappings.
  *   - Without (pickableAffiliates): TikTok handle (lowercase, no "@") → the affiliate
  *     registered with that TikTok link.
@@ -112,6 +112,47 @@ export const accKey = (s: string | null | undefined) => String(s ?? "").replace(
 
 /** The first label that matches any of the given names (@username, display name…). */
 export function labelFor(map: Map<string, AffLabel>, ...names: (string | null | undefined)[]): AffLabel | null {
+  for (const n of names) {
+    const hit = map.get(accKey(n));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * TikTok handle (lowercase, no "@") → "Name (AFL-…)" of the registered affiliate whose TikTok
+ * link it is (role affiliate only). The Brand dashboard shows it above the @username of that
+ * account (owner's format); other accounts show @username only. Per account — never groups
+ * accounts, never in any total. Memoised 60 s per server instance.
+ */
+let staffMemo: { at: number; p: Promise<Map<string, string>> } | null = null;
+export function affiliateTags(): Promise<Map<string, string>> {
+  const now = Date.now();
+  if (staffMemo && now - staffMemo.at < 60_000) return staffMemo.p;
+  const p = db
+    .prepare(
+      `SELECT p.url, p.label, u.name, u.staff_id
+         FROM tiktok_profiles p JOIN users u ON u.id = p.user_id
+        WHERE u.role = 'affiliate'
+        ORDER BY p.id`
+    )
+    .all<{ url: string | null; label: string | null; name: string; staff_id: string | null }>()
+    .then((rows) => {
+      const map = new Map<string, string>();
+      for (const r of rows)
+        for (const h of [handleFromUrl(r.url), r.label ?? ""]) {
+          const k = accKey(h);
+          if (k && k !== "tiktok" && !map.has(k)) map.set(k, affName(r.name, r.staff_id));
+        }
+      return map;
+    });
+  staffMemo = { at: now, p };
+  p.catch(() => { if (staffMemo?.p === p) staffMemo = null; });
+  return p;
+}
+
+/** The affiliate tag for the first of the given names (@username, display name…) that has one. */
+export function affTag(map: Map<string, string>, ...names: (string | null | undefined)[]): string | null {
   for (const n of names) {
     const hit = map.get(accKey(n));
     if (hit) return hit;

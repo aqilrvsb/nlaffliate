@@ -25,7 +25,7 @@ import {
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
-import { CreatorAvatar } from "./avatar";
+import { AccLabel, CreatorAvatar } from "./avatar";
 import { SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
@@ -413,6 +413,8 @@ type WallCard = {
   gmv: number; views: number; viewers: number | null; orders: number; items: number | null;
   /** GMV Max room for this LIVE (spend / ROAS); null = no ad room matched. */
   room: Room | null; product: string; updated: string | null; demo: boolean;
+  /** "Name (AFL-…)" of the registered affiliate linked to this account (display only). */
+  aff: string | null;
 };
 
 /** Re-renders every `ms` so the running timers move. */
@@ -508,7 +510,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         type: s?.account_type ?? null, started: r.launched_at || wallT(s?.started_at) || now,
         gmv: Math.max(r.gross_revenue, s?.gmv ?? 0), views: Math.max(r.live_views, s?.views ?? 0),
         viewers: s ? s.viewers : null, orders: Math.max(r.orders, s?.orders ?? 0), items: s ? s.items_sold : null,
-        room: r, product: productOf(r, catalogue), updated: upd, demo: r.demo,
+        room: r, product: productOf(r, catalogue), updated: upd, demo: r.demo, aff: s?.aff ?? r.aff ?? null,
       });
     }
     for (const s of lives) {
@@ -518,7 +520,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         key: `l${s.live_id}`, account: s.creator_username || "—", nickname: s.creator_nickname ?? null,
         username: s.creator_username ?? null, type: s.account_type,
         started: wallT(s.started_at)!, gmv: s.gmv, views: s.views, viewers: s.viewers, orders: s.orders, items: s.items_sold,
-        room: null, product: "—", updated: wallT(s.synced_at), demo: !!shop?.shop?.demo,
+        room: null, product: "—", updated: wallT(s.synced_at), demo: !!shop?.shop?.demo, aff: s.aff ?? null,
       });
     }
     out.sort((a, b) => b.gmv - a.gmv);
@@ -652,10 +654,8 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
       <div className="flex items-start justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <CreatorAvatar username={c.username || c.account} size="lg" />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-extrabold text-ink" title={`@${c.account}`}>@{c.account}</p>
-            {c.nickname && c.nickname !== c.account && <p className="truncate text-xs text-muted-fg">{c.nickname}</p>}
-          </div>
+          <AccLabel username={c.account} aff={c.aff} className="text-sm font-extrabold"
+            sub={c.nickname && c.nickname !== c.account ? c.nickname : null} />
         </div>
         <span className="chip shrink-0 bg-red-100 !px-1.5 text-red-700">
           <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
@@ -730,6 +730,8 @@ const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) 
  */
 type RepRow = {
   key: string; user: string; sub: string | null; date: string; start: string; end: string | null;
+  /** "Name (AFL-…)" of the registered affiliate linked to the account (display + WhatsApp). */
+  aff: string | null;
   sales: number | null; viewers: number | null; items: number | null; secs: number;
   budget: number | null; spend: number | null; gross: number | null;
   /** WhatsApp "View" (= the Viewers column): GMV Max LIVE views when the LIVE has an ad match, else the shop's views. */
@@ -743,7 +745,7 @@ function scRow(l: ShopLive, ads: boolean, catalogue: Cat[]): RepRow {
   const nick = l.creator_nickname && l.creator_nickname !== l.creator_username ? l.creator_nickname : null;
   return {
     key: `s${l.live_id}`, user: l.creator_username || l.creator_nickname || "—",
-    sub: nick,
+    sub: nick, aff: l.aff ?? null,
     date: l.date, start: l.started_at, end: l.ended_at,
     sales: l.gmv, viewers: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views, items: l.items_sold, secs: liveSecs(l),
     budget: matched ? l.ad_budget ?? null : null, spend: matched ? l.ad_cost : null, gross: matched ? l.ad_gmv : null,
@@ -758,7 +760,7 @@ function roomRow(r: Room, catalogue: Cat[]): RepRow {
   const end = r.live_status === "END" && r.ended_at ? r.ended_at.replace("T", " ") : null;
   const secs = start ? Math.max(0, ((end ? wallMs(end) : wallMs(nowWall())) - wallMs(start)) / 1000) : 0;
   return {
-    key: `r${r.id}`, user: r.tt_account_name || "—", sub: null,
+    key: `r${r.id}`, user: r.tt_account_name || "—", sub: null, aff: r.aff ?? null,
     date: start.slice(0, 10), start, end, sales: null, viewers: null, items: null, secs,
     budget: null, spend: r.cost, gross: r.gross_revenue, views: r.live_views,
     adAccount: r.advertiser_name || r.advertiser_id, product: productOf(r, catalogue),
@@ -771,10 +773,7 @@ function repCols(t: TFn, brand: string): Col<RepRow>[] {
     { key: "user", label: "Live User", get: (r) => r.user, render: (r) => (
       <span className="flex max-w-[220px] items-center gap-2">
         <CreatorAvatar username={r.user} />
-        <span className="block min-w-0">
-          <span className="block truncate font-semibold text-ink" title={`@${r.user}`}>@{r.user}</span>
-          {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
-        </span>
+        <AccLabel username={r.user} aff={r.aff} sub={r.sub} />
       </span>
     ) },
     { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
@@ -834,7 +833,7 @@ function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
           return [
             "",
             `${t("Produk")}: ${r.product}`,
-            `Acc : ${r.user}`,
+            `Acc : ${r.user}${r.aff ? ` (${r.aff.replace(/\s*\([^)]*\)$/, "")})` : ""}`,
             `View : ${Math.round(r.views)}`,
             `Spend: ${r.spend == null ? "—" : `RM${r.spend.toFixed(2)}`}`,
             `GMV: ${waMoney(r.sales ?? r.gross ?? 0)}`,

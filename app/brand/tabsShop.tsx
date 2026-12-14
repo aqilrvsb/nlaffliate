@@ -17,7 +17,7 @@ import {
 } from "./kit";
 import { SyncBars, useSyncProgress } from "./syncProgress";
 import { type PlayableVideo, VideoCard, VideoModal, VideoStats, VideoThumb, mmss, ttUrl, useMore } from "./videoPlayer";
-import { CreatorAvatar } from "./avatar";
+import { AccLabel, CreatorAvatar } from "./avatar";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -72,6 +72,8 @@ export type ShopLive = {
   gap_note: string | null; reasons: string[];
   /** GMV Max match: room LIVE views, campaign daily budget, ad account(s). */
   ad_views?: number; ad_budget?: number | null; ad_account?: string | null;
+  /** "Name (AFL-…)" of the registered affiliate linked to this account (display only). */
+  aff?: string | null;
 };
 export type LivesResp = ShopBase & { rows: ShopLive[]; prev: { lives: number; gmv: number } };
 type ProductRow = {
@@ -900,7 +902,7 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
 type ShopCreator = {
   username: string; nickname: string | null; types: string | null; author_type: string | null; lives: number; secs: number;
   gmv: number; items_sold: number; orders: number; viewers: number; views: number; posts: number; video_gmv: number;
-  video_views: number; spend: number; ad_gmv: number;
+  video_views: number; spend: number; ad_gmv: number; aff?: string | null;
 };
 /** LIVE account_type (OFFICIAL_ACCOUNTS…) and video author_type (OFFICIAL / AFFILIATE…) → one label set. */
 export const accLabel = (tr: TFn, v: string) => {
@@ -920,8 +922,7 @@ export function ShopCreatorRanking({ goTab, counts }: { goTab: (k: string) => vo
   const cols: Col<ShopCreator>[] = [
     { key: "acc", label: "Creator", get: (r) => r.username,
       render: (r) => (<div className="flex max-w-[220px] items-center gap-2"><CreatorAvatar username={r.username} />
-        <div className="min-w-0"><p className="truncate font-semibold text-ink">@{r.username}</p>
-        {r.nickname && r.nickname !== r.username && <p className="truncate text-xs text-muted-fg">{r.nickname}</p>}</div></div>) },
+        <AccLabel username={r.username} aff={r.aff} sub={r.nickname && r.nickname !== r.username ? r.nickname : null} /></div>) },
     { key: "type", label: t("Jenis"), get: (r) => (r.types ? r.types.split(",").map((x) => accLabel(t, x)).join(", ") : r.author_type ? accLabel(t, r.author_type) : "—") },
     { key: "lives", label: "LIVE", get: (r) => r.lives, fmt: "num", right: true, total: true },
     { key: "hours", label: t("Jam LIVE"), get: (r) => r.secs, fmt: "dur", right: true, total: true },
@@ -1190,9 +1191,7 @@ function SheetSessions({ from, to }: { from: string; to: string }) {
       render: (r) => (
         <div className="flex min-w-0 items-center gap-2">
           <CreatorAvatar username={r.creator_username || r.creator_nickname} />
-          <div className="min-w-0">
-            <p className="font-semibold text-ink">@{r.creator_username || r.creator_nickname || "—"}</p>
-          </div>
+          <AccLabel username={r.creator_username || r.creator_nickname} aff={r.aff} />
         </div>
       ) },
     { key: "cv", label: "C.Viewers", get: (r) => r.cv, fmt: "num", right: true, total: true },
@@ -1363,10 +1362,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "acc", label: t("Akaun"), get: (r) => r.creator_username, render: (r) => (
       <span className="flex max-w-[220px] items-center gap-2">
         <CreatorAvatar username={r.creator_username} />
-        <span className="block min-w-0">
-          <span className="block truncate font-semibold text-ink">@{r.creator_username || "—"}</span>
-          <span className="text-xs text-muted-fg">{ACC[r.account_type] ? t(ACC[r.account_type]) : r.account_type}</span>
-        </span>
+        <AccLabel username={r.creator_username} aff={r.aff} sub={ACC[r.account_type] ? t(ACC[r.account_type]) : r.account_type} />
       </span>
     ) },
     { key: "src", label: t("Sumber"), get: (r) => t(r.source), render: (r) => r.source === "Iklan"

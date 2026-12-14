@@ -65,3 +65,24 @@ export function CreatorAvatar({ username, size = "sm", className = "" }: {
     </span>
   );
 }
+
+/**
+ * Account label, owner's format: an account linked to a registered affiliate shows
+ * "Name (AFL-…)" in bold with the @username under it; any other account shows the @username
+ * (+ `sub`, e.g. nickname / account type) — no name mapping beyond that link.
+ */
+export function AccLabel({ username, aff, sub, className = "font-semibold", extra }: {
+  username: string | null | undefined; aff?: string | null; sub?: string | null; className?: string; extra?: React.ReactNode;
+}) {
+  const at = `@${username || "—"}`;
+  const second = aff ? at : sub;
+  return (
+    <span className="block min-w-0">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className={`truncate text-ink ${className}`} title={aff ?? at}>{aff ?? at}</span>
+        {extra}
+      </span>
+      {second && <span className="block truncate text-xs text-muted-fg" title={second}>{second}</span>}
+    </span>
+  );
+}

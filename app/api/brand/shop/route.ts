@@ -5,6 +5,7 @@ import { isDate, prevRange } from "@/lib/brandData";
 import { loadShopBase } from "@/lib/shopData";
 import { joinedLives } from "@/lib/brandAgg";
 import { affiliateReport } from "@/lib/affReport";
+import { affiliateTags, affTag } from "@/lib/affiliateLabels";
 import { serverLang, serverT } from "@/lib/i18nServer";
 import { brandCached, memoBrand } from "@/lib/brandCache";
 import type { TFn } from "@/lib/i18n";
@@ -157,8 +158,9 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             ORDER BY COALESCE(l.gmv, 0) + COALESCE(v.video_gmv, 0) DESC
             LIMIT 2000`
         )
-        .all(bid, shop, from, to, bid, shop, from, to, bid, from, to);
-      return out({ rows });
+        .all<{ username: string; nickname: string | null }>(bid, shop, from, to, bid, shop, from, to, bid, from, to);
+      const tags = rows.length ? await affiliateTags() : new Map<string, string>();
+      return out({ rows: rows.map((r) => ({ ...r, aff: affTag(tags, r.username, r.nickname) })) });
     }
 
     case "sheet": {
@@ -288,8 +290,11 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       return out(await affiliateReport(bid, shop, from, to, !!base.ads_ready));
 
     case "lives": {
-      // @username (+ nickname) only — no name mapping on the brand side (owner rule).
-      const rows = await joinedLives(bid, from, to, !!base.ads_ready);
+      // @username (+ nickname) only — no name mapping on the brand side (owner rule); a LIVE by an
+      // account linked to a registered affiliate also carries "Name (AFL-…)" (aff).
+      const joined = await joinedLives(bid, from, to, !!base.ads_ready);
+      const tags = joined.length ? await affiliateTags() : new Map<string, string>();
+      const rows = joined.map((r) => ({ ...r, aff: affTag(tags, r.creator_username, r.creator_nickname) }));
       const prev = await db
         .prepare(
           `SELECT COUNT(*)::int AS lives, COALESCE(SUM(gmv), 0)::float8 AS gmv

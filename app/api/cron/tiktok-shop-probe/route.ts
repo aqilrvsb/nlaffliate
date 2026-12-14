@@ -15,10 +15,17 @@ export const maxDuration = 30;
  * and a trimmed first session. Analytics only; no token or secret is echoed.
  * Auth: same Bearer secret as the cron.
  */
-const PATHS: Record<string, (v: string) => string> = {
+const PATHS: Record<string, (v: string, liveId: string) => string> = {
   lives: (v) => `/analytics/${v}/shop_lives/performance`,
   overview: (v) => `/analytics/${v}/shop_lives/overview_performance`,
+  liveproducts: (v, id) => `/analytics/${v}/shop/${id}/products_performance`,
 };
+/** Keys of an object, one level of nesting shown as "parent.child". */
+const shape = (o: any): string[] =>
+  o && typeof o === "object"
+    ? Object.entries(o).flatMap(([k, v]) =>
+        v && typeof v === "object" && !Array.isArray(v) && !("amount" in (v as any)) ? Object.keys(v as any).map((c) => `${k}.${c}`) : [k])
+    : [];
 
 export async function GET(req: Request) {
   const given = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
@@ -31,7 +38,8 @@ export async function GET(req: Request) {
   const bid = Number(u.searchParams.get("bid"));
   const kind = u.searchParams.get("path") || "lives";
   const v = u.searchParams.get("v") || "202609";
-  if (!PATHS[kind] || !/^\d{6}$/.test(v) || !Number.isInteger(bid))
+  const liveId = u.searchParams.get("live_id") || "";
+  if (!PATHS[kind] || !/^\d{6}$/.test(v) || !Number.isInteger(bid) || (kind === "liveproducts" && !/^\d{6,25}$/.test(liveId)))
     return NextResponse.json({ error: "bad params" }, { status: 400 });
 
   const conn = await db
@@ -51,7 +59,7 @@ export async function GET(req: Request) {
     const val = u.searchParams.get(k);
     if (val !== null && val !== "") query[k] = val;
   }
-  const path = PATHS[kind](v);
+  const path = PATHS[kind](v, liveId);
   try {
     const d = await shopFetch(path, { token: decryptToken(conn.access_token_enc), cipher: shop.cipher, query });
     const sessions: any[] = Array.isArray(d?.live_stream_sessions) ? d.live_stream_sessions : [];
@@ -68,8 +76,16 @@ export async function GET(req: Request) {
         creator: s0.creator ? { user_name: s0.creator.user_name, author_type: s0.creator.author_type } : null,
         sales_keys: Object.keys(s0.sales_performance ?? {}),
         live_attributed_gmv: s0.sales_performance?.live_attributed_gmv ?? null,
+        shape: shape(s0),
+        sales: s0.sales_performance ?? null,
+        traffic: s0.traffic ?? s0.traffic_performance ?? null,
       } : null,
       overview: kind === "overview" ? (d?.performance?.intervals ?? []).slice(0, 3) : undefined,
+      products: kind === "liveproducts" ? {
+        keys: Object.keys(d ?? {}),
+        count: Array.isArray(d?.products) ? d.products.length : null,
+        first: Array.isArray(d?.products) ? d.products.slice(0, 3) : null,
+      } : undefined,
     });
   } catch (e: any) {
     return NextResponse.json({

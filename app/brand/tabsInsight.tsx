@@ -15,6 +15,7 @@ import {
   type LivesResp, type ShopLive, ShopBaseHint, ShopFrame, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking, ShopTopPV,
   accLabel, liveSecs, useShop,
 } from "./tabsShop";
+import { CreatorAvatar } from "./avatar";
 import type { TFn } from "@/lib/i18n";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
@@ -240,17 +241,21 @@ function RankTable({ ranks, from, to }: { ranks: Rank[]; from: string; to: strin
   const t = useT();
   const cols: Col<Rank>[] = [
     { key: "acc", label: "Live User", get: (r) => r.acc, render: (r) => (
-      <span className="block max-w-[230px]">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-semibold text-ink" title={r.named ? r.acc : `@${r.acc}`}>{r.named ? r.acc : `@${r.acc}`}</span>
-          {r.label === "Bintang" && <Star className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label={t("Bintang")} />}
-        </span>
-        {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
-        {r.label && r.label !== "Bintang" && (
-          <span className={`chip mt-0.5 !py-0 text-xs lg:text-[10px] ${r.label === "Atas sasaran" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
-            {r.label === "Atas sasaran" ? <Target className="h-3 w-3" aria-hidden="true" /> : <GraduationCap className="h-3 w-3" aria-hidden="true" />}{t(r.label)}
+      <span className="flex max-w-[260px] items-center gap-2">
+        {/* Grouped by name: the first account's avatar. */}
+        <CreatorAvatar username={r.named ? r.sub?.split(",")[0] : r.acc} />
+        <span className="block min-w-0">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-semibold text-ink" title={r.named ? r.acc : `@${r.acc}`}>{r.named ? r.acc : `@${r.acc}`}</span>
+            {r.label === "Bintang" && <Star className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label={t("Bintang")} />}
           </span>
-        )}
+          {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
+          {r.label && r.label !== "Bintang" && (
+            <span className={`chip mt-0.5 !py-0 text-xs lg:text-[10px] ${r.label === "Atas sasaran" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
+              {r.label === "Atas sasaran" ? <Target className="h-3 w-3" aria-hidden="true" /> : <GraduationCap className="h-3 w-3" aria-hidden="true" />}{t(r.label)}
+            </span>
+          )}
+        </span>
       </span>
     ) },
     { key: "types", label: t("Jenis"), get: (r) => r.types, className: "whitespace-nowrap text-xs" },

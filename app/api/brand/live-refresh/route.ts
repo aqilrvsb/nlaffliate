@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { pullLiveNow } from "@/lib/livePull";
+import { flushApiCalls } from "@/lib/ttLimit";
 import { serverT } from "@/lib/i18nServer";
 import { dropBrandCache } from "@/lib/brandCache";
 
@@ -18,6 +19,7 @@ export async function POST() {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const r = await pullLiveNow(ctx.brandUserId);
+  await flushApiCalls();
   dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, ...r });
 }

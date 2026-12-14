@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
+import { flushApiCalls } from "@/lib/ttLimit";
 import { getSetting } from "@/lib/settings";
 import { syncBrand } from "@/lib/tiktokSync";
 import { syncShop } from "@/lib/tiktokShopSync";
@@ -227,6 +228,7 @@ async function handle(req: Request) {
   const results = kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0);
   if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   const others = await Promise.all(spawned);
+  await flushApiCalls();
   return NextResponse.json({ ok: true, kind, worker, workers: 1 + spawned.length, ms: Date.now() - t0, results, others });
 }
 

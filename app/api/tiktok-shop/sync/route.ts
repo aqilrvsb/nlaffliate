@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { syncShop } from "@/lib/tiktokShopSync";
+import { flushApiCalls } from "@/lib/ttLimit";
 import { serverT, serverText } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -46,6 +47,7 @@ export async function POST() {
   }
   const t0 = (await db.prepare("SELECT now()::text AS t").get<{ t: string }>())?.t ?? new Date().toISOString();
   const r = await syncShop(ctx.brandUserId, 45_000);
+  await flushApiCalls();
   if (r.skipped) return NextResponse.json({ ok: true, busy: true, note: t("Segerak sedang berjalan — cuba sebentar lagi.") });
   if (!r.ok) return NextResponse.json({ error: serverText(r.error) || t("Segerak gagal.") }, { status: 502 });
   const s = await summary(ctx.brandUserId, t0);

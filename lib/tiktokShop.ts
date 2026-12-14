@@ -171,12 +171,12 @@ export async function shopFetch(
         cache: "no-store",
       });
       const json: any = await res.json().catch(() => null);
-      if (isRateLimit(res.status, null, json?.message))
+      if (isRateLimit(res.status, json?.code, json?.message))
         return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")) };
       if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status, false);
       if (json.code !== 0) throw new ShopError(String(json.message || "TikTok Shop error"), Number(json.code));
       return { limited: false as const, value: json.data ?? {} };
-    });
+    }, path);
   } catch (e) {
     // "answered = false": a rate limit is never a reason to ask the seller to reconnect.
     if (e instanceof RateLimited) throw new ShopError(RATE_LIMIT_MESSAGE, 429, false);

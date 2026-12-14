@@ -9,6 +9,7 @@ import db from "@/lib/db";
  *    most twice; after that the scope is cooled down for every run (tiktok_rate_limits), so other
  *    runs fail fast for that scope instead of adding to a retry storm. Other scopes go on.
  *  - Every rate-limit answer is counted per hour per API (tiktok_rate_hits) for monitoring.
+ *  - Every HTTP attempt is counted per minute per endpoint (tiktok_api_calls): calls/day, peak/min.
  */
 export type TtApi = "ads" | "shop";
 
@@ -74,6 +75,73 @@ async function countHit(api: TtApi) {
     .catch(() => null);
 }
 
+/* ── Call counter: every HTTP attempt, per minute × API × endpoint (tiktok_api_calls) ──
+ * Counted in memory and written as one upsert at most every FLUSH_MS (or when ≥ FLUSH_KEYS keys
+ * are waiting), so monitoring never adds a DB round trip per TikTok call. Long-running callers
+ * (the sync cron) call flushApiCalls() before they answer. Per-minute rows give both the hourly
+ * totals and the peak minute. */
+const FLUSH_MS = 5_000;
+const FLUSH_KEYS = 50;
+const KEEP_DAYS = 14;
+type Tally = { m: string; a: TtApi; e: string; n: number; l: number };
+let tally = new Map<string, Tally>();
+let lastFlush = Date.now();
+let lastPrune = 0;
+let flushing: Promise<void> | null = null;
+
+/** "/report/integrated/get/" stays; long ids in a path become ":id" (version segments like 202309 stay). */
+export const endpointKey = (path: string) => (path.split("?")[0].replace(/\/\d{10,}(?=\/|$)/g, "/:id") || "/").slice(0, 120);
+
+function tallyCall(api: TtApi, endpoint: string, limited: boolean) {
+  const m = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString();
+  const k = `${m}|${api}|${endpoint}`;
+  const t = tally.get(k) ?? { m, a: api, e: endpoint, n: 0, l: 0 };
+  t.n++;
+  if (limited) t.l++;
+  tally.set(k, t);
+}
+
+/** Writes the waiting counts (one statement); on failure they are kept for the next flush. Never throws. */
+export async function flushApiCalls(): Promise<void> {
+  if (flushing) return flushing;
+  if (!tally.size) return;
+  const rows = [...tally.values()];
+  tally = new Map();
+  lastFlush = Date.now();
+  flushing = (async () => {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO tiktok_api_calls (minute, api, endpoint, n, limited)
+           SELECT (x->>'m')::timestamptz, x->>'a', x->>'e', (x->>'n')::int, (x->>'l')::int
+           FROM jsonb_array_elements(?::text::jsonb) x
+           ON CONFLICT (minute, api, endpoint) DO UPDATE
+             SET n = tiktok_api_calls.n + EXCLUDED.n, limited = tiktok_api_calls.limited + EXCLUDED.limited`
+        )
+        .run(JSON.stringify(rows));
+      if (Date.now() - lastPrune > 3_600_000) {
+        lastPrune = Date.now();
+        await db.prepare(`DELETE FROM tiktok_api_calls WHERE minute < now() - make_interval(days => ?)`).run(KEEP_DAYS);
+      }
+    } catch {
+      // Put the counts back (merged with anything counted meanwhile); cap so a dead DB can't grow it forever.
+      for (const r of rows) {
+        if (tally.size >= 2_000) break;
+        const k = `${r.m}|${r.a}|${r.e}`;
+        const t = tally.get(k);
+        if (t) { t.n += r.n; t.l += r.l; } else tally.set(k, r);
+      }
+    } finally {
+      flushing = null;
+    }
+  })();
+  return flushing;
+}
+
+async function maybeFlush() {
+  if (tally.size && (tally.size >= FLUSH_KEYS || Date.now() - lastFlush >= FLUSH_MS)) await flushApiCalls();
+}
+
 export class RateLimited extends Error {
   constructor() {
     super(RATE_LIMIT_MESSAGE);
@@ -89,25 +157,40 @@ export function retryAfterSecs(h: string | null): number | null {
   return Number.isFinite(t) ? Math.max(0, (t - Date.now()) / 1000) : null;
 }
 
-// HTTP 429, or TikTok's own wording ("Too many requests", "request frequency exceeds the limit", QPS / rate limit).
+// HTTP 429; TikTok's rate-limit codes — 40100 Marketing API "requests made too frequently",
+// 36009004 Shop API "too many requests" (the two code spaces don't overlap); or TikTok's own
+// wording ("Too many requests", "request frequency exceeds the limit", QPS / rate limit).
+const RATE_CODES = new Set([40100, 36009004]);
 const RATE_RX = /too many requests|rate.?limit|frequen|qps|request limit/i;
-export const isRateLimit = (status: number, _code: unknown, message: unknown) =>
-  status === 429 || RATE_RX.test(String(message ?? ""));
+export const isRateLimit = (status: number, code: unknown, message: unknown) =>
+  status === 429 || RATE_CODES.has(Number(code)) || RATE_RX.test(String(message ?? ""));
 
 /**
  * Runs one TikTok call under the limits. `call` does the request and reports whether TikTok
  * answered "rate limited" (plus Retry-After); anything else it returns or throws passes through.
+ * `path` is the endpoint, for the call counter (each HTTP attempt counts, retries included).
  */
 export async function ttLimited<T>(
   api: TtApi, scope: string | null,
-  call: () => Promise<{ limited: true; retryAfter: number | null } | { limited: false; value: T }>
+  call: () => Promise<{ limited: true; retryAfter: number | null } | { limited: false; value: T }>,
+  path = "?"
 ): Promise<T> {
+  const endpoint = endpointKey(path);
   for (let attempt = 0; ; attempt++) {
     const until = await cooledUntil(api, scope);
     if (until > Date.now()) throw new RateLimited();
     await pace(`${api}:app`, APP_GAP);
     if (scope) await pace(`${api}:${scope}`, SCOPE_GAP);
-    const r = await call();
+    let r: Awaited<ReturnType<typeof call>>;
+    try {
+      r = await call();
+    } catch (e) {
+      tallyCall(api, endpoint, false);
+      await maybeFlush();
+      throw e;
+    }
+    tallyCall(api, endpoint, r.limited);
+    await maybeFlush();
     if (!r.limited) return r.value;
     await countHit(api);
     if (attempt >= MAX_RETRIES) {

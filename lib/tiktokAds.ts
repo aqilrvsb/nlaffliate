@@ -135,7 +135,7 @@ export async function ttFetchMeta(path: string, opts: TtOpts = {}): Promise<{ da
       const requestId = json.request_id ? String(json.request_id) : null;
       if (json.code !== 0) throw new TikTokError(String(json.message || "TikTok error"), Number(json.code), requestId);
       return { limited: false as const, value: { data: json.data ?? {}, requestId } };
-    });
+    }, path);
   } catch (e) {
     if (e instanceof RateLimited) throw new TikTokError(RATE_LIMIT_MESSAGE, 40100);
     throw e;

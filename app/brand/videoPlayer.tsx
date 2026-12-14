@@ -66,18 +66,55 @@ function Unavailable({ demo }: { demo?: boolean }) {
 
 type PreviewState = { s: "loading" } | { s: "ok"; url: string; cover: string | null } | { s: "none" };
 
+/**
+ * At most MAX_PREVIEWS preview requests in flight per page (each one is a TikTok API call on the
+ * server). Waiting requests queue; a click / the modal (`urgent`) goes to the front. A finished
+ * request hands its slot straight to the next one.
+ */
+const MAX_PREVIEWS = 2;
+let activePreviews = 0;
+const previewQueue: (() => void)[] = [];
+function previewSlot(urgent: boolean): Promise<() => void> {
+  return new Promise((resolve) => {
+    const grant = () => {
+      let done = false;
+      resolve(() => {
+        if (done) return;
+        done = true;
+        const next = previewQueue.shift();
+        if (next) next(); else activePreviews--;
+      });
+    };
+    if (activePreviews < MAX_PREVIEWS) { activePreviews++; grant(); }
+    else if (urgent) previewQueue.unshift(grant);
+    else previewQueue.push(grant);
+  });
+}
+
 /** The post's official preview (fetched once `on`); `fail` = the URL did not play → fall back. */
-function usePreview(v: PlayableVideo, on: boolean): [PreviewState, () => void] {
+function usePreview(v: PlayableVideo, on: boolean, urgent: boolean): [PreviewState, () => void] {
   const [st, setSt] = useState<PreviewState>({ s: "loading" });
   useEffect(() => {
     if (v.demo || !on || v.playable === false) return;
     let alive = true;
+    const ctrl = new AbortController();
     setSt({ s: "loading" });
-    fetch(`/api/brand/video-preview?id=${encodeURIComponent(v.id)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (alive) setSt(j?.ok && j.url ? { s: "ok", url: j.url, cover: j.cover ?? null } : { s: "none" }); })
-      .catch(() => { if (alive) setSt({ s: "none" }); });
-    return () => { alive = false; };
+    (async () => {
+      const release = await previewSlot(urgent);
+      if (!alive) return release(); // scrolled away / closed while queued
+      try {
+        const r = await fetch(`/api/brand/video-preview?id=${encodeURIComponent(v.id)}`, { signal: ctrl.signal });
+        const j = r.ok ? await r.json() : null;
+        if (alive) setSt(j?.ok && j.url ? { s: "ok", url: j.url, cover: j.cover ?? null } : { s: "none" });
+      } catch {
+        if (alive) setSt({ s: "none" });
+      } finally {
+        release();
+      }
+    })();
+    return () => { alive = false; ctrl.abort(); };
+    // `urgent` only orders the queue when the request starts; it isn't a reason to refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.id, v.demo, v.playable, on]);
   return [st, useCallback(() => setSt({ s: "none" }), [])];
 }
@@ -119,8 +156,9 @@ function OpenOnTikTok({ v }: { v: PlayableVideo }) {
  */
 function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: boolean }) {
   const t = useT();
-  const [st, fail] = usePreview(v, on);
   const [playing, setPlaying] = useState(autoplay);
+  // With a stored cover there is nothing to fetch until the viewer presses play.
+  const [st, fail] = usePreview(v, on && (!v.thumb || playing), playing);
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = ref.current;

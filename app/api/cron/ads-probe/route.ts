@@ -136,6 +136,42 @@ async function handle(req: Request) {
       }
       return NextResponse.json({ kind, today, coverage, out });
     }
+    if (kind === "report") {
+      // GMV Max LIVE report at room level: is tt_account_profile_image_url (or any image) returned?
+      const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+      const camps = await db
+        .prepare(`SELECT advertiser_id, store_id, campaign_id, COUNT(*)::int AS n FROM tiktok_live_rooms
+                   WHERE brand_user_id = ? AND NOT demo AND store_id IS NOT NULL AND launched_at >= ?::date
+                   GROUP BY 1, 2, 3 ORDER BY n DESC LIMIT 4`)
+        .all<{ advertiser_id: string; store_id: string; campaign_id: string; n: number }>(bid, today);
+      const creators = new Set((await db
+        .prepare(`SELECT DISTINCT lower(creator_username) AS u FROM tiktok_shop_lives WHERE brand_user_id = ? AND stat_date = ?::date`)
+        .all<{ u: string | null }>(bid, today)).map((r) => r.u).filter(Boolean) as string[]);
+      const out: unknown[] = [];
+      const seenAcc = new Map<string, boolean>();
+      for (const c of camps) {
+        for (const [label, dims, mets] of [
+          ["room", ["room_id"], ["live_name", "tt_account_name", "tt_account_profile_image_url", "tt_account_authorization_type", "identity_id"]],
+          ["room_img_only", ["room_id"], ["tt_account_profile_image_url"]],
+        ] as const) {
+          const d = await ttFetch("/gmv_max/report/get/", {
+            token, query: { advertiser_id: c.advertiser_id, store_ids: [c.store_id], start_date: today, end_date: today,
+              dimensions: dims, metrics: mets, filtering: { campaign_ids: [c.campaign_id] }, page: 1, page_size: 50 },
+          }).catch((e) => ({ error: err(e) }));
+          const list: any[] = (d as any).list ?? [];
+          for (const r of list) {
+            const acc = String(r.metrics?.tt_account_name ?? "").toLowerCase();
+            if (acc) seenAcc.set(acc, seenAcc.get(acc) || !!r.metrics?.tt_account_profile_image_url);
+          }
+          out.push({ camp: c.campaign_id.slice(-4), rooms_today: c.n, label, error: (d as any).error, n: list.length,
+            with_img: list.filter((r) => r.metrics?.tt_account_profile_image_url).length, first: list[0] ? shape(list[0]) : null });
+          if (!(d as any).error) break;
+        }
+      }
+      const hit = [...creators].filter((u) => seenAcc.get(u));
+      return NextResponse.json({ kind, today, camps: camps.length, creators_today: creators.size, creators_with_report_img: hit.length,
+        report_accounts: [...seenAcc.entries()].map(([a, i]) => `${a}:${i ? "img" : "none"}`), out });
+    }
     return NextResponse.json({ error: "kind?" }, { status: 400 });
   } catch (e) {
     return NextResponse.json({ error: err(e) }, { status: 500 });

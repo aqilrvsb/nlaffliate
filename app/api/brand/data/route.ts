@@ -150,13 +150,13 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: t("View tidak sah.") }, { status: 400 });
   }
 
-  const labels = rooms.length ? await affiliateLabels() : new Map();
+  const labels = rooms.length ? await affiliateLabels(bid) : new Map();
   return NextResponse.json({
     ...base,
     ...extra,
     rooms: rooms.map((r) => {
       const hit = labelFor(labels, r.tt_account_name);
-      return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null };
+      return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null, aff_custom: !!hit?.custom };
     }),
   });
 }

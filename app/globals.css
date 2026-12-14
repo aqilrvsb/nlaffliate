@@ -140,6 +140,16 @@
   z-index: 2;
   background: #fdeef1; /* near-opaque so scrolled rows don't show through */
 }
+/* REPORT Affiliate: the owner's sheet header — pink, white bold (still sticky). */
+.glass.overflow-x-auto thead th.th-sheet {
+  background: #ec4899;
+  color: #fff;
+}
+/* Its name column stays put while the table scrolls sideways (phones). */
+.glass.overflow-x-auto thead th.th-sheet:first-child {
+  left: 0;
+  z-index: 3;
+}
 
 /* Prominent, theme-coloured scrollbars on every horizontal scroller. */
 .overflow-x-auto {

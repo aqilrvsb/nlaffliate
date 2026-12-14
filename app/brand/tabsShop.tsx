@@ -70,6 +70,8 @@ export type ShopLive = {
   ad_views?: number; ad_budget?: number | null; ad_account?: string | null;
   /** Registered affiliate for this TikTok account (display only). */
   affiliate?: string | null; marketer?: string | null;
+  /** affiliate is the brand's own label ("Tetapkan nama"), not a registered affiliate. */
+  aff_custom?: boolean;
 };
 export type LivesResp = ShopBase & { rows: ShopLive[]; prev: { lives: number; gmv: number } };
 type ProductRow = {

@@ -6,7 +6,7 @@ import Link from "next/link";
 import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
-  Link2, ChevronDown, Siren, FileSpreadsheet, Trophy, CalendarClock, UserX, List, PackageSearch, CreditCard,
+  Link2, ChevronDown, Siren, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
   Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
@@ -22,8 +22,9 @@ import {
 import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
 import {
   type Room, type Action, ActionsPanel, BADGE, SEV, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
-  CreatorsTab, UnknownTab,
+  CreatorsTab,
 } from "./tabsInsight";
+import { AffiliateReportTab } from "./tabsAffReport";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -68,7 +69,6 @@ const GROUPS: { key: string; label: string; icon: any; children: TabDef[] }[] = 
       { key: "reporting-sheet", label: "Reporting Sheet", icon: FileSpreadsheet, dated: true },
       { key: "ranking", label: "Ranking Akaun LIVE", icon: Trophy, dated: true },
       { key: "masa-terbaik", label: "Masa Terbaik LIVE", icon: CalendarClock, dated: true },
-      { key: "unknown", label: "Unknown", icon: UserX, dated: true },
     ],
   },
   {
@@ -95,6 +95,7 @@ const BOTTOM: TabDef[] = [
   { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
   { key: "ringkasan", label: "Ringkasan", icon: Gauge, dated: true },
   { key: "sambungan", label: "Sambungan", icon: Plug },
+  { key: "affiliate-report", label: "REPORT Affiliate", icon: ClipboardList, dated: true },
 ];
 const ALL_TABS: TabDef[] = [...TOP, ...GROUPS.flatMap((g) => g.children), ...BOTTOM];
 /** Tabs that follow the time-of-day window (?wf=&wt=): per-LIVE-session tables + LIVE sales. */
@@ -158,8 +159,9 @@ export default function BrandShell({
   const router = useRouter();
   const params = useSearchParams();
   // "Tindakan Hari Ini" now lives under the LIVE Sekarang wall: old ?tab=tindakan links land there.
+  // "Unknown" became the "Belum dipadankan" part of REPORT Affiliate.
   const rawTab = params.get("tab") || "live";
-  const key = rawTab === "tindakan" ? "live" : rawTab;
+  const key = rawTab === "tindakan" ? "live" : rawTab === "unknown" ? "affiliate-report" : rawTab;
   useEffect(() => {
     if (rawTab !== "tindakan") return;
     try { sessionStorage.setItem("nl-goto-actions", "1"); } catch {}
@@ -340,7 +342,7 @@ export default function BrandShell({
           {active.key === "reporting-sheet" && <ReportingSheetTab goTab={goTab} />}
           {active.key === "ranking" && <RankingTab goTab={goTab} />}
           {active.key === "masa-terbaik" && <BestTimeTab goTab={goTab} />}
-          {active.key === "unknown" && <UnknownTab goTab={goTab} />}
+          {active.key === "affiliate-report" && <AffiliateReportTab goTab={goTab} />}
           {active.key === "sales-live" && <SalesDailyTab key="sl" type="LIVE" goTab={goTab} />}
           {active.key === "sales-live-campaign" && <SalesCampaignTab key="slc" type="LIVE" goTab={goTab} />}
           {active.key === "sales-product" && <SalesDailyTab key="sp" type="PRODUCT" goTab={goTab} />}
@@ -732,8 +734,8 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
       </dl>
       {c.product !== "—" && <p className="mt-2 truncate text-[11px] text-muted-fg" title={c.product}>{t("Produk")}: {c.product}</p>}
       {r?.affiliate && (
-        <p className="truncate text-[11px] text-muted-fg" title={`Affiliate: ${r.affiliate}${r.marketer ? ` · Marketer: ${r.marketer}` : ""}`}>
-          Affiliate: {r.affiliate}
+        <p className="truncate text-[11px] text-muted-fg" title={`${affText(r)}${r.marketer ? ` · Marketer: ${r.marketer}` : ""}`}>
+          {affText(r)}
         </p>
       )}
       <div className="mt-auto flex items-center justify-between gap-1 pt-1">
@@ -759,6 +761,8 @@ function slotLabel(h: number, t: TFn): string {
   if (h < 19) return t("{h} PETANG", { h: h - 12 });
   return t("{h} MALAM", { h: h - 12 });
 }
+/** Name line under an @account: a registered affiliate ("Affiliate: …") or the brand's own label as is. */
+const affText = (r: { affiliate?: string | null; aff_custom?: boolean }) => (r.aff_custom ? r.affiliate ?? "" : `Affiliate: ${r.affiliate}`);
 const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
 
 /**
@@ -767,6 +771,8 @@ const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) 
  */
 type RepRow = {
   key: string; user: string; sub: string | null; date: string; start: string; end: string | null;
+  /** Affiliate / brand name of the account ("Tetapkan nama"), for WhatsApp. */
+  name: string | null;
   sales: number | null; viewers: number | null; items: number | null; secs: number;
   budget: number | null; spend: number | null; gross: number | null;
   /** WhatsApp "View" (= the Viewers column): GMV Max LIVE views when the LIVE has an ad match, else the shop's views. */
@@ -780,7 +786,7 @@ function scRow(l: ShopLive, ads: boolean, catalogue: Cat[]): RepRow {
   const nick = l.creator_nickname && l.creator_nickname !== l.creator_username ? l.creator_nickname : null;
   return {
     key: `s${l.live_id}`, user: l.creator_username || l.creator_nickname || "—",
-    sub: l.affiliate ? `Affiliate: ${l.affiliate}` : nick,
+    sub: l.affiliate ? affText(l) : nick, name: l.affiliate ?? null,
     date: l.date, start: l.started_at, end: l.ended_at,
     sales: l.gmv, viewers: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views, items: l.items_sold, secs: liveSecs(l),
     budget: matched ? l.ad_budget ?? null : null, spend: matched ? l.ad_cost : null, gross: matched ? l.ad_gmv : null,
@@ -795,7 +801,7 @@ function roomRow(r: Room, catalogue: Cat[]): RepRow {
   const end = r.live_status === "END" && r.ended_at ? r.ended_at.replace("T", " ") : null;
   const secs = start ? Math.max(0, ((end ? wallMs(end) : wallMs(nowWall())) - wallMs(start)) / 1000) : 0;
   return {
-    key: `r${r.id}`, user: r.tt_account_name || "—", sub: r.affiliate ? `Affiliate: ${r.affiliate}` : null,
+    key: `r${r.id}`, user: r.tt_account_name || "—", sub: r.affiliate ? affText(r) : null, name: r.affiliate ?? null,
     date: start.slice(0, 10), start, end, sales: null, viewers: null, items: null, secs,
     budget: null, spend: r.cost, gross: r.gross_revenue, views: r.live_views,
     adAccount: r.advertiser_name || r.advertiser_id, product: productOf(r, catalogue),
@@ -868,7 +874,7 @@ function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
           return [
             "",
             `${t("Produk")}: ${r.product}`,
-            `Acc : ${r.user}`,
+            `Acc : ${r.user}${r.name ? ` (${r.name.replace(/\s*\([^)]*\)$/, "")})` : ""}`,
             `View : ${Math.round(r.views)}`,
             `Spend: ${r.spend == null ? "—" : `RM${r.spend.toFixed(2)}`}`,
             `GMV: ${waMoney(r.sales ?? r.gross ?? 0)}`,

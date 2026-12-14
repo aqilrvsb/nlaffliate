@@ -182,6 +182,11 @@ export const EN_SERVER: Record<string, string> = {
   "Bajet hampir habis (LIVE)": "Budget almost used (LIVE)",
   "Spend {spend} daripada bajet {budget} ({pct}%) · ROI {roi} vs sasaran {target}": "Spend {spend} of budget {budget} ({pct}%) · ROI {roi} vs target {target}",
   "Naikkan bajet harian kempen LIVE ini supaya iklan tidak berhenti semasa LIVE masih berjalan.": "Raise this LIVE campaign's daily budget so the ads don't stop while the LIVE is still running.",
+  // REPORT Affiliate + Tetapkan nama
+  "Akaun TikTok tidak sah.": "Invalid TikTok account.",
+  "Affiliate ini bukan affiliate brand anda.": "This affiliate isn't one of your brand's affiliates.",
+  "Pilih affiliate atau tulis nama.": "Choose an affiliate or type a name.",
+  "Nama terlalu panjang (maksimum 80 aksara).": "Name too long (80 characters max).",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

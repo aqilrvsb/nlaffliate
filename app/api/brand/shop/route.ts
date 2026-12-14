@@ -5,6 +5,7 @@ import { isDate, prevRange } from "@/lib/brandData";
 import { loadShopBase } from "@/lib/shopData";
 import { joinShopLives } from "@/lib/shopJoin";
 import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
+import { affiliateReport } from "@/lib/affReport";
 import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -25,6 +26,7 @@ export const maxDuration = 30;
  *   videos     videos over the range + whether GMV Max promoted them
  *   hourly     whole-shop GMV per hour + GMV Max LIVE spend per hour (Masa Terbaik)
  *   sheet      one day (&date=) as 20-min slots from per-minute LIVE curves (Reporting Sheet)
+ *   affreport  REPORT Affiliate: per affiliate (LIVE + shop videos), unmatched @accounts, name mappings
  */
 export async function GET(req: Request) {
   const t = serverT();
@@ -265,12 +267,15 @@ export async function GET(req: Request) {
       return out({ rows });
     }
 
+    case "affreport":
+      return out(await affiliateReport(bid, shop, from, to, !!base.ads_ready));
+
     case "lives": {
       const joined = await joinShopLives(bid, from, to, base.ads_ready);
-      const labels = joined.length ? await affiliateLabels() : new Map();
+      const labels = joined.length ? await affiliateLabels(bid) : new Map();
       const rows = joined.map((r) => {
         const hit = labelFor(labels, r.creator_username, r.creator_nickname);
-        return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null };
+        return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null, aff_custom: !!hit?.custom };
       });
       const prev = await db
         .prepare(

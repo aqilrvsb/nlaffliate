@@ -128,8 +128,11 @@ function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: b
   if (st.s === "loading")
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-slate-700 to-slate-900 text-xs text-white/80">
-        <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
-        {on ? t("Memuatkan video…") : null}
+        {on ? (
+          <><Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />{t("Memuatkan video…")}</>
+        ) : (
+          <Play className="h-6 w-6 fill-white/70 text-white/70" aria-hidden="true" /> // not scrolled into view yet
+        )}
       </div>
     );
   if (!playing)

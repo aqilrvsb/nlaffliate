@@ -33,7 +33,10 @@ export async function nextStaffId(role: string): Promise<string> {
   return `${p.code}-${String(n).padStart(3, "0")}`;
 }
 
-/** Normalise typed input: trim, uppercase, so "afl-007" matches "AFL-007". */
+/**
+ * Normalise typed input: no whitespace, uppercase, so "afl-007" matches "AFL-007"
+ * and "warong sihat" matches "WARONGSIHAT". No Staff ID ever contains a space.
+ */
 export function normaliseStaffId(raw?: string | null): string {
-  return String(raw ?? "").trim().toUpperCase();
+  return String(raw ?? "").replace(/\s+/g, "").toUpperCase();
 }

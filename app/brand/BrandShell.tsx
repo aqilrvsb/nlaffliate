@@ -6,7 +6,7 @@ import Link from "next/link";
 import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
-  Link2, ChevronDown, Siren, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
+  Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
   Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
@@ -21,7 +21,7 @@ import {
 } from "./kit";
 import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
 import {
-  type Room, type Action, ActionsPanel, BADGE, SEV, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
+  type Room, type Action, BADGE, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
@@ -160,13 +160,12 @@ export default function BrandShell({
   const t = useT();
   const router = useRouter();
   const params = useSearchParams();
-  // "Tindakan Hari Ini" now lives under the LIVE Sekarang wall: old ?tab=tindakan links land there.
+  // Old ?tab=tindakan links (the removed "Tindakan hari ini" section) land on LIVE Sekarang.
   // "Unknown" became the "Belum dipadankan" part of REPORT Affiliate.
   const rawTab = params.get("tab") || "live";
   const key = rawTab === "tindakan" ? "live" : rawTab === "unknown" ? "affiliate-report" : rawTab;
   useEffect(() => {
     if (rawTab !== "tindakan") return;
-    try { sessionStorage.setItem("nl-goto-actions", "1"); } catch {}
     const q = new URLSearchParams(params.toString());
     q.delete("tab");
     router.replace(q.toString() ? `/brand?${q.toString()}` : "/brand", { scroll: false });
@@ -614,57 +613,12 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         </div>
       )}
 
-      <TodayActions res={acts} goTab={goTab} today={today} />
-
       <div className="space-y-1">
         {withAds && <Note>{t("Spend, GMV & ROAS terus dari GMV Max (masa hampir nyata); LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
         <Note>{t("Halaman ini bertanya TikTok setiap 60 saat semasa dibuka (sekali seminit setiap brand); semasa ada LIVE, data juga ditarik setiap 2 minit di latar.")}</Note>
         <Note>{t("LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.")}</Note>
       </div>
     </div>
-  );
-}
-
-/**
- * "Tindakan hari ini" under the LIVE wall — always today (MYT), refreshed with the wall's 60 s cycle.
- * Collapsible; open by default when there is at least one High item. ?tab=tindakan scrolls here.
- */
-function TodayActions({ res, goTab, today }: {
-  res: { data: (Base & { rows: Action[] }) | null; loading: boolean; error: string; reload: () => void }; goTab: (k: string) => void; today: string;
-}) {
-  const t = useT();
-  const ref = useRef<HTMLDetailsElement>(null);
-  const [open, setOpen] = useState<boolean | null>(null);
-  const rows = res.data?.rows ?? [];
-  const high = rows.filter((a) => a.severity === "tinggi").length;
-  const isOpen = open ?? high > 0;
-  useEffect(() => {
-    if (!res.data) return;
-    let go = false;
-    try { go = sessionStorage.getItem("nl-goto-actions") === "1"; sessionStorage.removeItem("nl-goto-actions"); } catch {}
-    if (go) { setOpen(true); setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }
-  }, [res.data]);
-  return (
-    <section id="tindakan" className="scroll-mt-4" aria-label={t("Tindakan hari ini")}>
-      <details ref={ref} open={isOpen} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
-        className="glass rounded-2xl p-3">
-        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2">
-          <ChevronDown className={`h-4 w-4 shrink-0 text-muted-fg transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} aria-hidden="true" />
-          <Siren className="h-4 w-4 text-primary" aria-hidden="true" />
-          <span className="font-extrabold text-ink">{t("Tindakan hari ini")}</span>
-          {res.data && (Object.keys(SEV) as Action["severity"][]).map((s) => {
-            const n = rows.filter((a) => a.severity === s).length;
-            return n > 0 ? <span key={s} className={`chip ${SEV[s].chip}`}>{t(SEV[s].label)} {n}</span> : null;
-          })}
-          {res.loading && <RefreshCw className="h-3.5 w-3.5 animate-spin text-muted-fg" aria-hidden="true" />}
-        </summary>
-        <div className="mt-3 space-y-3">
-          {res.error && !res.data ? <ErrorBox text={res.error} retry={res.reload} />
-            : !res.data ? <Loading />
-            : <ActionsPanel d={res.data} shop={shopMode(res.data)} goTab={goTab} from={today} />}
-        </div>
-      </details>
-    </section>
   );
 }
 

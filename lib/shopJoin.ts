@@ -120,7 +120,7 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
   const liveAccounts = new Set(
     (await db
       .prepare(
-        `SELECT DISTINCT lower(tt_account_name) AS acc FROM tiktok_gmv_campaign_daily
+        `SELECT DISTINCT lower(ltrim(tt_account_name, '@')) AS acc FROM tiktok_gmv_campaign_daily
           WHERE brand_user_id = ? AND promotion_type = 'LIVE' AND tt_account_name IS NOT NULL`
       )
       .all<{ acc: string }>(bid)).map((r) => r.acc)
@@ -134,7 +134,9 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
   return sessions.map((s) => {
     const sStart = ms(s.started_at);
     const sEnd = s.ended_at ? ms(s.ended_at) : sStart + 3 * 3600_000;
-    const acc = (s.creator_username || "").toLowerCase();
+    // GMV Max names the account by its display name ("Cikgu Alim"), the shop by @username — try both.
+    const accs = [s.creator_username, s.creator_nickname].map((a) => (a || "").replace(/^@/, "").trim().toLowerCase()).filter(Boolean);
+    const acc = accs[0] ?? "";
     let matched: Room[] = [];
     let how: JoinedLive["ad_match"] = null;
     const idHit = byId.get(s.live_id);
@@ -142,7 +144,7 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
       matched = [idHit];
       how = "id";
     } else if (acc) {
-      matched = rooms.filter((r) => r.acc === acc && ms(r.start) < sEnd && ms(r.end) > sStart);
+      matched = rooms.filter((r) => accs.includes(r.acc.replace(/^@/, "").trim()) && ms(r.start) < sEnd && ms(r.end) > sStart);
       if (matched.length) how = "akaun+masa";
     }
     const adCost = matched.reduce((a, r) => a + r.cost, 0);
@@ -178,7 +180,7 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
             reasons.push(`Bajet harian kempen habis (RM${cd.cost.toFixed(2)} / RM${cd.budget.toFixed(2)})`);
         }
       }
-    } else if (acc && !liveAccounts.has(acc)) {
+    } else if (acc && !accs.some((a) => liveAccounts.has(a))) {
       reasons.push("Akaun ini tiada kempen GMV Max LIVE");
     } else if (acc) {
       reasons.push("Ada kempen GMV Max LIVE, tetapi tiada spend semasa LIVE ini");

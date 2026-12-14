@@ -117,10 +117,14 @@ export async function GET(req: Request) {
                FROM tiktok_shop_video_daily
               WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date AND creator_username IS NOT NULL
               GROUP BY 1),
+           -- GMV Max names the LIVE account by its display name; the room id IS the shop LIVE id, so a
+           -- room joins its creator through that id (display name only when no shop LIVE has it, e.g. demo).
            a AS (
-             SELECT lower(ltrim(tt_account_name, '@')) AS k, SUM(cost)::float8 AS spend, SUM(gross_revenue)::float8 AS ad_gmv
-               FROM tiktok_live_rooms
-              WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < (?::date + 1) AND tt_account_name IS NOT NULL
+             SELECT COALESCE(lower(sl.creator_username), lower(ltrim(r.tt_account_name, '@'))) AS k,
+                    SUM(r.cost)::float8 AS spend, SUM(r.gross_revenue)::float8 AS ad_gmv
+               FROM tiktok_live_rooms r
+               LEFT JOIN tiktok_shop_lives sl ON sl.brand_user_id = r.brand_user_id AND sl.live_id = r.room_id
+              WHERE r.brand_user_id = ? AND r.launched_at >= ?::date AND r.launched_at < (?::date + 1) AND r.tt_account_name IS NOT NULL
               GROUP BY 1)
            SELECT COALESCE(l.username, v.username) AS username, l.nickname, l.types, v.author_type,
                   COALESCE(l.lives, 0) AS lives, COALESCE(l.secs, 0) AS secs, COALESCE(l.gmv, 0) AS gmv,

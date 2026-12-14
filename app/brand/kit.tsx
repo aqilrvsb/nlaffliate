@@ -391,7 +391,7 @@ function show(v: unknown, fmt?: Col<unknown>["fmt"], lang: Lang = "bm"): string 
     case "num": return fmtNum(Number(v));
     case "roas": return fmtRoas(Number(v));
     case "dec": return Number(v).toFixed(2);
-    case "dur": { const m = Math.round(Math.max(0, Number(v)) / 60); return `${Math.floor(m / 60)}${lang === "en" ? "h" : "j"} ${m % 60}m`; }
+    case "dur": { const m = Math.round(Math.max(0, Number(v)) / 60); return `${Math.floor(m / 60)}${lang === "en" ? "h" : "j"} ${String(m % 60).padStart(2, "0")}m`; }
     case "date": return fmtDate(String(v));
     default: return String(v);
   }

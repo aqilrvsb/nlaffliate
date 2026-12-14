@@ -200,7 +200,11 @@ async function pullRooms(
     const rid = String(r.dimensions?.room_id ?? "");
     if (!rid) continue;
     const m = r.metrics ?? {};
-    const launched = parseWall(m.live_launched_time);
+    // live_launched_time comes back in UTC+0 (stat_time_hour / stat_time_day are in the ad account's
+    // Malaysia time): checked against Seller Center start times for the same room id (BRD-002,
+    // 14-12-2026: 03:07 = 11:07 MYT). Store Malaysia wall clock like every other time here.
+    const utc = parseWall(m.live_launched_time);
+    const launched = utc ? new Date(utc.getTime() + 8 * 3600_000) : null;
     const status = m.live_status ? String(m.live_status).toUpperCase() : null;
     const secs = durationToSeconds(m.live_duration);
     const ended = launched && status === "END" && secs > 0 ? new Date(launched.getTime() + secs * 1000) : null;

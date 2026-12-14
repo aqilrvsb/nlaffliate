@@ -403,8 +403,12 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     const near = (a: string | null, b: string | null) => !!a && !!b && Math.abs(wallMs(a) - wallMs(b)) <= 15 * 60_000;
     const out: WallCard[] = [];
     for (const r of rooms) {
-      const s = lives.find((x) => !used.has(x.live_id) && accKey(x.creator_username) === accKey(r.tt_account_name)
-        && near(wallT(x.started_at), r.launched_at));
+      // Same LIVE: the GMV Max room id IS the shop LIVE id; else account (GMV Max uses the display
+      // name, the shop the @username — either) + start within 15 min.
+      const s = lives.find((x) => !used.has(x.live_id) && x.live_id === r.room_id)
+        ?? lives.find((x) => !used.has(x.live_id)
+          && [accKey(x.creator_username), accKey(x.creator_nickname)].includes(accKey(r.tt_account_name))
+          && near(wallT(x.started_at), r.launched_at));
       if (s) used.add(s.live_id);
       const upd = [s?.synced_at ? wallT(s.synced_at) : null, r.synced_at].filter(Boolean).sort().pop() ?? null;
       out.push({

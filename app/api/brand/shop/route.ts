@@ -69,6 +69,15 @@ export async function GET(req: Request) {
         bid, f, t, bid, f, t
       );
 
+  /**
+   * The newest day a T+1 list (products / videos) actually has rows for — the shop-level
+   * "latest available" date can already be today while these lists still end yesterday.
+   */
+  const lastDay = async (table: "tiktok_shop_product_daily" | "tiktok_shop_video_daily") =>
+    (await db
+      .prepare(`SELECT to_char(MAX(stat_date), 'YYYY-MM-DD') AS d FROM ${table} WHERE brand_user_id = ? AND shop_id = ?`)
+      .get<{ d: string | null }>(bid, shop))?.d ?? null;
+
   switch (view) {
     case "hourly": {
       // Whole-shop GMV per hour (TikTok keeps 30 days, incl. today) + GMV Max LIVE spend per hour.
@@ -318,7 +327,7 @@ export async function GET(req: Request) {
         gmv: p.reduce((a, r) => a + r.gmv, 0), orders: p.reduce((a, r) => a + r.orders, 0),
         spend: p.reduce((a, r) => a + r.ad_cost, 0), ad_gmv: p.reduce((a, r) => a + r.ad_gmv, 0),
       };
-      return out({ rows, prev });
+      return out({ data_to: await lastDay("tiktok_shop_product_daily"), rows, prev });
     }
 
     case "videos": {
@@ -348,7 +357,7 @@ export async function GET(req: Request) {
             ORDER BY v.gmv DESC, v.views DESC LIMIT 500`
         )
         .all(bid, shop, from, to, bid, from, to);
-      return out({ rows });
+      return out({ data_to: await lastDay("tiktok_shop_video_daily"), rows });
     }
 
     default:

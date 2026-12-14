@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Store, ShoppingBag, Radio, Video, CreditCard, Wallet, TrendingUp, Gauge, Users, Eye, Link2, Clock, Info,
@@ -13,7 +13,7 @@ import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
   type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
-  addDays, downloadCsv, inWindow, spanInWindow, useBrandName, useJson, useRange, useWindow, type TimeWin,
+  TtamOn, addDays, downloadCsv, inWindow, spanInWindow, useBrandName, useJson, useRange, useWindow, type TimeWin,
 } from "./kit";
 import { type PlayableVideo, VideoCard, VideoModal, VideoStats, VideoThumb, mmss, ttUrl, useMore } from "./videoPlayer";
 
@@ -33,6 +33,8 @@ export type ShopConn = {
   } | null;
 };
 export type ShopBase = {
+  /** Products / videos: the newest day that list actually has rows for (TikTok T+1). */
+  data_to?: string | null;
   shop_configured: boolean; shop_demo_allowed: boolean; shop: ShopConn | null;
   /** GMV Max connected + synced (or demo). False → nothing is labelled Organik / Iklan (it would only be a guess). */
   ads_ready?: boolean;
@@ -121,6 +123,22 @@ type CardRow = { date: string; shop_card_gmv: number; affiliate_card_gmv: number
 export function useShop<T extends ShopBase>(view: string, from?: string, to?: string): Res<T> {
   const q = from && to ? `&from=${from}&to=${to}` : "";
   return useJson<T>(`/api/brand/shop?view=${view}${q}`);
+}
+
+/**
+ * T+1 lists (products / videos): when the picked range is newer than the last day TikTok has
+ * rows for (e.g. "Hari ini"), show that last day instead of an empty table — with a banner.
+ */
+export function useT1Shop<T extends ShopBase>(view: string, from: string, to: string) {
+  const [last, setLast] = useState<string | null>(null);
+  const fallback = !!last && from > last;
+  const f = fallback ? last! : from;
+  const tt = fallback ? last! : to;
+  const res = useShop<T>(view, f, tt);
+  const dataTo = res.data?.data_to;
+  useEffect(() => { if (dataTo !== undefined) setLast(dataTo ?? null); }, [dataTo]);
+  // undefined = not known yet (stamp keeps the shop date); null = this list has no rows at all ("—").
+  return { res, from: f, to: tt, fallback, dataTo: dataTo !== undefined ? dataTo : last ?? undefined };
 }
 
 const ready = (b: ShopBase | null) => !!b?.shop?.shop_id;
@@ -217,10 +235,10 @@ const LABEL_MS: Record<string, string> = {
 };
 
 /** "TikTok Shop · data sehingga … (T+1)" + reconnect / back-fill notes. */
-function ShopStamp({ shop, to, uses }: { shop: ShopConn; to?: string; uses?: string[] }) {
+function ShopStamp({ shop, to, uses, dataTo }: { shop: ShopConn; to?: string; uses?: string[]; dataTo?: string | null }) {
   const t = useT();
   const tx = useText();
-  const latest = shop.latest_available_date;
+  const latest = dataTo !== undefined ? dataTo : shop.latest_available_date;
   const failed = failedFor(shop, uses);
   return (
     <div className="space-y-2">
@@ -228,7 +246,7 @@ function ShopStamp({ shop, to, uses }: { shop: ShopConn; to?: string; uses?: str
         <Store className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
         <span>TikTok Shop{shop.shop_name ? ` · ${shop.shop_name}` : ""}</span>
         {shop.demo && <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}</span>}
-        <span>· {t("data sehingga")} <b className="text-ink">{latest ? fmtDate(latest) : "—"}</b> (T+1)</span>
+        <span>· {t("data sehingga")} <b className="text-ink">{latest ? fmtDate(latest) : "—"}</b> (TikTok T+1)</span>
         {shop.last_sync_at && <span>· {t("dikemas kini")} {shop.last_sync_at.slice(11, 16)}</span>}
         {shop.last_sync_ok === false && <span className="text-danger">· {t("segerak terakhir ada ralat")}</span>}
         {failed.length > 0 && (
@@ -304,9 +322,11 @@ function ShopSection<T extends ShopBase>({
  * also has for TODAY (synced every ~10 min, provisional until T+1) — so today is not "pending".
  */
 export function ShopFrame<T extends ShopBase>({
-  res, goTab, from, to, what, uses, lives, bare, children,
+  res, goTab, from, to, what, uses, lives, bare, dataTo, fallback, children,
 }: {
   res: Res<T>; goTab: (k: string) => void; from: string; to: string; what: string; uses?: string[]; lives?: boolean;
+  /** T+1 list: its own last day (stamp), and whether the picked range was replaced by that day. */
+  dataTo?: string | null; fallback?: boolean;
   /** Second frame on a page that already shows the shop stamp: no stamp / "data starts" line. */
   bare?: boolean;
   children: (d: T) => ReactNode;
@@ -341,7 +361,7 @@ export function ShopFrame<T extends ShopBase>({
   return (
     <div className="space-y-4">
       {!bare && <div className="flex flex-wrap items-start justify-between gap-2">
-        <ShopStamp shop={shop} to={pending || today ? undefined : to} uses={uses} />
+        <ShopStamp shop={shop} to={pending || today ? undefined : to} uses={uses} dataTo={dataTo} />
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
       </div>}
       {!bare && shop.data_from && (
@@ -349,6 +369,14 @@ export function ShopFrame<T extends ShopBase>({
       )}
       {today && to >= todayMY() && !blocked && (
         <p className="text-xs text-muted-fg">{t("LIVE hari ini dikemas kini setiap ~10 minit; angkanya sementara sehingga esok.")}</p>
+      )}
+      {fallback && dataTo && !blocked && !pending && (
+        <p className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
+          <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 basis-[15rem]">
+            {t("Data video/produk TikTok tersedia selepas tengah malam (T+1) — paparan data terkini ({d}):", { d: fmtDate(dataTo) })}
+          </span>
+        </p>
       )}
       <AdsLinked.Provider value={!!data!.ads_linked}>{blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}</AdsLinked.Provider>
     </div>
@@ -460,6 +488,7 @@ function SourceChart({ rows, from, to }: { rows: DayRow[]; from: string; to: str
 
 export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
+  const ttamOn = useContext(TtamOn);
   const brand = useBrandName();
   const { from, to } = useRange();
   const res = useShop<SummaryResp>("summary", from, to);
@@ -516,7 +545,7 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
                 <Kpi Icon={Radio} label={t("GMV LIVE")} value={fmtRM(sum(rows, (r) => r.live_gmv))} cur={sum(rows, (r) => r.live_gmv)} prev={p.live_gmv} />
                 <Kpi Icon={Eye} label={t("Pelawat")} value={fmtNum(sum(rows, (r) => r.visitors))} />
               </> : <>
-                <Kpi Icon={Wallet} label={t("Spend iklan")} value={fmtRM(spend)} cur={spend} prev={p.spend} neutral sub="GMV Max + TTAM" />
+                <Kpi Icon={Wallet} label={t("Spend iklan")} value={fmtRM(spend)} cur={spend} prev={p.spend} neutral sub={ttamOn ? "GMV Max + TTAM" : "GMV Max"} />
                 <Kpi Icon={Gauge} label={t("ROAS gabungan")} value={fmtRoas(roas(gmv, spend))} cur={roas(gmv, spend)} prev={roas(p.gmv, p.spend)} sub={t("GMV kedai ÷ spend")} />
                 <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value={fmtPct(Math.min(100, pct(adGmv, gmv)))} sub={fmtRM(adGmv)} />
                 <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={fmtRM(organic)} sub={t("{p} daripada GMV kedai", { p: fmtPct(pct(organic, gmv)) })} />
@@ -543,7 +572,9 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
               minWidth={off ? 1400 : 1700} rowKey={(r) => r.date} defaultSort={{ key: "date", dir: -1 }}
               empty={t("Tiada data kedai dalam julat ini (analitik TikTok Shop ialah T+1).")} />
             <Note>
-              {t("Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama; TTAM di tab TTAM. Kad atas: spend & GMV iklan termasuk TTAM; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.")}
+              {ttamOn
+                ? t("Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama; TTAM di tab TTAM. Kad atas: spend & GMV iklan termasuk TTAM; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.")
+                : t("Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama. Kad atas: spend & GMV iklan GMV Max; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.")}
             </Note>
           </>
         );
@@ -1424,8 +1455,9 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
 
 export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
-  const { from, to } = useRange();
-  const res = useShop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number; spend: number; ad_gmv: number } }>("products", from, to);
+  const range = useRange();
+  const { res, from, to, fallback, dataTo } =
+    useT1Shop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number; spend: number; ad_gmv: number } }>("products", range.from, range.to);
   const cols: Col<ProductRow>[] = [
     { key: "title", label: t("Produk"), get: (r) => r.title, render: (r) => (
       <span className="flex min-w-0 max-w-[280px] items-center gap-2">
@@ -1452,7 +1484,7 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "org", label: t("Organik (anggaran)"), get: (r) => Math.max(0, r.gmv - r.ad_gmv), fmt: "rm", right: true, total: true },
   ];
   return (
-    <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["products"]} what="prestasi setiap produk (organik + iklan)">
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} dataTo={dataTo} fallback={fallback} uses={["products"]} what="prestasi setiap produk (organik + iklan)">
       {(d) => {
         const off = adsOff(d);
         const rows = d.rows ?? [];
@@ -1523,8 +1555,8 @@ function VideoGrid({ rows, demo, n, onMore, onOpen, title, subtitle, csv }: {
 
 export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
-  const { from, to } = useRange();
-  const res = useShop<ShopBase & { rows: VideoRow[] }>("videos", from, to);
+  const range = useRange();
+  const { res, from, to, fallback, dataTo } = useT1Shop<ShopBase & { rows: VideoRow[] }>("videos", range.from, range.to);
   const [only, setOnly] = useState<"" | "ads" | "organic">("");
   const [asCards, setAsCards] = useState(false);
   const [open, setOpen] = useState<VideoRow | null>(null);
@@ -1556,7 +1588,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
     vc.url,
   ];
   return (
-    <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["videos"]} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} dataTo={dataTo} fallback={fallback} uses={["videos"]} what="prestasi setiap video (organik + iklan, termasuk affiliate)">
       {(d) => {
         const off = adsOff(d);
         const all = d.rows ?? [];
@@ -1991,9 +2023,11 @@ export function ShopSalesDaily({ kind, goTab }: { kind: "LIVE" | "PRODUCT"; goTa
 
 export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
-  const { from, to } = useRange();
-  const res = useShop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number } }>("products", from, to);
-  const vr = useJson<ShopBase & { rows: VideoRow[] }>(`/api/brand/shop?view=videos&from=${from}&to=${to}`);
+  const range = useRange();
+  const { res, from, to, fallback, dataTo } = useT1Shop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number } }>("products", range.from, range.to);
+  // Videos can end a day earlier than products (T+1): they fall back to their own last day.
+  const v1 = useT1Shop<ShopBase & { rows: VideoRow[] }>("videos", range.from, range.to);
+  const vr = v1.res;
   const [open, setOpen] = useState<VideoRow | null>(null);
   const close = useCallback(() => setOpen(null), []);
   const demo = !!res.data?.shop?.demo;
@@ -2022,7 +2056,7 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
     { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
   ];
   return (
-    <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["products", "videos"]} what="produk & video terbaik seluruh kedai">
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} dataTo={dataTo} fallback={fallback} uses={["products", "videos"]} what="produk & video terbaik seluruh kedai">
       {(d) => {
         const products = [...(d.rows ?? [])].sort((a, b) => b.gmv - a.gmv);
         const videos = [...(vr.data?.rows ?? [])].sort((a, b) => b.gmv - a.gmv);
@@ -2039,8 +2073,10 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
               csvName={`produk-terbaik-kedai-${from}_${to}.csv`} minWidth={760} rowKey={(r) => r.product_id} />
             {vr.loading && !vr.data ? <Loading /> : (
               <VideoGrid rows={videos.slice(0, 10)} demo={demo} n={10} onOpen={setOpen} title={t("Video terbaik (ikut GMV)")}
-                subtitle={t("10 teratas daripada {n}", { n: videos.length })}
-                csv={() => downloadCsv(`video-terbaik-kedai-${from}_${to}.csv`, vCols.map((c) => c.label).concat("URL"),
+                subtitle={v1.fallback && v1.dataTo && !fallback
+                  ? `${t("10 teratas daripada {n}", { n: videos.length })} · ${t("Data video/produk TikTok tersedia selepas tengah malam (T+1) — paparan data terkini ({d}):", { d: fmtDate(v1.dataTo) }).replace(/:$/, "")}`
+                  : t("10 teratas daripada {n}", { n: videos.length })}
+                csv={() => downloadCsv(`video-terbaik-kedai-${v1.from}_${v1.to}.csv`, vCols.map((c) => c.label).concat("URL"),
                   videos.slice(0, 10).map((r) => [...vCols.map((c) => c.get(r)), demo ? "" : ttUrl({ id: r.video_id, creator: r.creator })]))} />
             )}
             <VideoDialog row={open} demo={demo} onClose={close} />

@@ -239,4 +239,11 @@ export const EN_SHELL: Record<string, string> = {
   "Prestasi tinggi — tambah bajet": "High performance — raise budget",
   "Laku tanpa iklan": "Selling without ads",
   "Akaun terbaik": "Top account",
+  // T+1 fallback banner + TTAM auto-hide
+  "Iklan — GMV Max": "Ads — GMV Max",
+  "Overall — Spend & GMV harian (LIVE + Product, RM)": "Overall — daily Spend & GMV (LIVE + Product, RM)",
+  "Overall iklan — ikut hari (GMV Max)": "Overall ads — by day (GMV Max)",
+  "Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.": "Overall ads = LIVE GMV Max + Product GMV Max (campaigns, per day) from the TikTok Marketing API. Whole-shop GMV (including organic) above comes from TikTok Shop Analytics once the shop is connected.",
+  "Data video/produk TikTok tersedia selepas tengah malam (T+1) — paparan data terkini ({d}):": "TikTok video/product data arrives after midnight (T+1) — showing the latest data ({d}):",
+  "Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama. Kad atas: spend & GMV iklan GMV Max; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.": "Overall GMV, SKU Orders, Visitors, Impressions, Clicks and the GMV split (LIVE & Video: creator / shop, Product Card) from TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI in the table = GMV Max (LIVE + Product) on the same day. Top cards: GMV Max ad spend & GMV; Organic (estimate) = shop GMV − ad GMV (minimum 0). Counted only for days with shop data.",
 };

@@ -44,9 +44,20 @@ export default async function BrandPage({ searchParams }: { searchParams: Record
     .prepare("SELECT demo, revoked_at IS NULL AS active FROM tiktok_shop_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; active: boolean }>(ctx.brandUserId);
   const shopLive = !!shop && !shop.demo && !!shop.active;
+  // TTAM (non-GMV-Max ads) only shows once the linked ad accounts have TTAM spend in the last
+  // 90 days — it reappears by itself when one starts. Demo logins always keep it.
+  const tt = await db
+    .prepare(
+      `SELECT u.brand_demo OR EXISTS (
+                SELECT 1 FROM tiktok_ttam_daily d
+                 WHERE d.brand_user_id = u.id AND d.stat_date >= CURRENT_DATE - 90 AND (d.spend > 0 OR d.shop_gross_revenue > 0)
+              ) AS ttam
+         FROM users u WHERE u.id = ?`
+    )
+    .get<{ ttam: boolean }>(ctx.brandUserId);
   return (
     <LangProvider lang={serverLang(searchParams?.lang)}>
-      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} shopLive={shopLive} />
+      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} shopLive={shopLive} ttam={!!tt?.ttam} />
     </LangProvider>
   );
 }

@@ -16,7 +16,7 @@ import { LangToggle, useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
   type Base, type Col, type Prev, AdsHint, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
-  BrandName, SpendGmvChart, SyncStamp, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
+  BrandName, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
   useJson, useRange, useWindow, winLabel, type TimeWin,
 } from "./kit";
 import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
@@ -153,8 +153,8 @@ function inline(text: string, el: ReactNode) {
 /* ── Shell ──────────────────────────────────────────────────────── */
 
 export default function BrandShell({
-  ctx, catalogue, configured, initialDemo, shopLive = false,
-}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean }) {
+  ctx, catalogue, configured, initialDemo, shopLive = false, ttam = true,
+}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean; ttam?: boolean }) {
   const t = useT();
   const router = useRouter();
   const params = useSearchParams();
@@ -169,7 +169,9 @@ export default function BrandShell({
     q.delete("tab");
     router.replace(q.toString() ? `/brand?${q.toString()}` : "/brand", { scroll: false });
   }, [rawTab, params, router]);
-  const active = ALL_TABS.find((tab) => tab.key === key) ?? ALL_TABS[0];
+  // TTAM is hidden for a brand with no TTAM spend in the last 90 days (see page.tsx).
+  const shown = (tab: TabDef) => ttam || tab.key !== "ttam";
+  const active = ALL_TABS.filter(shown).find((tab) => tab.key === key) ?? ALL_TABS[0];
   const [navOpen, setNavOpen] = useState(false);
   const [demo, setDemo] = useState<boolean>(initialDemo);
   // "Brand" column of the marketer tables: the catalogue brand(s), else the login's own name.
@@ -252,7 +254,7 @@ export default function BrandShell({
                 </div>
               );
             })}
-            <div className="mt-1 flex flex-col gap-1">{BOTTOM.map((tab) => item(tab))}</div>
+            <div className="mt-1 flex flex-col gap-1">{BOTTOM.filter(shown).map((tab) => item(tab))}</div>
           </nav>
 
           <div className="border-t border-line pt-3">
@@ -335,6 +337,7 @@ export default function BrandShell({
           {active.dated && <DateBar from={from} to={to} onChange={setRange} />}
           {WIN_TABS.has(active.key) && <WindowBar />}
 
+          <TtamOn.Provider value={ttam}>
           <BrandName.Provider value={brandLabel}>
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
           {active.key === "report" && <ReportTab catalogue={catalogue} goTab={goTab} />}
@@ -358,6 +361,7 @@ export default function BrandShell({
           {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
+          </TtamOn.Provider>
         </div>
       </main>
     </div>

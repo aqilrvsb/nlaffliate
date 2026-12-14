@@ -37,6 +37,8 @@ export const shopMode = (d: Base | null | undefined) => !!d && !!d.shop_active &
 export const shopMain = (d: Base | null | undefined) => !!d && !!d.shop_active && !d.connection?.demo;
 /** GMV Max is linked but has no ad data yet (no ad account picked) — the ads hint says what to do. */
 export const AdsLinked = createContext(false);
+/** The brand has TTAM (non-GMV-Max) spend in the last 90 days, or is a demo login; else TTAM is hidden. */
+export const TtamOn = createContext(true);
 /** The brand's catalogue name(s) — the marketer tables' "Brand" column. */
 export const BrandName = createContext("");
 export const useBrandName = () => useContext(BrandName);

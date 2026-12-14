@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Wallet, TrendingUp, Gauge, ShoppingBag, Eye, Layers, Search } from "lucide-react";
 import { fmtNum } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import {
   type Base, type Col, type Prev, type TimeWin, DataTable, Frame, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
-  hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
+  TtamOn, hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
 } from "./kit";
 import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
 
@@ -331,8 +331,9 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useJson<Base & { rows: OverallRow[]; prev: Prev }>(`/api/brand/stats?view=overall&from=${from}&to=${to}`);
   const brand = useBrandName();
+  const ttamOn = useContext(TtamOn);
   const gmCost = (r: OverallRow) => r.live_cost + r.prod_cost, gmGmv = (r: OverallRow) => r.live_gmv + r.prod_gmv;
-  const cols: Col<OverallRow>[] = [
+  const allCols: Col<OverallRow>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
     { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
     { key: "gs", label: "Overall Spend", get: gmCost, fmt: "rm", right: true, total: true, className: "font-semibold" },
@@ -346,6 +347,8 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "tc", label: "TTAM spend", get: (r) => r.ttam_cost, fmt: "rm", right: true, total: true },
     { key: "tg", label: "TTAM GMV (Shop)", get: (r) => r.ttam_gmv, fmt: "rm", right: true, total: true },
   ];
+  // No TTAM spend in 90 days: the TTAM columns go (they would only ever be RM0).
+  const cols = ttamOn ? allCols : allCols.filter((c) => c.key !== "tc" && c.key !== "tg");
   return (
     <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopOverallSection goTab={goTab} />}>
       {(d) => {
@@ -354,15 +357,17 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
         return (
           <>
             <ShopOverallSection goTab={goTab} />
-            <h2 className="pt-1 text-sm font-extrabold text-ink">{t("Iklan — GMV Max + TTAM")}</h2>
+            <h2 className="pt-1 text-sm font-extrabold text-ink">{ttamOn ? t("Iklan — GMV Max + TTAM") : t("Iklan — GMV Max")}</h2>
             <KpiRow spend={sum(rows, tCost)} gmv={sum(rows, tGmv)} orders={sum(rows, tOrd)} prev={d.prev} icons={ICONS}
-              extra={[{ Icon: Layers, label: t("Pecahan GMV"), value: `${parts.live}% LIVE`, sub: `${parts.prod}% Product · ${parts.ttam}% TTAM` }]} />
-            <SpendGmvChart title={t("Overall — Spend & GMV harian (LIVE + Product + TTAM, RM)")}
+              extra={[{ Icon: Layers, label: t("Pecahan GMV"), value: `${parts.live}% LIVE`, sub: ttamOn ? `${parts.prod}% Product · ${parts.ttam}% TTAM` : `${parts.prod}% Product` }]} />
+            <SpendGmvChart title={ttamOn ? t("Overall — Spend & GMV harian (LIVE + Product + TTAM, RM)") : t("Overall — Spend & GMV harian (LIVE + Product, RM)")}
               periods={dailyPeriods(rows, from, to, d.data_from, tCost, tGmv)} />
-            <DataTable title={t("Overall iklan — ikut hari (GMV Max + TTAM)")} rows={rows} cols={cols} csvName={`overall-iklan-${from}_${to}.csv`}
-              minWidth={1320} rowKey={(r) => r.date} />
+            <DataTable title={ttamOn ? t("Overall iklan — ikut hari (GMV Max + TTAM)") : t("Overall iklan — ikut hari (GMV Max)")} rows={rows} cols={cols} csvName={`overall-iklan-${from}_${to}.csv`}
+              minWidth={ttamOn ? 1320 : 1120} rowKey={(r) => r.date} />
             <Note>
-              {t("Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) + TTAM (laporan BASIC) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.")}
+              {ttamOn
+                ? t("Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) + TTAM (laporan BASIC) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.")
+                : t("Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.")}
             </Note>
           </>
         );

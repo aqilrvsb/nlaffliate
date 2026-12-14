@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { RATE_LIMIT_MESSAGE, RateLimited, isRateLimit, retryAfterSecs, ttLimited } from "@/lib/ttLimit";
 import { SignJWT, jwtVerify } from "jose";
 
 /**
@@ -158,17 +159,29 @@ export async function shopFetch(
     if (v === undefined || v === null || v === "") continue;
     query[k] = Array.isArray(v) ? v.join(",") : String(v);
   }
-  query.sign = signShopRequest(path, query, "", appSecret());
-  const url = `${SHOP_API}${path}?${new URLSearchParams(query).toString()}`;
-  const res = await fetch(url, {
-    headers: { "x-tts-access-token": opts.token, "content-type": "application/json" },
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
-    cache: "no-store",
-  });
-  const json: any = await res.json().catch(() => null);
-  if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status, false);
-  if (json.code !== 0) throw new ShopError(String(json.message || "TikTok Shop error"), Number(json.code));
-  return json.data ?? {};
+  // Rate limits per shop (+ app-wide pacing): see lib/ttLimit.ts. The URL is signed with a
+  // timestamp, so a retry re-signs.
+  try {
+    return await ttLimited("shop", opts.cipher || null, async () => {
+      query.timestamp = String(Math.floor(Date.now() / 1000));
+      query.sign = signShopRequest(path, query, "", appSecret());
+      const res = await fetch(`${SHOP_API}${path}?${new URLSearchParams(query).toString()}`, {
+        headers: { "x-tts-access-token": opts.token, "content-type": "application/json" },
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+        cache: "no-store",
+      });
+      const json: any = await res.json().catch(() => null);
+      if (isRateLimit(res.status, null, json?.message))
+        return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")) };
+      if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status, false);
+      if (json.code !== 0) throw new ShopError(String(json.message || "TikTok Shop error"), Number(json.code));
+      return { limited: false as const, value: json.data ?? {} };
+    });
+  } catch (e) {
+    // "answered = false": a rate limit is never a reason to ask the seller to reconnect.
+    if (e instanceof RateLimited) throw new ShopError(RATE_LIMIT_MESSAGE, 429, false);
+    throw e;
+  }
 }
 
 /* ── Endpoints ──────────────────────────────────────────────────── */

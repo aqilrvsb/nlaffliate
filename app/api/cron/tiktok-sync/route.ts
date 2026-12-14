@@ -10,15 +10,155 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Every ~10 minutes (Supabase pg_cron + pg_net → this URL): sync every
- * connected brand, oldest first, inside a time budget so one slow TikTok call
- * can never run past the function limit. TikTok Shop (Phase 2) connections
- * share the run, also every ~10 min each (today's real-time LIVE total every
- * run; the T+1 daily lists every 3 h; one 7-day history chunk per run while
- * back-filling), with ~16 s kept aside so ad syncs can't starve the shop sync.
- * Revoked shops (seller deauthorised) are skipped. Auth: `Authorization: Bearer <secret>`
- * where the secret is env CRON_SECRET or the `cron_secret` setting.
+ * Supabase pg_cron + pg_net call this URL:
+ *   (none)      every 10 min — full sync of every connected brand (GMV Max ads + TikTok Shop)
+ *   ?live=1     every 2 min  — brands with a LIVE on air: today's LIVEs (LIVE Sekarang)
+ *   ?history=1  every 10 min — creative checks + the 90-day back-fill of new connections
+ *
+ * Scale-out: the call that pg_cron makes is the dispatcher. It counts the due work and starts
+ * up to MAX_WORKERS-1 extra workers (the same URL with &worker=N, same secret), each its own
+ * function run with its own time budget, then works itself and gathers their results. Every
+ * worker takes jobs from one fair queue — (brand, source) synced longest ago first; per-brand
+ * DB locks (sync_lock_until) keep two workers off the same brand — so with 10–30 brands every
+ * brand still gets its turn each cycle, and one slow or failing brand only costs its own job.
+ * Each job is logged in brand_sync_runs (duration, how stale it was when picked, error).
+ * Auth: `Authorization: Bearer <secret>` where the secret is env CRON_SECRET or the `cron_secret` setting.
  */
+type Kind = "full" | "live" | "history";
+const BUDGET_MS = 48_000;
+const MAX_WORKERS = 5;
+/** Jobs one worker gets through per run (sizing only). */
+const PER_WORKER: Record<Kind, number> = { full: 4, live: 5, history: 1 };
+
+type JobResult = {
+  brand: number; source: string; ok: boolean; ms: number;
+  error?: string; rooms?: number; pulled?: boolean; changed?: boolean;
+};
+
+async function logRun(bid: number, source: string, worker: number, waitS: number | null, ms: number, ok: boolean, error?: string) {
+  await db
+    .prepare("INSERT INTO brand_sync_runs (brand_user_id, source, worker, wait_s, ms, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(bid, source, worker, waitS, Math.round(ms), ok, error ? error.slice(0, 300) : null)
+    .catch(() => null);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Due full-sync jobs, oldest first: GMV Max connections and TikTok Shop connections in one queue. */
+async function dueFull(): Promise<{ src: "ads" | "shop"; bid: number; wait_s: number | null; locked: boolean }[]> {
+  const rows = await db
+    .prepare(
+      `SELECT * FROM (
+         SELECT 'ads' AS src, brand_user_id AS bid, demo, last_sync_at,
+                (sync_lock_until IS NOT NULL AND sync_lock_until > now()) AS locked,
+                EXTRACT(EPOCH FROM now() - last_sync_at)::int AS wait_s
+           FROM tiktok_ads_connections
+          WHERE last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes'
+         UNION ALL
+         SELECT 'shop', brand_user_id, demo, last_sync_at,
+                (sync_lock_until IS NOT NULL AND sync_lock_until > now()),
+                EXTRACT(EPOCH FROM now() - last_sync_at)::int
+           FROM tiktok_shop_connections
+          WHERE (demo OR access_token_enc IS NOT NULL)
+            AND (last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes')) q
+        ORDER BY demo, last_sync_at NULLS FIRST, src
+        LIMIT 60`
+    )
+    .all<{ src: "ads" | "shop"; bid: number; locked: boolean; wait_s: number | null }>();
+  return rows.map((r) => ({ src: r.src, bid: Number(r.bid), locked: !!r.locked, wait_s: r.wait_s == null ? null : Number(r.wait_s) }));
+}
+
+async function historyTodo(): Promise<number[]> {
+  const rows = await db
+    .prepare(
+      `SELECT brand_user_id FROM tiktok_ads_connections
+        WHERE NOT demo AND access_token_enc IS NOT NULL
+        ORDER BY history_status IN ('pending', 'running') DESC, brand_user_id`
+    )
+    .all<{ brand_user_id: number }>();
+  return rows.map((r) => Number(r.brand_user_id));
+}
+
+async function countDue(kind: Kind): Promise<number> {
+  if (kind === "live") return (await brandsOnAir()).length;
+  if (kind === "history") {
+    const r = await db
+      .prepare(
+        `SELECT COUNT(*) FILTER (WHERE history_status IN ('pending', 'running'))::int AS n FROM tiktok_ads_connections
+          WHERE NOT demo AND access_token_enc IS NOT NULL`
+      )
+      .get<{ n: number }>();
+    return r?.n ?? 0;
+  }
+  return (await dueFull()).filter((j) => !j.locked).length;
+}
+
+async function workFull(worker: number, t0: number): Promise<JobResult[]> {
+  const out: JobResult[] = [];
+  const done = new Set<string>();
+  let first = true;
+  while (BUDGET_MS - (Date.now() - t0) >= 12_000) {
+    const due = (await dueFull()).filter((j) => !done.has(`${j.src}:${j.bid}`));
+    const free = due.filter((j) => !j.locked);
+    if (!free.length) {
+      // Only locked jobs left (usually a LIVE pull, a few seconds): wait for them, while time allows.
+      if (!due.length || BUDGET_MS - (Date.now() - t0) < 16_000) break;
+      await sleep(2_000);
+      continue;
+    }
+    // Workers start on different jobs; after that everyone takes the oldest free one.
+    const job = first ? free[Math.min(worker, free.length - 1)] : free[0];
+    first = false;
+    const left = BUDGET_MS - (Date.now() - t0);
+    const s = Date.now();
+    const r: { ok: boolean; skipped?: boolean; error?: string; rooms?: number } = job.src === "ads"
+      ? await syncBrand(job.bid, Math.min(40_000, left - 4_000)).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
+      : await syncShop(job.bid, Math.min(30_000, left - 4_000)).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    if (r.skipped) {
+      // Another worker (or a LIVE pull) took it a moment ago.
+      await sleep(300);
+      continue;
+    }
+    done.add(`${job.src}:${job.bid}`);
+    out.push({ brand: job.bid, source: job.src, ok: r.ok, ms: Date.now() - s, rooms: r.rooms, error: r.error });
+    await logRun(job.bid, job.src, worker, job.wait_s, Date.now() - s, r.ok, r.error);
+  }
+  return out;
+}
+
+async function workLive(worker: number, t0: number): Promise<JobResult[]> {
+  const out: JobResult[] = [];
+  const list = await brandsOnAir();
+  // Each worker starts at its own offset; pullLiveNow's per-brand claim makes the others skip it.
+  const order = [...list.slice(worker), ...list.slice(0, worker)];
+  for (const bid of order) {
+    if (BUDGET_MS - (Date.now() - t0) < 14_000) break;
+    const s = Date.now();
+    const r = await pullLiveNow(bid, 20_000).catch(() => null);
+    if (!r || !r.pulled) continue;
+    out.push({ brand: bid, source: "live", ok: true, ms: Date.now() - s, pulled: r.pulled, changed: r.changed });
+    await logRun(bid, "live", worker, null, Date.now() - s, true);
+  }
+  return out;
+}
+
+async function workHistory(worker: number, t0: number): Promise<JobResult[]> {
+  const out: JobResult[] = [];
+  const todo = await historyTodo();
+  const order = [...todo.slice(worker), ...todo.slice(0, worker)];
+  for (const bid of order) {
+    const remaining = 50_000 - (Date.now() - t0);
+    if (remaining < 15_000) break;
+    const s = Date.now();
+    const r: { ok: boolean; skipped?: boolean; error?: string } = await syncBrand(bid, Math.min(44_000, remaining - 4_000), "history")
+      .catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    if (r.skipped) continue;
+    out.push({ brand: bid, source: "history", ok: r.ok, ms: Date.now() - s, error: r.error });
+    await logRun(bid, "history", worker, null, Date.now() - s, r.ok, r.error);
+  }
+  return out;
+}
+
 async function handle(req: Request) {
   const auth = req.headers.get("authorization") || "";
   const given = auth.replace(/^Bearer\s+/i, "").trim();
@@ -28,84 +168,36 @@ async function handle(req: Request) {
   if (!given || !expected.includes(given))
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
 
-  // ?live=1 (pg_cron every 2 min): only brands with a LIVE on air → today's LIVEs (throttled per brand).
-  if (new URL(req.url).searchParams.get("live") === "1") {
-    const t0 = Date.now();
-    const out: { brand: number; pulled: boolean; changed: boolean }[] = [];
-    for (const bid of await brandsOnAir()) {
-      if (48_000 - (Date.now() - t0) < 14_000) break;
-      const r = await pullLiveNow(bid, 20_000).catch(() => null);
-      if (r) out.push({ brand: bid, pulled: r.pulled, changed: r.changed });
+  const t0 = Date.now();
+  const url = new URL(req.url);
+  const kind: Kind = url.searchParams.get("live") === "1" ? "live" : url.searchParams.get("history") === "1" ? "history" : "full";
+  const isWorker = url.searchParams.has("worker");
+  const worker = isWorker ? Math.max(1, Math.min(MAX_WORKERS - 1, Number(url.searchParams.get("worker")) || 1)) : 0;
+
+  // Dispatcher: start the extra workers this cycle needs (same secret, own time budget each).
+  const spawned: Promise<unknown>[] = [];
+  if (!isWorker) {
+    const due = await countDue(kind).catch(() => 0);
+    const n = Math.min(MAX_WORKERS, Math.max(1, Math.ceil(due / PER_WORKER[kind])));
+    for (let k = 1; k < n; k++) {
+      const q = new URLSearchParams(kind === "full" ? {} : { [kind]: "1" });
+      q.set("worker", String(k));
+      spawned.push(
+        fetch(`${url.origin}${url.pathname}?${q}`, {
+          method: "POST", headers: { authorization: auth }, cache: "no-store", signal: AbortSignal.timeout(57_000),
+        })
+          .then((r) => r.json())
+          .then((j) => ({ worker: k, ms: j?.ms, results: j?.results ?? [], error: j?.error }))
+          .catch((e) => ({ worker: k, error: String(e?.message || e).slice(0, 120) }))
+      );
     }
-    return NextResponse.json({ ok: true, live: out });
+    if (kind === "full")
+      await db.prepare("DELETE FROM brand_sync_runs WHERE started_at < now() - interval '3 days'").run().catch(() => null);
   }
 
-  // ?history=1 (pg_cron every 10 min, at :X4): creative status not yet checked today, then the
-  // 90-day GMV Max backfill with the rest of the budget. Every real connection (backfill first).
-  if (new URL(req.url).searchParams.get("history") === "1") {
-    const t0 = Date.now();
-    const todo = await db
-      .prepare(
-        `SELECT brand_user_id FROM tiktok_ads_connections
-          WHERE NOT demo AND access_token_enc IS NOT NULL
-          ORDER BY history_status IN ('pending', 'running') DESC, brand_user_id`
-      )
-      .all<{ brand_user_id: number }>();
-    const out: { brand: number; ok: boolean; skipped?: boolean; error?: string }[] = [];
-    for (const d of todo) {
-      const remaining = 50_000 - (Date.now() - t0);
-      if (remaining < 15_000) break;
-      const r = await syncBrand(Number(d.brand_user_id), Math.min(44_000, remaining - 4_000), "history");
-      out.push({ brand: Number(d.brand_user_id), ok: r.ok, skipped: r.skipped, error: r.error });
-    }
-    return NextResponse.json({ ok: true, history: out });
-  }
-
-  const started = Date.now();
-  const shopDue = await db
-    .prepare(
-      `SELECT brand_user_id FROM tiktok_shop_connections
-        WHERE (sync_lock_until IS NULL OR sync_lock_until < now())
-          AND (demo OR access_token_enc IS NOT NULL)
-          AND (last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes')
-        ORDER BY last_sync_at NULLS FIRST LIMIT 10`
-    )
-    .all<{ brand_user_id: number }>();
-  const reserve = shopDue.length ? 16_000 : 0;
-  const due = await db
-    .prepare(
-      `SELECT brand_user_id FROM tiktok_ads_connections
-        WHERE last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes'
-        ORDER BY demo, last_sync_at NULLS FIRST LIMIT 25`
-    )
-    .all<{ brand_user_id: number }>();
-
-  const results: { brand: number; ok: boolean; rooms: number; error?: string }[] = [];
-  const busy: number[] = [];
-  for (const d of due) {
-    const remaining = 48_000 - reserve - (Date.now() - started);
-    if (remaining < 12_000) break; // leave room for the next run
-    const r = await syncBrand(Number(d.brand_user_id), Math.min(40_000, remaining - 4_000));
-    if (!r.skipped) results.push({ brand: Number(d.brand_user_id), ok: r.ok, rooms: r.rooms, error: r.error });
-    else busy.push(Number(d.brand_user_id));
-  }
-  // Locked = usually a LIVE pull (a few seconds): wait for it once rather than skip the full sync for 10 min.
-  for (const bid of busy) {
-    while (48_000 - reserve - (Date.now() - started) >= 16_000) {
-      await new Promise((r) => setTimeout(r, 2_000));
-      const remaining = 48_000 - reserve - (Date.now() - started);
-      const r = await syncBrand(bid, Math.min(40_000, remaining - 4_000));
-      if (!r.skipped) { results.push({ brand: bid, ok: r.ok, rooms: r.rooms, error: r.error }); break; }
-    }
-  }
-  const shops: { brand: number; ok: boolean; error?: string }[] = [];
-  for (const d of shopDue) {
-    const remaining = 48_000 - (Date.now() - started);
-    if (remaining < 10_000) break;
-    const r = await syncShop(Number(d.brand_user_id), Math.min(30_000, remaining - 4_000));
-    if (!r.skipped) shops.push({ brand: Number(d.brand_user_id), ok: r.ok, error: r.error });
-  }
-  return NextResponse.json({ ok: true, synced: results.length, results, shops });
+  const results = kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0);
+  const others = await Promise.all(spawned);
+  return NextResponse.json({ ok: true, kind, worker, workers: 1 + spawned.length, ms: Date.now() - t0, results, others });
 }
 
 export const GET = handle;

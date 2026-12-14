@@ -126,9 +126,12 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
       `SELECT campaign_id, to_char(stat_date, 'YYYY-MM-DD') AS d, cost::float8 AS cost, operation_status,
               GREATEST(COALESCE(target_roi_budget, 0), COALESCE(max_delivery_budget, 0))::float8 AS budget
          FROM tiktok_gmv_campaign_daily
-        WHERE brand_user_id = ? AND promotion_type = 'LIVE' AND stat_date BETWEEN ?::date AND ?::date`
+        WHERE brand_user_id = ? AND promotion_type = 'LIVE' AND stat_date BETWEEN ?::date AND ?::date
+          -- only campaigns of the rooms above: budgets / status are looked up for matched rooms only
+          AND campaign_id IN (SELECT campaign_id FROM tiktok_live_rooms
+                               WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < ?::date)`
     )
-    .all<{ campaign_id: string; d: string; cost: number; operation_status: string | null; budget: number }>(bid, lo, hi);
+    .all<{ campaign_id: string; d: string; cost: number; operation_status: string | null; budget: number }>(bid, lo, hi, bid, lo, hi);
   const liveAccounts = new Set(
     (await db
       .prepare(
@@ -139,6 +142,16 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
   );
 
   const byId = new Map(rooms.map((r) => [r.room_id, r]));
+  // Rooms by normalised account with parsed times: the account+time match below looks only at the
+  // LIVE's own account(s) instead of every room (was sessions × rooms — 13M steps on 90 days).
+  const byAcc = new Map<string, { r: Room; s: number; e: number; i: number }[]>();
+  for (const [i, r] of rooms.entries()) {
+    const k = r.acc.replace(/^@/, "").trim();
+    if (!k) continue;
+    let list = byAcc.get(k);
+    if (!list) byAcc.set(k, (list = []));
+    list.push({ r, s: ms(r.start), e: ms(r.end), i });
+  }
   const spend = new Map<string, number>(); // campaign|hour → cost
   for (const h of hourly) spend.set(`${h.campaign_id}|${h.h}`, (spend.get(`${h.campaign_id}|${h.h}`) ?? 0) + h.cost);
   const campDay = new Map(campDays.map((c) => [`${c.campaign_id}|${c.d}`, c]));
@@ -156,7 +169,9 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
       matched = [idHit];
       how = "id";
     } else if (acc) {
-      matched = rooms.filter((r) => accs.includes(r.acc.replace(/^@/, "").trim()) && ms(r.start) < sEnd && ms(r.end) > sStart);
+      const hit = new Map<number, Room>(); // keeps the rooms' original order (matched[0] names the campaign)
+      for (const a of accs) for (const x of byAcc.get(a) ?? []) if (x.s < sEnd && x.e > sStart) hit.set(x.i, x.r);
+      matched = [...hit.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]);
       if (matched.length) how = "akaun+masa";
     }
     const adCost = matched.reduce((a, r) => a + r.cost, 0);

@@ -81,12 +81,16 @@ export async function pullLiveNow(bid: number, budgetMs = 22_000): Promise<LiveP
 export async function brandsOnAir(): Promise<number[]> {
   const rows = await db
     .prepare(
-      `SELECT DISTINCT brand_user_id FROM tiktok_live_rooms
-        WHERE NOT demo AND live_status = 'ONGOING'
-          AND launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
-       UNION
-       SELECT DISTINCT brand_user_id FROM tiktok_shop_lives
-        WHERE NOT demo AND ended_at IS NULL AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1`
+      // Least recently pulled first, so with many brands on air nobody waits behind the same few.
+      `SELECT a.brand_user_id FROM (
+         SELECT brand_user_id FROM tiktok_live_rooms
+          WHERE NOT demo AND live_status = 'ONGOING'
+            AND launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
+         UNION
+         SELECT brand_user_id FROM tiktok_shop_lives
+          WHERE NOT demo AND ended_at IS NULL AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1) a
+       LEFT JOIN brand_live_pulls p USING (brand_user_id)
+       ORDER BY p.pulled_at NULLS FIRST`
     )
     .all<{ brand_user_id: number }>();
   return rows.map((r) => Number(r.brand_user_id));

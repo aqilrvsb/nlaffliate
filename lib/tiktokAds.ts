@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { RATE_LIMIT_MESSAGE, RateLimited, isRateLimit, retryAfterSecs, ttLimited } from "@/lib/ttLimit";
 import { SignJWT, jwtVerify } from "jose";
 
 /**
@@ -116,18 +117,29 @@ export async function ttFetchMeta(path: string, opts: TtOpts = {}): Promise<{ da
   if (opts.token) headers["Access-Token"] = opts.token;
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
-  const res = await fetch(url, {
-    method: opts.method ?? "GET",
-    headers,
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
-    cache: "no-store",
-  });
-  const json: any = await res.json().catch(() => null);
-  if (!json) throw new TikTokError(`TikTok HTTP ${res.status}`, res.status);
-  const requestId = json.request_id ? String(json.request_id) : null;
-  if (json.code !== 0) throw new TikTokError(String(json.message || "TikTok error"), Number(json.code), requestId);
-  return { data: json.data ?? {}, requestId };
+  // Rate limits per ad account (+ app-wide pacing): see lib/ttLimit.ts.
+  const adv = (opts.query as any)?.advertiser_id ?? (opts.body as any)?.advertiser_id;
+  try {
+    return await ttLimited("ads", adv ? String(adv) : null, async () => {
+      const res = await fetch(url, {
+        method: opts.method ?? "GET",
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+        cache: "no-store",
+      });
+      const json: any = await res.json().catch(() => null);
+      if (isRateLimit(res.status, json?.code, json?.message))
+        return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")) };
+      if (!json) throw new TikTokError(`TikTok HTTP ${res.status}`, res.status);
+      const requestId = json.request_id ? String(json.request_id) : null;
+      if (json.code !== 0) throw new TikTokError(String(json.message || "TikTok error"), Number(json.code), requestId);
+      return { limited: false as const, value: { data: json.data ?? {}, requestId } };
+    });
+  } catch (e) {
+    if (e instanceof RateLimited) throw new TikTokError(RATE_LIMIT_MESSAGE, 40100);
+    throw e;
+  }
 }
 
 export async function exchangeAuthCode(authCode: string): Promise<{

@@ -650,6 +650,8 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   // It also checks creative status / attributes first (pairs not checked today, capped at ~18 s):
   // after the regular pass over many ad accounts there is rarely time left for them.
   if (mode === "history") {
+    // Avatars first: ~2 calls a day, and this slot has time once the backfill is done.
+    await syncAvatars(c, links).catch(() => null);
     await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
     if (st.history_status !== "done") await pullHistory(c, links, st, today, set);
     // First-sync progress samples (Sambungan bars' measured ETA) — never fails the run.

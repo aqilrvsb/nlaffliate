@@ -89,8 +89,12 @@ let lastFlush = Date.now();
 let lastPrune = 0;
 let flushing: Promise<void> | null = null;
 
-/** "/report/integrated/get/" stays; long ids in a path become ":id" (version segments like 202309 stay). */
-export const endpointKey = (path: string) => (path.split("?")[0].replace(/\/\d{10,}(?=\/|$)/g, "/:id") || "/").slice(0, 120);
+/**
+ * "/report/integrated/get/" stays; in a path, long ids become ":id" and dates ":date" so one
+ * endpoint is one row (version segments like 202309 stay).
+ */
+export const endpointKey = (path: string) =>
+  (path.split("?")[0].replace(/\/\d{10,}(?=\/|$)/g, "/:id").replace(/\/\d{4}-\d{2}-\d{2}(?=\/|$)/g, "/:date") || "/").slice(0, 120);
 
 function tallyCall(api: TtApi, endpoint: string, limited: boolean) {
   const m = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString();

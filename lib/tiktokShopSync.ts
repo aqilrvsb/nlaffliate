@@ -171,7 +171,9 @@ function mapLive(s: any, shopId: string, accountType: string): Row | null {
     title: s.title ?? null, started_at: started, ended_at: wall(s.end_time),
     creator_username: s.creator?.user_name ?? null, creator_nickname: s.creator?.nick_name ?? null,
     author_type: s.creator?.author_type ?? null,
-    gmv: amt(sales.live_attributed_gmv), direct_gmv: amt(sales.live_gmv), orders: int(sales.live_attributed_orders),
+    // 202609 has no separate order count for a LIVE: SKU orders is TikTok's order figure there.
+    gmv: amt(sales.live_attributed_gmv), direct_gmv: amt(sales.live_gmv),
+    orders: int(sales.live_attributed_orders ?? sales.live_attributed_sku_orders),
     sku_orders: int(sales.live_attributed_sku_orders), items_sold: int(sales.live_attributed_items_sold),
     customers: int(sales.attributed_customers), products_sold: int(sales.products_sold),
     views: int(tr.views), viewers: int(tr.viewers), pcu: int(tr.pcu),

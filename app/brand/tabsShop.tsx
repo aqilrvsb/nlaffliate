@@ -1107,7 +1107,10 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "org", label: t("Organik (anggaran)"), get: (r) => r.organic_est, fmt: "rm", right: true, total: true },
     { key: "orders", label: t("Pesanan"), get: (r) => r.orders, fmt: "num", right: true, total: true },
     { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
-    { key: "pcu", label: "PCU", get: (r) => r.pcu, fmt: "num", right: true },
+    // TikTok's 202609 LIVE list has no PCU: show the column only when some LIVE carries one (never a column of 0).
+    ...((res.data?.rows ?? []).some((r) => Number(r.pcu) > 0)
+      ? [{ key: "pcu", label: "PCU", get: (r: ShopLive) => r.pcu, fmt: "num" as const, right: true }]
+      : []),
     { key: "gap", label: t("Jurang iklan"), get: (r) => r.gap_hours.length, render: (r) => r.gap_hours.length ? (
       <span className="block max-w-[260px] text-xs">
         <span className="chip bg-red-100 text-red-700">{t("Tiada spend {h}", { h: r.gap_hours.join(", ") })}</span>

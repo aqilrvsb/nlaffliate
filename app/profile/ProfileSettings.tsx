@@ -9,6 +9,7 @@ import {
 import Link from "next/link";
 import { confirmDialog } from "@/lib/swal";
 import { CommissionButton, CommissionSummary } from "@/components/BrandCommission";
+import LiveWaCard from "./LiveWaCard";
 
 type ProfileBrand = {
   id: number; name: string; wa_group_url: string | null;
@@ -68,6 +69,7 @@ export default function ProfileSettings({ role }: { role: string }) {
       <PasswordCard />
       {role === "affiliate" && <TikTokProfilesCard />}
       {(role === "brand" || role === "admin") && <CurrencyCard role={role} />}
+      {(role === "brand" || role === "admin") && <LiveWaCard />}
     </div>
   );
 }

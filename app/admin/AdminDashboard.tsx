@@ -22,7 +22,6 @@ import ProductsTab from "./ProductsTab";
 import AdminBrandsTab from "./BrandsTab";
 import BrandUsersTab from "./BrandUsersTab";
 import SamplesTab from "./SamplesTab";
-import LiveWaTab from "./LiveWaTab";
 import AdminReportingTab, { type AdminLive, type AdminLink } from "./ReportingTab";
 import DateRangeFilter from "@/components/DateRangeFilter";
 import Pagination from "@/components/Pagination";
@@ -67,7 +66,6 @@ const ADMIN_TABS = [
   { key: "product",   label: "Product",            icon: Package },
   { key: "reporting", label: "Reporting Affiliate", icon: BarChart3 },
   { key: "sample",    label: "Sample",             icon: Boxes },
-  { key: "livewa",    label: "Report LIVE WhatsApp", icon: MessageCircle },
 ] as const;
 
 export default function AdminDashboard({
@@ -316,7 +314,6 @@ export default function AdminDashboard({
       {tab === "brandacc" && <BrandUsersTab />}
       {tab === "product" && <ProductsTab />}
       {tab === "sample" && <SamplesTab />}
-      {tab === "livewa" && <LiveWaTab />}
       {tab === "reporting" && (
         <AdminReportingTab affiliates={affiliates}
           rows={rows as unknown as AdminLive[]} links={links} />

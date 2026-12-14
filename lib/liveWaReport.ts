@@ -3,6 +3,7 @@ import { brandCatalogue } from "@/lib/brand";
 import { joinedLives } from "@/lib/brandAgg";
 import { accKey } from "@/lib/affiliateLabels";
 import { getSetting } from "@/lib/settings";
+import { decryptToken } from "@/lib/tiktokAds";
 
 /**
  * "Report LIVE" to WhatsApp groups through the PeningBot gateway (its admin device).
@@ -25,8 +26,10 @@ import { getSetting } from "@/lib/settings";
  * mode: off | preview (built + logged, nothing sent) | send.
  * Gateway rules (PeningBot): POST /api/send device_id + number (group JID) + message; status:false
  * = failure; retry only "device not connected" / "device is starting", never a timeout (a send
- * is not idempotent). The device id is the credential: env PENINGBOT_WA_DEVICE or the admin
- * setting peningbot_wa_device — server-side only, never logged or returned.
+ * is not idempotent). The device id is the credential, server-side only, never logged or
+ * returned: each report has its own (device_enc, AES-GCM, set by the brand in Profile), or —
+ * when admin allowed it (default_device) — the default PeningBot admin device (env
+ * PENINGBOT_WA_DEVICE or the setting peningbot_wa_device).
  */
 
 export const WA_GATEWAY_DEFAULT = "https://dev-muse-automaton-production.up.railway.app";
@@ -43,6 +46,9 @@ export type WaReportCfg = {
   mode: "off" | "preview" | "send"; anchor: string | null; sent: number; final_report: boolean;
   /** "Produk" for every block; empty = the catalogue brand named in the campaign (as Report LIVE). */
   product: string | null;
+  /** The brand's own PeningBot device id (encrypted); null = the default device if allowed. */
+  device_enc: string | null;
+  default_device: boolean;
 };
 type DataCfg = Pick<WaReportCfg, "brand_user_id" | "accounts" | "product">;
 export type Item = {
@@ -193,6 +199,7 @@ export function majorityStart(onAir: Item[]): number {
 
 /* ── Gateway ─────────────────────────────────────────────────────── */
 
+/** The default PeningBot admin device. */
 export async function waDevice(): Promise<string | null> {
   const v = (process.env.PENINGBOT_WA_DEVICE || (await getSetting("peningbot_wa_device")) || "").trim();
   return v || null;
@@ -201,11 +208,41 @@ export async function waGateway(): Promise<string> {
   return ((await getSetting("peningbot_wa_url")) || process.env.PENINGBOT_WA_URL || WA_GATEWAY_DEFAULT).replace(/\/+$/, "");
 }
 
+/** The device a report sends from: its own, else the default one when allowed. */
+export async function cfgDevice(c: Pick<WaReportCfg, "device_enc" | "default_device">): Promise<{ device: string | null; source: "own" | "default" | "none" }> {
+  if (c.device_enc) {
+    try {
+      return { device: decryptToken(c.device_enc), source: "own" };
+    } catch {
+      return { device: null, source: "none" };
+    }
+  }
+  const d = c.default_device ? await waDevice() : null;
+  return d ? { device: d, source: "default" } : { device: null, source: "none" };
+}
+
+/** Gateway status of a device (read-only): connected or not, and its WhatsApp number. */
+export async function deviceStatus(device: string): Promise<{ ok: boolean; known: boolean; status?: string; number?: string; error?: string }> {
+  try {
+    const q = new URLSearchParams({ device_id: device });
+    const res = await fetch(`${await waGateway()}/api/statusDevice?${q}`, { signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    const j = (await res.json().catch(() => null)) as any;
+    // An id the gateway doesn't have falls through to the old WhaCenter API ("Invalid API Key",
+    // "Account Already Expired") or 404s — either way it is not a PeningBot device.
+    const msg = String(j?.message ?? `HTTP ${res.status}`).replaceAll(device, "****").slice(0, 160);
+    if (res.status === 404 || /invalid api key|expired|unknown device/i.test(msg))
+      return { ok: false, known: false, error: "Device ID tidak dikenali oleh PeningBot" };
+    if (!j?.status) return { ok: false, known: true, error: msg };
+    return { ok: true, known: true, status: String(j.data?.status ?? ""), number: j.data?.nomor ? String(j.data.nomor) : undefined };
+  } catch {
+    return { ok: false, known: true, error: "PeningBot tidak dapat dihubungi" };
+  }
+}
+
 export type SendResult = { ok: boolean; retryable: boolean; detail: string };
 
 /** Post one text to one group JID. Never throws; never includes the device id in `detail`. */
-export async function sendToGroup(jid: string, text: string): Promise<SendResult> {
-  const device = await waDevice();
+export async function sendToGroup(device: string | null, jid: string, text: string): Promise<SendResult> {
   if (!device) return { ok: false, retryable: false, detail: "Device PeningBot belum ditetapkan" };
   try {
     const res = await fetch(`${await waGateway()}/api/send`, {
@@ -222,22 +259,6 @@ export async function sendToGroup(jid: string, text: string): Promise<SendResult
     // A timeout may still have been delivered — never retried (the gateway send is not idempotent).
     const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
     return { ok: false, retryable: false, detail: timeout ? "timeout (tidak diulang)" : "network error" };
-  }
-}
-
-/** Read-only membership check (sends nothing): the groups the device sees whose name matches. */
-export async function groupCheck(subject = ""): Promise<{ ok: boolean; groups?: { jid: string; subject: string; size?: number; member?: boolean }[]; error?: string }> {
-  const device = await waDevice();
-  if (!device) return { ok: false, error: "Device PeningBot belum ditetapkan" };
-  try {
-    const q = new URLSearchParams({ device_id: device, subject });
-    const res = await fetch(`${await waGateway()}/api/groups?${q}`, { signal: AbortSignal.timeout(30_000) });
-    const j = (await res.json().catch(() => null)) as any;
-    if (!j?.status) return { ok: false, error: String(j?.message ?? `HTTP ${res.status}`).replaceAll(device, "****").slice(0, 200) };
-    const list = Array.isArray(j.data) ? j.data : Array.isArray(j.data?.groups) ? j.data.groups : [];
-    return { ok: true, groups: list.map((g: any) => ({ jid: String(g.jid ?? g.id ?? ""), subject: String(g.subject ?? g.name ?? ""), size: g.size, member: g.member })) };
-  } catch {
-    return { ok: false, error: "network error" };
   }
 }
 
@@ -259,7 +280,8 @@ async function deliver(cfg: WaReportCfg, slot: string, text: string, lives: numb
     return { ok: true, detail: "preview" };
   }
   // The groups are independent: post to them at the same time (HTTP only, no DB pool use).
-  const results = await Promise.all(groups.map((g) => sendToGroup(g.jid, text).then((r) => ({ g, r }))));
+  const { device } = await cfgDevice(cfg);
+  const results = await Promise.all(groups.map((g) => sendToGroup(device, g.jid, text).then((r) => ({ g, r }))));
   for (const { g, r } of results) await logSend(cfg, slot, g.jid, attempt, lives, r, text, cfg.mode);
   const bad = results.filter((x) => !x.r.ok);
   return { ok: !bad.length, detail: bad.length ? bad.map((x) => `${x.g.name}: ${x.r.detail}`).join("; ") : `${results.length} group` };
@@ -271,7 +293,8 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
   const cfgs = await db
     .prepare(
       `SELECT id, brand_user_id, name, accounts, groups, mode,
-              to_char(anchor, 'YYYY-MM-DD HH24:MI:SS') AS anchor, sent, final_report, product
+              to_char(anchor, 'YYYY-MM-DD HH24:MI:SS') AS anchor, sent, final_report, product,
+              device_enc, default_device
          FROM wa_live_reports WHERE mode <> 'off' ORDER BY id`
     )
     .all<WaReportCfg>();
@@ -401,8 +424,9 @@ export async function previewNow(cfg: DataCfg): Promise<{ text: string; lives: n
   const onAir = items.filter((i) => i.onAir);
   const now = nowWall();
   const slotMs = Math.floor(now / 60_000) * 60_000;
-  // Nobody on air: show today's listed LIVEs so the format can still be checked.
-  const today = wallStr(now).slice(0, 10);
-  const show = onAir.length ? items.filter((i) => i.onAir || (i.end && wallMs(i.end) > now - SLOT_MS)) : items.filter((i) => i.start.startsWith(today));
+  // Nobody on air: show today's listed LIVEs (none yet → yesterday's) so the format can be checked.
+  const today = wallStr(now).slice(0, 10), yest = wallStr(now - 86_400_000).slice(0, 10);
+  const day = items.some((i) => i.start.startsWith(today)) ? today : yest;
+  const show = onAir.length ? items.filter((i) => i.onAir || (i.end && wallMs(i.end) > now - SLOT_MS)) : items.filter((i) => i.start.startsWith(day));
   return { text: reportText(slotMs, show), lives: byAccount(show).length, onAir: byAccount(onAir).length, slot: wallStr(slotMs) };
 }

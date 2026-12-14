@@ -458,13 +458,16 @@ export async function syncShop(
     error = String(e?.message || e).slice(0, 300);
     ok = false;
   }
-  await db
-    .prepare(
-      `UPDATE tiktok_shop_connections
-          SET last_sync_at = now(), last_sync_ok = ?, last_error = ?, sync_lock_until = NULL
-        WHERE brand_user_id = ?`
-    )
-    .run(ok, error ?? null, bid);
+  // LIVE pulls only release the lock (see syncBrand): last_sync_at belongs to the full sync.
+  if (mode === "live") await db.prepare("UPDATE tiktok_shop_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(bid);
+  else
+    await db
+      .prepare(
+        `UPDATE tiktok_shop_connections
+            SET last_sync_at = now(), last_sync_ok = ?, last_error = ?, sync_lock_until = NULL
+          WHERE brand_user_id = ?`
+      )
+      .run(ok, error ?? null, bid);
   return { ok, error };
 }
 

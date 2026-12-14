@@ -744,13 +744,17 @@ export async function syncBrand(
   } catch (e: any) {
     error = String(e?.message || e).slice(0, 300);
   }
-  await db
-    .prepare(
-      `UPDATE tiktok_ads_connections
-          SET last_sync_at = now(), last_sync_ok = ?, last_error = ?, sync_lock_until = NULL
-        WHERE brand_user_id = ?`
-    )
-    .run(!error, error ?? null, brandUserId);
+  // A LIVE pull (every 2 min while on air) only releases the lock: last_sync_at stays the FULL
+  // sync's stamp, or the 10-min cron would never see the brand as due (no relink / history / deep).
+  if (mode === "live") await db.prepare("UPDATE tiktok_ads_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(brandUserId);
+  else
+    await db
+      .prepare(
+        `UPDATE tiktok_ads_connections
+            SET last_sync_at = now(), last_sync_ok = ?, last_error = ?, sync_lock_until = NULL
+          WHERE brand_user_id = ?`
+      )
+      .run(!error, error ?? null, brandUserId);
   return { ok: !error, rooms, error };
 }
 

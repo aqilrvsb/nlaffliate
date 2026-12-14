@@ -60,11 +60,22 @@ async function handle(req: Request) {
     .all<{ brand_user_id: number }>();
 
   const results: { brand: number; ok: boolean; rooms: number; error?: string }[] = [];
+  const busy: number[] = [];
   for (const d of due) {
     const remaining = 48_000 - reserve - (Date.now() - started);
     if (remaining < 12_000) break; // leave room for the next run
     const r = await syncBrand(Number(d.brand_user_id), Math.min(40_000, remaining - 4_000));
     if (!r.skipped) results.push({ brand: Number(d.brand_user_id), ok: r.ok, rooms: r.rooms, error: r.error });
+    else busy.push(Number(d.brand_user_id));
+  }
+  // Locked = usually a LIVE pull (a few seconds): wait for it once rather than skip the full sync for 10 min.
+  for (const bid of busy) {
+    while (48_000 - reserve - (Date.now() - started) >= 16_000) {
+      await new Promise((r) => setTimeout(r, 2_000));
+      const remaining = 48_000 - reserve - (Date.now() - started);
+      const r = await syncBrand(bid, Math.min(40_000, remaining - 4_000));
+      if (!r.skipped) { results.push({ brand: bid, ok: r.ok, rooms: r.rooms, error: r.error }); break; }
+    }
   }
   const shops: { brand: number; ok: boolean; error?: string }[] = [];
   for (const d of shopDue) {

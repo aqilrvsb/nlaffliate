@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSetting } from "@/lib/settings";
-import { decryptToken } from "@/lib/tiktokAds";
+import { TikTokError, decryptToken, reportAll, ttFetch } from "@/lib/tiktokAds";
 import { ShopError, shopAppKey, shopFetch } from "@/lib/tiktokShop";
 
 export const runtime = "nodejs";
@@ -27,6 +27,56 @@ const shape = (o: any): string[] =>
         v && typeof v === "object" && !Array.isArray(v) && !("amount" in (v as any)) ? Object.keys(v as any).map((c) => `${k}.${c}`) : [k])
     : [];
 
+/**
+ * TEMPORARY, READ-only GMV Max checks (same Bearer secret):
+ *   path=ads_info   → advertiser/info timezone etc. for the brand's linked ad accounts
+ *   path=ads_report → /gmv_max/report/get daily totals for one linked advertiser + its store
+ * Returns numbers only — never the token or the request URL.
+ */
+async function adsProbe(u: URL, bid: number, kind: string) {
+  const conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!conn || conn.demo || !conn.access_token_enc) return NextResponse.json({ error: "no real ads connection" }, { status: 404 });
+  const token = decryptToken(conn.access_token_enc);
+  const links = await db
+    .prepare("SELECT advertiser_id, advertiser_name, store_id, gmv_max_available FROM tiktok_ads_links WHERE brand_user_id = ?")
+    .all<{ advertiser_id: string; advertiser_name: string; store_id: string; gmv_max_available: boolean }>(bid);
+  try {
+    if (kind === "ads_info") {
+      const ids = [...new Set(links.map((l) => l.advertiser_id))].slice(0, 100);
+      const d = await ttFetch("/advertiser/info/", {
+        token, query: { advertiser_ids: ids, fields: ["advertiser_id", "name", "timezone", "display_timezone", "currency", "country", "status"] },
+      });
+      return NextResponse.json({ ok: true, list: d.list ?? [] });
+    }
+    const adv = u.searchParams.get("advertiser_id") || "", store = u.searchParams.get("store_id") || "";
+    const from = u.searchParams.get("from") || "", to = u.searchParams.get("to") || "";
+    if (!links.some((l) => l.advertiser_id === adv && l.store_id === store && store) || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to))
+      return NextResponse.json({ error: "bad params" }, { status: 400 });
+    const list = await reportAll(token, {
+      advertiser_id: adv, store_ids: [store], start_date: from, end_date: to,
+      dimensions: ["campaign_id", "stat_time_day"], metrics: ["cost", "gross_revenue", "orders"],
+    });
+    const n = (v: unknown) => Number(v) || 0;
+    const days = new Map<string, number>();
+    for (const r of list) days.set(String(r.dimensions?.stat_time_day ?? "").slice(0, 10), (days.get(String(r.dimensions?.stat_time_day ?? "").slice(0, 10)) ?? 0) + n(r.metrics?.cost));
+    return NextResponse.json({
+      ok: true, rows: list.length,
+      campaigns: new Set(list.map((r) => String(r.dimensions?.campaign_id ?? ""))).size,
+      cost: Math.round(list.reduce((a, r) => a + n(r.metrics?.cost), 0) * 100) / 100,
+      gross_revenue: Math.round(list.reduce((a, r) => a + n(r.metrics?.gross_revenue), 0) * 100) / 100,
+      orders: list.reduce((a, r) => a + n(r.metrics?.orders), 0),
+      spend_days: [...days.entries()].filter(([, c]) => c > 0).map(([d]) => d).sort(),
+    });
+  } catch (e: any) {
+    return NextResponse.json({
+      ok: false, code: e instanceof TikTokError ? e.code : null, request_id: e instanceof TikTokError ? e.requestId : null,
+      message: String(e?.message || e).slice(0, 300),
+    });
+  }
+}
+
 export async function GET(req: Request) {
   const given = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   const expected = [process.env.CRON_SECRET, await getSetting("cron_secret")].filter(
@@ -39,6 +89,7 @@ export async function GET(req: Request) {
   const kind = u.searchParams.get("path") || "lives";
   const v = u.searchParams.get("v") || "202609";
   const liveId = u.searchParams.get("live_id") || "";
+  if ((kind === "ads_info" || kind === "ads_report") && Number.isInteger(bid)) return adsProbe(u, bid, kind);
   if (!PATHS[kind] || !/^\d{6}$/.test(v) || !Number.isInteger(bid) || (kind === "liveproducts" && !/^\d{6,25}$/.test(liveId)))
     return NextResponse.json({ error: "bad params" }, { status: 400 });
 

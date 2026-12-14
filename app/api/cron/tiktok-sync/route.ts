@@ -40,6 +40,26 @@ async function handle(req: Request) {
     return NextResponse.json({ ok: true, live: out });
   }
 
+  // ?history=1 (pg_cron every 10 min, at :X4): the 90-day GMV Max backfill with the whole budget.
+  if (new URL(req.url).searchParams.get("history") === "1") {
+    const t0 = Date.now();
+    const todo = await db
+      .prepare(
+        `SELECT brand_user_id FROM tiktok_ads_connections
+          WHERE NOT demo AND access_token_enc IS NOT NULL AND history_status IN ('pending', 'running')
+          ORDER BY brand_user_id`
+      )
+      .all<{ brand_user_id: number }>();
+    const out: { brand: number; ok: boolean; skipped?: boolean; error?: string }[] = [];
+    for (const d of todo) {
+      const remaining = 50_000 - (Date.now() - t0);
+      if (remaining < 15_000) break;
+      const r = await syncBrand(Number(d.brand_user_id), Math.min(44_000, remaining - 4_000), "history");
+      out.push({ brand: Number(d.brand_user_id), ok: r.ok, skipped: r.skipped, error: r.error });
+    }
+    return NextResponse.json({ ok: true, history: out });
+  }
+
   const started = Date.now();
   const shopDue = await db
     .prepare(

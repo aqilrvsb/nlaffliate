@@ -605,7 +605,9 @@ const HISTORY_DAYS = 90;
 const HOURLY_HISTORY_DAYS = 30;
 const CHUNK_DAYS = 7;
 
-async function syncReal(bid: number, token: string, st: SyncState, budgetMs: number, mode: "full" | "live" = "full") {
+export type SyncMode = "full" | "live" | "history";
+
+async function syncReal(bid: number, token: string, st: SyncState, budgetMs: number, mode: SyncMode = "full") {
   const links = await db
     .prepare(
       `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
@@ -634,6 +636,12 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   // "live" (LIVE Sekarang refresh / 2-minute on-air pass): today's LIVE campaigns, rooms + hours only.
   if (mode === "live") {
     await pullWindow(c, links, today, today, { rooms: true, hourlyDays: [today], deep: false, backfill: false, liveOnly: true });
+    return c;
+  }
+  // "history" (own cron slot): the whole budget goes to the 90-day backfill — with many linked ad
+  // accounts the regular pass leaves it almost no time.
+  if (mode === "history") {
+    if (st.history_status !== "done") await pullHistory(c, links, st, today, set);
     return c;
   }
 
@@ -669,6 +677,12 @@ async function pullHistory(
 ) {
   const target = st.history_from ?? addDays(today, -HISTORY_DAYS);
   const hourFloor = addDays(today, -HOURLY_HISTORY_DAYS);
+  const upd = (h: { advertiser_id: string; store_id: string }, sql: string, ...args: unknown[]) =>
+    db.prepare(`UPDATE tiktok_ads_links SET ${sql} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`)
+      .run(...args, c.bid, h.advertiser_id, h.store_id);
+  let open = 0;
+  // Passes over the open links (one chunk each) while time is left.
+  for (let pass = 0; pass < 30; pass++) {
   const todo = await db
     .prepare(
       `SELECT advertiser_id, store_id, to_char(history_cursor, 'YYYY-MM-DD') AS cursor, history_chunk, history_fails
@@ -677,10 +691,8 @@ async function pullHistory(
         ORDER BY gmv_max_available DESC, history_cursor DESC NULLS FIRST`
     )
     .all<{ advertiser_id: string; store_id: string; cursor: string | null; history_chunk: number; history_fails: number }>(c.bid);
-  const upd = (h: { advertiser_id: string; store_id: string }, sql: string, ...args: unknown[]) =>
-    db.prepare(`UPDATE tiktok_ads_links SET ${sql} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`)
-      .run(...args, c.bid, h.advertiser_id, h.store_id);
-  let open = todo.length;
+  open = todo.length;
+  if (!open || left(c) < 12000) break;
   for (const h of todo) {
     const l = links.find((x) => x.advertiser_id === h.advertiser_id && x.store_id === h.store_id);
     if (!l) continue; // e.g. its currency has no rate any more
@@ -703,6 +715,8 @@ async function pullHistory(
       await upd(h, "history_fails = history_fails + 1");
     }
   }
+  if (left(c) < 12000) break;
+  }
   await set("history_status = ?", open > 0 ? "running" : "done");
 }
 
@@ -711,7 +725,7 @@ async function pullHistory(
  * "Segerak sekarang" never run the same brand at once.
  */
 export async function syncBrand(
-  brandUserId: number, budgetMs = 45_000, mode: "full" | "live" = "full"
+  brandUserId: number, budgetMs = 45_000, mode: SyncMode = "full"
 ): Promise<{ ok: boolean; rooms: number; error?: string; skipped?: boolean }> {
   const st = await db
     .prepare(
@@ -746,7 +760,8 @@ export async function syncBrand(
   }
   // A LIVE pull (every 2 min while on air) only releases the lock: last_sync_at stays the FULL
   // sync's stamp, or the 10-min cron would never see the brand as due (no relink / history / deep).
-  if (mode === "live") await db.prepare("UPDATE tiktok_ads_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(brandUserId);
+  // (Same for a history-only run.)
+  if (mode !== "full") await db.prepare("UPDATE tiktok_ads_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(brandUserId);
   else
     await db
       .prepare(

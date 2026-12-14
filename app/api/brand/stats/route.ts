@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { joinShopLives } from "@/lib/shopJoin";
+import { shopActions } from "@/lib/shopActions";
 import { serverT, serverText } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -90,7 +91,12 @@ export async function GET(req: Request) {
   const [pf, pt] = prevRange(from, to);
 
   const base = await loadBrandBase(bid);
-  if (!base.connection) return NextResponse.json({ ...base, rows: [] });
+  if (!base.connection) {
+    // No GMV Max, TikTok Shop connected: Tindakan from shop data alone; other views are GMV Max only.
+    if (base.shop_active && view === "actions")
+      return NextResponse.json({ ...base, rows: await shopActions(bid, from, to, t) });
+    return NextResponse.json({ ...base, rows: [] });
+  }
   const out = (body: Record<string, unknown>) => NextResponse.json({ ...base, ...body });
 
   switch (view) {

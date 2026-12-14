@@ -197,7 +197,15 @@ export async function GET(req: Request) {
             ORDER BY started_at`
         )
         .all(bid, shop, date, date);
-      return out({ date, days, slots, hours, lives });
+      // Which LIVEs exist in the range: per-minute curves only come for official / marketing LIVEs.
+      const kinds = await db
+        .prepare(
+          `SELECT COUNT(*) FILTER (WHERE account_type IN ('OFFICIAL_ACCOUNTS', 'MARKETING_ACCOUNTS'))::int AS own,
+                  COUNT(*) FILTER (WHERE account_type = 'AFFILIATE_ACCOUNTS')::int AS affiliate
+             FROM tiktok_shop_lives WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date`
+        )
+        .get<{ own: number; affiliate: number }>(bid, shop, from, to);
+      return out({ date, days, slots, hours, lives, own_lives: kinds?.own ?? 0, affiliate_lives: kinds?.affiliate ?? 0 });
     }
 
     case "summary": {

@@ -36,7 +36,6 @@ export const EN_SHELL: Record<string, string> = {
   "Tiada LIVE GMV Max yang sedang berjalan menurut TikTok.": "No GMV Max LIVE is running right now, according to TikTok.",
   "Mula": "Start",
   "Tempoh": "Duration",
-  "Status LIVE (ONGOING/END) terus dari laporan GMV Max TikTok. Halaman ini dimuat semula setiap 5 minit.": "LIVE status (ONGOING/END) comes straight from TikTok's GMV Max report. This page refreshes every 5 minutes.",
 
   // LIVE Report — WhatsApp format (copied text)
   "12 TENGAH MALAM": "12 MIDNIGHT",

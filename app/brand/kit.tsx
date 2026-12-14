@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Loader2, AlertCircle, Plug, Link2, Clock, Download, ChevronDown, CalendarRange, History, Info,
@@ -19,7 +19,11 @@ export type Connection = {
 };
 export type Base = {
   configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;
+  /** An active TikTok Shop connection with a shop picked: tabs show shop data instead of "Belum disambung". */
+  shop_active?: boolean;
 };
+/** No GMV Max connection but an active TikTok Shop: the tab runs on shop (Seller Center) data. */
+export const shopMode = (d: Base | null | undefined) => !!d && !d.connection && !!d.shop_active;
 export type Prev = { spend: number; gmv: number; orders: number; views?: number; lives?: number };
 
 /* ── Dates (Malaysia) ───────────────────────────────────────────── */
@@ -162,6 +166,43 @@ export function NotConnected({ goTab, pending }: { goTab: (k: string) => void; p
     </div>
   );
 }
+/** Set by a parent that already shows the "Spend & ROAS" hint, so nested shop sections don't repeat it. */
+export const HintShown = createContext(false);
+
+/** The one small, non-blocking hint while GMV Max is not connected (shop data is shown regardless). */
+export function AdsHint({ goTab }: { goTab?: (k: string) => void }) {
+  const t = useT();
+  if (useContext(HintShown)) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line bg-white/60 px-4 py-2 text-sm text-muted-fg">
+      <Info className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      {t("Spend & ROAS keluar selepas GMV Max disambung.")}
+      {goTab && (
+        <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
+          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambungan")}
+        </button>
+      )}
+    </p>
+  );
+}
+
+/** A tab that is GMV Max data only (campaigns, TTAM, creative status…), while the shop is connected. */
+export function AdsOnly({ goTab }: { goTab: (k: string) => void }) {
+  const t = useT();
+  return (
+    <div className="glass rounded-2xl p-8 text-center">
+      <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
+      <p className="font-semibold text-ink">{t("Tersedia selepas GMV Max disambung")}</p>
+      <p className="mb-4 text-sm text-muted-fg">
+        {t("Tab ini ialah data iklan GMV Max (kempen, spend, ROAS). Data TikTok Shop anda ada di tab LIVE, Sales, Produk & Kreatif dan Overall.")}
+      </p>
+      <button className="btn" onClick={() => goTab("sambungan")}>
+        <Link2 className="h-4 w-4" aria-hidden="true" />{t("Sambung GMV Max")}
+      </button>
+    </div>
+  );
+}
+
 export function SyncStamp({ c }: { c: Connection | null }) {
   const t = useT();
   if (!c) return null;
@@ -224,15 +265,24 @@ export function RangeNotes({ base, from, to }: { base: Base | null; from: string
  * range-before-data, then the tab body.
  */
 export function Frame<T extends Base>({
-  res, from, to, goTab, children,
+  res, from, to, goTab, children, shop,
 }: {
   res: { data: T | null; loading: boolean; error: string; reload: () => void };
   from: string; to: string; goTab: (k: string) => void; children: (d: T) => ReactNode;
+  /** Shop-data version of the tab when GMV Max is not connected but TikTok Shop is; none = an ads-only tab. */
+  shop?: (d: T) => ReactNode;
 }) {
   const t = useT();
   const { data, loading, error, reload } = res;
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
+  if (shopMode(data))
+    return (
+      <div className="space-y-4">
+        {shop && <AdsHint goTab={goTab} />}
+        <HintShown.Provider value={true}>{shop ? shop(data!) : <AdsOnly goTab={goTab} />}</HintShown.Provider>
+      </div>
+    );
   if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
   const s = rangeState(data, from, to);
   return (
@@ -290,19 +340,21 @@ export function Kpi({
 
 /** Spend / GMV / ROAS / Orders with deltas — the standard KPI row. */
 export function KpiRow({
-  spend, gmv, orders, prev, extra = [], icons,
+  spend, gmv, orders, prev, extra = [], icons, noAds,
 }: {
   spend: number; gmv: number; orders: number; prev?: Prev | null;
   extra?: { Icon: any; label: string; value: string; sub?: string }[];
   icons: { spend: any; gmv: any; roas: any; orders: any };
+  /** Shop data only (no GMV Max): Spend and ROAS are not shown. */
+  noAds?: boolean;
 }) {
   const pr = prev ? roas(prev.gmv, prev.spend) : undefined;
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {extra.map((e) => <Kpi key={e.label} {...e} />)}
-      <Kpi Icon={icons.spend} label="Spend" value={fmtRM(spend)} cur={spend} prev={prev?.spend} neutral />
+      {!noAds && <Kpi Icon={icons.spend} label="Spend" value={fmtRM(spend)} cur={spend} prev={prev?.spend} neutral />}
       <Kpi Icon={icons.gmv} label="GMV" value={fmtRM(gmv)} cur={gmv} prev={prev?.gmv} />
-      <Kpi Icon={icons.roas} label="ROAS" value={fmtRoas(roas(gmv, spend))} cur={roas(gmv, spend)} prev={pr} />
+      {!noAds && <Kpi Icon={icons.roas} label="ROAS" value={fmtRoas(roas(gmv, spend))} cur={roas(gmv, spend)} prev={pr} />}
       <Kpi Icon={icons.orders} label="Orders" value={fmtNum(orders)} cur={orders} prev={prev?.orders} />
     </div>
   );
@@ -457,7 +509,7 @@ export function DataTable<T>({
 
 export type Period = { key: string; label: string; spend: number; gmv: number; note?: string };
 
-export function SpendGmvChart({ periods, title }: { periods: Period[]; title: string }) {
+export function SpendGmvChart({ periods, title, gmvOnly }: { periods: Period[]; title: string; gmvOnly?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   if (periods.length === 0) return null;
   const W = 720, H = 240, L = 56, R = 8, T = 12, B = 28;
@@ -483,7 +535,7 @@ export function SpendGmvChart({ periods, title }: { periods: Period[]; title: st
       <p className="mb-1 text-sm font-bold text-ink">{title}</p>
       <div className="relative">
         <div className="mb-2 flex gap-4 text-xs text-ink">
-          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#2563eb" }} />Spend</span>
+          {!gmvOnly && <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#2563eb" }} />Spend</span>}
           <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: "#e11d48" }} />GMV</span>
         </div>
         <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
@@ -500,8 +552,8 @@ export function SpendGmvChart({ periods, title }: { periods: Period[]; title: st
             return (
               <g key={p.key}>
                 {hover === i && <rect x={L + pw * i} y={T} width={pw} height={H - T - B} fill="#0f172a" opacity={0.04} />}
-                <path d={bar(cx - bw - 1, p.spend)} fill="#2563eb" />
-                <path d={bar(cx + 1, p.gmv)} fill="#e11d48" />
+                {!gmvOnly && <path d={bar(cx - bw - 1, p.spend)} fill="#2563eb" />}
+                <path d={bar(gmvOnly ? cx - bw / 2 : cx + 1, p.gmv)} fill="#e11d48" />
                 {i % every === 0 && <text x={cx} y={H - 10} textAnchor="middle" fontSize={10} fill="#64748b">{p.label}</text>}
                 <rect x={L + pw * i} y={T} width={pw} height={H - T} fill="transparent"
                   onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} />
@@ -513,9 +565,9 @@ export function SpendGmvChart({ periods, title }: { periods: Period[]; title: st
           <div className="pointer-events-none absolute top-8 z-10 rounded-xl border border-line bg-white px-3 py-2 text-xs shadow-lift"
             style={{ left: `${Math.min(70, Math.max(0, ((L + pw * hover + pw / 2) / W) * 100 - 8))}%` }}>
             <p className="mb-1 font-bold text-ink">{hp.label}</p>
-            <p className="text-ink">Spend: <b>{fmtRM(hp.spend)}</b></p>
-            <p className="text-ink">GMV: <b>{fmtRM(hp.gmv)}</b></p>
-            <p className="text-ink">ROAS: <b>{fmtRoas(roas(hp.gmv, hp.spend))}</b>{hp.note ? ` · ${hp.note}` : ""}</p>
+            {!gmvOnly && <p className="text-ink">Spend: <b>{fmtRM(hp.spend)}</b></p>}
+            <p className="text-ink">GMV: <b>{fmtRM(hp.gmv)}</b>{gmvOnly && hp.note ? ` · ${hp.note}` : ""}</p>
+            {!gmvOnly && <p className="text-ink">ROAS: <b>{fmtRoas(roas(hp.gmv, hp.spend))}</b>{hp.note ? ` · ${hp.note}` : ""}</p>}
           </div>
         )}
       </div>

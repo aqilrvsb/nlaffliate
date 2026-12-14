@@ -8,9 +8,11 @@ import {
 import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import { useT, useText, useLang } from "@/lib/lang";
 import {
-  type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Note, roas, fmtRoas, sum, useJson, useRange,
+  type Base, type Col, type Prev, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMode, sum, useJson, useRange,
 } from "./kit";
-import { ShopBaseHint, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking } from "./tabsShop";
+import {
+  type LivesResp, ShopBaseHint, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking, ShopTopPV,
+} from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -42,9 +44,8 @@ export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useJson<Base & { rows: Action[] }>(`/api/brand/stats?view=actions&from=${from}&to=${to}`);
   const [only, setOnly] = useState<Action["severity"] | "">("");
-  return (
-    <Frame res={res} from={from} to={to} goTab={goTab}>
-      {(d) => {
+  // shop = no GMV Max yet: the actions come from TikTok Shop data alone (lib/shopActions).
+  const body = (d: Base & { rows: Action[] }, shop = false) => {
         const all = d.rows ?? [];
         const rows = only ? all.filter((a) => a.severity === only) : all;
         const count = (s: Action["severity"]) => all.filter((a) => a.severity === s).length;
@@ -87,12 +88,17 @@ export function ActionsTab({ goTab }: { goTab: (k: string) => void }) {
               </ul>
             )}
             <Note>
-              {t("Peraturan (semua dari data TikTok): spend ≥ RM50 dengan GMV RM0 · ROI di bawah sasaran ROI TikTok (roas_bid) selepas spend ≥ RM100 · ROI ≥ 1.3× sasaran dengan ≥ 80% bajet harian digunakan · kreatif berstatus Authorization needed / Rejected / Not delivering / Unavailable. Dengan TikTok Shop disambung: Jurang iklan (LIVE masih berjalan selepas spend GMV Max berhenti) & LIVE organik laku (akaun tanpa kempen GMV Max LIVE, GMV kedai ≥ RM300 dalam julat).")}
+              {shop
+                ? t("Peraturan (data TikTok Shop sahaja): LIVE tanpa jualan = akaun LIVE ≥ 2 jam dalam julat dengan GMV kedai RM0 · Akaun LIVE terbaik = GMV sejam tertinggi (≥ 2 LIVE, ≥ 2 jam, GMV ≥ RM300) · Jam laku tanpa LIVE = antara 6 jam paling laku (GMV kedai ikut jam) tanpa LIVE kedai berjalan · Produk laris = 3 produk teratas ikut GMV · Video laku = video dengan GMV ≥ RM200 (5 teratas). Amaran iklan (spend tanpa GMV, ROI bawah sasaran, jurang iklan) muncul selepas GMV Max disambung.")
+                : t("Peraturan (semua dari data TikTok): spend ≥ RM50 dengan GMV RM0 · ROI di bawah sasaran ROI TikTok (roas_bid) selepas spend ≥ RM100 · ROI ≥ 1.3× sasaran dengan ≥ 80% bajet harian digunakan · kreatif berstatus Authorization needed / Rejected / Not delivering / Unavailable. Dengan TikTok Shop disambung: Jurang iklan (LIVE masih berjalan selepas spend GMV Max berhenti) & LIVE organik laku (akaun tanpa kempen GMV Max LIVE, GMV kedai ≥ RM300 dalam julat).")}
             </Note>
-            <ShopBaseHint goTab={goTab} what={t("amaran Jurang iklan & LIVE organik laku")} from={from} />
+            {!shop && <ShopBaseHint goTab={goTab} what={t("amaran Jurang iklan & LIVE organik laku")} from={from} />}
           </>
         );
-      }}
+  };
+  return (
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={(d) => body(d, true)}>
+      {(d) => body(d)}
     </Frame>
   );
 }
@@ -134,7 +140,7 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
   ];
   return (
     <div className="space-y-4">
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopCreatorRanking goTab={goTab} />}>
       {(d) => {
         const rooms = d.rooms ?? [];
         const ranks = rankAccounts(rooms, d.targets ?? {});
@@ -156,7 +162,7 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
         );
       }}
     </Frame>
-    <ShopCreatorRanking goTab={goTab} />
+    {!shopMode(res.data) && <ShopCreatorRanking goTab={goTab} />}
     </div>
   );
 }
@@ -202,7 +208,7 @@ export function BestTimeTab({ goTab }: { goTab: (k: string) => void }) {
   const [hover, setHover] = useState<{ d: number; h: number } | null>(null);
   return (
     <div className="space-y-4">
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <><ShopHeatmap /><ShopHourSection goTab={goTab} /></>}>
       {(d) => {
         const rows = d.rows ?? [];
         const grid: Cell[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ gmv: 0, cost: 0, orders: 0, views: 0, days: new Set<string>() })));
@@ -300,8 +306,100 @@ export function BestTimeTab({ goTab }: { goTab: (k: string) => void }) {
         );
       }}
     </Frame>
-    <ShopHourSection goTab={goTab} />
+    {!shopMode(res.data) && <ShopHourSection goTab={goTab} />}
     </div>
+  );
+}
+
+/**
+ * Masa Terbaik from TikTok Shop data alone: whole-shop GMV per day-of-week × hour
+ * (Get Shop Performance Per Hour) with the number of shop LIVEs that started in each slot.
+ */
+function ShopHeatmap() {
+  const t = useT();
+  const { from, to } = useRange();
+  const hr = useJson<{ rows?: { date: string; hour: number; gmv: number; items_sold: number }[] }>(`/api/brand/shop?view=hourly&from=${from}&to=${to}`);
+  const lv = useJson<LivesResp>(`/api/brand/shop?view=lives&from=${from}&to=${to}`);
+  const [hover, setHover] = useState<{ d: number; h: number } | null>(null);
+  if ((hr.loading && !hr.data) || (lv.loading && !lv.data)) return <Loading />;
+  const rows = (hr.data?.rows ?? []).filter((r) => r.hour >= 0 && r.hour < 24);
+  if (!rows.length) return null; // the per-hour section below explains TikTok's 7-day limit
+  type C = { gmv: number; items: number; starts: number; days: Set<string> };
+  const grid: C[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ gmv: 0, items: 0, starts: 0, days: new Set<string>() })));
+  const dow = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+  for (const r of rows) {
+    const c = grid[dow(r.date)][r.hour];
+    c.gmv += r.gmv; c.items += r.items_sold; c.days.add(r.date);
+  }
+  for (const l of lv.data?.rows ?? []) {
+    const h = Number(l.started_at.slice(11, 13));
+    if (Number.isInteger(h) && h >= 0 && h < 24) grid[dow(l.started_at.slice(0, 10))][h].starts += 1;
+  }
+  const max = Math.max(0, ...grid.flat().map((c) => c.gmv));
+  const color = (c: C) => (!c.gmv || !max ? "#f8fafc" : RAMP[Math.min(RAMP.length - 1, 1 + Math.floor((c.gmv / max) * (RAMP.length - 1)))]);
+  const top3 = grid.flatMap((row, di) => row.map((c, h) => ({ di, h, ...c }))).filter((s) => s.gmv > 0).sort((a, b) => b.gmv - a.gmv).slice(0, 3);
+  const hc = hover ? grid[hover.d][hover.h] : null;
+  return (
+    <>
+      <div className="glass rounded-2xl p-4">
+        <p className="mb-2 flex items-center gap-2 text-sm font-bold text-ink"><Trophy className="h-4 w-4 text-amber-600" aria-hidden="true" />{t("Top 3 slot kedai (ikut GMV kedai)")}</p>
+        <ol className="grid gap-2 md:grid-cols-3">
+          {top3.map((s, i) => (
+            <li key={`${s.di}-${s.h}`} className="min-w-0 rounded-xl border border-line bg-white/70 p-3">
+              <p className="text-xs font-bold text-muted-fg">#{i + 1}</p>
+              <p className="font-extrabold text-ink">{t(HARI[s.di])} · {hh(s.h)}–{hh((s.h + 1) % 24)}</p>
+              <p className="text-sm tabular-nums text-ink">{t("GMV kedai {g} · {n} item", { g: fmtRM(s.gmv), n: fmtNum(s.items) })}</p>
+              <p className="text-xs text-muted-fg">{t("{n} LIVE bermula · {d} hari berdata", { n: s.starts, d: s.days.size })}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="glass rounded-2xl p-4">
+        <p className="mb-3 text-sm font-bold text-ink">{t("Peta haba kedai: hari × jam (GMV kedai, semua sumber)")}</p>
+        <div className="overflow-x-auto">
+          <table className="border-separate text-[10px]" style={{ borderSpacing: 2, minWidth: 700 }} onMouseLeave={() => setHover(null)}>
+            <thead>
+              <tr>
+                <th className="w-14" />
+                {Array.from({ length: 24 }, (_, h) => (
+                  <th key={h} className="font-normal text-muted-fg">{h % 3 === 0 ? String(h).padStart(2, "0") : ""}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {grid.map((row, di) => (
+                <tr key={di}>
+                  <th className="pr-1 text-right text-xs font-semibold text-ink">{t(HARI[di])}</th>
+                  {row.map((c, h) => (
+                    <td key={h} tabIndex={0} onMouseEnter={() => setHover({ d: di, h })} onFocus={() => setHover({ d: di, h })}
+                      className={`h-6 w-6 cursor-default rounded text-center align-middle font-bold ${c.gmv > max * 0.55 ? "text-white" : "text-ink"} ${hover?.d === di && hover?.h === h ? "outline outline-2 outline-ink" : ""}`}
+                      style={{ background: color(c) }}
+                      aria-label={`${t(HARI[di])} ${hh(h)}: ${t("GMV kedai {g}", { g: fmtRM(c.gmv) })}, ${t("{n} LIVE bermula", { n: c.starts })}`}>
+                      {c.starts > 0 ? c.starts : ""}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-fg">
+          <span className="flex items-center gap-1">{t("Rendah")}
+            <span className="flex">{RAMP.slice(1).map((c) => <span key={c} className="h-2.5 w-4" style={{ background: c }} />)}</span>
+            {t("Tinggi")} ({fmtRM(max)})
+          </span>
+          <span className="min-h-[1rem] text-ink">
+            {hover && hc ? <>
+              <b>{t(HARI[hover.d])} {hh(hover.h)}–{hh((hover.h + 1) % 24)}</b> · {t("GMV kedai {g} · {n} item", { g: fmtRM(hc.gmv), n: fmtNum(hc.items) })} ·
+              {" "}{t("{n} LIVE bermula", { n: hc.starts })} · {hc.days.size === 1 ? t("1 hari") : t("{n} hari", { n: hc.days.size })}
+            </> : t("Hala tetikus / tab ke petak untuk butiran.")}
+          </span>
+        </div>
+      </div>
+      <Note>
+        {t("Sumber: TikTok Shop Analytics — GMV seluruh kedai ikut jam (semua sumber, organik + iklan; TikTok beri 7 hari terakhir, sistem simpan setiap hari sejak sambungan), dijumlah ikut hari-dalam-minggu × jam. Nombor dalam petak = bilangan LIVE kedai yang bermula pada jam itu.")}
+      </Note>
+    </>
   );
 }
 
@@ -325,8 +423,8 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
   ];
   return (
     <div className="space-y-4">
-    <ShopSheetSection goTab={goTab} />
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    {!shopMode(res.data) && <ShopSheetSection goTab={goTab} />}
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopSheetSection goTab={goTab} />}>
       {(d) => {
         const rows = d.rows ?? [];
         return (
@@ -385,7 +483,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const res = useJson<Base & { products: ProductAgg[]; creatives: CreativeAgg[] }>(`/api/brand/stats?view=products&from=${from}&to=${to}`);
   const [weakOnly, setWeakOnly] = useState(false);
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopTopPV goTab={goTab} />}>
       {(d) => {
         const products = d.products ?? [];
         const creatives = d.creatives ?? [];
@@ -711,7 +809,7 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
   ];
   return (
     <div className="space-y-4">
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopCreatorRanking goTab={goTab} counts />}>
       {(d) => {
         const days = d.rows ?? [];
         const creators = d.creators ?? [];
@@ -742,7 +840,7 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
         );
       }}
     </Frame>
-    {shopRanking}
+    {!shopMode(res.data) && shopRanking}
     </div>
   );
 }

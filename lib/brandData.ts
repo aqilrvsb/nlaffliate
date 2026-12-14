@@ -43,10 +43,22 @@ export async function loadBrandBase(bid: number) {
     await syncBrand(bid).catch(() => null);
     conn = await db.prepare(CONN_SQL).get<BrandConn & { stale: boolean; data_from: string | null }>(bid);
   }
+  // No GMV Max but a connected TikTok Shop (shop picked): tabs run on Seller Center data instead of "Belum disambung".
+  const shop = conn
+    ? null
+    : await db
+        .prepare(
+          `SELECT EXISTS (
+             SELECT 1 FROM tiktok_shop_connections c
+               JOIN tiktok_shop_shops s ON s.brand_user_id = c.brand_user_id AND s.selected
+              WHERE c.brand_user_id = ? AND c.revoked_at IS NULL) AS ok`
+        )
+        .get<{ ok: boolean }>(bid);
   return {
     configured: tiktokConfigured(),
     // Only a demo-flagged login (BRD-001) may ever see seeded data.
     demo_allowed: await demoAllowed(bid),
+    shop_active: !!shop?.ok,
     data_from: conn?.data_from ?? null,
     connection: conn
       ? {

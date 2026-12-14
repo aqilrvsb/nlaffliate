@@ -18,7 +18,9 @@ import { addDays } from "@/lib/tiktokAds";
 
 export type JoinedLive = {
   live_id: string; date: string; account_type: string; title: string | null;
-  started_at: string; ended_at: string | null; creator_username: string | null;
+  started_at: string; ended_at: string | null; creator_username: string | null; creator_nickname: string | null;
+  /** When our sync last read this LIVE (MYT wall clock). */
+  synced_at: string | null;
   gmv: number; direct_gmv: number; orders: number; customers: number; items_sold: number; products_sold: number;
   views: number; viewers: number; pcu: number; avg_view_secs: number; product_impressions: number; product_clicks: number;
   likes: number | null; comments: number | null; shares: number | null; new_followers: number | null;
@@ -61,7 +63,8 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
     .prepare(
       `SELECT live_id, to_char(stat_date, 'YYYY-MM-DD') AS date, account_type, title,
               to_char(started_at, 'YYYY-MM-DD HH24:MI:SS') AS started_at, to_char(ended_at, 'YYYY-MM-DD HH24:MI:SS') AS ended_at,
-              creator_username, gmv::float8 AS gmv, direct_gmv::float8 AS direct_gmv, orders, customers, items_sold, products_sold,
+              creator_username, creator_nickname,
+              to_char(synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS synced_at, gmv::float8 AS gmv, direct_gmv::float8 AS direct_gmv, orders, customers, items_sold, products_sold,
               views::float8 AS views, viewers::float8 AS viewers, pcu, avg_view_secs,
               product_impressions::float8 AS product_impressions, product_clicks::float8 AS product_clicks,
               likes::float8 AS likes, comments::float8 AS comments, shares::float8 AS shares, new_followers::float8 AS new_followers

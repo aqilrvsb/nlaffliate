@@ -8,7 +8,7 @@ import {
   type Base, type Col, type Prev, DataTable, Frame, KpiRow, Note, SpendGmvChart, dayLabel, daysIn,
   roas, sum, useJson, useRange,
 } from "./kit";
-import { ShopCardSection, ShopOverallSection } from "./tabsShop";
+import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -53,7 +53,7 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
     { key: "budget", label: t("Bajet (kempen aktif)"), get: (r) => r.budget, fmt: "rm", right: true },
   ];
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopSalesDaily kind={type} goTab={goTab} />}>
       {(d) => {
         const rows = d.rows ?? [];
         const spend = sum(rows, (r) => r.cost), gmv = sum(rows, (r) => r.gmv), orders = sum(rows, (r) => r.orders);
@@ -170,7 +170,7 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "roi", label: "ROI", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
   ];
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopCardSection goTab={goTab} />}>
       {(d) => {
         const rows = d.rows ?? [];
         return (
@@ -258,7 +258,7 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "orders", label: "Orders", get: tOrd, fmt: "num", right: true, total: true },
   ];
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopOverallSection goTab={goTab} />}>
       {(d) => {
         const rows = d.rows ?? [];
         const parts = gmvParts(rows);

@@ -12,7 +12,8 @@ import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
-  type Col, DataTable, ErrorBox, Kpi, Loading, Note, daysIn, dayLabel, fmtRoas, roas, sum, todayMY, useJson, useRange,
+  type Col, AdsHint, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
+  useJson, useRange,
 } from "./kit";
 
 /* ── Types ──────────────────────────────────────────────────────── */
@@ -56,14 +57,14 @@ type SummaryResp = ShopBase & {
 };
 export type ShopLive = {
   live_id: string; date: string; account_type: string; title: string | null; started_at: string; ended_at: string | null;
-  creator_username: string | null; gmv: number; direct_gmv: number; orders: number; customers: number; items_sold: number;
+  creator_username: string | null; creator_nickname?: string | null; synced_at?: string | null; gmv: number; direct_gmv: number; orders: number; customers: number; items_sold: number;
   products_sold: number; views: number; viewers: number; pcu: number; avg_view_secs: number;
   product_impressions: number; product_clicks: number; likes: number | null; comments: number | null;
   shares: number | null; new_followers: number | null; ad_cost: number; ad_gmv: number; ad_match: string | null;
-  campaign_name: string | null; source: "Iklan" | "Organik"; organic_est: number; gap_hours: string[];
+  campaign_name: string | null; source: "Iklan" | "Organik" | "Iklan belum disambung"; organic_est: number; gap_hours: string[];
   gap_note: string | null; reasons: string[];
 };
-type LivesResp = ShopBase & { rows: ShopLive[]; prev: { lives: number; gmv: number } };
+export type LivesResp = ShopBase & { rows: ShopLive[]; prev: { lives: number; gmv: number } };
 type ProductRow = {
   product_id: string; title: string | null; image_url: string | null; status: string | null; gmv: number; orders: number;
   sku_orders: number; items_sold: number; impressions: number; clicks: number; customers: number; days: number;
@@ -79,7 +80,7 @@ type CardRow = { date: string; shop_card_gmv: number; affiliate_card_gmv: number
 
 /* ── Fetch + shared states ──────────────────────────────────────── */
 
-function useShop<T extends ShopBase>(view: string, from?: string, to?: string): Res<T> {
+export function useShop<T extends ShopBase>(view: string, from?: string, to?: string): Res<T> {
   const q = from && to ? `&from=${from}&to=${to}` : "";
   return useJson<T>(`/api/brand/shop?view=${view}${q}`);
 }
@@ -155,22 +156,6 @@ export function ShopHint({ base, goTab, what = "data organik" }: { base: ShopBas
       {!pendingApp(base) && (
         <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
           <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambung")}
-        </button>
-      )}
-    </p>
-  );
-}
-
-/** GMV Max not connected / not synced yet: the Organik vs Iklan split is unknown, so say so instead of guessing. */
-function AdsOffHint({ goTab }: { goTab?: (k: string) => void }) {
-  const t = useT();
-  return (
-    <p className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line bg-white/60 px-4 py-2 text-sm text-muted-fg">
-      <Megaphone className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-      {t("Iklan GMV Max belum disambung — pecahan Organik vs Iklan, spend dan jurang iklan dipaparkan selepas GMV Max disambung dan disegerakkan.")}
-      {goTab && (
-        <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
-          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambung GMV Max")}
         </button>
       )}
     </p>
@@ -274,11 +259,16 @@ function ShopSection<T extends ShopBase>({
   );
 }
 
-/** Full Phase 2 tab frame. */
-function ShopFrame<T extends ShopBase>({
-  res, goTab, from, to, what, uses, children,
+/**
+ * Full Phase 2 tab frame. `lives` = the tab reads the shop LIVE list, which a real shop
+ * also has for TODAY (synced every ~10 min, provisional until T+1) — so today is not "pending".
+ */
+export function ShopFrame<T extends ShopBase>({
+  res, goTab, from, to, what, uses, lives, bare, children,
 }: {
-  res: Res<T>; goTab: (k: string) => void; from: string; to: string; what: string; uses?: string[];
+  res: Res<T>; goTab: (k: string) => void; from: string; to: string; what: string; uses?: string[]; lives?: boolean;
+  /** Second frame on a page that already shows the shop stamp: no stamp / "data starts" line. */
+  bare?: boolean;
   children: (d: T) => ReactNode;
 }) {
   const t = useT();
@@ -306,15 +296,19 @@ function ShopFrame<T extends ShopBase>({
   }
   const shop = data!.shop!;
   const blocked = !!shop.data_from && to < shop.data_from;
-  const pending = !blocked && t1Pending(shop, from);
+  const today = lives && !shop.demo;
+  const pending = !blocked && !today && t1Pending(shop, from);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <ShopStamp shop={shop} to={pending ? undefined : to} uses={uses} />
+      {!bare && <div className="flex flex-wrap items-start justify-between gap-2">
+        <ShopStamp shop={shop} to={pending || today ? undefined : to} uses={uses} />
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
-      </div>
-      {shop.data_from && (
+      </div>}
+      {!bare && shop.data_from && (
         <p className="text-xs text-muted-fg">{t("Data kedai bermula {d}.", { d: fmtDate(shop.data_from) })}</p>
+      )}
+      {today && to >= todayMY() && !blocked && (
+        <p className="text-xs text-muted-fg">{t("LIVE hari ini dikemas kini setiap ~10 minit; angkanya sementara sehingga esok.")}</p>
       )}
       {blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}
     </div>
@@ -461,18 +455,16 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
             total: (rs) => roas(sum(rs, (x) => x.gmv), sum(rs, (x) => x.spend)) },
           { key: "orders", label: t("Pesanan"), get: (r) => r.orders, fmt: "num", right: true, total: true },
         ];
-        const na = t("Sambung GMV Max dahulu");
         return (
           <>
-            {off && <AdsOffHint goTab={goTab} />}
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
+            {off && <AdsHint goTab={goTab} />}
+            <div className={`grid grid-cols-2 gap-3 md:grid-cols-3 ${off ? "xl:grid-cols-5" : "2xl:grid-cols-6"}`}>
               <Kpi Icon={Store} label={t("GMV kedai")} value={fmtRM(gmv)} cur={gmv} prev={p.gmv} />
               {off ? <>
-                <Kpi Icon={Wallet} label={t("Spend iklan")} value="—" sub={na} />
-                <Kpi Icon={Gauge} label={t("ROAS gabungan")} value="—" sub={na} />
-                <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value="—" sub={na} />
-                <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value="—" sub={na} />
-                <Kpi Icon={Percent} label="TACoS" value="—" sub={na} />
+                <Kpi Icon={ShoppingBag} label={t("Pesanan")} value={fmtNum(sum(rows, (r) => r.orders))} cur={sum(rows, (r) => r.orders)} prev={p.orders} />
+                <Kpi Icon={Users} label={t("Pelanggan")} value={fmtNum(sum(rows, (r) => r.customers))} cur={sum(rows, (r) => r.customers)} prev={p.customers} />
+                <Kpi Icon={Radio} label={t("GMV LIVE")} value={fmtRM(sum(rows, (r) => r.live_gmv))} cur={sum(rows, (r) => r.live_gmv)} prev={p.live_gmv} />
+                <Kpi Icon={Eye} label={t("Pelawat")} value={fmtNum(sum(rows, (r) => r.visitors))} />
               </> : <>
                 <Kpi Icon={Wallet} label={t("Spend iklan")} value={fmtRM(spend)} cur={spend} prev={p.spend} neutral sub="GMV Max + TTAM" />
                 <Kpi Icon={Gauge} label={t("ROAS gabungan")} value={fmtRoas(roas(gmv, spend))} cur={roas(gmv, spend)} prev={roas(p.gmv, p.spend)} sub={t("GMV kedai ÷ spend")} />
@@ -531,15 +523,19 @@ export function ShopCardSection({ goTab }: { goTab: (k: string) => void }) {
         const off = adsOff(d);
         const rows = d.rows ?? [];
         const shop = sum(rows, (r) => r.shop_card_gmv), ad = sum(rows, (r) => r.ad_gmv), org = sum(rows, (r) => r.organic_est);
-        const na = t("Sambung GMV Max dahulu");
         return (
           <>
-            {off && <AdsOffHint goTab={goTab} />}
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {off && <AdsHint goTab={goTab} />}
+            <div className={`grid grid-cols-2 gap-3 ${off ? "md:grid-cols-3" : "md:grid-cols-4"}`}>
               <Kpi Icon={CreditCard} label={t("GMV kad (kedai)")} value={fmtRM(shop)} />
-              <Kpi Icon={Megaphone} label={t("GMV kad dari iklan")} value={off ? "—" : fmtRM(ad)} sub={off ? na : t("{p} daripada kad", { p: fmtPct(Math.min(100, pct(ad, shop))) })} />
-              <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={off ? "—" : fmtRM(org)} sub={off ? na : undefined} />
-              <Kpi Icon={Wallet} label={t("Spend iklan kad")} value={off ? "—" : fmtRM(sum(rows, (r) => r.ad_cost))} sub={off ? na : undefined} />
+              {off ? <>
+                <Kpi Icon={Store} label={t("Kad kedai")} value={fmtRM(sum(rows, (r) => r.seller_card_gmv))} />
+                <Kpi Icon={Users} label={t("Kad affiliate")} value={fmtRM(sum(rows, (r) => r.affiliate_card_gmv))} />
+              </> : <>
+                <Kpi Icon={Megaphone} label={t("GMV kad dari iklan")} value={fmtRM(ad)} sub={t("{p} daripada kad", { p: fmtPct(Math.min(100, pct(ad, shop))) })} />
+                <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value={fmtRM(org)} />
+                <Kpi Icon={Wallet} label={t("Spend iklan kad")} value={fmtRM(sum(rows, (r) => r.ad_cost))} />
+              </>}
             </div>
             <DataTable rows={rows} cols={keepCols(cols, off)} csvName={`kedai-kad-produk-${from}_${to}.csv`} minWidth={off ? 600 : 900} rowKey={(r) => r.date}
               empty={t("Tiada data kedai dalam julat ini (T+1).")} />
@@ -555,7 +551,7 @@ export function ShopCardSection({ goTab }: { goTab: (k: string) => void }) {
 
 /* ── LIVE Sekarang: real-time shop LIVE total for today ─────────── */
 
-export function ShopTodayCard({ goTab, quiet }: { goTab: (k: string) => void; quiet?: boolean }) {
+export function ShopTodayCard({ goTab, quiet, listed }: { goTab: (k: string) => void; quiet?: boolean; listed?: boolean }) {
   const res = useShop<ShopBase>("base");
   useEffect(() => {
     const t = setInterval(res.reload, 5 * 60_000);
@@ -565,11 +561,11 @@ export function ShopTodayCard({ goTab, quiet }: { goTab: (k: string) => void; qu
   if (res.loading && !d) return null;
   if (res.error && !d) return null; // the ads view above still works on its own
   if (!ready(d)) return quiet ? null : <ShopHint base={d} goTab={goTab} what="jumlah LIVE seluruh kedai hari ini (termasuk LIVE organik)" />;
-  return <TodayLiveCard shop={d!.shop!} />;
+  return <TodayLiveCard shop={d!.shop!} listed={listed} />;
 }
 
 /** Today's real-time shop LIVE total (MYT day); "no reading yet" rather than yesterday's figures. */
-function TodayLiveCard({ shop }: { shop: ShopConn }) {
+function TodayLiveCard({ shop, listed }: { shop: ShopConn; listed?: boolean }) {
   const tr = useT();
   const t = liveToday(shop);
   return (
@@ -597,7 +593,8 @@ function TodayLiveCard({ shop }: { shop: ShopConn }) {
           </dl>
           <p className="mt-1 text-xs text-muted-fg">
             {tr("TikTok Shop Analytics (overview hari ini, semua akaun)")}{t.updated_at ? ` · ${tr("dikemas kini")} ${String(t.updated_at).slice(11, 16)}` : ""}.
-            {" "}{tr("LIVE hari ini disenaraikan dalam ~10 minit di LIVE → LIVE Organik & Iklan; angkanya sementara sehingga esok.")}
+            {/* `listed`: today's LIVE list is on the same page (LIVE Sekarang) — no pointer elsewhere. */}
+            {!listed && <>{" "}{tr("LIVE hari ini disenaraikan dalam ~10 minit di LIVE → LIVE Organik & Iklan; angkanya sementara sehingga esok.")}</>}
           </p>
         </>
       ) : (
@@ -747,7 +744,7 @@ export function ShopHourSection({ goTab }: { goTab: (k: string) => void }) {
         ].filter((x) => !off || x.k === "gmv");
         return (
           <>
-            {off && <AdsOffHint goTab={goTab} />}
+            {off && <AdsHint goTab={goTab} />}
             {lag}
             <div className="grid gap-2 md:grid-cols-3">
               {top.map((s, i) => (
@@ -824,14 +821,14 @@ type ShopCreator = {
   video_views: number; spend: number; ad_gmv: number;
 };
 /** LIVE account_type (OFFICIAL_ACCOUNTS…) and video author_type (OFFICIAL / AFFILIATE…) → one label set. */
-const accLabel = (tr: TFn, v: string) => {
+export const accLabel = (tr: TFn, v: string) => {
   const k = v.trim().toUpperCase();
   const full = k.endsWith("_ACCOUNTS") ? k : `${k}_ACCOUNTS`;
   return ACC[full] ? tr(ACC[full]) : (k ? k.charAt(0) + k.slice(1).toLowerCase().replace(/_/g, " ") : "—");
 };
 const roasOf = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
 
-export function ShopCreatorRanking({ goTab }: { goTab: (k: string) => void }) {
+export function ShopCreatorRanking({ goTab, counts }: { goTab: (k: string) => void; counts?: boolean }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useShop<ShopBase & { rows: ShopCreator[] }>("creators", from, to);
@@ -860,7 +857,19 @@ export function ShopCreatorRanking({ goTab }: { goTab: (k: string) => void }) {
       what="ranking creator seluruh kedai (LIVE + video, organik + iklan)" title={t("Ranking creator — seluruh kedai (TikTok Shop)")}>
       {(d) => (
         <>
-          {adsOff(d) && <AdsOffHint goTab={goTab} />}
+          {adsOff(d) && <AdsHint goTab={goTab} />}
+          {counts && (() => {
+            const rows = d.rows ?? [];
+            const aff = rows.filter((r) => `${r.types ?? ""},${r.author_type ?? ""}`.toUpperCase().includes("AFFILIATE")).length;
+            return (
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <Kpi Icon={Users} label={t("Creator (julat)")} value={fmtNum(rows.length)} />
+                <Kpi Icon={Radio} label={t("Akaun LIVE")} value={fmtNum(rows.filter((r) => r.lives > 0).length)} sub={t("{n} LIVE", { n: sum(rows, (r) => r.lives) })} />
+                <Kpi Icon={Video} label={t("Creator video")} value={fmtNum(rows.filter((r) => r.posts > 0).length)} sub={t("{n} video", { n: sum(rows, (r) => r.posts) })} />
+                <Kpi Icon={Link2} label="Affiliate" value={fmtNum(aff)} />
+              </div>
+            );
+          })()}
           <DataTable title={t("Creator — LIVE & video (organik + iklan)")} rows={d.rows ?? []} cols={keepCols(cols, adsOff(d))}
             csvName={`ranking-creator-kedai-${from}_${to}.csv`} minWidth={adsOff(d) ? 1000 : 1300} defaultSort={{ key: "gmv", dir: -1 }}
             rowKey={(r) => r.username} empty={t("Tiada LIVE atau video kedai dalam julat ini.")} />
@@ -881,7 +890,11 @@ type SheetLive = {
   live_id: string; account_type: string; title: string | null; creator_username: string | null;
   start: string; end: string | null; running: boolean; gmv: number; minutes_status: string | null;
 };
-type SheetResp = ShopBase & { date: string; days: { date: string; lives: number }[]; slots: SheetSlot[]; hours: SheetHour[]; lives: SheetLive[] };
+type SheetResp = ShopBase & {
+  date: string; days: { date: string; lives: number }[]; slots: SheetSlot[]; hours: SheetHour[]; lives: SheetLive[];
+  /** LIVEs in the whole range by kind: per-minute curves exist only for the shop's own (official / marketing) LIVEs. */
+  own_lives?: number; affiliate_lives?: number;
+};
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const h12 = (h: number) => `${h % 12 || 12}.00 ${h < 12 || h === 24 ? "AM" : "PM"}`;
@@ -900,6 +913,17 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
     <ShopSection res={res} goTab={goTab} from={from} realtime uses={["live minutes", "live OFFICIAL", "live MARKETING"]}
       what="Reporting Sheet 20 minit (LIVE rasmi & marketing)" title={t("Reporting Sheet — slot 20 minit (LIVE rasmi & marketing)")}>
       {(d) => {
+        // Only affiliate LIVEs in the range: there will never be 20-minute data — say why instead of an empty sheet.
+        if (d.own_lives === 0 && (d.affiliate_lives ?? 0) > 0)
+          return (
+            <p className="rounded-xl border border-line bg-white/70 px-4 py-3 text-sm text-ink">
+              {t("Slot 20 minit perlukan LIVE dari akaun rasmi atau marketing kedai sendiri. Semua {n} LIVE kedai ini dalam julat ini ialah LIVE affiliate — TikTok tidak memberi data seminit untuk LIVE affiliate.", { n: d.affiliate_lives })}
+              {" "}
+              <button className="cursor-pointer font-semibold text-primary underline-offset-2 hover:underline" onClick={() => goTab("report")}>
+                {t("Lihat setiap LIVE di Report LIVE →")}
+              </button>
+            </p>
+          );
         const slots = new Map((d.slots ?? []).map((s) => [s.slot, s]));
         const hours = new Map((d.hours ?? []).filter((h) => h.cost > 0).map((h) => [h.hour, h]));
         const otherCost = sum(d.hours ?? [], (h) => h.cost_all - h.cost);
@@ -1084,6 +1108,11 @@ export function ShopLiveShare({ goTab }: { goTab: (k: string) => void }) {
   );
 }
 
+/** Seconds a shop LIVE ran (end − start); 0 while TikTok has no end time for it. */
+export const liveSecs = (r: { started_at: string; ended_at: string | null }) =>
+  r.ended_at ? Math.max(0, (Date.parse(`${r.ended_at.replace(" ", "T")}Z`) - Date.parse(`${r.started_at.replace(" ", "T")}Z`)) / 1000) : 0;
+export const hoursMins = (secs: number) => { const m = Math.round(secs / 60); return { h: Math.floor(m / 60), m: m % 60 }; };
+
 function LiveSplit({ rows, goTab, off, connect }: {
   rows: ShopLive[]; goTab?: (k: string) => void; off?: boolean; connect?: (k: string) => void;
 }) {
@@ -1091,16 +1120,15 @@ function LiveSplit({ rows, goTab, off, connect }: {
   const gmv = sum(rows, (r) => r.gmv);
   if (off) {
     // No GMV Max data: count + GMV are real; the ads / organic split is unknown (never shown as 0 or "Organik").
-    const na = t("Sambung GMV Max dahulu");
     return (
       <div className="space-y-3">
-        <AdsOffHint goTab={connect ?? goTab} />
+        <AdsHint goTab={connect ?? goTab} />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
           <Kpi Icon={Radio} label={t("LIVE kedai")} value={fmtNum(rows.length)} sub={`GMV ${fmtRM(gmv)}`} />
-          <Kpi Icon={Megaphone} label={t("LIVE dengan iklan")} value="—" sub={na} />
-          <Kpi Icon={ShoppingBag} label={t("LIVE organik")} value="—" sub={na} />
-          <Kpi Icon={Sprout} label={t("GMV organik (anggaran)")} value="—" sub={na} />
-          <Kpi Icon={AlertTriangle} label={t("Jurang iklan")} value="—" sub={na} />
+          <Kpi Icon={ShoppingBag} label={t("Pesanan")} value={fmtNum(sum(rows, (r) => r.orders))} />
+          <Kpi Icon={Eye} label="Views" value={fmtNum(sum(rows, (r) => r.views))} />
+          <Kpi Icon={Users} label={t("Penonton")} value={fmtNum(sum(rows, (r) => r.viewers))} />
+          <Kpi Icon={Clock} label={t("Jam LIVE")} value={t("{h}j {m}m", hoursMins(sum(rows, liveSecs)))} />
         </div>
         {goTab && rows.length > 0 && (
           <p className="flex text-xs">
@@ -1173,9 +1201,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
     ) },
     { key: "src", label: t("Sumber"), get: (r) => t(r.source), render: (r) => r.source === "Iklan"
       ? <span className="chip bg-sky-100 text-sky-800" title={r.campaign_name ?? ""}><Megaphone className="h-3 w-3" aria-hidden="true" />{t("Iklan")}</span>
-      : r.source === "Organik"
-        ? <span className="chip bg-yellow-100 text-yellow-800"><ShoppingBag className="h-3 w-3" aria-hidden="true" />{t("Organik")}</span>
-        : <span className="chip bg-slate-100 text-slate-600" title={t("Sambung GMV Max dahulu")}>{t("Iklan belum disambung")}</span> },
+      : <span className="chip bg-yellow-100 text-yellow-800"><ShoppingBag className="h-3 w-3" aria-hidden="true" />{t("Organik")}</span> },
     { key: "gmv", label: t("GMV kedai"), get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
     { key: "adg", label: t("GMV iklan"), get: (r) => r.ad_gmv, fmt: "rm", right: true, total: true },
     { key: "adc", label: t("Spend iklan"), get: (r) => r.ad_cost, fmt: "rm", right: true, total: true },
@@ -1201,7 +1227,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <div className="space-y-4">
       <ShopTodayCard goTab={goTab} quiet />
-      <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
+      <ShopFrame res={res} goTab={goTab} from={from} to={to} lives uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
         {(d) => {
           const off = adsOff(d);
           const all = d.rows ?? [];
@@ -1244,14 +1270,14 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
                 </>}
               </div>
               <DataTable title={t("Setiap LIVE kedai")} subtitle={t("{n} daripada {total} LIVE", { n: rows.length, total: all.length })} rows={rows}
-                cols={keepCols(cols, off, ["src"])}
+                cols={keepCols(cols, off)}
                 csvName={`kedai-live-${from}_${to}.csv`} minWidth={off ? 900 : 1320} rowKey={(r) => r.live_id}
                 defaultSort={{ key: "date", dir: -1 }}
                 rowClass={(r) => (r.gap_hours.length ? "bg-red-50/40" : "")}
                 empty={t("Tiada LIVE kedai dalam julat ini (LIVE hari ini disenaraikan dalam ~10 minit).")} />
               <Note>
                 {off
-                  ? t("Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate; LIVE hari ini disenaraikan dalam ~10 minit dan angkanya sementara sehingga esok. Tanda Iklan / Organik, spend dan jurang iklan hanya dikira selepas iklan GMV Max disambung dan disegerakkan (tab Sambungan) — tanpa data iklan, sesuatu LIVE tidak boleh dikatakan organik.")
+                  ? t("Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate; LIVE hari ini disenaraikan dalam ~10 minit dan angkanya sementara sehingga esok.")
                   : t("Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate. Dipadankan dengan LIVE GMV Max ikut ID LIVE, atau akaun TikTok + masa bertindih. Tiada spend GMV Max = Organik. Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Jurang iklan = jam dalam LIVE tanpa spend kempen selepas iklan sudah berjalan (laporan GMV Max ikut jam); sebab hanya dinyatakan jika ada dalam data (bajet harian habis / kempen DISABLE / tiada kempen).")}
               </Note>
             </>
@@ -1299,17 +1325,15 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
         const off = adsOff(d);
         const rows = d.rows ?? [];
         const gmv = sum(rows, (r) => r.gmv), spend = sum(rows, (r) => r.ad_cost), adGmv = sum(rows, (r) => r.ad_gmv);
-        const na = t("Sambung GMV Max dahulu");
         return (
           <>
-            {off && <AdsOffHint goTab={goTab} />}
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+            {off && <AdsHint goTab={goTab} />}
+            <div className={`grid grid-cols-2 gap-3 md:grid-cols-3 ${off ? "xl:grid-cols-4" : "xl:grid-cols-5"}`}>
               <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(rows.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: rows.length })} />
               <Kpi Icon={Store} label={t("GMV produk (kedai)")} value={fmtRM(gmv)} cur={gmv} prev={d.prev.gmv} />
               {off ? <>
-                <Kpi Icon={Wallet} label={t("Spend GMV Max")} value="—" sub={na} />
-                <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value="—" sub={na} />
-                <Kpi Icon={Sprout} label={t("Organik (anggaran)")} value="—" sub={na} />
+                <Kpi Icon={ShoppingBag} label={t("Pesanan")} value={fmtNum(sum(rows, (r) => r.orders))} cur={sum(rows, (r) => r.orders)} prev={d.prev.orders} />
+                <Kpi Icon={Percent} label="CTR" value={fmtPct(pct(sum(rows, (r) => r.clicks), sum(rows, (r) => r.impressions)))} sub={t("Klik ÷ impressions")} />
               </> : <>
                 <Kpi Icon={Wallet} label={t("Spend GMV Max")} value={fmtRM(spend)} cur={spend} prev={d.prev.spend} neutral />
                 <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value={fmtRM(adGmv)} sub={t("{p} daripada GMV produk", { p: fmtPct(Math.min(100, pct(adGmv, gmv))) })} />
@@ -1363,12 +1387,12 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
         const promoted = all.filter((r) => r.ad_cost > 0);
         return (
           <>
-            {off && <AdsOffHint goTab={goTab} />}
+            {off && <AdsHint goTab={goTab} />}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(all.length)} />
               <Kpi Icon={Store} label={t("GMV video")} value={fmtRM(sum(all, (r) => r.gmv))} />
               {off
-                ? <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value="—" sub={t("Sambung GMV Max dahulu")} />
+                ? <Kpi Icon={ShoppingBag} label={t("Pesanan SKU")} value={fmtNum(sum(all, (r) => r.sku_orders))} />
                 : <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value={fmtNum(promoted.length)} sub={`GMV ${fmtRM(sum(promoted, (r) => r.gmv))}`} />}
               <Kpi Icon={Eye} label="Views" value={fmtNum(sum(all, (r) => r.views))} />
             </div>
@@ -1672,5 +1696,165 @@ export function ShopConnectCard() {
         <span>{t("Data dari TikTok Shop Analytics —")} <TrendingUp className="inline h-3 w-3" aria-hidden="true" /> {t("GMV, LIVE, video, produk;")} <Users className="inline h-3 w-3" aria-hidden="true" /> {t("tiada maklumat pembeli disimpan.")}</span>
       </p>
     </div>
+  );
+}
+
+/* ── Sales · LIVE / Product from shop data (no GMV Max yet) ─────── */
+
+export function ShopSalesDaily({ kind, goTab }: { kind: "LIVE" | "PRODUCT"; goTab: (k: string) => void }) {
+  const t = useT();
+  const { from, to } = useRange();
+  const live = kind === "LIVE";
+  const res = useShop<SummaryResp>("summary", from, to);
+  const lv = useJson<LivesResp>(live ? `/api/brand/shop?view=lives&from=${from}&to=${to}` : null);
+  return (
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={live ? ["shop", "live AFFILIATE"] : ["shop"]}
+      what={live ? "jualan LIVE seluruh kedai" : "jualan video & kad produk seluruh kedai"}>
+      {(d) => {
+        const rows = d.rows ?? [];
+        const p = d.prev;
+        const shopGmv = sum(rows, (r) => r.gmv);
+        if (live) {
+          const per = new Map<string, { n: number; views: number; viewers: number; orders: number }>();
+          for (const l of lv.data?.rows ?? []) {
+            const a = per.get(l.date) ?? { n: 0, views: 0, viewers: 0, orders: 0 };
+            a.n += 1; a.views += l.views; a.viewers += l.viewers; a.orders += l.orders;
+            per.set(l.date, a);
+          }
+          type Line = DayRow & { n: number; views: number; viewers: number; lorders: number };
+          const lines: Line[] = rows.map((r) => { const a = per.get(r.date); return { ...r, n: a?.n ?? 0, views: a?.views ?? 0, viewers: a?.viewers ?? 0, lorders: a?.orders ?? 0 }; });
+          const gmv = sum(rows, (r) => r.live_gmv);
+          const cols: Col<Line>[] = [
+            { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
+            { key: "gmv", label: "GMV LIVE", get: (r) => r.live_gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
+            { key: "creator", label: t("LIVE creator"), get: (r) => r.creator_live_gmv, fmt: "rm", right: true, total: true },
+            { key: "seller", label: t("LIVE kedai"), get: (r) => r.seller_live_gmv, fmt: "rm", right: true, total: true },
+            { key: "share", label: t("% GMV kedai"), get: (r) => pct(r.live_gmv, r.gmv), render: (r) => fmtPct(pct(r.live_gmv, r.gmv)), right: true },
+            { key: "n", label: "LIVE", get: (r) => r.n, fmt: "num", right: true, total: true },
+            { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
+            { key: "viewers", label: t("Penonton"), get: (r) => r.viewers, fmt: "num", right: true, total: true },
+            { key: "orders", label: t("Pesanan LIVE"), get: (r) => r.lorders, fmt: "num", right: true, total: true },
+          ];
+          return (
+            <>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+                <Kpi Icon={Radio} label="GMV LIVE" value={fmtRM(gmv)} cur={gmv} prev={p.live_gmv} sub={t("{p} daripada GMV kedai", { p: fmtPct(pct(gmv, shopGmv)) })} />
+                <Kpi Icon={Users} label={t("LIVE creator")} value={fmtRM(sum(rows, (r) => r.creator_live_gmv))} />
+                <Kpi Icon={Store} label={t("LIVE kedai")} value={fmtRM(sum(rows, (r) => r.seller_live_gmv))} />
+                <Kpi Icon={Radio} label="LIVE" value={fmtNum(sum(lines, (r) => r.n))} />
+                <Kpi Icon={Eye} label="Views" value={fmtNum(sum(lines, (r) => r.views))} />
+              </div>
+              <SpendGmvChart gmvOnly title={t("GMV LIVE harian — seluruh kedai (RM)")}
+                periods={daysIn(d.shop?.data_from && d.shop.data_from > from ? d.shop.data_from : from, to).map((day) => {
+                  const r = lines.find((x) => x.date === day);
+                  return { key: day, label: dayLabel(day), spend: 0, gmv: r?.live_gmv ?? 0, note: r ? `${r.n} LIVE` : undefined };
+                })} />
+              <DataTable title={t("Sales · LIVE — ikut hari (TikTok Shop)")} rows={lines} cols={cols} csvName={`sales-live-kedai-${from}_${to}.csv`}
+                minWidth={980} rowKey={(r) => r.date} defaultSort={{ key: "date", dir: -1 }}
+                empty={t("Tiada data kedai dalam julat ini (analitik TikTok Shop ialah T+1).")} />
+              <Note>
+                {t("Sumber: TikTok Shop Analytics — GMV LIVE seluruh kedai sehari (semua sumber, organik + iklan; LIVE creator = affiliate, LIVE kedai = akaun rasmi / marketing). Bilangan LIVE, views, penonton & pesanan dari senarai LIVE kedai.")}
+              </Note>
+            </>
+          );
+        }
+        type PLine = DayRow & { prod: number };
+        const lines: PLine[] = rows.map((r) => ({ ...r, prod: r.video_gmv + r.card_gmv }));
+        const prod = sum(lines, (r) => r.prod);
+        const cols: Col<PLine>[] = [
+          { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
+          { key: "prod", label: t("Video + kad produk"), get: (r) => r.prod, fmt: "rm", right: true, total: true, className: "font-semibold" },
+          { key: "video", label: t("GMV video"), get: (r) => r.video_gmv, fmt: "rm", right: true, total: true },
+          { key: "cv", label: t("Video creator"), get: (r) => r.creator_video_gmv, fmt: "rm", right: true, total: true },
+          { key: "sv", label: t("Video kedai"), get: (r) => r.seller_video_gmv, fmt: "rm", right: true, total: true },
+          { key: "card", label: t("Kad produk"), get: (r) => r.card_gmv, fmt: "rm", right: true, total: true },
+          { key: "share", label: t("% GMV kedai"), get: (r) => pct(r.prod, r.gmv), render: (r) => fmtPct(pct(r.prod, r.gmv)), right: true },
+          { key: "orders", label: t("Pesanan kedai"), get: (r) => r.orders, fmt: "num", right: true, total: true },
+        ];
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Kpi Icon={PackageSearch} label={t("Video + kad produk")} value={fmtRM(prod)} sub={t("{p} daripada GMV kedai", { p: fmtPct(pct(prod, shopGmv)) })} />
+              <Kpi Icon={Video} label={t("GMV video")} value={fmtRM(sum(rows, (r) => r.video_gmv))} />
+              <Kpi Icon={CreditCard} label={t("Kad produk")} value={fmtRM(sum(rows, (r) => r.card_gmv))} />
+              <Kpi Icon={Store} label={t("GMV kedai")} value={fmtRM(shopGmv)} cur={shopGmv} prev={p.gmv} />
+            </div>
+            <SpendGmvChart gmvOnly title={t("GMV video + kad produk harian — seluruh kedai (RM)")}
+              periods={daysIn(d.shop?.data_from && d.shop.data_from > from ? d.shop.data_from : from, to).map((day) => {
+                const r = lines.find((x) => x.date === day);
+                return { key: day, label: dayLabel(day), spend: 0, gmv: r?.prod ?? 0 };
+              })} />
+            <DataTable title={t("Sales · Product — ikut hari (TikTok Shop)")} rows={lines} cols={cols} csvName={`sales-product-kedai-${from}_${to}.csv`}
+              minWidth={980} rowKey={(r) => r.date} defaultSort={{ key: "date", dir: -1 }}
+              empty={t("Tiada data kedai dalam julat ini (analitik TikTok Shop ialah T+1).")} />
+            <Note>
+              {t("Sumber: TikTok Shop Analytics — GMV video & kad produk seluruh kedai sehari (semua sumber, organik + iklan), setara Sales · Product GMV Max (video + kad produk). Jualan LIVE tidak termasuk.")}
+            </Note>
+          </>
+        );
+      }}
+    </ShopFrame>
+  );
+}
+
+/* ── Produk & Video Terbaik from shop data (no GMV Max yet) ─────── */
+
+export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
+  const t = useT();
+  const { from, to } = useRange();
+  const res = useShop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number } }>("products", from, to);
+  const vr = useJson<ShopBase & { rows: VideoRow[] }>(`/api/brand/shop?view=videos&from=${from}&to=${to}`);
+  const pCols: Col<ProductRow>[] = [
+    { key: "title", label: t("Produk"), get: (r) => r.title, render: (r) => (
+      <span className="block max-w-[300px]">
+        <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.product_id}</span>
+        <span className="block font-mono text-[11px] text-muted-fg">{r.product_id}</span>
+      </span>
+    ) },
+    { key: "gmv", label: t("GMV kedai"), get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
+    { key: "orders", label: t("Pesanan"), get: (r) => r.orders, fmt: "num", right: true, total: true },
+    { key: "items", label: t("Item terjual"), get: (r) => r.items_sold, fmt: "num", right: true, total: true },
+    { key: "ctr", label: "CTR", get: (r) => pct(r.clicks, r.impressions), render: (r) => fmtPct(pct(r.clicks, r.impressions)), right: true },
+  ];
+  const vCols: Col<VideoRow>[] = [
+    { key: "title", label: "Video", get: (r) => r.title, render: (r) => (
+      <span className="block max-w-[280px]">
+        <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.video_id}</span>
+        <span className="block truncate text-xs text-muted-fg">@{r.creator || "—"}{r.author_type ? ` · ${accLabel(t, r.author_type)}` : ""}</span>
+      </span>
+    ) },
+    { key: "prod", label: t("Produk"), get: (r) => r.product_name, render: (r) => <span className="block max-w-[180px] truncate text-xs" title={r.product_name ?? ""}>{r.product_name || "—"}</span> },
+    { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
+    { key: "sku", label: t("Pesanan SKU"), get: (r) => r.sku_orders, fmt: "num", right: true, total: true },
+    { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
+  ];
+  return (
+    <ShopFrame res={res} goTab={goTab} from={from} to={to} uses={["products", "videos"]} what="produk & video terbaik seluruh kedai">
+      {(d) => {
+        const products = [...(d.rows ?? [])].sort((a, b) => b.gmv - a.gmv);
+        const videos = [...(vr.data?.rows ?? [])].sort((a, b) => b.gmv - a.gmv);
+        const pGmv = sum(products, (r) => r.gmv);
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(products.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: products.length })} />
+              <Kpi Icon={Store} label={t("GMV produk (kedai)")} value={fmtRM(pGmv)} cur={pGmv} prev={d.prev.gmv} />
+              <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(videos.length)} />
+              <Kpi Icon={TrendingUp} label={t("GMV video")} value={fmtRM(sum(videos, (r) => r.gmv))} />
+            </div>
+            <DataTable title={t("Produk terbaik (ikut GMV)")} subtitle={t("10 teratas daripada {n}", { n: products.length })} rows={products.slice(0, 10)} cols={pCols}
+              csvName={`produk-terbaik-kedai-${from}_${to}.csv`} minWidth={760} rowKey={(r) => r.product_id} />
+            {vr.loading && !vr.data ? <Loading /> : (
+              <DataTable title={t("Video terbaik (ikut GMV)")} subtitle={t("10 teratas daripada {n}", { n: videos.length })} rows={videos.slice(0, 10)} cols={vCols}
+                csvName={`video-terbaik-kedai-${from}_${to}.csv`} minWidth={820} rowKey={(r) => r.video_id} />
+            )}
+            <Note>
+              {t("Sumber: TikTok Shop Analytics — prestasi produk dan video seluruh kedai (semua sumber, organik + iklan, termasuk affiliate). Senarai penuh di Produk Kedai & Video Kedai.")}
+            </Note>
+            <ShopLinks goTab={goTab} />
+          </>
+        );
+      }}
+    </ShopFrame>
   );
 }

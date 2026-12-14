@@ -231,15 +231,10 @@ export const EN_SHOP: Record<string, string> = {
   "Tiada LIVE kedai dalam julat ini (LIVE hari ini disenaraikan dalam ~10 minit).":
     "No shop LIVEs in this range (today's LIVEs are listed within ~10 minutes).",
   // GMV Max not connected / not synced: no Organik vs Iklan split (lib/shopJoin adsReady).
-  "Iklan GMV Max belum disambung — pecahan Organik vs Iklan, spend dan jurang iklan dipaparkan selepas GMV Max disambung dan disegerakkan.":
-    "GMV Max ads aren't connected — the Organic vs Ads split, spend and ad gaps appear once GMV Max is connected and synced.",
   "Sambung GMV Max": "Connect GMV Max",
-  "Sambung GMV Max dahulu": "Connect GMV Max first",
   "Iklan belum disambung": "Ads not connected",
   "GMV kedai {g} · {n} item": "Shop GMV {g} · {n} items",
   "GMV kedai {g}": "Shop GMV {g}",
-  "Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate; LIVE hari ini disenaraikan dalam ~10 minit dan angkanya sementara sehingga esok. Tanda Iklan / Organik, spend dan jurang iklan hanya dikira selepas iklan GMV Max disambung dan disegerakkan (tab Sambungan) — tanpa data iklan, sesuatu LIVE tidak boleh dikatakan organik.":
-    "LIVE list from TikTok Shop Analytics (Get Shop LIVE Performance List) for official, marketing & affiliate accounts; today's LIVEs are listed within ~10 minutes and their numbers are provisional until the next day. The Ads / Organic label, spend and ad gaps are only worked out once GMV Max ads are connected and synced (Connections tab) — without ad data a LIVE can't be called organic.",
   "Belum ada bacaan hari ini — dikemas kini setiap ~10 minit.": "No reading yet today — updated every ~10 min.",
   "Seluruh kedai hari ini (semua sumber)": "Whole shop today (all sources)",
   "GMV kedai hari ini ikut jam": "Shop GMV today by hour",
@@ -345,4 +340,99 @@ export const EN_SHOP: Record<string, string> = {
   "Video — seluruh kedai": "Videos — whole shop",
   "Video dari TikTok Shop Analytics (Get Shop Video Performance List, semua jenis akaun termasuk affiliate — top 200 sehari). \"Iklan\" = video yang sama ada spend dalam laporan kreatif GMV Max pada julat ini.":
     "Videos from TikTok Shop Analytics (Get Shop Video Performance List, all account types including affiliate — top 200 a day). \"Ads\" = the same video has spend in the GMV Max creative report in this range.",
+
+  // ── Shop mode (TikTok Shop connected, GMV Max not): shop data on every tab, one ads hint
+  "Spend & ROAS keluar selepas GMV Max disambung.": "Spend & ROAS appear after GMV Max is connected.",
+  "Tersedia selepas GMV Max disambung": "Available after GMV Max is connected",
+  "Tab ini ialah data iklan GMV Max (kempen, spend, ROAS). Data TikTok Shop anda ada di tab LIVE, Sales, Produk & Kreatif dan Overall.":
+    "This tab is GMV Max ad data (campaigns, spend, ROAS). Your TikTok Shop data is in the LIVE, Sales, Products & Creative and Overall tabs.",
+  "LIVE hari ini dikemas kini setiap ~10 minit; angkanya sementara sehingga esok.":
+    "Today's LIVEs update every ~10 minutes; their numbers are provisional until the next day.",
+  "Senarai LIVE dari TikTok Shop Analytics (Get Shop LIVE Performance List) untuk akaun rasmi, marketing & affiliate; LIVE hari ini disenaraikan dalam ~10 minit dan angkanya sementara sehingga esok.":
+    "LIVE list from TikTok Shop Analytics (Get Shop LIVE Performance List) for official, marketing & affiliate accounts; today's LIVEs are listed within ~10 minutes and their numbers are provisional until the next day.",
+  "Klik ÷ impressions": "Clicks ÷ impressions",
+  "Creator video": "Video creators",
+  "Slot 20 minit perlukan LIVE dari akaun rasmi atau marketing kedai sendiri. Semua {n} LIVE kedai ini dalam julat ini ialah LIVE affiliate — TikTok tidak memberi data seminit untuk LIVE affiliate.":
+    "20-minute slots need LIVEs from the shop's own official or marketing accounts. All {n} shop LIVEs in this range are affiliate LIVEs — TikTok gives no per-minute data for affiliate LIVEs.",
+  "Lihat setiap LIVE di Report LIVE →": "See every LIVE in LIVE Report →",
+
+  // ── Sales · Live / Product from the shop (no GMV Max)
+  "GMV LIVE": "LIVE GMV",
+  "LIVE creator": "Creator LIVE",
+  "% GMV kedai": "% of shop GMV",
+  "Pesanan LIVE": "LIVE orders",
+  "GMV LIVE harian — seluruh kedai (RM)": "Daily LIVE GMV — whole shop (RM)",
+  "Sales · LIVE — ikut hari (TikTok Shop)": "Sales · LIVE — by day (TikTok Shop)",
+  "Sumber: TikTok Shop Analytics — GMV LIVE seluruh kedai sehari (semua sumber, organik + iklan; LIVE creator = affiliate, LIVE kedai = akaun rasmi / marketing). Bilangan LIVE, views, penonton & pesanan dari senarai LIVE kedai.":
+    "Source: TikTok Shop Analytics — whole-shop LIVE GMV per day (all sources, organic + ads; creator LIVE = affiliate, shop LIVE = official / marketing accounts). LIVE count, views, viewers & orders come from the shop LIVE list.",
+  "Video + kad produk": "Video + product card",
+  "Video creator": "Creator videos",
+  "Video kedai": "Shop videos",
+  "Pesanan kedai": "Shop orders",
+  "GMV video + kad produk harian — seluruh kedai (RM)": "Daily video + product card GMV — whole shop (RM)",
+  "Sales · Product — ikut hari (TikTok Shop)": "Sales · Product — by day (TikTok Shop)",
+  "Sumber: TikTok Shop Analytics — GMV video & kad produk seluruh kedai sehari (semua sumber, organik + iklan), setara Sales · Product GMV Max (video + kad produk). Jualan LIVE tidak termasuk.":
+    "Source: TikTok Shop Analytics — whole-shop video & product card GMV per day (all sources, organic + ads), the counterpart of Sales · Product in GMV Max (video + product card). LIVE sales are not included.",
+  "10 teratas daripada {n}": "Top 10 of {n}",
+  "Sumber: TikTok Shop Analytics — prestasi produk dan video seluruh kedai (semua sumber, organik + iklan, termasuk affiliate). Senarai penuh di Produk Kedai & Video Kedai.":
+    "Source: TikTok Shop Analytics — whole-shop product and video performance (all sources, organic + ads, including affiliates). Full lists in Shop Products & Shop Videos.",
+
+  // ── Masa Terbaik from the shop
+  "Peta haba kedai: hari × jam (GMV kedai, semua sumber)": "Shop heatmap: day × hour (shop GMV, all sources)",
+  "Top 3 slot kedai (ikut GMV kedai)": "Top 3 shop slots (by shop GMV)",
+  "{n} LIVE bermula · {d} hari berdata": "{n} LIVEs started · {d} days with data",
+  "{n} LIVE bermula": "{n} LIVEs started",
+  "Sumber: TikTok Shop Analytics — GMV seluruh kedai ikut jam (semua sumber, organik + iklan; TikTok beri 7 hari terakhir, sistem simpan setiap hari sejak sambungan), dijumlah ikut hari-dalam-minggu × jam. Nombor dalam petak = bilangan LIVE kedai yang bermula pada jam itu.":
+    "Source: TikTok Shop Analytics — whole-shop GMV by hour (all sources, organic + ads; TikTok gives the last 7 days, the system keeps every day since connecting), summed by day of week × hour. The number in a cell = shop LIVEs that started in that hour.",
+
+  // ── Tindakan Hari Ini from the shop (lib/shopActions)
+  "Peraturan (data TikTok Shop sahaja): LIVE tanpa jualan = akaun LIVE ≥ 2 jam dalam julat dengan GMV kedai RM0 · Akaun LIVE terbaik = GMV sejam tertinggi (≥ 2 LIVE, ≥ 2 jam, GMV ≥ RM300) · Jam laku tanpa LIVE = antara 6 jam paling laku (GMV kedai ikut jam) tanpa LIVE kedai berjalan · Produk laris = 3 produk teratas ikut GMV · Video laku = video dengan GMV ≥ RM200 (5 teratas). Amaran iklan (spend tanpa GMV, ROI bawah sasaran, jurang iklan) muncul selepas GMV Max disambung.":
+    "Rules (TikTok Shop data only): LIVE with no sales = a LIVE account with ≥ 2 hours in the range and RM0 shop GMV · Best LIVE account = highest GMV per hour (≥ 2 LIVEs, ≥ 2 hours, GMV ≥ RM300) · Selling hour with no LIVE = one of the 6 best-selling hours (shop GMV by hour) with no shop LIVE running · Best-selling product = top 3 products by GMV · Selling video = videos with GMV ≥ RM200 (top 5). Ad alerts (spend with no GMV, ROI below target, ad gaps) appear once GMV Max is connected.",
+  "LIVE tanpa jualan": "LIVE with no sales",
+  "{n} LIVE · {h} jam · GMV kedai RM0 · {views} views · akaun {type}": "{n} LIVE · {h} hours · shop GMV RM0 · {views} views · {type} account",
+  "LIVE berjalan lama tanpa jualan — semak produk yang dipin, harga/voucher dan skrip host akaun ini.":
+    "Long LIVEs with no sales — check this account's pinned products, prices/vouchers and host script.",
+  "Akaun LIVE terbaik": "Best LIVE account",
+  "{n} LIVE · {h} jam · GMV kedai {gmv} · {perHour} sejam · akaun {type}": "{n} LIVE · {h} hours · shop GMV {gmv} · {perHour} an hour · {type} account",
+  "GMV sejam tertinggi dalam julat — tambah slot LIVE untuk akaun ini atau tiru format LIVE-nya.":
+    "Highest GMV per hour in the range — add LIVE slots for this account or copy its LIVE format.",
+  "Jam laku tanpa LIVE": "Selling hour with no LIVE",
+  "GMV kedai {gmv} pada jam ini ({d} hari berdata) · tiada LIVE kedai berjalan pada jam ini dalam julat":
+    "Shop GMV {gmv} in this hour ({d} days with data) · no shop LIVE ran in this hour in the range",
+  "Jam ini antara yang paling laku tanpa sebarang LIVE — jadualkan LIVE pada slot ini.":
+    "One of the best-selling hours with no LIVE at all — schedule a LIVE in this slot.",
+  "Produk laris": "Best-selling product",
+  "GMV kedai {gmv} · {orders} pesanan · ID {id}": "Shop GMV {gmv} · {orders} orders · ID {id}",
+  "Antara produk paling laku — pastikan stok cukup, pin dalam LIVE dan minta creator buat lebih banyak video.":
+    "One of the best-selling products — keep stock up, pin it in LIVEs and ask creators for more videos.",
+  "Video laku": "Selling video",
+  "creator @{c} · GMV kedai {gmv} · {views} views · ID {id}": "creator @{c} · shop GMV {gmv} · {views} views · ID {id}",
+  "Video ini menjual — minta creator buat video serupa; selepas GMV Max disambung, ia calon untuk diiklankan.":
+    "This video sells — ask the creator for similar videos; once GMV Max is connected, it's a candidate to promote.",
+
+  // ── LIVE Sekarang wall · Report LIVE / Ringkasan from the shop
+  "Tiada LIVE sedang berjalan": "No LIVE on air right now",
+  "TikTok Shop menyenaraikan LIVE kedai setiap ~10 minit — kad LIVE muncul di sini sebaik TikTok melaporkannya.":
+    "TikTok Shop lists the shop's LIVEs every ~10 minutes — a LIVE card appears here as soon as TikTok reports it.",
+  "Tamat hari ini": "Ended today",
+  "{n} LIVE · terbaru di atas": "{n} LIVE · newest first",
+  "Belum ada LIVE yang tamat hari ini.": "No LIVE has ended today yet.",
+  "Senarai LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics, dikemas kini setiap ~10 minit; angka hari ini sementara sehingga esok.":
+    "Shop LIVE list (official, marketing & affiliate) from TikTok Shop Analytics, updated every ~10 minutes; today's numbers are provisional until the next day.",
+  "Status LIVE (ONGOING/END), spend & ROAS terus dari laporan GMV Max TikTok.":
+    "LIVE status (ONGOING/END), spend & ROAS come straight from TikTok's GMV Max report.",
+  "Halaman ini dimuat semula setiap 60 saat.": "This page refreshes every 60 seconds.",
+  "Iklan GMV Max": "GMV Max ads",
+  "Tiada iklan": "No ads",
+  "Tempoh setakat ini": "Duration so far",
+  "Item": "Items",
+  "Report LIVE — setiap sesi (TikTok Shop)": "LIVE Report — every session (TikTok Shop)",
+  "Tiada LIVE kedai dalam julat ini.": "No shop LIVEs in this range.",
+  "Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga GMV Max disambung.":
+    "Every shop LIVE (official, marketing & affiliate) from TikTok Shop Analytics. The WhatsApp format uses shop View & GMV; Spend & ROAS are \"—\" until GMV Max is connected.",
+  "LIVE kedai — GMV ikut hari (RM)": "Shop LIVEs — GMV by day (RM)",
+  "LIVE kedai — GMV ikut minggu (RM)": "Shop LIVEs — GMV by week (RM)",
+  "LIVE kedai — GMV ikut bulan (RM)": "Shop LIVEs — GMV by month (RM)",
+  "LIVE kedai ikut tempoh": "Shop LIVEs by period",
+  "Top akaun LIVE (ikut GMV)": "Top LIVE accounts (by GMV)",
 };

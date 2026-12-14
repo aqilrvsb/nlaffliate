@@ -26,10 +26,8 @@ import { decryptToken } from "@/lib/tiktokAds";
  * mode: off | preview (built + logged, nothing sent) | send.
  * Gateway rules (PeningBot): POST /api/send device_id + number (group JID) + message; status:false
  * = failure; retry only "device not connected" / "device is starting", never a timeout (a send
- * is not idempotent). The device id is the credential, server-side only, never logged or
- * returned: each report has its own (device_enc, AES-GCM, set by the brand in Profile), or —
- * when admin allowed it (default_device) — the default PeningBot admin device (env
- * PENINGBOT_WA_DEVICE or the setting peningbot_wa_device).
+ * is not idempotent). Each brand's report sends from its own PeningBot instance (device_enc,
+ * AES-GCM; set by the brand in Profile, shown only to that brand); never logged.
  */
 
 export const WA_GATEWAY_DEFAULT = "https://dev-muse-automaton-production.up.railway.app";
@@ -46,9 +44,8 @@ export type WaReportCfg = {
   mode: "off" | "preview" | "send"; anchor: string | null; sent: number; final_report: boolean;
   /** "Produk" for every block; empty = the catalogue brand named in the campaign (as Report LIVE). */
   product: string | null;
-  /** The brand's own PeningBot device id (encrypted); null = the default device if allowed. */
+  /** The brand's PeningBot instance (device) id, encrypted; null = not set (nothing is sent). */
   device_enc: string | null;
-  default_device: boolean;
 };
 type DataCfg = Pick<WaReportCfg, "brand_user_id" | "accounts" | "product">;
 export type Item = {
@@ -199,30 +196,22 @@ export function majorityStart(onAir: Item[]): number {
 
 /* ── Gateway ─────────────────────────────────────────────────────── */
 
-/** The default PeningBot admin device. */
-export async function waDevice(): Promise<string | null> {
-  const v = (process.env.PENINGBOT_WA_DEVICE || (await getSetting("peningbot_wa_device")) || "").trim();
-  return v || null;
-}
 export async function waGateway(): Promise<string> {
   return ((await getSetting("peningbot_wa_url")) || process.env.PENINGBOT_WA_URL || WA_GATEWAY_DEFAULT).replace(/\/+$/, "");
 }
 
-/** The device a report sends from: its own, else the default one when allowed. */
-export async function cfgDevice(c: Pick<WaReportCfg, "device_enc" | "default_device">): Promise<{ device: string | null; source: "own" | "default" | "none" }> {
-  if (c.device_enc) {
-    try {
-      return { device: decryptToken(c.device_enc), source: "own" };
-    } catch {
-      return { device: null, source: "none" };
-    }
+/** The PeningBot instance a report sends from (null = not set / unreadable). */
+export function cfgDevice(c: Pick<WaReportCfg, "device_enc">): string | null {
+  if (!c.device_enc) return null;
+  try {
+    return decryptToken(c.device_enc);
+  } catch {
+    return null;
   }
-  const d = c.default_device ? await waDevice() : null;
-  return d ? { device: d, source: "default" } : { device: null, source: "none" };
 }
 
 /** Gateway status of a device (read-only): connected or not, and its WhatsApp number. */
-export async function deviceStatus(device: string): Promise<{ ok: boolean; known: boolean; status?: string; number?: string; error?: string }> {
+export async function deviceStatus(device: string): Promise<{ ok: boolean; known: boolean; status?: string; number?: string; name?: string; error?: string }> {
   try {
     const q = new URLSearchParams({ device_id: device });
     const res = await fetch(`${await waGateway()}/api/statusDevice?${q}`, { signal: AbortSignal.timeout(15_000), cache: "no-store" });
@@ -233,7 +222,10 @@ export async function deviceStatus(device: string): Promise<{ ok: boolean; known
     if (res.status === 404 || /invalid api key|expired|unknown device/i.test(msg))
       return { ok: false, known: false, error: "Device ID tidak dikenali oleh PeningBot" };
     if (!j?.status) return { ok: false, known: true, error: msg };
-    return { ok: true, known: true, status: String(j.data?.status ?? ""), number: j.data?.nomor ? String(j.data.nomor) : undefined };
+    return {
+      ok: true, known: true, status: String(j.data?.status ?? ""),
+      number: j.data?.nomor ? String(j.data.nomor) : undefined, name: j.data?.nama ? String(j.data.nama) : undefined,
+    };
   } catch {
     return { ok: false, known: true, error: "PeningBot tidak dapat dihubungi" };
   }
@@ -280,7 +272,7 @@ async function deliver(cfg: WaReportCfg, slot: string, text: string, lives: numb
     return { ok: true, detail: "preview" };
   }
   // The groups are independent: post to them at the same time (HTTP only, no DB pool use).
-  const { device } = await cfgDevice(cfg);
+  const device = cfgDevice(cfg);
   const results = await Promise.all(groups.map((g) => sendToGroup(device, g.jid, text).then((r) => ({ g, r }))));
   for (const { g, r } of results) await logSend(cfg, slot, g.jid, attempt, lives, r, text, cfg.mode);
   const bad = results.filter((x) => !x.r.ok);
@@ -294,7 +286,7 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
     .prepare(
       `SELECT id, brand_user_id, name, accounts, groups, mode,
               to_char(anchor, 'YYYY-MM-DD HH24:MI:SS') AS anchor, sent, final_report, product,
-              device_enc, default_device
+              device_enc
          FROM wa_live_reports WHERE mode <> 'off' ORDER BY id`
     )
     .all<WaReportCfg>();

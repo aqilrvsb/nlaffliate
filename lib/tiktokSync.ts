@@ -1,6 +1,7 @@
 import db from "@/lib/db";
 import { demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPersona";
-import { refreshAdAccounts } from "@/lib/adsAccounts";
+import { refreshAdAccounts, type AccountsResult } from "@/lib/adsAccounts";
+import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours } from "@/lib/fx";
 import { durationToSeconds } from "@/lib/format";
 import {
   TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
@@ -59,7 +60,7 @@ const T = {
     cols: [["advertiser_id", "text"], ["advertiser_name", "text"], ["store_id", "text"], ["campaign_id", "text"],
       ["campaign_name", "text"], ["room_id", "text"], ["tt_account_name", "text"], ["live_name", "text"],
       ["live_status", "text"], ["launched_at", "timestamp"], ["ended_at", "timestamp"], ["duration", "text"],
-      ["live_views", "numeric"], ["cost", "numeric"], ["gross_revenue", "numeric"], ["roi", "numeric"], ["orders", "int"]] as Col[],
+      ["live_views", "numeric"], ["cost", "numeric"], ["gross_revenue", "numeric"], ["roi", "numeric"], ["orders", "int"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
   camp: {
     table: "tiktok_gmv_campaign_daily", key: ["advertiser_id", "campaign_id", "stat_date"],
@@ -67,19 +68,19 @@ const T = {
       ["stat_date", "date"], ["campaign_name", "text"], ["operation_status", "text"], ["tt_account_name", "text"],
       ["bid_type", "text"], ["roas_bid", "numeric"], ["target_roi_budget", "numeric"], ["max_delivery_budget", "numeric"],
       ["cost", "numeric"], ["net_cost", "numeric"], ["orders", "int"], ["gross_revenue", "numeric"], ["roi", "numeric"],
-      ["live_views", "numeric"]] as Col[],
+      ["live_views", "numeric"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
   prod: {
     table: "tiktok_gmv_product_daily", key: ["advertiser_id", "campaign_id", "item_group_id", "stat_date"],
     cols: [["advertiser_id", "text"], ["store_id", "text"], ["campaign_id", "text"], ["item_group_id", "text"],
       ["stat_date", "date"], ["product_name", "text"], ["product_image_url", "text"], ["product_status", "text"],
-      ["cost", "numeric"], ["orders", "int"], ["gross_revenue", "numeric"], ["roi", "numeric"]] as Col[],
+      ["cost", "numeric"], ["orders", "int"], ["gross_revenue", "numeric"], ["roi", "numeric"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
   cre: {
     table: "tiktok_gmv_creative_daily", key: ["advertiser_id", "campaign_id", "item_group_id", "item_id", "stat_date"],
     cols: [["advertiser_id", "text"], ["store_id", "text"], ["campaign_id", "text"], ["item_group_id", "text"],
       ["item_id", "text"], ["stat_date", "date"], ["cost", "numeric"], ["orders", "int"], ["gross_revenue", "numeric"],
-      ["roi", "numeric"], ["product_impressions", "numeric"], ["product_clicks", "numeric"]] as Col[],
+      ["roi", "numeric"], ["product_impressions", "numeric"], ["product_clicks", "numeric"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
   attr: {
     table: "tiktok_gmv_creatives", key: ["advertiser_id", "campaign_id", "item_group_id", "item_id"],
@@ -110,22 +111,32 @@ const T = {
   hour: {
     table: "tiktok_live_hourly", key: ["advertiser_id", "campaign_id", "stat_hour"],
     cols: [["advertiser_id", "text"], ["campaign_id", "text"], ["stat_hour", "timestamp"], ["cost", "numeric"],
-      ["gross_revenue", "numeric"], ["orders", "int"], ["live_views", "numeric"]] as Col[],
+      ["gross_revenue", "numeric"], ["orders", "int"], ["live_views", "numeric"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
   ttam: {
     table: "tiktok_ttam_daily", key: ["advertiser_id", "stat_date"],
     cols: [["advertiser_id", "text"], ["stat_date", "date"], ["spend", "numeric"],
-      ["shop_gross_revenue", "numeric"], ["shop_purchases", "numeric"]] as Col[],
+      ["shop_gross_revenue", "numeric"], ["shop_purchases", "numeric"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
 };
 type TKey = keyof typeof T;
 const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" = "update") =>
-  bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo, rows, mode);
+  bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo,
+    MONEY[T[t].table] ? rows.map((r) => (r.currency ? r : { ...r, currency: HOME_CURRENCY, raw: null })) : rows, mode);
+/** Real sync: rows of ONE ad account, converted to RM when it bills in another currency. */
+const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" = "update") =>
+  put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);
 
 /* ── Real sync ─────────────────────────────────────────────────────── */
 
-type Link = { advertiser_id: string; advertiser_name: string | null; store_id: string };
-type SyncCtx = { bid: number; token: string; deadline: number; errors: string[]; rooms: number };
+type Link = { advertiser_id: string; advertiser_name: string | null; store_id: string; currency?: string | null; timezone?: string | null };
+type SyncCtx = {
+  bid: number; token: string; deadline: number; errors: string[]; rooms: number;
+  /** Ad accounts billing in another currency → the brand's fixed rate (1 MYR = per_myr). */
+  fx: Map<string, { currency: string; per_myr: number }>;
+  /** Ad account → its UTC offset (report hours are in the account's own timezone). */
+  tz: Map<string, number>;
+};
 
 const left = (c: SyncCtx) => c.deadline - Date.now();
 const day10 = (v: unknown) => String(v ?? "").slice(0, 10);
@@ -176,7 +187,7 @@ async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from
       });
     }
   }
-  await put("camp", c.bid, false, rows);
+  await putFx(c, "camp", l.advertiser_id, rows);
   return rows;
 }
 
@@ -219,7 +230,7 @@ async function pullRooms(
   }
   // A back-fill chunk only sees part of a LIVE that crosses its edge, so it
   // never overwrites a row the regular window already wrote.
-  c.rooms += await put("rooms", c.bid, false, rows, backfill ? "nothing" : "update");
+  c.rooms += await putFx(c, "rooms", l.advertiser_id, rows, backfill ? "nothing" : "update");
 }
 
 /** LIVE campaign level per hour (stat_time_hour allows a 1-day range only). */
@@ -231,18 +242,21 @@ async function pullHourly(c: SyncCtx, l: Link, day: string) {
     filtering: { gmv_max_promotion_types: ["LIVE"] },
   });
   const rows: Row[] = [];
+  // stat_time_hour is in the ad account's own timezone (e.g. Asia/Jakarta = UTC+7) → Malaysia time.
+  const shift = (8 - (c.tz.get(l.advertiser_id) ?? 8)) * 3600_000;
   for (const r of list) {
     const m = r.metrics ?? {};
     const cid = String(r.dimensions?.campaign_id ?? "");
-    const hour = parseWall(r.dimensions?.stat_time_hour);
-    if (!cid || !hour) continue;
+    const at = parseWall(r.dimensions?.stat_time_hour);
+    if (!cid || !at) continue;
+    const hour = new Date(at.getTime() + shift);
     const row = {
       advertiser_id: l.advertiser_id, campaign_id: cid, stat_hour: ts(hour),
       cost: num(m.cost), gross_revenue: num(m.gross_revenue), orders: Math.round(num(m.orders)), live_views: num(m.live_views),
     };
     if (row.cost || row.gross_revenue || row.orders || row.live_views) rows.push(row);
   }
-  await put("hour", c.bid, false, rows);
+  await putFx(c, "hour", l.advertiser_id, rows);
 }
 
 /** Product level for ONE campaign (one ID dimension → product_name is returned). */
@@ -268,7 +282,7 @@ async function pullProducts(c: SyncCtx, l: Link, cid: string, from: string, to: 
       });
     }
   }
-  await put("prod", c.bid, false, rows);
+  await putFx(c, "prod", l.advertiser_id, rows);
   return rows;
 }
 
@@ -301,7 +315,7 @@ async function pullCreatives(c: SyncCtx, l: Link, cids: string[], gids: string[]
             product_impressions: nn(m.product_impressions), product_clicks: nn(m.product_clicks),
           });
         }
-        await put("cre", c.bid, false, rows);
+        await putFx(c, "cre", l.advertiser_id, rows);
       }
     }
   }
@@ -327,7 +341,7 @@ async function pullTtam(c: SyncCtx, advertiserId: string, from: string, to: stri
       });
     }
   }
-  await put("ttam", c.bid, false, rows);
+  await putFx(c, "ttam", advertiserId, rows);
 }
 
 const ALL_STATUSES = [
@@ -594,11 +608,21 @@ const CHUNK_DAYS = 7;
 async function syncReal(bid: number, token: string, st: SyncState, budgetMs: number) {
   const links = await db
     .prepare(
-      `SELECT advertiser_id, advertiser_name, store_id FROM tiktok_ads_links
-        WHERE brand_user_id = ? AND selected AND store_id <> ''`
+      `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
+        WHERE brand_user_id = ? AND selected AND store_id <> ''
+        ORDER BY gmv_max_available DESC, advertiser_name`
     )
     .all<Link>(bid);
-  const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], rooms: 0 };
+  const rates = await rateMap(bid);
+  const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], rooms: 0, fx: new Map(), tz: new Map() };
+  for (const l of links) {
+    c.tz.set(l.advertiser_id, tzOffsetHours(l.timezone));
+    if (l.currency && l.currency !== HOME_CURRENCY && rates.has(l.currency))
+      c.fx.set(l.advertiser_id, { currency: l.currency, per_myr: rates.get(l.currency)! });
+  }
+  // Never store another currency's figures as RM: no rate → that account is skipped.
+  const usable = links.filter((l) => !l.currency || l.currency === HOME_CURRENCY || c.fx.has(l.advertiser_id));
+  links.splice(0, links.length, ...usable);
   if (!links.length) return c;
 
   const now = nowMYT();
@@ -614,34 +638,66 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
     await syncCreativeAttrs(c);
     await set("last_deep_sync_at = now()");
   }
-  if (left(c) > 15000) await syncPosts(c, links, today);
+  // 2) History: walk back 90 days per linked ad account (each keeps its own cursor), before the
+  //    posts snapshot so a busy run still moves it forward.
+  if (st.history_status !== "done" && left(c) > 12000) await pullHistory(c, links, st, today, set);
 
-  // 2) Once a day: re-pull day-7..day-2 so late attribution / net cost settle.
+  // 3) Once a day: re-pull day-7..day-2 so late attribution / net cost settle.
   if (st.week_due && left(c) > 15000) {
     const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -2), { rooms: true, hourlyDays: [], deep: true, backfill: false });
     if (ok2) await set("last_week_sync_at = now()");
   }
+  if (left(c) > 15000) await syncPosts(c, links, today);
+  return c;
+}
 
-  // 3) First connection: walk back 90 days, one 7-day chunk per run.
-  if (st.history_status !== "done" && left(c) > 15000) {
-    const target = st.history_from ?? addDays(today, -HISTORY_DAYS);
-    const end = st.history_cursor ? addDays(st.history_cursor, -1) : addDays(today, -2);
-    if (end < target) {
-      await set("history_status = 'done'");
+/**
+ * One history step per linked ad account while time is left. A chunk is
+ * CHUNK_DAYS days; one that does not finish in the run's time is halved next
+ * time (down to 1 day), and a single day that still does not fit twice is
+ * kept as pulled so far and passed — so the history can never get stuck.
+ */
+async function pullHistory(
+  c: SyncCtx, links: Link[], st: SyncState, today: string,
+  set: (sql: string, ...args: unknown[]) => Promise<unknown>
+) {
+  const target = st.history_from ?? addDays(today, -HISTORY_DAYS);
+  const hourFloor = addDays(today, -HOURLY_HISTORY_DAYS);
+  const todo = await db
+    .prepare(
+      `SELECT advertiser_id, store_id, to_char(history_cursor, 'YYYY-MM-DD') AS cursor, history_chunk, history_fails
+         FROM tiktok_ads_links
+        WHERE brand_user_id = ? AND selected AND store_id <> '' AND NOT history_done
+        ORDER BY gmv_max_available DESC, history_cursor DESC NULLS FIRST`
+    )
+    .all<{ advertiser_id: string; store_id: string; cursor: string | null; history_chunk: number; history_fails: number }>(c.bid);
+  const upd = (h: { advertiser_id: string; store_id: string }, sql: string, ...args: unknown[]) =>
+    db.prepare(`UPDATE tiktok_ads_links SET ${sql} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`)
+      .run(...args, c.bid, h.advertiser_id, h.store_id);
+  let open = todo.length;
+  for (const h of todo) {
+    const l = links.find((x) => x.advertiser_id === h.advertiser_id && x.store_id === h.store_id);
+    if (!l) continue; // e.g. its currency has no rate any more
+    if (left(c) < 12000) break;
+    const end = h.cursor ? addDays(h.cursor, -1) : addDays(today, -2);
+    if (end < target) { await upd(h, "history_done = true"); open--; continue; }
+    const chunk = Math.min(CHUNK_DAYS, Math.max(1, Number(h.history_chunk) || CHUNK_DAYS));
+    const start = addDays(end, -(chunk - 1)) < target ? target : addDays(end, -(chunk - 1));
+    const hourly: string[] = [];
+    for (let d = end; d >= start; d = addDays(d, -1)) if (d >= hourFloor) hourly.push(d);
+    const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true });
+    if (ok || (chunk === 1 && h.history_fails >= 2)) {
+      if (!ok) c.errors.push(`Sejarah ${l.advertiser_name ?? l.advertiser_id} ${start}: sebahagian sahaja (masa tamat)`);
+      const done = start <= target;
+      await upd(h, "history_cursor = ?::date, history_done = ?, history_fails = 0", start, done);
+      if (done) open--;
+    } else if (chunk > 1) {
+      await upd(h, "history_chunk = ?, history_fails = 0", Math.floor(chunk / 2));
     } else {
-      const start = addDays(end, -(CHUNK_DAYS - 1)) < target ? target : addDays(end, -(CHUNK_DAYS - 1));
-      const hourFloor = addDays(today, -HOURLY_HISTORY_DAYS);
-      const hourly: string[] = [];
-      for (let d = end; d >= start; d = addDays(d, -1)) if (d >= hourFloor) hourly.push(d);
-      const ok3 = await pullWindow(c, links, start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true });
-      if (ok3) {
-        await set("history_cursor = ?::date, history_status = ?", start, start <= target ? "done" : "running");
-      } else {
-        await set("history_status = 'running'");
-      }
+      await upd(h, "history_fails = history_fails + 1");
     }
   }
-  return c;
+  await set("history_status = ?", open > 0 ? "running" : "done");
 }
 
 /**
@@ -660,9 +716,7 @@ export async function syncBrand(
           to_char(history_from, 'YYYY-MM-DD') AS history_from,
           (last_deep_sync_at IS NULL OR last_deep_sync_at < now() - interval '55 minutes') AS deep_due,
           (last_week_sync_at IS NULL OR last_week_sync_at < now() - interval '20 hours') AS week_due,
-          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')
-            AND NOT EXISTS (SELECT 1 FROM tiktok_ads_links l
-                             WHERE l.brand_user_id = tiktok_ads_connections.brand_user_id)) AS accounts_due`
+          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due`
     )
     .get<SyncState>(brandUserId);
   if (!st) return { ok: true, rooms: 0, skipped: true };
@@ -676,7 +730,7 @@ export async function syncBrand(
       if (!tiktokConfigured()) throw new Error("TIKTOK_ADS_APP_ID / TIKTOK_ADS_SECRET belum ditetapkan.");
       if (!st.access_token_enc) throw new Error("Tiada token — sila sambung semula.");
       const token = decryptToken(st.access_token_enc);
-      if (st.accounts_due) await refreshAdAccounts(brandUserId, token).catch(() => null);
+      if (st.accounts_due) await relinkAdAccounts(brandUserId, token).catch(() => null);
       const c = await syncReal(brandUserId, token, st, budgetMs);
       rooms = c.rooms;
       if (c.errors.length) error = [...new Set(c.errors)].join(" · ").slice(0, 300);
@@ -731,7 +785,47 @@ export async function purgeBrandTikTok(brandUserId: number) {
 }
 
 /** A new pair was ticked: walk the 90-day history again (upserts are idempotent). */
-export async function restartHistory(brandUserId: number) {
+/**
+ * Re-list ad accounts and auto-link them to the Seller Center shop, then
+ * apply the change: unlinked pairs lose their synced rows, newly linked ones
+ * get the 90-day history pulled.
+ */
+export async function relinkAdAccounts(bid: number, token: string, fallbackIds: string[] = []): Promise<AccountsResult> {
+  const r = await refreshAdAccounts(bid, token, fallbackIds);
+  for (const u of r.unlinked) await purgePair(bid, u.advertiser_id, u.store_id);
+  if (r.newlyLinked.length) await restartHistory(bid, r.newlyLinked);
+  return r;
+}
+
+/**
+ * A brand saved (perMyr > 0) or deleted (null) its fixed rate for one
+ * currency: RM figures are re-derived from the stored raw values at once, and
+ * that currency's ad accounts are linked / unlinked to match.
+ */
+export async function applyRate(bid: number, currency: string, perMyr: number | null) {
+  if (perMyr) {
+    await recomputeCurrency(bid, currency, perMyr);
+    const woke = await db
+      .prepare(
+        `UPDATE tiktok_ads_links SET selected = true, link_status = 'linked'
+          WHERE brand_user_id = ? AND currency = ? AND link_status = 'no_rate' AND store_id <> ''
+          RETURNING advertiser_id, store_id`
+      )
+      .all<{ advertiser_id: string; store_id: string }>(bid, currency);
+    if (woke.length) await restartHistory(bid, woke);
+  } else {
+    const off = await db
+      .prepare(
+        `UPDATE tiktok_ads_links SET selected = false, link_status = 'no_rate'
+          WHERE brand_user_id = ? AND currency = ? AND link_status = 'linked' RETURNING advertiser_id, store_id`
+      )
+      .all<{ advertiser_id: string; store_id: string }>(bid, currency);
+    for (const o of off) await purgePair(bid, o.advertiser_id, o.store_id);
+  }
+}
+
+/** Pull the 90-day history again — for the given (newly linked) pairs only, or every pair. */
+export async function restartHistory(brandUserId: number, pairs?: { advertiser_id: string; store_id: string }[]) {
   await db
     .prepare(
       `UPDATE tiktok_ads_connections
@@ -741,6 +835,10 @@ export async function restartHistory(brandUserId: number) {
         WHERE brand_user_id = ? AND NOT demo`
     )
     .run(brandUserId);
+  const reset = `UPDATE tiktok_ads_links SET history_cursor = NULL, history_done = false, history_chunk = ${CHUNK_DAYS}, history_fails = 0
+                   WHERE brand_user_id = ?`;
+  if (!pairs) await db.prepare(reset).run(brandUserId);
+  else for (const p of pairs) await db.prepare(`${reset} AND advertiser_id = ? AND store_id = ?`).run(brandUserId, p.advertiser_id, p.store_id);
 }
 
 /* ── DEMO MODE ─────────────────────────────────────────────────────── */
@@ -1141,9 +1239,11 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
   for (const a of ADV) {
     await db
       .prepare(
-        `INSERT INTO tiktok_ads_links (brand_user_id, advertiser_id, advertiser_name, store_id, store_name, gmv_max_available, selected)
-         VALUES (?, ?, ?, 'DEMO-STORE-001', ?, true, true)
-         ON CONFLICT (brand_user_id, advertiser_id, store_id) DO UPDATE SET advertiser_name = EXCLUDED.advertiser_name, store_name = EXCLUDED.store_name`
+        `INSERT INTO tiktok_ads_links (brand_user_id, advertiser_id, advertiser_name, store_id, store_name, gmv_max_available, selected,
+                                       timezone, currency, link_status)
+         VALUES (?, ?, ?, 'DEMO-STORE-001', ?, true, true, 'Asia/Kuala_Lumpur', 'MYR', 'linked')
+         ON CONFLICT (brand_user_id, advertiser_id, store_id) DO UPDATE SET advertiser_name = EXCLUDED.advertiser_name, store_name = EXCLUDED.store_name,
+           timezone = EXCLUDED.timezone, currency = EXCLUDED.currency, link_status = EXCLUDED.link_status`
       )
       .run(brandUserId, a.id, a.name, T.storeName);
   }

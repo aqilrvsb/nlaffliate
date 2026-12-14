@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { decryptToken, tiktokConfigured } from "@/lib/tiktokAds";
-import { refreshAdAccounts } from "@/lib/adsAccounts";
-import { restartHistory } from "@/lib/tiktokSync";
+import { relinkAdAccounts } from "@/lib/tiktokSync";
 import { serverT, serverText } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -27,13 +26,13 @@ export async function POST() {
   if (!tiktokConfigured()) return NextResponse.json({ error: t("App TikTok belum dikonfigurasi di server.") }, { status: 503 });
   if (!conn.access_token_enc) return NextResponse.json({ error: t("Tiada token — sila sambung semula.") }, { status: 409 });
 
-  const r = await refreshAdAccounts(ctx.brandUserId, decryptToken(conn.access_token_enc));
-  if (r.autoSelected) await restartHistory(ctx.brandUserId);
+  const r = await relinkAdAccounts(ctx.brandUserId, decryptToken(conn.access_token_enc));
   if (r.error && r.advertisers === 0) return NextResponse.json({ error: serverText(r.error) }, { status: 502 });
   return NextResponse.json({
     ok: true, ...r,
     note: r.advertisers === 0
       ? t("TikTok: tiada akaun iklan untuk akaun ini.")
-      : `${t(r.advertisers === 1 ? "1 akaun iklan" : "{n} akaun iklan", { n: r.advertisers })} · ${t(r.stores === 1 ? "1 kedai GMV Max" : "{n} kedai GMV Max", { n: r.stores })}`,
+      : `${t(r.advertisers === 1 ? "1 akaun iklan" : "{n} akaun iklan", { n: r.advertisers })} · ${t(r.stores === 1 ? "1 kedai GMV Max" : "{n} kedai GMV Max", { n: r.stores })} · ${
+          r.shops ? t("{n} dipadankan dengan kedai anda", { n: r.linked }) : t("Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.")}`,
   });
 }

@@ -3,6 +3,7 @@ import { tiktokConfigured } from "@/lib/tiktokAds";
 import { demoAllowed, syncBrand } from "@/lib/tiktokSync";
 import { serverText } from "@/lib/i18nServer";
 import { adsReady } from "@/lib/shopJoin";
+import { fxInfo } from "@/lib/fx";
 
 /**
  * What every Brand data response starts with: TikTok app status, the
@@ -36,7 +37,7 @@ const CONN_SQL = `
          (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes') AS stale
     FROM tiktok_ads_connections c WHERE brand_user_id = ?`;
 
-export async function loadBrandBase(bid: number) {
+export async function loadBrandBase(bid: number, range?: { from: string; to: string }) {
   let conn = await db.prepare(CONN_SQL).get<BrandConn & { stale: boolean; data_from: string | null }>(bid);
   // DEMO rows are rebuilt relative to "now" so LIVE Sekarang stays alive.
   // Real accounts are synced by the cron only.
@@ -63,6 +64,8 @@ export async function loadBrandBase(bid: number) {
     demo_allowed: await demoAllowed(bid),
     shop_active: !!shop?.ok,
     ads_ready,
+    // Ad accounts billing in another currency: converted at the brand's fixed rate (≈), or not counted (no rate).
+    fx: conn && !conn.demo ? await fxInfo(bid, range) : null,
     data_from: conn?.data_from ?? null,
     connection: conn
       ? {

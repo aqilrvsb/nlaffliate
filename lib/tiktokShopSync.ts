@@ -479,6 +479,8 @@ export async function purgeShopAll(bid: number) {
   await purgeShopData(bid);
   await db.prepare("DELETE FROM tiktok_shop_shops WHERE brand_user_id = ?").run(bid);
   await db.prepare("DELETE FROM tiktok_shop_connections WHERE brand_user_id = ?").run(bid);
+  // Ad accounts are linked by this shop's id: re-match them on the next sync run.
+  await db.prepare("UPDATE tiktok_ads_connections SET accounts_checked_at = NULL WHERE brand_user_id = ? AND NOT demo").run(bid);
 }
 
 /** Another shop picked: start the 90-day history again for it. */
@@ -493,6 +495,8 @@ export async function restartShopHistory(bid: number) {
         WHERE brand_user_id = ?`
     )
     .run(bid);
+  // Ad accounts are linked by this shop's id: re-match them on the next sync run.
+  await db.prepare("UPDATE tiktok_ads_connections SET accounts_checked_at = NULL WHERE brand_user_id = ? AND NOT demo").run(bid);
 }
 
 /* ── DEMO (BRD-001 only) ────────────────────────────────────────── */

@@ -71,6 +71,8 @@ export async function attachShop(bid: number, t: SealedToken, shops: ClaimShop[]
       )
       .run(bid, s.id, s.name, s.region, s.seller_type, s.code, s.cipher, pick?.id === s.id);
   }
+  // Ad accounts are linked by this shop's id: re-match them on the next sync run.
+  await db.prepare("UPDATE tiktok_ads_connections SET accounts_checked_at = NULL WHERE brand_user_id = ? AND NOT demo").run(bid);
   return pick;
 }
 

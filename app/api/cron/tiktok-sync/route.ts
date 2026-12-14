@@ -42,7 +42,7 @@ async function handle(req: Request) {
     .prepare(
       `SELECT brand_user_id FROM tiktok_ads_connections
         WHERE last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes'
-        ORDER BY last_sync_at NULLS FIRST LIMIT 25`
+        ORDER BY demo, last_sync_at NULLS FIRST LIMIT 25`
     )
     .all<{ brand_user_id: number }>();
 

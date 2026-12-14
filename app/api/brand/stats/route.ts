@@ -90,7 +90,7 @@ export async function GET(req: Request) {
   const type = url.searchParams.get("type") === "PRODUCT" ? "PRODUCT" : "LIVE";
   const [pf, pt] = prevRange(from, to);
 
-  const base = await loadBrandBase(bid);
+  const base = await loadBrandBase(bid, { from, to });
   if (!base.connection || (base.shop_active && !base.ads_ready)) {
     // No GMV Max data (not linked / no ad account picked yet), TikTok Shop connected: Tindakan from
     // shop data alone; other views are GMV Max only.

@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { encryptToken, exchangeAuthCode, tiktokConfigured, verifyState } from "@/lib/tiktokAds";
-import { refreshAdAccounts } from "@/lib/adsAccounts";
-import { purgeBrandData, syncBrand } from "@/lib/tiktokSync";
+import { purgeBrandData, relinkAdAccounts, syncBrand } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,7 +59,8 @@ export async function GET(req: Request) {
 
   // Lists ad accounts + GMV Max stores and records TikTok's real answer
   // (count + request_id, or the error) so Sambungan never hides an API error.
-  const r = await refreshAdAccounts(bid, token, advIds).catch(() => null);
-  if (r?.autoSelected) await syncBrand(bid).catch(() => null);
+  // …and links every ad account whose GMV Max store is the brand's Seller Center shop.
+  const r = await relinkAdAccounts(bid, token, advIds).catch(() => null);
+  if (r && r.linked > 0) await syncBrand(bid).catch(() => null);
   return back("connected=1");
 }

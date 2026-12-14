@@ -1,5 +1,6 @@
 import db from "@/lib/db";
-import { TikTokError, listAdvertisers, listGmvMaxStores } from "@/lib/tiktokAds";
+import { TikTokError, getAdvertiserInfo, listAdvertisers, listGmvMaxStores } from "@/lib/tiktokAds";
+import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 
 /**
  * List the ad accounts (and their GMV Max stores) a TikTok for Business token
@@ -7,11 +8,21 @@ import { TikTokError, listAdvertisers, listGmvMaxStores } from "@/lib/tiktokAds"
  * answer on the connection (accounts_info / accounts_error), so the UI can
  * tell a real "0 ad accounts" apart from an API error — "TikTok menolak: …".
  *
+ * Which pairs are used is NOT picked by hand any more: every ad account whose
+ * GMV Max store list contains the shop connected in Seller Center (same
+ * shop_id) is linked — GMV Max available or not, since report reads work on
+ * both. An account billing in another currency is linked only while the brand
+ * has a fixed rate for it (Profile → Currency Convert); its figures are
+ * converted to RM (lib/fx.ts). Pairs for other shops are never linked.
+ *
  * Used by the OAuth callback, the "Semak semula akaun iklan" button, and the
- * cron (hourly while a real connection still has no ad accounts).
+ * cron (hourly) — via relinkAdAccounts() in tiktokSync, which also purges
+ * unlinked pairs and back-fills newly linked ones.
  */
+export type LinkStatus = "linked" | "other_shop" | "no_rate" | "no_store" | "no_shop" | "unknown";
 export type AccountsResult = {
-  advertisers: number; stores: number; usable: number; autoSelected: boolean;
+  advertisers: number; stores: number; linked: number; shops: number;
+  newlyLinked: { advertiser_id: string; store_id: string }[]; unlinked: { advertiser_id: string; store_id: string }[];
   info: string; error: string | null;
 };
 
@@ -51,35 +62,66 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
       pairs.push({ adv: a.advertiser_id, advName: a.advertiser_name, store: s.store_id, storeName: s.store_name, ok: s.is_gmv_max_available });
   }
   const stores = pairs.filter((p) => p.store).length;
-  const usable = pairs.filter((p) => p.store && p.ok);
-  if (advertisers.length) info += ` · ${stores} kedai GMV Max (${usable.length} boleh dipilih)`;
 
-  // Upsert, keeping whatever the brand already ticked.
-  for (const p of pairs) {
-    await db
-      .prepare(
-        `INSERT INTO tiktok_ads_links (brand_user_id, advertiser_id, advertiser_name, store_id, store_name, gmv_max_available, selected)
-         VALUES (?, ?, ?, ?, ?, ?, false)
-         ON CONFLICT (brand_user_id, advertiser_id, store_id) DO UPDATE
-           SET advertiser_name = EXCLUDED.advertiser_name, store_name = EXCLUDED.store_name,
-               gmv_max_available = EXCLUDED.gmv_max_available`
-      )
-      .run(bid, p.adv, p.advName, p.store, p.storeName, p.ok);
-  }
-
-  // Exactly one usable pair and nothing ticked yet: tick it.
-  let autoSelected = false;
-  if (usable.length === 1) {
-    const ticked = await db
-      .prepare("SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND selected LIMIT 1")
-      .get(bid);
-    if (!ticked) {
-      await db
-        .prepare("UPDATE tiktok_ads_links SET selected = true WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?")
-        .run(bid, usable[0].adv, usable[0].store);
-      autoSelected = true;
+  // Each ad account's own timezone + billing currency.
+  let meta = new Map<string, { timezone: string | null; currency: string | null }>();
+  if (advertisers.length) {
+    try {
+      meta = await getAdvertiserInfo(token, advertisers.map((a) => a.advertiser_id));
+    } catch (e: any) {
+      errors.push(`Zon waktu / mata wang akaun iklan: ${why(e)}`);
     }
   }
+  // The shop(s) connected in Seller Center decide which pairs are linked.
+  const shops = new Set(
+    (await db
+      .prepare(
+        `SELECT s.shop_id FROM tiktok_shop_shops s
+           JOIN tiktok_shop_connections c ON c.brand_user_id = s.brand_user_id AND c.revoked_at IS NULL AND NOT c.demo
+          WHERE s.brand_user_id = ? AND s.selected`
+      )
+      .all<{ shop_id: string }>(bid)).map((r) => String(r.shop_id))
+  );
+  const rates = await rateMap(bid);
+  const before = new Map(
+    (await db
+      .prepare("SELECT advertiser_id, store_id, selected FROM tiktok_ads_links WHERE brand_user_id = ?")
+      .all<{ advertiser_id: string; store_id: string; selected: boolean }>(bid)).map((r) => [`${r.advertiser_id}|${r.store_id}`, r.selected])
+  );
+
+  let linked = 0;
+  const newlyLinked: { advertiser_id: string; store_id: string }[] = [];
+  const unlinked: { advertiser_id: string; store_id: string }[] = [];
+  for (const p of pairs) {
+    const m = meta.get(p.adv);
+    const cur = m?.currency ?? null;
+    const was = before.get(`${p.adv}|${p.store}`) ?? false;
+    let status: LinkStatus;
+    let selected: boolean;
+    if (!p.store) { status = "no_store"; selected = false; }
+    // No shop to match against (yet): change nothing, so a brief Seller Center gap never drops data.
+    else if (!shops.size) { status = "no_shop"; selected = was; }
+    else if (!shops.has(p.store)) { status = "other_shop"; selected = false; }
+    else if (!cur) { status = "unknown"; selected = was; }
+    else if (cur === HOME_CURRENCY || rates.has(cur)) { status = "linked"; selected = true; }
+    else { status = "no_rate"; selected = false; }
+    if (selected) linked++;
+    if (selected && !was) newlyLinked.push({ advertiser_id: p.adv, store_id: p.store });
+    if (!selected && was) unlinked.push({ advertiser_id: p.adv, store_id: p.store });
+    await db
+      .prepare(
+        `INSERT INTO tiktok_ads_links (brand_user_id, advertiser_id, advertiser_name, store_id, store_name, gmv_max_available,
+                                       selected, timezone, currency, link_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (brand_user_id, advertiser_id, store_id) DO UPDATE
+           SET advertiser_name = EXCLUDED.advertiser_name, store_name = EXCLUDED.store_name,
+               gmv_max_available = EXCLUDED.gmv_max_available, selected = EXCLUDED.selected,
+               timezone = COALESCE(EXCLUDED.timezone, tiktok_ads_links.timezone),
+               currency = COALESCE(EXCLUDED.currency, tiktok_ads_links.currency), link_status = EXCLUDED.link_status`
+      )
+      .run(bid, p.adv, p.advName, p.store, p.storeName, p.ok, selected, m?.timezone ?? null, cur, status);
+  }
+  if (advertisers.length) info += ` · ${stores} kedai GMV Max · ${linked} dipadankan dengan kedai anda`;
 
   const error = errors.length ? [...new Set(errors)].join(" · ").slice(0, 500) : null;
   await db
@@ -88,5 +130,5 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
         WHERE brand_user_id = ?`
     )
     .run(info.slice(0, 300), error, bid);
-  return { advertisers: advertisers.length, stores, usable: usable.length, autoSelected, info, error };
+  return { advertisers: advertisers.length, stores, linked, shops: shops.size, newlyLinked, unlinked, info, error };
 }

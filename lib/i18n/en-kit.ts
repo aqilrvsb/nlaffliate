@@ -43,4 +43,9 @@ export const EN_KIT: Record<string, string> = {
   // DataTable
   "Tiada data dalam julat tarikh ini.": "No data in this date range.",
   "Jumlah": "Total",
+  "Termasuk akaun iklan yang ditukar ke RM pada kadar tetap ({rates})": "Includes ad accounts converted to RM at a fixed rate ({rates})",
+  "≈ Angka iklan dalam RM termasuk akaun bermata wang lain yang ditukar pada kadar tetap: {rates}.": "≈ RM ad figures include accounts in another currency, converted at a fixed rate: {rates}.",
+  "Ubah di Profil → Tukaran Mata Wang": "Change it in Profile → Currency Convert",
+  "Akaun iklan {cur} tidak dikira.": "{cur} ad accounts are not counted.",
+  "Tetapkan kadar untuk {cur} di Profil → Tukaran Mata Wang": "Set a rate for {cur} in Profile → Currency Convert",
 };

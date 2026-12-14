@@ -66,11 +66,13 @@ export const EN_SERVER: Record<string, string> = {
   "{n} akaun iklan": "{n} ad accounts",
   "1 kedai GMV Max": "1 GMV Max shop",
   "{n} kedai GMV Max": "{n} GMV Max shops",
+  "Kod mata wang tidak sah (3 huruf, cth. IDR).": "Invalid currency code (3 letters, e.g. IDR).",
+  "Kadar mesti nombor lebih daripada 0.": "The rate must be a number above 0.",
+  "{n} dipadankan dengan kedai anda": "{n} matched to your shop",
+  "Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.": "Connect TikTok Shop first so we can find your ad accounts.",
   "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.":
     "Waiting for TikTok app approval — connecting opens as soon as it is approved.",
   "Akaun iklan tidak sah.": "Invalid ad account.",
-  "Akaun iklan tidak dijumpai.": "Ad account not found.",
-  "Kedai ini tiada GMV Max — tidak boleh dipilih.": "This shop has no GMV Max — it can't be selected.",
   "Segerak sedang berjalan atau belum bersambung.": "A sync is already running, or nothing is connected yet.",
 
   // ── /api/tiktok-shop/* ──
@@ -209,9 +211,16 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^advertiser\/get gagal; (\d+) ID akaun dari token$/, "advertiser/get failed; $1 account IDs from the token"],
   [/^1 kedai GMV Max \((\d+) boleh dipilih\)$/, "1 GMV Max shop ($1 selectable)"],
   [/^(\d+) kedai GMV Max \((\d+) boleh dipilih\)$/, "$1 GMV Max shops ($2 selectable)"],
+  [/^1 kedai GMV Max$/, "1 GMV Max shop"],
+  [/^(\d+) kedai GMV Max$/, "$1 GMV Max shops"],
+  [/^(\d+) dipadankan dengan kedai anda$/, "$1 matched to your shop"],
+  [/^Zon waktu \/ mata wang akaun iklan: (.*) \(kod (-?\d+)/, "Ad account time zone / currency: $1 (code $2"],
+  [/^Zon waktu \/ mata wang akaun iklan: /, "Ad account time zone / currency: "],
   // "Beg Kuning" post snapshot (tiktok_gmv_post_daily.error): one refused identity batch
   [/^kumpulan (\d+): (.*) \(kod (-?\d+)/, "batch $1: $2 (code $3"],
   [/^kumpulan (\d+): /, "batch $1: "],
+  // Per-account history step that ran out of time on a single day (lib/tiktokSync.ts pullHistory)
+  [/^Sejarah (.*) (\d{4}-\d{2}-\d{2}): sebahagian sahaja \(masa tamat\)$/, "History $1 $2: partial only (time ran out)"],
   // GMV Max sync steps: "<label>: masa tamat", then "<label>: <TikTok's message>"
   ...ADS_STEP_LABELS.map(([bm, en]): [RegExp, string] => [new RegExp(`^${bm}: masa tamat$`), `${en}: timed out`]),
   ...ADS_STEP_LABELS.map(([bm, en]): [RegExp, string] => [new RegExp(`^${bm}: `), `${en}: `]),

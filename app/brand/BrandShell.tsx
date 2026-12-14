@@ -7,7 +7,7 @@ import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
   Link2, ChevronDown, Siren, FileSpreadsheet, Trophy, CalendarClock, UserX, List, PackageSearch, CreditCard,
-  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
@@ -33,8 +33,24 @@ import {
 type LinkRow = {
   advertiser_id: string; advertiser_name: string | null; store_id: string; store_name: string | null;
   gmv_max_available: boolean; selected: boolean; rooms: number; last_row: string | null;
+  timezone?: string | null; currency?: string | null;
+  link_status?: "linked" | "other_shop" | "no_rate" | "no_store" | "no_shop" | "unknown" | null;
+  last_spend?: string | null; spend_30d?: number | null;
 };
-type RoomsResp = Base & { rooms?: Room[]; links?: LinkRow[]; prev?: Prev & { lives: number; views: number } };
+type RoomsResp = Base & {
+  rooms?: Room[]; links?: LinkRow[]; prev?: Prev & { lives: number; views: number };
+  shops?: { shop_id: string; shop_name: string | null }[]; rates?: { currency: string; per_myr: number }[];
+};
+/** "UTC+7" for an IANA zone (the ad account's own report timezone). */
+function utcLabel(tz: string): string {
+  try {
+    const n = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "shortOffset" })
+      .formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? "";
+    return n.replace("GMT", "UTC") || tz;
+  } catch {
+    return tz;
+  }
+}
 type Cat = { id: number; name: string; own?: boolean };
 type TabDef = { key: string; label: string; icon: any; dated?: boolean };
 
@@ -1054,6 +1070,9 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   const [busy, setBusy] = useState<string | null>(null);
   const conn = data?.connection ?? null;
   const links = data?.links ?? [];
+  const shops = data?.shops ?? [];
+  const rates = data?.rates ?? [];
+  const shopNames = shops.map((s) => s.shop_name || s.shop_id).join(", ");
   const cbErr = params.get("err");
   // A real (non-demo) brand while the TikTok app is unapproved: nothing to connect yet.
   const pending = !configured && !data?.demo_allowed;
@@ -1123,23 +1142,6 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       setBusy(null);
     }
   }
-  async function pick(l: LinkRow, selected: boolean) {
-    setBusy(`${l.advertiser_id}:${l.store_id}`);
-    try {
-      const res = await fetch("/api/tiktok-ads/links", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ advertiser_id: l.advertiser_id, store_id: l.store_id, selected }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || t("Gagal."));
-      await reload();
-    } catch (e: any) {
-      await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
-    } finally {
-      setBusy(null);
-    }
-  }
-
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
 
@@ -1147,7 +1149,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
     <div className="space-y-4">
       {params.get("connected") === "1" && (
         <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />{t("Akaun iklan TikTok disambung. Tandakan akaun iklan & kedai milik brand anda di bawah.")}
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />{t("Akaun iklan TikTok disambung. Akaun iklan kedai anda dipadankan automatik — lihat senarai di bawah.")}
         </p>
       )}
       {cbErr && (
@@ -1245,7 +1247,9 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
               )}
               {!conn.demo && links.length > 0 && (conn.links_selected ?? 0) === 0 && (
                 <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  {t("Tiada akaun iklan dipilih lagi — tandakan pasangan akaun iklan & kedai anda dalam jadual di bawah untuk mula segerak.")}
+                  {shops.length
+                    ? t("Tiada akaun iklan dalam akaun TikTok for Business ini yang menjalankan GMV Max untuk {shop}.", { shop: shopNames })
+                    : t("Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.")}
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
@@ -1280,52 +1284,99 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       {conn && (
         <div className="glass overflow-x-auto rounded-2xl">
           <div className="border-b border-line px-4 py-3">
-            <p className="text-sm font-bold text-ink">{t("Akaun iklan & kedai GMV Max")}</p>
+            <p className="text-sm font-bold text-ink">
+              {shopNames ? t("Akaun iklan ditemui untuk {shop}", { shop: shopNames }) : t("Akaun iklan & kedai GMV Max")}
+            </p>
             <p className="text-xs text-muted-fg">
-              {t("Tandakan setiap pasangan (akaun iklan, kedai) milik brand anda. Segerak meliputi semua yang ditanda; report menjumlahkan semuanya.")}
+              {t("Dipadankan automatik ikut ID kedai TikTok Shop (Seller Center) — tiada pilihan manual. Report menjumlahkan semua akaun yang disambung; akaun bermata wang lain ditukar ke RM pada kadar tetap di Profil → Tukaran Mata Wang.")}
             </p>
           </div>
-          <table className="w-full min-w-[640px] text-sm">
+          {!conn.demo && !shops.length ? (
+            <p className="flex items-start gap-2 px-4 py-5 text-sm text-amber-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {t("Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.")}
+            </p>
+          ) : (
+          <table className="w-full min-w-[860px] text-sm">
             <thead className="text-left text-xs uppercase tracking-wide text-muted-fg">
               <tr>
-                <th className="px-4 py-2 font-semibold">{t("Guna")}</th>
                 <th className="px-4 py-2 font-semibold">{t("Akaun Iklan")}</th>
                 <th className="px-4 py-2 font-semibold">{t("Kedai (GMV Max)")}</th>
+                <th className="px-4 py-2 font-semibold">{t("Zon waktu · Mata wang")}</th>
+                <th className="px-4 py-2 font-semibold">{t("Status")}</th>
+                <th className="px-4 py-2 text-right font-semibold">{t("Spend 30 hari")}</th>
+                <th className="px-4 py-2 text-right font-semibold">{t("Spend terakhir")}</th>
                 <th className="px-4 py-2 text-right font-semibold">{t("LIVE disegerak")}</th>
               </tr>
             </thead>
             <tbody>
               {links.length === 0 ? (
-                <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-fg">{t("Tiada akaun iklan ditemui untuk akaun TikTok ini.")}</td></tr>
+                <tr><td colSpan={7} className="px-4 py-6 text-center text-muted-fg">{t("Tiada akaun iklan ditemui untuk akaun TikTok ini.")}</td></tr>
               ) : links.map((l) => {
-                const usable = !!l.store_id && l.gmv_max_available;
                 const k = `${l.advertiser_id}:${l.store_id}`;
+                const cur = l.currency || "MYR";
+                const foreign = cur !== "MYR";
+                const rate = rates.find((r) => r.currency === cur);
+                const status = l.link_status ?? (l.selected ? "linked" : null);
                 return (
-                  <tr key={k} className="border-t border-line/60">
+                  <tr key={k} className={`border-t border-line/60 ${l.selected ? "" : "text-muted-fg"}`}>
                     <td className="px-4 py-2.5">
-                      <input type="checkbox" checked={l.selected} disabled={!usable || busy === k}
-                        onChange={(e) => pick(l, e.target.checked)} aria-label={t("Guna {name}", { name: l.advertiser_name ?? l.advertiser_id })} />
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <p className="font-semibold text-ink">{l.advertiser_name || l.advertiser_id}</p>
+                      <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.advertiser_name || l.advertiser_id}</p>
                       <p className="font-mono text-xs text-muted-fg">{l.advertiser_id}</p>
                     </td>
                     <td className="px-4 py-2.5">
                       {l.store_id ? (
                         <>
-                          <p className="font-semibold text-ink">{l.store_name || l.store_id}</p>
+                          <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.store_name || l.store_id}</p>
                           <p className="font-mono text-xs text-muted-fg">
                             {l.store_id}{!l.gmv_max_available && ` · ${t("GMV Max tidak tersedia")}`}
                           </p>
                         </>
-                      ) : <span className="text-xs text-muted-fg">{t("Tiada kedai GMV Max")}</span>}
+                      ) : <span className="text-xs">{t("Tiada kedai GMV Max")}</span>}
                     </td>
+                    <td className="px-4 py-2.5 text-xs">
+                      <p>{l.timezone ? `${l.timezone} · ${utcLabel(l.timezone)}` : "—"}</p>
+                      <p className="font-semibold">{l.currency ?? "—"}</p>
+                    </td>
+                    <td className="px-4 py-2.5 text-xs">
+                      {status === "linked" ? (
+                        <>
+                          <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{foreign ? t("Disambung · ditukar") : t("Disambung")}</span>
+                          {!l.gmv_max_available && <p className="mt-1">{t("Laporan sahaja — GMV Max tidak tersedia untuk akaun ini")}</p>}
+                          {foreign && (
+                            <p className="mt-1">
+                              <Link href="/profile#currency" className="underline decoration-dotted hover:text-primary">
+                                {rate ? t("{cur} · ditukar pada 1 MYR = {rate} {cur}", { cur, rate: fmtNum(rate.per_myr) }) : t("{cur} · ditukar", { cur })}
+                              </Link>
+                            </p>
+                          )}
+                        </>
+                      ) : status === "no_rate" ? (
+                        <>
+                          <span className="chip bg-danger/10 text-danger">{t("Tidak dikira")}</span>
+                          <p className="mt-1">
+                            <Link href="/profile#currency" className="font-semibold text-danger underline">
+                              {t("Tetapkan kadar untuk {cur} di Profil → Tukaran Mata Wang", { cur })}
+                            </Link>
+                          </p>
+                        </>
+                      ) : status === "other_shop" ? <span>{t("Kedai lain — tidak disambung")}</span>
+                        : status === "no_store" ? <span>{t("Tiada kedai GMV Max")}</span>
+                        : status === "no_shop" ? <span>{t("Menunggu TikTok Shop disambung")}</span>
+                        : status === "unknown" ? <span>{t("Mata wang akaun belum diketahui — disemak setiap jam")}</span>
+                        : <span>—</span>}
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">
+                      {l.selected ? <span title={foreign && rate ? t("Ditukar dari {cur} pada 1 MYR = {rate} {cur}", { cur, rate: fmtNum(rate.per_myr) }) : undefined}>{foreign ? "≈ " : ""}{fmtRM(l.spend_30d ?? 0)}</span> : "—"}
+                    </td>
+                    <td className="px-4 py-2.5 text-right text-xs tabular-nums">{l.last_spend ? fmtDate(l.last_spend) : "—"}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{fmtNum(l.rooms)}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+          )}
         </div>
       )}
 
@@ -1336,7 +1387,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             <li>{inline(t("Kependaman data: laporan GMV Max mungkin lewat beberapa minit; {el} boleh lewat sehingga 11 jam."), <i>net cost</i>)}</li>
             <li>{inline(t('Sama ada {el} API sama dengan angka "views" di dashboard LIVE TikTok.'), <i>live_views</i>)}</li>
             <li>{t("Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.")}</li>
-            <li>{t("Zon waktu akaun iklan dianggap waktu Malaysia (UTC+8); mata wang dianggap MYR.")}</li>
+            <li>{t("Semua masa dalam waktu Malaysia (MYT): masa LIVE GMV Max ditukar dari UTC, jam laporan ditukar dari zon waktu setiap akaun iklan; akaun bermata wang lain ditukar ke RM pada kadar tetap di Profil → Tukaran Mata Wang.")}</li>
             <li>{t("Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.")}</li>
             <li>{t("TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.")}</li>
           </ul>

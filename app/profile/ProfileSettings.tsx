@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   UserRound, Phone, MapPin, Mail, Lock, Link2, Plus, Trash2,
-  Check, AlertCircle, ExternalLink, Loader2, ArrowLeft, MessageCircle, Pencil,
+  Check, AlertCircle, ExternalLink, Loader2, ArrowLeft, MessageCircle, Pencil, Coins,
 } from "lucide-react";
 import Link from "next/link";
 import { confirmDialog } from "@/lib/swal";
@@ -67,6 +67,7 @@ export default function ProfileSettings({ role }: { role: string }) {
       )}
       <PasswordCard />
       {role === "affiliate" && <TikTokProfilesCard />}
+      {(role === "brand" || role === "admin") && <CurrencyCard role={role} />}
     </div>
   );
 }
@@ -489,6 +490,198 @@ function TikTokProfilesCard() {
           {error && (
             <p className="mt-2 flex items-center gap-1.5 text-sm text-danger">
               <AlertCircle className="h-4 w-4" aria-hidden="true" />{error}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/* ── Currency Convert (brands; admin while acting as a brand) ─────── */
+
+type FxRate = { currency: string; per_myr: number; updated_at: string | null };
+type FxUse = { currency: string; accounts: number; linked: boolean; waiting: boolean };
+const SUGGESTED = ["IDR", "USD", "SGD", "THB", "PHP", "VND", "CNY", "EUR", "GBP"];
+const fmtRate = (n: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format(n);
+
+function CurrencyCard({ role }: { role: string }) {
+  const [d, setD] = useState<{ brand: string; staff_id: string; home: string; rates: FxRate[]; used: FxUse[] } | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const [edit, setEdit] = useState<string | null>(null);
+  const [val, setVal] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch("/api/brand/fx");
+      if (!r.ok) return setHidden(true); // not a brand context (e.g. admin not acting as a brand)
+      setD(await r.json());
+    } catch {
+      setHidden(true);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function save(currency: string, rate: string) {
+    const n = Number(String(rate).replace(/,/g, ""));
+    if (!/^[A-Z]{3}$/.test(currency)) return setMsg({ ok: false, text: "Currency code must be 3 letters, e.g. IDR." });
+    if (!(n > 0)) return setMsg({ ok: false, text: "The rate must be a number above 0." });
+    setBusy(true); setMsg(null);
+    try {
+      const r = await fetch("/api/brand/fx", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currency, per_myr: n }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "Save failed");
+      setD((p) => (p ? { ...p, rates: j.rates, used: j.used } : p));
+      setEdit(null); setAdding(false); setCode(""); setVal("");
+      setMsg({ ok: true, text: `Saved — figures in ${currency} are now converted at 1 MYR = ${fmtRate(n)} ${currency}.` });
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || "Save failed" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove(currency: string) {
+    const using = d?.used.find((u) => u.currency === currency && u.linked);
+    if (!(await confirmDialog({
+      title: `Delete the ${currency} rate?`,
+      text: using ? `${using.accounts} ad account(s) bill in ${currency}; they stop being counted until a rate is set again.` : undefined,
+      danger: true,
+    }))) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await fetch(`/api/brand/fx?currency=${currency}`, { method: "DELETE" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "Delete failed");
+      setD((p) => (p ? { ...p, rates: j.rates, used: j.used } : p));
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || "Delete failed" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (hidden) return null;
+  return (
+    <section className="card scroll-mt-24" id="currency">
+      <h2 className="mb-1 flex items-center gap-2 font-bold text-ink">
+        <Coins className="h-4 w-4 text-primary" aria-hidden="true" />
+        Currency Convert · Tukaran Mata Wang
+      </h2>
+      <p className="mb-4 text-sm text-muted-fg">
+        Fixed rates for TikTok ad accounts that bill in another currency. Their spend and gross revenue are shown in RM
+        at these rates (marked ≈); TikTok&apos;s original figures are kept, so changing a rate recomputes everything at once.
+        {d && <> Brand: <b className="text-ink">{d.brand}{d.staff_id ? ` · ${d.staff_id}` : ""}</b>{role === "admin" ? " (editing as admin)" : ""}.</>}
+      </p>
+      {!d ? (
+        <p className="flex items-center gap-2 text-sm text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Loading…</p>
+      ) : (
+        <>
+          <div className="overflow-x-auto rounded-xl border border-line">
+            <table className="w-full min-w-[480px] text-sm">
+              <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-fg">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Currency</th>
+                  <th className="px-3 py-2 font-semibold">1 MYR = ?</th>
+                  <th className="px-3 py-2 font-semibold">Updated</th>
+                  <th className="px-3 py-2 text-right font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.rates.length === 0 && !adding && (
+                  <tr><td colSpan={4} className="px-3 py-4 text-center text-muted-fg">No rates yet.</td></tr>
+                )}
+                {d.rates.map((r) => (
+                  <tr key={r.currency} className="border-t border-line/60">
+                    <td className="px-3 py-2 font-bold text-ink">{r.currency}</td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {edit === r.currency ? (
+                        <input className="input !py-1.5 w-36" inputMode="decimal" autoFocus value={val}
+                          onChange={(e) => setVal(e.target.value)} aria-label={`1 MYR in ${r.currency}`}
+                          onKeyDown={(e) => { if (e.key === "Enter") save(r.currency, val); if (e.key === "Escape") setEdit(null); }} />
+                      ) : <>{fmtRate(r.per_myr)} {r.currency} <span className="text-xs text-muted-fg">(fixed)</span></>}
+                    </td>
+                    <td className="px-3 py-2 text-xs text-muted-fg">{r.updated_at ? `${r.updated_at.slice(8, 10)}-${r.updated_at.slice(5, 7)}-${r.updated_at.slice(0, 4)} ${r.updated_at.slice(11)}` : "—"}</td>
+                    <td className="px-3 py-2 text-right">
+                      {edit === r.currency ? (
+                        <span className="inline-flex gap-1">
+                          <button className="btn !px-3 !py-1.5" disabled={busy} onClick={() => save(r.currency, val)}>
+                            {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}Save
+                          </button>
+                          <button className="btn-ghost !px-3 !py-1.5" disabled={busy} onClick={() => setEdit(null)}>Cancel</button>
+                        </span>
+                      ) : (
+                        <span className="inline-flex gap-1">
+                          <button className="btn-ghost !px-2.5 !py-1.5" disabled={busy} aria-label={`Edit ${r.currency}`}
+                            onClick={() => { setEdit(r.currency); setVal(String(r.per_myr)); setAdding(false); }}>
+                            <Pencil className="h-4 w-4" aria-hidden="true" />Edit
+                          </button>
+                          <button className="btn-ghost !px-2.5 !py-1.5 text-danger" disabled={busy} aria-label={`Delete ${r.currency}`}
+                            onClick={() => remove(r.currency)}>
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />Delete
+                          </button>
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {adding && (
+                  <tr className="border-t border-line/60">
+                    <td className="px-3 py-2">
+                      <input className="input !py-1.5 w-24 uppercase" maxLength={3} list="fx-codes" placeholder="USD" autoFocus
+                        value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))} aria-label="Currency code" />
+                      <datalist id="fx-codes">
+                        {SUGGESTED.filter((c) => !d.rates.some((r) => r.currency === c)).map((c) => <option key={c} value={c} />)}
+                      </datalist>
+                    </td>
+                    <td className="px-3 py-2">
+                      <input className="input !py-1.5 w-36" inputMode="decimal" placeholder="e.g. 0.21" value={val}
+                        onChange={(e) => setVal(e.target.value)} aria-label="Units per 1 MYR"
+                        onKeyDown={(e) => { if (e.key === "Enter") save(code, val); }} />
+                    </td>
+                    <td />
+                    <td className="px-3 py-2 text-right">
+                      <span className="inline-flex gap-1">
+                        <button className="btn !px-3 !py-1.5" disabled={busy} onClick={() => save(code, val)}>
+                          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}Save
+                        </button>
+                        <button className="btn-ghost !px-3 !py-1.5" disabled={busy} onClick={() => { setAdding(false); setCode(""); setVal(""); }}>Cancel</button>
+                      </span>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          {!adding && (
+            <button className="btn-ghost mt-3 !py-2" disabled={busy} onClick={() => { setAdding(true); setEdit(null); setCode(""); setVal(""); }}>
+              <Plus className="h-4 w-4" aria-hidden="true" />Add currency
+            </button>
+          )}
+          {d.used.length > 0 && (
+            <ul className="mt-3 space-y-1 text-xs text-muted-fg">
+              {d.used.map((u) => {
+                const rate = d.rates.find((r) => r.currency === u.currency);
+                return (
+                  <li key={u.currency}>
+                    <b className="text-ink">{u.currency}</b> · {u.accounts} ad account{u.accounts === 1 ? "" : "s"} for your shop ·{" "}
+                    {rate
+                      ? <>converted at 1 MYR = {fmtRate(rate.per_myr)} {u.currency}</>
+                      : <span className="font-semibold text-danger">no rate — not counted until you set one</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {msg && (
+            <p className={`mt-2 flex items-center gap-1.5 text-sm ${msg.ok ? "text-emerald-700" : "text-danger"}`}>
+              {msg.ok ? <Check className="h-4 w-4" aria-hidden="true" /> : <AlertCircle className="h-4 w-4" aria-hidden="true" />}{msg.text}
             </p>
           )}
         </>

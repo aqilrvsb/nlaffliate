@@ -165,6 +165,23 @@ export async function listAdvertisers(token: string): Promise<{
   };
 }
 
+/** advertiser/info: each ad account's own timezone + billing currency (≤100 ids per call). */
+export async function getAdvertiserInfo(token: string, ids: string[]): Promise<Map<string, { timezone: string | null; currency: string | null }>> {
+  const out = new Map<string, { timezone: string | null; currency: string | null }>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const d = await ttFetch("/advertiser/info/", {
+      token, query: { advertiser_ids: ids.slice(i, i + 100), fields: ["advertiser_id", "timezone", "display_timezone", "currency"] },
+    });
+    for (const a of d.list ?? []) {
+      out.set(String(a.advertiser_id), {
+        timezone: a.timezone ? String(a.timezone) : a.display_timezone ? String(a.display_timezone) : null,
+        currency: a.currency ? String(a.currency).toUpperCase() : null,
+      });
+    }
+  }
+  return out;
+}
+
 export async function listGmvMaxStores(token: string, advertiserId: string): Promise<{
   store_id: string; store_name: string; is_gmv_max_available: boolean; store_authorized_bc_id: string | null;
 }[]> {

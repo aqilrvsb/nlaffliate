@@ -23,7 +23,11 @@ export type Base = {
   shop_active?: boolean;
   /** GMV Max has data to show (demo, or an ad account picked + synced). */
   ads_ready?: boolean;
+  /** Ad accounts in another currency (lib/fx.ts). */
+  fx?: { converted: { currency: string; per_myr: number }[]; missing: string[]; in_range: boolean } | null;
 };
+/** RM figures in this view include ad spend converted from another currency → shown "≈" with this tooltip. */
+export const Approx = createContext<string | null>(null);
 /** No GMV Max data (not linked, or linked with no ad account picked yet) but an active TikTok Shop: shop data. */
 export const shopMode = (d: Base | null | undefined) => !!d && !!d.shop_active && !d.ads_ready;
 /** GMV Max is linked but has no ad data yet (no ad account picked) — the ads hint says what to do. */
@@ -301,7 +305,39 @@ export function Frame<T extends Base>({
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
       </div>
       <RangeNotes base={data} from={from} to={to} />
-      {s.blocked ? null : children(data)}
+      <FxNote fx={data.fx} />
+      <Approx.Provider value={fxTip(data.fx, t)}>{s.blocked ? null : children(data)}</Approx.Provider>
+    </div>
+  );
+}
+
+const fxRates = (fx: NonNullable<Base["fx"]>) =>
+  fx.converted.map((c) => `1 MYR = ${fmtNum(c.per_myr)} ${c.currency}`).join(", ");
+function fxTip(fx: Base["fx"], t: ReturnType<typeof useT>): string | null {
+  if (!fx?.in_range || !fx.converted.length) return null;
+  return t("Termasuk akaun iklan yang ditukar ke RM pada kadar tetap ({rates})", { rates: fxRates(fx) });
+}
+
+/** Converted / not-counted ad accounts in another currency (Profile → Tukaran Mata Wang). */
+export function FxNote({ fx }: { fx: Base["fx"] }) {
+  const t = useT();
+  if (!fx) return null;
+  const conv = fx.in_range && fx.converted.length > 0;
+  if (!conv && !fx.missing.length) return null;
+  return (
+    <div className="space-y-1.5 text-xs">
+      {conv && (
+        <p className="rounded-lg bg-sky-50 px-3 py-2 text-sky-900">
+          {t("≈ Angka iklan dalam RM termasuk akaun bermata wang lain yang ditukar pada kadar tetap: {rates}.", { rates: fxRates(fx) })}{" "}
+          <a href="/profile#currency" className="font-semibold underline">{t("Ubah di Profil → Tukaran Mata Wang")}</a>
+        </p>
+      )}
+      {fx.missing.map((cur) => (
+        <p key={cur} className="rounded-lg bg-danger/10 px-3 py-2 font-semibold text-danger">
+          {t("Akaun iklan {cur} tidak dikira.", { cur })}{" "}
+          <a href="/profile#currency" className="underline">{t("Tetapkan kadar untuk {cur} di Profil → Tukaran Mata Wang", { cur })}</a>
+        </p>
+      ))}
     </div>
   );
 }
@@ -320,6 +356,8 @@ export function Kpi({
   Icon: any; label: string; value: string; cur?: number; prev?: number; neutral?: boolean; sub?: string;
 }) {
   const t = useT();
+  const approx = useContext(Approx);
+  if (approx && value.startsWith("RM")) value = `≈ ${value}`;
   let delta: ReactNode = null;
   if (cur !== undefined && prev !== undefined) {
     if (prev > 0) {
@@ -340,7 +378,7 @@ export function Kpi({
       <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{label}</span>
       </p>
-      <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl">{value}</p>
+      <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl" title={approx && value.startsWith("≈") ? approx : undefined}>{value}</p>
       {sub && <p className="text-xs text-muted-fg">{sub}</p>}
       {delta && <p className="mt-0.5">{delta}</p>}
     </div>

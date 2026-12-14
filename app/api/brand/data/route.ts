@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
+import { getRates } from "@/lib/fx";
 import { handleFromUrl } from "@/lib/tiktok";
 import { serverT } from "@/lib/i18nServer";
 
@@ -60,13 +61,16 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const view = url.searchParams.get("view") || "live";
 
-  const base = await loadBrandBase(bid);
+  const rf = url.searchParams.get("from"), rt = url.searchParams.get("to");
+  const base = await loadBrandBase(bid, isDate(rf) && isDate(rt) ? { from: rf, to: rt } : undefined);
 
   if (view === "connection") {
     const links = await db
       .prepare(
-        `SELECT advertiser_id, advertiser_name, store_id, store_name, gmv_max_available, selected
-           FROM tiktok_ads_links WHERE brand_user_id = ? ORDER BY advertiser_name, store_name`
+        `SELECT advertiser_id, advertiser_name, store_id, store_name, gmv_max_available, selected,
+                timezone, currency, link_status
+           FROM tiktok_ads_links WHERE brand_user_id = ?
+          ORDER BY selected DESC, (link_status = 'no_rate') DESC, (store_id = '') ASC, advertiser_name, store_name`
       )
       .all(bid);
     const counts = await db
@@ -76,13 +80,30 @@ export async function GET(req: Request) {
            FROM tiktok_live_rooms WHERE brand_user_id = ? GROUP BY advertiser_id, store_id`
       )
       .all<{ advertiser_id: string; store_id: string; rooms: number; last_row: string }>(bid);
+    // Per pair: last day with ad spend + spend of the last 30 days (RM, converted if needed).
+    const spend = await db
+      .prepare(
+        `SELECT advertiser_id, store_id, to_char(MAX(stat_date) FILTER (WHERE cost > 0), 'YYYY-MM-DD') AS last_spend,
+                SUM(cost) FILTER (WHERE stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 29)::float8 AS spend_30d
+           FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? GROUP BY advertiser_id, store_id`
+      )
+      .all<{ advertiser_id: string; store_id: string; last_spend: string | null; spend_30d: number | null }>(bid);
+    const shops = await db
+      .prepare(
+        `SELECT s.shop_id, s.shop_name FROM tiktok_shop_shops s
+           JOIN tiktok_shop_connections c ON c.brand_user_id = s.brand_user_id AND c.revoked_at IS NULL
+          WHERE s.brand_user_id = ? AND s.selected`
+      )
+      .all<{ shop_id: string; shop_name: string | null }>(bid);
+    const rates = await getRates(bid);
     const catalogue = await brandCatalogue(bid);
     return NextResponse.json({
       ...base,
-      catalogue,
+      catalogue, shops, rates,
       links: links.map((l: any) => {
         const c = counts.find((x) => x.advertiser_id === l.advertiser_id && x.store_id === l.store_id);
-        return { ...l, rooms: c?.rooms ?? 0, last_row: c?.last_row ?? null };
+        const sp = spend.find((x) => x.advertiser_id === l.advertiser_id && x.store_id === l.store_id);
+        return { ...l, rooms: c?.rooms ?? 0, last_row: c?.last_row ?? null, last_spend: sp?.last_spend ?? null, spend_30d: sp?.spend_30d ?? 0 };
       }),
     });
   }

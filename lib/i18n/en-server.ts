@@ -2,6 +2,8 @@
 export const EN_SERVER: Record<string, string> = {
   // ── Common API errors ──
   "Brand sahaja.": "Brand accounts only.",
+  "Brand tidak sah.": "Invalid brand.",
+  "Brand ini tiada dalam kumpulan anda.": "This brand is not in your group.",
   "Tarikh tidak sah.": "Invalid date.",
   "View tidak sah.": "Invalid view.",
   "Segerak gagal.": "Sync failed.",

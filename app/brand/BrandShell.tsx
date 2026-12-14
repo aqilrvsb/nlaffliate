@@ -26,6 +26,7 @@ import {
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
 import { AccLabel, CreatorAvatar } from "./avatar";
+import { SwitchBrand } from "./SwitchBrand";
 import { SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
@@ -277,9 +278,19 @@ export default function BrandShell({
                 <Settings className="h-3.5 w-3.5 shrink-0 text-muted-fg" aria-hidden="true" />
               </Link>
             )}
-            <button onClick={logout} className="btn-ghost w-full !py-2">
-              <LogOut className="h-4 w-4" aria-hidden="true" />Log out
-            </button>
+            {!ctx.viaAdmin && ctx.group ? (
+              // Switch Brand beside Log out (brands of the same group only; the menu opens upwards).
+              <div className="relative grid grid-cols-2 gap-2">
+                <SwitchBrand />
+                <button onClick={logout} className="btn-ghost w-full !px-2 !py-2">
+                  <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />Log out
+                </button>
+              </div>
+            ) : (
+              <button onClick={logout} className="btn-ghost w-full !py-2">
+                <LogOut className="h-4 w-4" aria-hidden="true" />Log out
+              </button>
+            )}
           </div>
         </div>
       </aside>

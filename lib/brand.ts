@@ -24,6 +24,8 @@ export type BrandContext = {
   /** True when an admin is managing this brand rather than the brand itself. */
   viaAdmin: boolean;
   adminName?: string;
+  /** users.brand_group — brands in the same group can switch between each other (Switch Brand). */
+  group?: string | null;
 };
 
 export async function getBrandContext(): Promise<BrandContext | null> {
@@ -34,10 +36,10 @@ export async function getBrandContext(): Promise<BrandContext | null> {
     // Re-checked every request: a brand deactivated or deleted by admin loses
     // access at once, not when its 7-day session cookie expires.
     const me = await db
-      .prepare("SELECT name, staff_id, activated FROM users WHERE id = ? AND role = 'brand'")
-      .get<{ name: string; staff_id: string | null; activated: boolean }>(real.id);
+      .prepare("SELECT name, staff_id, activated, brand_group FROM users WHERE id = ? AND role = 'brand'")
+      .get<{ name: string; staff_id: string | null; activated: boolean; brand_group: string | null }>(real.id);
     if (!me || !me.activated) return null;
-    return { brandUserId: real.id, name: me.name, staff_id: me.staff_id ?? real.staff_id, viaAdmin: false };
+    return { brandUserId: real.id, name: me.name, staff_id: me.staff_id ?? real.staff_id, viaAdmin: false, group: me.brand_group };
   }
 
   if (real.role === "admin") {

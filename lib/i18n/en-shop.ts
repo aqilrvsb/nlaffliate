@@ -224,6 +224,8 @@ export const EN_SHOP: Record<string, string> = {
   // ── Today's real-time cards
   "Semua LIVE kedai hari ini (termasuk organik)": "All shop LIVEs today (including organic)",
   "TikTok Shop Analytics (overview hari ini, semua akaun)": "TikTok Shop Analytics (today's overview, all accounts)",
+  "TikTok tidak memberi jumlah views dalam data masa nyata hari ini.":
+    "TikTok doesn't return a views total in today's real-time data.",
   "Senarai setiap LIVE (termasuk organik) muncul esok (T+1) di LIVE → LIVE Organik & Iklan.": "Every LIVE (including organic) is listed tomorrow (T+1) under LIVE → Organic & Ad LIVEs.",
   "Belum ada bacaan hari ini — dikemas kini setiap ~10 minit.": "No reading yet today — updated every ~10 min.",
   "Seluruh kedai hari ini (semua sumber)": "Whole shop today (all sources)",

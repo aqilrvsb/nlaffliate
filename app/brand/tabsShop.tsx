@@ -22,7 +22,7 @@ export type ShopConn = {
   last_sync_at: string | null; last_sync_ok: boolean | null; last_error: string | null;
   history_status: string; latest_available_date: string | null; data_from: string | null;
   shop_id: string | null; shop_name: string | null; shop_region: string | null; shops: number;
-  today_live: { gmv: number; sku_orders: number; items_sold: number; views: number; updated_at: string | null; date: string } | null;
+  today_live: { gmv: number; sku_orders: number; items_sold: number; views: number | null; updated_at: string | null; date: string } | null;
   needs_reauth: boolean; expiring: string | null;
   reauth?: "app" | "token" | "revoked" | "expired" | null; reauth_detail?: string | null;
   today_shop: {
@@ -546,7 +546,14 @@ function TodayLiveCard({ shop }: { shop: ShopConn }) {
             <div><dt className="text-[11px] uppercase text-muted-fg">GMV LIVE</dt><dd className="text-lg font-extrabold tabular-nums">{fmtRM(t.gmv)}</dd></div>
             <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Pesanan SKU")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.sku_orders)}</dd></div>
             <div><dt className="text-[11px] uppercase text-muted-fg">{tr("Item terjual")}</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.items_sold)}</dd></div>
-            <div><dt className="text-[11px] uppercase text-muted-fg">Views</dt><dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.views)}</dd></div>
+            <div>
+              <dt className="text-[11px] uppercase text-muted-fg">Views</dt>
+              {t.views == null ? (
+                <dd className="text-lg font-extrabold text-muted-fg" title={tr("TikTok tidak memberi jumlah views dalam data masa nyata hari ini.")}>—</dd>
+              ) : (
+                <dd className="text-lg font-extrabold tabular-nums">{fmtNum(t.views)}</dd>
+              )}
+            </div>
           </dl>
           <p className="mt-1 text-xs text-muted-fg">
             {tr("TikTok Shop Analytics (overview hari ini, semua akaun)")}{t.updated_at ? ` · ${tr("dikemas kini")} ${String(t.updated_at).slice(11, 16)}` : ""}.

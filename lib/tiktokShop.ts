@@ -242,7 +242,9 @@ export async function getShopLiveToday(token: string, cipher: string, today: str
   const i = (d.performance?.intervals ?? [])[0] ?? {};
   return {
     gmv: amt(i.live_attributed_gmv), sku_orders: int(i.live_attributed_sku_orders),
-    items_sold: int(i.live_attributed_items_sold), views: int(i.views), updated_at: (d.updated_at as string) || null,
+    // 202609 returns no views total for today (only GMV/orders/items/CTR): null, never a fake 0.
+    items_sold: int(i.live_attributed_items_sold), views: i.views == null ? null : int(i.views),
+    updated_at: (d.updated_at as string) || null,
   };
 }
 

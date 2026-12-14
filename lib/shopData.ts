@@ -12,7 +12,7 @@ export type ShopConn = {
   last_sync_at: string | null; last_sync_ok: boolean | null; last_error: string | null;
   history_status: string; latest_available_date: string | null; data_from: string | null;
   shop_id: string | null; shop_name: string | null; shop_region: string | null; shops: number;
-  today_live: { gmv: number; sku_orders: number; items_sold: number; views: number; updated_at: string | null; date: string } | null;
+  today_live: { gmv: number; sku_orders: number; items_sold: number; views: number | null; updated_at: string | null; date: string } | null;
   /** Seller revoked the app, the authorisation ran out, TikTok refused the token, or the app changed — reconnect needed. */
   needs_reauth: boolean;
   /** Why: app = tokens from an older TikTok Shop app; token = TikTok refused the refresh; revoked; expired. */

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ClipboardCopy, Download, Users } from "lucide-react";
+import { ChevronDown, ClipboardCopy, Download, PlaySquare, Users } from "lucide-react";
 import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
 import { toast } from "@/lib/swal";
 import { useT } from "@/lib/lang";
@@ -127,7 +127,16 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
                     </span>
                   </th>
                   {cells(r).map((v, i) => (
-                    <td key={i} className={`border border-line px-3 py-2 text-right tabular-nums ${i === 6 ? "font-semibold text-ink" : ""}`}>{v}</td>
+                    <td key={i} className={`border border-line px-3 py-2 text-right tabular-nums ${i === 6 ? "font-semibold text-ink" : ""}`}>
+                      {i === 2 && (r.video_gmv > 0 || r.contents > 0) ? (
+                        // Sales Beg Kuning → this account's video gallery in a new tab (same range).
+                        <a href={`/brand/videos?acc=${encodeURIComponent(r.username)}&from=${from}&to=${to}`} target="_blank" rel="noopener"
+                          title={t("Buka galeri video Beg Kuning akaun ini")}
+                          className="touch-link inline-flex items-center gap-1 font-semibold text-primary underline decoration-primary/30 underline-offset-2 hover:decoration-primary">
+                          {v}<PlaySquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </a>
+                      ) : v}
+                    </td>
                   ))}
                 </tr>
               );

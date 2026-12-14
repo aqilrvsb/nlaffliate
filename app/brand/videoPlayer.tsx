@@ -19,6 +19,10 @@ export type PlayableVideo = {
   id: string; creator: string | null; title: string | null; duration_secs: number | null;
   /** Demo / sample row: never embed (its id is not a real TikTok post). */
   demo?: boolean;
+  /** Stored cover (lib/videoCovers.ts): shown at once, before the live preview is asked for. */
+  thumb?: string | null;
+  /** false = TikTok has no in-page preview for this post (not a GMV Max post): no lookup, TikTok tile. */
+  playable?: boolean;
 };
 
 /** Public TikTok link of a post. */
@@ -65,7 +69,7 @@ type PreviewState = { s: "loading" } | { s: "ok"; url: string; cover: string | n
 function usePreview(v: PlayableVideo, on: boolean): [PreviewState, () => void] {
   const [st, setSt] = useState<PreviewState>({ s: "loading" });
   useEffect(() => {
-    if (v.demo || !on) return;
+    if (v.demo || !on || v.playable === false) return;
     let alive = true;
     setSt({ s: "loading" });
     fetch(`/api/brand/video-preview?id=${encodeURIComponent(v.id)}`)
@@ -73,7 +77,7 @@ function usePreview(v: PlayableVideo, on: boolean): [PreviewState, () => void] {
       .then((j) => { if (alive) setSt(j?.ok && j.url ? { s: "ok", url: j.url, cover: j.cover ?? null } : { s: "none" }); })
       .catch(() => { if (alive) setSt({ s: "none" }); });
     return () => { alive = false; };
-  }, [v.id, v.demo, on]);
+  }, [v.id, v.demo, v.playable, on]);
   return [st, useCallback(() => setSt({ s: "none" }), [])];
 }
 
@@ -124,7 +128,20 @@ function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: b
     el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
   }, [st, playing]);
   if (v.demo) return <Unavailable demo />;
-  if (st.s === "none") return <OpenOnTikTok v={v} />;
+  if (v.playable === false || st.s === "none") return <OpenOnTikTok v={v} />;
+  const cover = (st.s === "ok" ? st.cover : null) ?? v.thumb ?? null;
+  // Stored cover: show it straight away; a click plays as soon as the preview URL is in.
+  if (st.s === "loading" && v.thumb)
+    return (
+      <button type="button" onClick={() => setPlaying(true)} title={t("Main video")}
+        className="group relative flex h-full w-full cursor-pointer items-center justify-center bg-slate-800">
+        <img src={v.thumb} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
+        <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white transition-colors group-hover:bg-primary">
+          {on && playing ? <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" /> : <Play className="h-6 w-6 fill-white" aria-hidden="true" />}
+        </span>
+        <span className="sr-only">{t("Main video")}</span>
+      </button>
+    );
   if (st.s === "loading")
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-slate-700 to-slate-900 text-xs text-white/80">
@@ -139,7 +156,7 @@ function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: b
     return (
       <button type="button" onClick={() => setPlaying(true)} title={t("Main video")}
         className="group relative flex h-full w-full cursor-pointer items-center justify-center bg-slate-800">
-        {st.cover && <img src={st.cover} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />}
+        {cover && <img src={cover} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />}
         <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white transition-colors group-hover:bg-primary">
           <Play className="h-6 w-6 fill-white" aria-hidden="true" />
         </span>
@@ -147,7 +164,7 @@ function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: b
       </button>
     );
   return (
-    <video ref={ref} src={st.url} poster={st.cover ?? undefined} controls playsInline preload="auto" onError={fail}
+    <video ref={ref} src={st.url} poster={cover ?? undefined} controls playsInline preload="auto" onError={fail}
       aria-label={v.title || t("Video TikTok")} className="h-full w-full bg-black object-contain" />
   );
 }

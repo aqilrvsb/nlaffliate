@@ -5,7 +5,7 @@ import { isDate, prevRange } from "@/lib/brandData";
 import { loadShopBase } from "@/lib/shopData";
 import { joinedLives } from "@/lib/brandAgg";
 import { affiliateReport } from "@/lib/affReport";
-import { affiliateTags, affTag } from "@/lib/affiliateLabels";
+import { accKey, affiliateTags, affTag } from "@/lib/affiliateLabels";
 import { serverLang, serverT } from "@/lib/i18nServer";
 import { brandCached, memoBrand } from "@/lib/brandCache";
 import type { TFn } from "@/lib/i18n";
@@ -29,6 +29,8 @@ export const maxDuration = 30;
  *   hourly     whole-shop GMV per hour + GMV Max LIVE spend per hour (Masa Terbaik)
  *   sheet      one day (&date=) as 20-min slots from per-minute LIVE curves (Reporting Sheet)
  *   affreport  Affiliate tab: one row per TikTok account (LIVE + shop videos)
+ *   accvideos  one account's shop videos ("Beg Kuning" gallery, &acc=username) — read fresh, so
+ *              covers stored since the last sync show up straight away
  */
 export async function GET(req: Request) {
   const t = serverT();
@@ -37,7 +39,7 @@ export async function GET(req: Request) {
   const bid = ctx.brandUserId;
   // Connection status (?view=base) is always read fresh; the analytics views are cached per sync stamp.
   const v = new URL(req.url).searchParams.get("view") || "base";
-  return v === "base" ? read(req, bid, t) : brandCached(bid, req, () => read(req, bid, t));
+  return v === "base" || v === "accvideos" ? read(req, bid, t) : brandCached(bid, req, () => read(req, bid, t));
 }
 
 async function read(req: Request, bid: number, t: TFn): Promise<Response> {
@@ -367,6 +369,60 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
         )
         .all(bid, shop, from, to, bid, from, to);
       return out({ data_to: await lastDay("tiktok_shop_video_daily"), rows });
+    }
+
+    case "accvideos": {
+      // Same rows as the Affiliate tab: Sales Beg Kuning = GMV of the days in range;
+      // "content" = videos POSTED in range (their metrics still count only days in range).
+      const acc = accKey(url.searchParams.get("acc"));
+      if (!/^[a-z0-9._-]{1,64}$/.test(acc)) return NextResponse.json({ error: t("Akaun tidak sah.") }, { status: 400 });
+      const rows = await db
+        .prepare(
+          `WITH d AS (
+             SELECT * FROM tiktok_shop_video_daily
+              WHERE brand_user_id = ? AND shop_id = ? AND lower(creator_username) = ?
+                AND (stat_date BETWEEN ?::date AND ?::date OR (posted_at >= ?::date AND posted_at < (?::date + 1)))),
+           v AS (
+             SELECT video_id, MAX(title) AS title, MAX(creator_username) AS creator, MAX(author_type) AS author_type,
+                    to_char(MAX(posted_at), 'YYYY-MM-DD HH24:MI') AS posted_at,
+                    bool_or(posted_at >= ?::date AND posted_at < (?::date + 1)) AS posted_in_range,
+                    MAX(product_name) AS product_name, MAX(duration_secs) AS duration_secs, bool_or(demo) AS demo,
+                    COALESCE(SUM(gmv) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS gmv,
+                    COALESCE(SUM(sku_orders) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS sku_orders,
+                    COALESCE(SUM(items_sold) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS items_sold,
+                    COALESCE(SUM(views) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS views,
+                    COALESCE(SUM(product_clicks) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS clicks,
+                    COALESCE(SUM(likes) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS likes
+               FROM d GROUP BY video_id),
+           a AS (
+             SELECT item_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv
+               FROM tiktok_gmv_creative_daily
+              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date AND item_id IN (SELECT video_id FROM v)
+              GROUP BY item_id)
+           SELECT v.video_id, v.title, v.creator, v.author_type, v.posted_at, v.posted_in_range, v.product_name,
+                  v.duration_secs, v.demo, v.gmv::float8 AS gmv, v.sku_orders::int AS sku_orders,
+                  v.items_sold::int AS items_sold, v.views::float8 AS views, v.clicks::float8 AS clicks,
+                  v.likes::float8 AS likes, COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv,
+                  EXISTS (SELECT 1 FROM tiktok_gmv_posts p WHERE p.brand_user_id = ? AND p.item_id = v.video_id AND NOT p.demo) AS playable,
+                  c.url AS thumb
+             FROM v LEFT JOIN a ON a.item_id = v.video_id LEFT JOIN tiktok_video_covers c ON c.video_id = v.video_id
+            ORDER BY v.gmv DESC, v.views DESC, v.posted_at DESC NULLS LAST LIMIT 500`
+        )
+        .all<{ creator: string | null; author_type: string | null }>(
+          bid, shop, acc, from, to, from, to,
+          from, to,
+          from, to, from, to, from, to, from, to, from, to, from, to,
+          bid, from, to,
+          bid
+        );
+      const username = rows.find((r) => r.creator)?.creator ?? acc;
+      const tags = await affiliateTags();
+      const types = [...new Set(rows.map((r) => r.author_type).filter((x): x is string => !!x))];
+      return out({
+        data_to: await lastDay("tiktok_shop_video_daily"),
+        acc: { username, aff: affTag(tags, username), types },
+        rows,
+      });
     }
 
     default:

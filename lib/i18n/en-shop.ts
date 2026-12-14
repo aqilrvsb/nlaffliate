@@ -468,4 +468,24 @@ export const EN_SHOP: Record<string, string> = {
     "GMV Max is linked — pick your ad account & shop in the Connections tab; spend & ROAS appear once the ad data has synced.",
   "Tersedia selepas akaun iklan GMV Max dipilih & disegerak": "Available once a GMV Max ad account is picked & synced",
   "Pilih akaun iklan": "Pick ad account",
+  // Beg Kuning video gallery (/brand/videos)
+  "Buka galeri video Beg Kuning akaun ini": "Open this account's Yellow Basket video gallery",
+  "Galeri video Beg Kuning": "Yellow Basket video gallery",
+  "Profil TikTok": "TikTok profile",
+  "Dashboard Brand": "Brand dashboard",
+  "Akaun tidak sah.": "Invalid account.",
+  "Video": "Videos",
+  "{n} dipos dalam julat": "{n} posted in range",
+  "Boleh dimainkan di sini": "Playable here",
+  "Susun": "Sort",
+  "Terbaru dipos": "Newest posted",
+  "Tiada video Beg Kuning untuk akaun ini dalam julat ini.": "No Yellow Basket videos for this account in this range.",
+  "Baru dipos": "Newly posted",
+  "Ada jualan": "With sales",
+  "Dipos dalam julat": "Posted in range",
+  "Jumlah di atas sama dengan SALES BEG KUNING, TOTAL ORDER dan BIL CONTENT akaun ini dalam tab Affiliate (julat tarikh yang sama).":
+    "The totals above match this account's SALES BEG KUNING, TOTAL ORDER and BIL CONTENT in the Affiliate tab (same date range).",
+  "{n} daripada {m} video boleh dimainkan terus di kad (post GMV Max, dengan gambar depan). Video lain tiada pratonton rasmi dari TikTok — butang Main di TikTok membukanya di TikTok.":
+    "{n} of {m} videos play right in the card (GMV Max posts, with a cover image). Other videos have no official TikTok preview — the Play on TikTok button opens them on TikTok.",
+  "Data video TikTok Shop T+1 — sehingga {d}.": "TikTok Shop video data is T+1 — up to {d}.",
 };

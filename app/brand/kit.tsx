@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
 import { useT, useText, useLang } from "@/lib/lang";
+import { useSyncProgress } from "./syncProgress";
 import type { Lang } from "@/lib/i18n";
 
 /* ── Shared types ───────────────────────────────────────────────── */
@@ -377,6 +378,8 @@ export function rangeState(base: Base | null, from: string, to: string) {
 export function RangeNotes({ base, from, to }: { base: Base | null; from: string; to: string }) {
   const t = useT();
   const s = rangeState(base, from, to);
+  // The page-wide progress banner (Sambungan bars) replaces the generic note once it has numbers.
+  const syncKnown = !!useSyncProgress()?.data;
   return (
     <>
       {s.noLinks && (
@@ -387,7 +390,7 @@ export function RangeNotes({ base, from, to }: { base: Base | null; from: string
             : t("Tiada akaun iklan dipilih — tandakan akaun iklan & kedai anda di tab Sambungan.")}
         </p>
       )}
-      {s.backfilling && (
+      {s.backfilling && !syncKnown && (
         <p className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
           {t("Sedang tarik sejarah data… (90 hari terakhir, sedikit demi sedikit setiap ~10 minit)")}

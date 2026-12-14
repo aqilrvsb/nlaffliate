@@ -187,6 +187,8 @@ export const EN_SERVER: Record<string, string> = {
   "Affiliate ini bukan affiliate brand anda.": "This affiliate isn't one of your brand's affiliates.",
   "Pilih affiliate atau tulis nama.": "Choose an affiliate or type a name.",
   "Nama terlalu panjang (maksimum 80 aksara).": "Name too long (80 characters max).",
+  // First-sync progress (Sambungan bars + banner)
+  "Tidak dapat membaca status sync.": "Could not read the sync status.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

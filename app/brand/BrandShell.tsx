@@ -25,6 +25,7 @@ import {
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
+import { SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -309,6 +310,7 @@ export default function BrandShell({
           </div>
         </div>
 
+        <SyncProgressProvider>
         <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-8">
           {ctx.viaAdmin && (
             <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
@@ -334,6 +336,7 @@ export default function BrandShell({
             </div>
           )}
 
+          {active.key !== "sambungan" && <SyncBanner goTab={goTab} />}
           {active.dated && <DateBar from={from} to={to} onChange={setRange} />}
           {WIN_TABS.has(active.key) && <WindowBar />}
 
@@ -363,6 +366,7 @@ export default function BrandShell({
           </BrandName.Provider>
           </TtamOn.Provider>
         </div>
+        </SyncProgressProvider>
       </main>
     </div>
   );
@@ -1472,15 +1476,13 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                   ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}</span>
                   : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Bersambung")}</span>}
                 {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">{t("Segerak ada ralat")}</span>}
-                {!conn.demo && (conn.links_selected ?? 0) > 0 && conn.history_status !== "done" && (
-                  <span className="chip bg-sky-100 text-sky-800"><History className="h-3 w-3" aria-hidden="true" />{t("Sedang tarik sejarah data…")}</span>
-                )}
               </div>
               <dl className="mb-4 grid grid-cols-2 gap-2 text-sm">
                 <div><dt className="text-xs text-muted-fg">{t("Disambung")}</dt><dd className="font-semibold">{conn.connected_at ? `${fmtDate(conn.connected_at.slice(0, 10))} ${hm(conn.connected_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">{t("Segerak terakhir")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
+              {!conn.demo && <SyncBars sources={["ads", "creatives"]} />}
               {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{tx(conn.last_error)}</p>}
               {!conn.demo && links.length === 0 && (conn.accounts_error ? (
                 <div className="mb-3 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">

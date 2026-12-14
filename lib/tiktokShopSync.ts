@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { recordSyncSample } from "@/lib/syncProgress";
 import { SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
 import {
@@ -380,6 +381,8 @@ async function syncShopReal(
       }
     }
   }
+  // First-sync progress sample (Sambungan bar's measured ETA) — never fails the run.
+  if (st.history_status !== "done") await recordSyncSample(c.bid, ["shop"]).catch(() => null);
 
   // 4) Reporting Sheet: per-minute breakdown of finished official / marketing
   //    LIVEs (TikTok only serves these after the LIVE ends), a few per run.

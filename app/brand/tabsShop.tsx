@@ -15,6 +15,7 @@ import {
   type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
   TtamOn, addDays, downloadCsv, inWindow, spanInWindow, useBrandName, useJson, useRange, useWindow, type TimeWin,
 } from "./kit";
+import { SyncBars, useSyncProgress } from "./syncProgress";
 import { type PlayableVideo, VideoCard, VideoModal, VideoStats, VideoThumb, mmss, ttUrl, useMore } from "./videoPlayer";
 
 /* ── Types ──────────────────────────────────────────────────────── */
@@ -237,6 +238,7 @@ const LABEL_MS: Record<string, string> = {
 /** "TikTok Shop · data sehingga … (T+1)" + reconnect / back-fill notes. */
 function ShopStamp({ shop, to, uses, dataTo }: { shop: ShopConn; to?: string; uses?: string[]; dataTo?: string | null }) {
   const t = useT();
+  const syncKnown = !!useSyncProgress()?.data;
   const tx = useText();
   const latest = dataTo !== undefined ? dataTo : shop.latest_available_date;
   const failed = failedFor(shop, uses);
@@ -261,7 +263,7 @@ function ShopStamp({ shop, to, uses, dataTo }: { shop: ShopConn; to?: string; us
           <span><b>{t("Sila sambung semula TikTok Shop")}</b> — {t(REAUTH_SHORT[shop.reauth ?? "expired"])} {t("Data di bawah ialah data terakhir yang disegerak; sambung semula di tab Sambungan.")}</span>
         </p>
       )}
-      {!shop.demo && shop.history_status !== "done" && (
+      {!shop.demo && shop.history_status !== "done" && !syncKnown && (
         <p className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
           {t("Sedang tarik sejarah data kedai… (90 hari terakhir, 7 hari setiap ~10 minit)")}
@@ -1829,9 +1831,6 @@ export function ShopConnectCard() {
                 : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Bersambung")}</span>}
             {conn.last_sync_ok === false && !conn.needs_reauth && <span className="chip bg-danger/10 text-danger">{t("Segerak ada ralat")}</span>}
             {partial && <span className="chip bg-amber-100 text-amber-800"><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Sebahagian data gagal")}</span>}
-            {!conn.demo && conn.shop_id && conn.history_status !== "done" && (
-              <span className="chip bg-sky-100 text-sky-800"><History className="h-3 w-3" aria-hidden="true" />{t("Sedang tarik sejarah…")}</span>
-            )}
           </div>
           <dl className="mb-3 grid grid-cols-2 gap-2 text-sm [&_dd]:break-words">
             <div><dt className="text-xs text-muted-fg">{t("Kedai")}</dt><dd className="font-semibold">{conn.shop_name || "—"}{conn.shop_region ? ` (${conn.shop_region})` : ""}</dd></div>
@@ -1841,6 +1840,7 @@ export function ShopConnectCard() {
             <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{conn.data_from ? fmtDate(conn.data_from) : "—"}</dd></div>
             {conn.expiring && <div><dt className="text-xs text-muted-fg">{t("Kebenaran tamat")}</dt><dd className="font-semibold text-amber-700">{fmtDate(conn.expiring)}</dd></div>}
           </dl>
+          {!conn.demo && conn.shop_id && !conn.needs_reauth && <SyncBars sources={["shop"]} />}
           {conn.needs_reauth && !conn.demo && (
             <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
               <p className="flex items-center gap-2 font-extrabold"><RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />{t("Sila sambung semula TikTok Shop")}</p>

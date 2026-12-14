@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { recordSyncSample } from "@/lib/syncProgress";
 import { demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPersona";
 import { refreshAdAccounts, type AccountsResult } from "@/lib/adsAccounts";
 import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours } from "@/lib/fx";
@@ -651,6 +652,8 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   if (mode === "history") {
     await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
     if (st.history_status !== "done") await pullHistory(c, links, st, today, set);
+    // First-sync progress samples (Sambungan bars' measured ETA) — never fails the run.
+    await recordSyncSample(c.bid, st.history_status !== "done" ? ["creatives", "ads"] : ["creatives"]).catch(() => null);
     return c;
   }
 
@@ -697,9 +700,11 @@ async function pullHistory(
       `SELECT advertiser_id, store_id, to_char(history_cursor, 'YYYY-MM-DD') AS cursor, history_chunk, history_fails
          FROM tiktok_ads_links
         WHERE brand_user_id = ? AND selected AND store_id <> '' AND NOT history_done
-        ORDER BY gmv_max_available DESC, history_cursor DESC NULLS FIRST`
+        ORDER BY history_chunk DESC, gmv_max_available DESC, history_cursor DESC NULLS FIRST`
     )
     .all<{ advertiser_id: string; store_id: string; cursor: string | null; history_chunk: number; history_fails: number }>(c.bid);
+  // Healthy (full-chunk) accounts first: a heavy account whose chunk TikTok made us halve to 1 day
+  // would otherwise eat every run's budget and leave the light accounts' history frozen.
   open = todo.length;
   if (!open || left(c) < 12000) break;
   for (const h of todo) {

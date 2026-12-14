@@ -72,7 +72,13 @@ const money = (n: number) =>
   n > 0
     ? `RM${n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(Math.round(n * 100) / 100) ? 0 : 2, maximumFractionDigits: 2 })}`
     : "RM0";
-const spendFmt = (n: number) => (n > 0 ? `RM${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "RM0");
+/**
+ * Spend RM0 = the LIVE's GMV Max ads are not running → flag it so the marketer acts.
+ * WhatsApp text has no background colour; a red square + bold caps is the closest it renders.
+ */
+export const SPEND_ALERT = "🟥 *SPEND X JALAN*";
+const spendFmt = (n: number) =>
+  n >= 0.005 ? `RM${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `RM0 ${SPEND_ALERT}`;
 const viewsFmt = (n: number) => {
   const v = Math.round(n);
   if (v < 1000) return String(v);

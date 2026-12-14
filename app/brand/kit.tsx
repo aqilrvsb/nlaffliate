@@ -119,6 +119,125 @@ export function DateBar({ from, to, onChange }: { from: string; to: string; onCh
   );
 }
 
+/* ── Time-of-day window (MYT), kept in the URL (?wf=HH:MM&wt=HH:MM&ws=1) ── */
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const minsOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+const p2 = (n: number) => String(n).padStart(2, "0");
+const wallOf = (w: string) => Date.parse(`${w.replace(" ", "T").slice(0, 19)}Z`);
+
+/** A clock window on every day of the range. to ≤ from = runs past midnight. */
+export type TimeWin = { on: boolean; from: string; to: string; started: boolean };
+export const NO_WIN: TimeWin = { on: false, from: "", to: "", started: false };
+
+export function useWindow() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const wf = params.get("wf"), wt = params.get("wt");
+  const on = !!wf && HHMM.test(wf) && !!wt && (HHMM.test(wt) || wt === "24:00") && wt !== wf;
+  const win: TimeWin = on ? { on, from: wf!, to: wt!, started: params.get("ws") === "1" } : NO_WIN;
+  const setWin = useCallback((f: string | null, to: string | null, started = false) => {
+    const q = new URLSearchParams(params.toString());
+    q.delete("wf"); q.delete("wt"); q.delete("ws");
+    if (f && to) {
+      q.set("wf", f); q.set("wt", to);
+      if (started) q.set("ws", "1");
+    }
+    router.replace(`/brand?${q.toString()}`, { scroll: false });
+  }, [params, router]);
+  return { win, setWin };
+}
+
+/**
+ * Does a LIVE (wall-clock MYT start / end; end null = still on air → now) fall in the window?
+ * Overlap: start < window end and end > window start. win.started: it must START inside the
+ * window. The window is tried on the LIVE's start date and the days either side, so a LIVE
+ * that crosses midnight still counts (it stays on its MYT start date).
+ */
+export function inWindow(win: TimeWin, start: string | null | undefined, end: string | null | undefined, overlapOnly = false): boolean {
+  if (!win.on) return true;
+  if (!start) return false;
+  const s = wallOf(start);
+  if (!Number.isFinite(s)) return false;
+  const e = end ? wallOf(end) : Date.now() + 8 * 3600_000;
+  const f = minsOf(win.from), t0 = minsOf(win.to);
+  const t = t0 <= f ? t0 + 1440 : t0;
+  const day0 = Date.parse(`${start.slice(0, 10)}T00:00:00Z`);
+  for (const k of [-1, 0, 1]) {
+    const ws = day0 + (k * 1440 + f) * 60_000, we = day0 + (k * 1440 + t) * 60_000;
+    if (win.started && !overlapOnly ? s >= ws && s < we : s < we && e > ws) return true;
+  }
+  return false;
+}
+
+/** An hour block ("YYYY-MM-DD HH…") overlapping the window (hourly GMV Max rows). */
+export const hourInWindow = (win: TimeWin, hour: string) => {
+  if (!win.on) return true;
+  const s = `${hour.slice(0, 10)} ${hour.slice(11, 13)}:00:00`;
+  const e = new Date(wallOf(s) + 3600_000).toISOString().slice(0, 19).replace("T", " ");
+  return inWindow(win, s, e, true);
+};
+
+/** "2:00 PTG" / "2:00 PM". */
+export function clock12(hhmm: string, en: boolean) {
+  const m = minsOf(hhmm) % 1440, h = Math.floor(m / 60);
+  const suf = en ? (h < 12 ? "AM" : "PM") : h === 0 ? "MLM" : h < 12 ? "PG" : h < 19 ? "PTG" : "MLM";
+  return { time: `${h % 12 || 12}:${p2(m % 60)}`, suf };
+}
+/** "12:00–2:00 PTG" (one suffix when both ends share it). */
+export function winLabel(win: TimeWin, en: boolean) {
+  const a = clock12(win.from, en), b = clock12(win.to, en);
+  return a.suf === b.suf ? `${a.time}–${b.time} ${b.suf}` : `${a.time} ${a.suf}–${b.time} ${b.suf}`;
+}
+
+const STEPS = Array.from({ length: 96 }, (_, i) => `${p2(Math.floor(i / 4))}:${p2((i % 4) * 15)}`);
+const addMins = (hhmm: string, d: number) => { const m = (((minsOf(hhmm) + d) % 1440) + 1440) % 1440; return m === 0 && d > 0 ? "24:00" : `${p2(Math.floor(m / 60))}:${p2(m % 60)}`; };
+
+/** Dari / Hingga (15-minute steps, MYT) + Sepanjang hari + "started in window only". */
+export function WindowBar() {
+  const t = useT();
+  const en = useLang() === "en";
+  const { win, setWin } = useWindow();
+  const lab = (s: string) => { const c = clock12(s, en); return `${c.time} ${c.suf}`; };
+  return (
+    <div className="glass flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
+      <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      <button onClick={() => setWin(null, null)} aria-pressed={!win.on}
+        className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors duration-200 ${
+          !win.on ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
+        {t("Sepanjang hari")}
+      </button>
+      <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+        {t("Dari")}
+        <select className="input !w-auto !py-1.5 text-xs" value={win.on ? win.from : ""}
+          onChange={(e) => { const v = e.target.value; if (!v) setWin(null, null); else setWin(v, win.on && win.to !== v ? win.to : addMins(v, 120), win.started); }}>
+          {!win.on && <option value="">—</option>}
+          {STEPS.map((s) => <option key={s} value={s}>{lab(s)}</option>)}
+        </select>
+      </label>
+      <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+        {t("Hingga")}
+        <select className="input !w-auto !py-1.5 text-xs" value={win.on ? win.to : ""}
+          onChange={(e) => { const v = e.target.value; if (!v) setWin(null, null); else setWin(win.on && win.from !== v ? win.from : addMins(v, -120), v, win.started); }}>
+          {!win.on && <option value="">—</option>}
+          {[...STEPS.slice(1), "24:00"].map((s) => <option key={s} value={s}>{lab(s)}</option>)}
+        </select>
+      </label>
+      <label className={`flex items-center gap-1.5 text-xs text-ink ${win.on ? "" : "opacity-50"}`}>
+        <input type="checkbox" checked={win.started} disabled={!win.on} onChange={(e) => setWin(win.from, win.to, e.target.checked)} />
+        {t("Mula dalam slot sahaja")}
+      </label>
+      {win.on && (
+        <p className="basis-full text-xs text-muted-fg">
+          <b className="text-ink">{winLabel(win, en)}</b> · {win.started
+            ? t("Hanya LIVE yang bermula dalam slot; angka ialah jumlah penuh setiap sesi LIVE itu.")
+            : t("Angka ialah jumlah penuh setiap sesi LIVE yang bertindih dengan slot")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /* ── Fetching ───────────────────────────────────────────────────── */
 
 export function useJson<T>(url: string | null) {

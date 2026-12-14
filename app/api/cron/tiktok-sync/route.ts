@@ -40,14 +40,15 @@ async function handle(req: Request) {
     return NextResponse.json({ ok: true, live: out });
   }
 
-  // ?history=1 (pg_cron every 10 min, at :X4): the 90-day GMV Max backfill with the whole budget.
+  // ?history=1 (pg_cron every 10 min, at :X4): creative status not yet checked today, then the
+  // 90-day GMV Max backfill with the rest of the budget. Every real connection (backfill first).
   if (new URL(req.url).searchParams.get("history") === "1") {
     const t0 = Date.now();
     const todo = await db
       .prepare(
         `SELECT brand_user_id FROM tiktok_ads_connections
-          WHERE NOT demo AND access_token_enc IS NOT NULL AND history_status IN ('pending', 'running')
-          ORDER BY brand_user_id`
+          WHERE NOT demo AND access_token_enc IS NOT NULL
+          ORDER BY history_status IN ('pending', 'running') DESC, brand_user_id`
       )
       .all<{ brand_user_id: number }>();
     const out: { brand: number; ok: boolean; skipped?: boolean; error?: string }[] = [];

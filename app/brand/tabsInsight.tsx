@@ -763,7 +763,7 @@ type PostDay = {
 };
 const allSkipped = (r: PostDay) => !!r.skipped && r.skipped === r.stores;
 type PostCreator = {
-  user_name: string | null; display_name: string | null; identity_type: string | null; posts: number; posts_with_links: number;
+  user_name: string | null; display_name: string | null; identity_id?: string | null; identity_type: string | null; posts: number; posts_with_links: number;
   mass_auth: boolean | null; gmv: number; cost: number; first_seen: string | null;
 };
 
@@ -809,9 +809,11 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
         : <span className="chip bg-emerald-100 text-emerald-800">OK</span> },
   ];
   const cCols: Col<PostCreator>[] = [
-    { key: "acc", label: "Creator", get: (r) => r.user_name,
-      render: (r) => (<div className="max-w-[220px]"><p className="truncate font-semibold text-ink">{r.user_name ? `@${r.user_name}` : "—"}</p>
-        {r.display_name && r.display_name !== r.user_name && <p className="truncate text-xs text-muted-fg">{r.display_name}</p>}</div>) },
+    // Business Center / non-TikTok identities have no username: show the display name, never an ID.
+    { key: "acc", label: "Creator", get: (r) => r.user_name ?? r.display_name,
+      render: (r) => (<div className="max-w-[220px]">
+        <p className="truncate font-semibold text-ink">{r.user_name ? `@${r.user_name}` : r.display_name || t("(tanpa nama)")}</p>
+        {r.user_name && r.display_name && r.display_name !== r.user_name && <p className="truncate text-xs text-muted-fg">{r.display_name}</p>}</div>) },
     { key: "type", label: t("Jenis identiti"), get: (r) => (r.identity_type ?? "").split(", ").map((a) => (AUTH_LABEL[a] !== undefined ? t(AUTH_LABEL[a]) : a)).join(", ") || "—" },
     { key: "posts", label: "Post", get: (r) => r.posts, fmt: "num", right: true, total: true },
     { key: "links", label: t("Post berpautan"), get: (r) => r.posts_with_links, fmt: "num", right: true, total: true },
@@ -866,11 +868,16 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
           </div>
         </div>
       </div>
+      {snap?.first && snap.first > from && (
+        <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-xs text-ink">
+          {t("Data kreator bermula {d} — TikTok tidak memberi sejarah (snapshot diambil sekali sehari sejak itu).", { d: fmtDate(snap.first) })}
+        </p>
+      )}
       <DataTable title={t("Beg Kuning — ikut hari")} rows={days} cols={dCols} csvName={`beg-kuning-${from}_${to}.csv`}
         minWidth={1180} rowKey={(r) => r.date} />
       <DataTable title={t("Creator post dibenarkan (snapshot terkini)")} rows={creators} cols={cCols}
         csvName={`beg-kuning-creator-${from}_${to}.csv`} minWidth={980} defaultSort={{ key: "posts", dir: -1 }}
-        rowKey={(r) => `${r.user_name ?? "?"}:${r.identity_type ?? ""}`} />
+        rowKey={(r) => `${r.user_name ?? r.identity_id ?? "?"}:${r.identity_type ?? ""}`} />
       <Note>
         {t("Sumber: TikTok GMV Max — /gmv_max/identity/get/ dan /gmv_max/video/get/, sekali sehari setiap akaun iklan × kedai, unik ikut item_id. Post Gross Rev = GMV semua video GMV Max hari itu; Posts w/ Links = post yang ada spu_id_list; Post Authorized = bilangan post dibenarkan; Post Mass Auth = post daripada creator yang kreatifnya berjenis AFFILIATE; Creator Gross Rev = GMV video berjenis AFFILIATE sahaja; Creator Authorized = identiti dengan product_gmv_max_available (snapshot hari itu); Total Creators = akaun TikTok berbeza; Creator Mass Auth = creator berjenis AFFILIATE. Kiraan unik merentas semua akaun iklan × kedai. \"—\" pada lajur affiliate = tiada metadata kreatif (jenis kebenaran) untuk kedai ini lagi.")}
       </Note>
@@ -890,12 +897,14 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
     post_snap?: { last: string | null; first: string | null } | null;
   }>(`/api/brand/stats?view=creators&from=${from}&to=${to}`);
   const shopRanking = <ShopCreatorRanking goTab={goTab} />;
+  // No video of that day has creative metadata yet → the creator split is unknown ("—"), not 0.
+  const known = (r: CreatorDay, v: number) => (r.videos > 0 && r.unmapped >= r.videos ? null : v);
   const dCols: Col<CreatorDay>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "creators", label: t("Creator aktif"), get: (r) => r.creators, fmt: "num", right: true },
-    { key: "aff", label: "Affiliate", get: (r) => r.affiliates, fmt: "num", right: true },
-    { key: "off", label: t("Akaun rasmi"), get: (r) => r.official, fmt: "num", right: true },
-    { key: "oth", label: t("Lain-lain"), get: (r) => r.others, fmt: "num", right: true },
+    { key: "creators", label: t("Creator aktif"), get: (r) => known(r, r.creators), fmt: "num", right: true },
+    { key: "aff", label: "Affiliate", get: (r) => known(r, r.affiliates), fmt: "num", right: true },
+    { key: "off", label: t("Akaun rasmi"), get: (r) => known(r, r.official), fmt: "num", right: true },
+    { key: "oth", label: t("Lain-lain"), get: (r) => known(r, r.others), fmt: "num", right: true },
     { key: "videos", label: t("Video berbelanja"), get: (r) => r.videos, fmt: "num", right: true },
     { key: "cost", label: "Spend", get: (r) => r.cost, fmt: "rm", right: true, total: true },
     { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },

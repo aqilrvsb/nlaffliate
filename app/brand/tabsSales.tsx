@@ -13,6 +13,20 @@ import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop"
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
 const cpo = (cost: number, orders: number) => (orders > 0 ? cost / orders : null);
+/** A campaign-day with no cost, no gross and no orders (TikTok lists every campaign every day). */
+const isEmpty = (r: { cost: number; gmv: number; orders: number }) => !(r.cost > 0) && !(r.gmv > 0) && !(r.orders > 0);
+
+/** "Tunjuk kempen kosong (n)" — off by default, like the marketer's import (real rows only). */
+function EmptyToggle({ n, on, set }: { n: number; on: boolean; set: (v: boolean) => void }) {
+  const t = useT();
+  if (n === 0) return null;
+  return (
+    <label className="flex items-center gap-2 text-xs text-ink">
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
+      {t("Tunjuk kempen kosong ({n})", { n })}
+    </label>
+  );
+}
 
 /** Chart periods for every day of the range from the first synced day on. */
 function dailyPeriods<T extends { date: string }>(rows: T[], from: string, to: string, dataFrom: string | null | undefined,
@@ -91,6 +105,7 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
   const { from, to } = useRange();
   const res = useJson<Base & { rows: CampRow[]; prev: Prev }>(`/api/brand/stats?view=campaigns&type=${type}&from=${from}&to=${to}`);
   const [q, setQ] = useState("");
+  const [showEmpty, setShowEmpty] = useState(false);
   const live = type === "LIVE";
   const brand = useBrandName();
   // Marketer columns: No, Brand, Date, Campaign, Cost, SKU Orders, Cost / Order, Gross Revenue, ROI (+ LIVE Views).
@@ -118,7 +133,9 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
-        const all = d.rows ?? [];
+        const raw = d.rows ?? [];
+        const empties = raw.filter(isEmpty).length;
+        const all = showEmpty ? raw : raw.filter((r) => !isEmpty(r));
         const needle = q.trim().toLowerCase();
         const rows = needle
           ? all.filter((r) => `${r.campaign_name} ${r.campaign_id} ${r.tt_account_name ?? ""}`.toLowerCase().includes(needle))
@@ -133,6 +150,7 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
               <input className="w-full bg-transparent text-sm outline-none" placeholder={live ? t("Cari kempen / akaun TikTok…") : t("Cari kempen…")}
                 value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("Cari kempen")} />
             </label>
+            <EmptyToggle n={empties} on={showEmpty} set={setShowEmpty} />
             <DataTable title={t("Sales · {type} Campaign — ikut kempen & hari", { type: live ? "LIVE" : "Product" })} rows={rows} cols={cols}
               csvName={`sales-${live ? "live" : "product"}-campaign-${from}_${to}.csv`} minWidth={live ? 1120 : 1020}
               rowKey={(r) => `${r.advertiser_id}:${r.campaign_id}:${r.date}`} />
@@ -158,6 +176,7 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useJson<Base & { rows: CardRow[]; prev: Prev }>(`/api/brand/stats?view=card&from=${from}&to=${to}`);
   const brand = useBrandName();
+  const [showEmpty, setShowEmpty] = useState(false);
   // Marketer columns: No, Brand, Date, Campaign Name, Campaign ID, Product ID, Cost, SKU Order, Cost / Order, Gross Revenue, ROI.
   const cols: Col<CardRow>[] = [
     { key: "no", label: "No", get: () => null, fmt: "no" },
@@ -182,13 +201,16 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopCardSection goTab={goTab} />}>
       {(d) => {
-        const rows = d.rows ?? [];
+        const raw = d.rows ?? [];
+        const empties = raw.filter(isEmpty).length;
+        const rows = showEmpty ? raw : raw.filter((r) => !isEmpty(r));
         return (
           <>
             <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={d.prev} icons={ICONS}
               extra={[{ Icon: Layers, label: t("Produk"), value: fmtNum(new Set(rows.map((r) => r.item_group_id)).size) }]} />
             <SpendGmvChart title={t("Product Card — Spend & GMV harian (RM)")}
               periods={dailyPeriods(rows, from, to, d.data_from, (r) => r.cost, (r) => r.gmv)} />
+            <EmptyToggle n={empties} on={showEmpty} set={setShowEmpty} />
             <DataTable title={t("Product Card — ikut kempen, produk & hari")} rows={rows} cols={cols}
               csvName={`product-card-${from}_${to}.csv`} minWidth={1240}
               rowKey={(r) => `${r.campaign_id}:${r.item_group_id}:${r.date}`} />
@@ -239,8 +261,9 @@ export function TtamTab({ goTab }: { goTab: (k: string) => void }) {
             <KpiRow spend={sum(rows, (r) => r.spend)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.purchases)} prev={d.prev} icons={ICONS} />
             <SpendGmvChart title={t("TTAM — Spend & Gross revenue (Shop) harian (RM)")}
               periods={dailyPeriods(rows, from, to, d.data_from, (r) => r.spend, (r) => r.gmv)} />
-            <DataTable title={t("TTAM — iklan bukan GMV Max, ikut hari")} rows={ttamDays(rows)} cols={cols}
-              csvName={`ttam-${from}_${to}.csv`} minWidth={560} rowKey={(r) => r.date} />
+            <DataTable title={t("TTAM — iklan bukan GMV Max, ikut hari")} rows={ttamDays(rows).filter((r) => r.spend > 0 || r.gmv > 0)} cols={cols}
+              csvName={`ttam-${from}_${to}.csv`} minWidth={560} rowKey={(r) => r.date}
+              empty={t("Akaun iklan ini tiada kempen TTAM (bukan GMV Max) dalam julat ini.")} />
             <Note>
               {t("Sumber: TikTok /report/integrated/get/ (BASIC, AUCTION_ADVERTISER) — metrik spend, total_onsite_shopping_value (Gross revenue Shop) dan onsite_shopping (Purchases Shop). Menurut dokumentasi TikTok, kempen GMV Max tidak termasuk dalam laporan ini (ia ada di tab Sales).")}
             </Note>

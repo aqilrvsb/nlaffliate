@@ -409,7 +409,7 @@ export async function GET(req: Request) {
            g AS (
              SELECT item_id, SUM(gross_revenue) AS gmv, SUM(cost) AS cost FROM tiktok_gmv_creative_daily
               WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY item_id)
-           SELECT COALESCE(MAX(cur.user_name), MAX(cur.identity_id)) AS user_name, MAX(cur.display_name) AS display_name,
+           SELECT MAX(cur.user_name) AS user_name, MAX(cur.display_name) AS display_name, MAX(cur.identity_id) AS identity_id,
                   string_agg(DISTINCT cur.identity_type, ', ') AS identity_type,
                   COUNT(*)::int AS posts, COUNT(*) FILTER (WHERE cur.spu_count > 0)::int AS posts_with_links,
                   bool_or(lower(cur.user_name) IN (SELECT a FROM aff)) AS mass_auth,

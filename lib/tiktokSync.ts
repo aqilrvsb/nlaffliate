@@ -363,8 +363,12 @@ const CREATIVE_ATTRS = ["title", "tt_account_name", "tt_account_authorization_ty
  * then the oldest check — as far as the run's time budget allows (deep pass, hourly).
  * Each check also writes today's row in the daily status snapshot.
  */
-async function syncCreativeAttrs(c: SyncCtx, limit = 40) {
+async function syncCreativeAttrs(
+  c: SyncCtx, limit = 40,
+  o: { staleOnly?: boolean; until?: number; reserve?: number } = {}
+) {
   const today = ymd(nowMYT());
+  const checkedToday = "COALESCE(MAX((a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date) >= ?::date, false)";
   const pairs = await db
     .prepare(
       `SELECT d.advertiser_id, d.store_id, d.campaign_id, d.item_group_id
@@ -374,14 +378,16 @@ async function syncCreativeAttrs(c: SyncCtx, limit = 40) {
           AND a.campaign_id = d.campaign_id AND a.item_group_id = d.item_group_id AND a.item_id = ''
         WHERE d.brand_user_id = ? AND d.stat_date >= ?::date AND (d.cost > 0 OR d.gross_revenue > 0)
         GROUP BY d.advertiser_id, d.store_id, d.campaign_id, d.item_group_id
-        ORDER BY COALESCE(MAX((a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date) >= ?::date, false), MAX(a.synced_at) NULLS FIRST
+        ${o.staleOnly ? `HAVING NOT ${checkedToday}` : ""}
+        ORDER BY ${checkedToday}, MAX(d.stat_date) DESC, MAX(a.synced_at) NULLS FIRST
         LIMIT ?`
     )
-    .all<{ advertiser_id: string; store_id: string; campaign_id: string; item_group_id: string }>(c.bid, addDays(today, -29), today, limit);
+    .all<{ advertiser_id: string; store_id: string; campaign_id: string; item_group_id: string }>(
+      c.bid, addDays(today, -29), ...(o.staleOnly ? [today] : []), today, limit);
 
   for (const p of pairs) {
-    // Leave room for the weekly re-pull / history chunk; the rest rotate into the next hourly pass.
-    if (left(c) < 12000) break;
+    // Leave room for the weekly re-pull / history chunk; the rest rotate into the next pass.
+    if (left(c) < (o.reserve ?? 12000) || (o.until && Date.now() > o.until)) break;
     await step(c, "Status kreatif", async () => {
       const base = {
         advertiser_id: p.advertiser_id, store_ids: [p.store_id], start_date: addDays(today, -6), end_date: today,
@@ -640,7 +646,10 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   }
   // "history" (own cron slot): the whole budget goes to the 90-day backfill — with many linked ad
   // accounts the regular pass leaves it almost no time.
+  // It also checks creative status / attributes first (pairs not checked today, capped at ~18 s):
+  // after the regular pass over many ad accounts there is rarely time left for them.
   if (mode === "history") {
+    await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
     if (st.history_status !== "done") await pullHistory(c, links, st, today, set);
     return c;
   }

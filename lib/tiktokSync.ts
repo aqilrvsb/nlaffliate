@@ -21,7 +21,7 @@ import {
  *   deep  — (hourly) product/day, creative/day, creative status snapshot, TTAM;
  *   posts — (daily, time left) GMV Max authorized posts per ad account × store
  *           (identity/get + video/get) for the Creator tab's "Beg Kuning";
- *   week  — (daily) re-pull day-7..day-2 so late attribution settles;
+ *   week  — (daily) re-pull day-7..day-1 so late attribution settles;
  *   history — first connection back-fills 90 days (hourly: last 30) in
  *           7-day chunks, one chunk per run, resumable via history_cursor.
  */
@@ -33,7 +33,7 @@ type Col = [string, string];
 
 async function bulkUpsert(
   table: string, key: string[], cols: Col[], bid: number, demo: boolean, rows: Row[],
-  onConflict: "update" | "nothing" = "update"
+  onConflict: "update" | "nothing" | "keepmax" = "update"
 ): Promise<number> {
   if (!rows.length) return 0;
   // Postgres refuses to update the same row twice in one statement.
@@ -41,7 +41,14 @@ async function bulkUpsert(
   for (const r of rows) uniq.set(key.map((k) => String(r[k] ?? "")).join("\u0001"), r);
   const list = [...uniq.values()];
   const names = cols.map((c) => c[0]);
-  const upd = names.filter((n) => !key.includes(n)).map((n) => `${n} = EXCLUDED.${n}`);
+  // keepmax (a window that saw only part of the row's period, e.g. a LIVE room that started before
+  // it): additive numbers never go down — each keeps the larger of stored / new; roi follows cost.
+  const numeric = new Set(cols.filter(([, t]) => t === "numeric" || t === "int").map(([n]) => n));
+  const upd = names.filter((n) => !key.includes(n)).map((n) =>
+    onConflict !== "keepmax" || !numeric.has(n) ? `${n} = EXCLUDED.${n}`
+      : n === "roi" && numeric.has("cost")
+        ? `roi = CASE WHEN EXCLUDED.cost > ${table}.cost THEN EXCLUDED.roi ELSE ${table}.roi END`
+        : `${n} = GREATEST(${table}.${n}, EXCLUDED.${n})`);
   const action = onConflict === "nothing"
     ? "DO NOTHING"
     : `DO UPDATE SET ${[...upd, "demo = EXCLUDED.demo", "synced_at = now()"].join(", ")}`;
@@ -121,11 +128,11 @@ const T = {
   },
 };
 type TKey = keyof typeof T;
-const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" = "update") =>
+const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo,
     MONEY[T[t].table] ? rows.map((r) => (r.currency ? r : { ...r, currency: HOME_CURRENCY, raw: null })) : rows, mode);
 /** Real sync: rows of ONE ad account, converted to RM when it bills in another currency. */
-const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" = "update") =>
+const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);
 
 /* ── Real sync ─────────────────────────────────────────────────────── */
@@ -199,7 +206,7 @@ async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from
  */
 async function pullRooms(
   c: SyncCtx, l: Link, cid: string, info: { name: string | null; acc: string | null },
-  from: string, to: string, backfill: boolean
+  from: string, to: string
 ) {
   const list = await reportAll(c.token, {
     advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: from, end_date: to,
@@ -208,6 +215,8 @@ async function pullRooms(
     filtering: { campaign_ids: [cid] },
   });
   const rows: Row[] = [];
+  const whole: boolean[] = [];
+  const today = ymd(nowMYT());
   for (const r of list) {
     const rid = String(r.dimensions?.room_id ?? "");
     if (!rid) continue;
@@ -228,10 +237,15 @@ async function pullRooms(
       duration: m.live_duration ?? null, live_views: num(m.live_views), cost: num(m.cost),
       gross_revenue: num(m.gross_revenue), roi: num(m.roi), orders: Math.round(num(m.orders)),
     });
+    // TikTok answers every room of the campaign with the metrics INSIDE the window — a room that
+    // started before it (e.g. last week's, in today's 2-minute pull) comes back with ~RM0. Only a
+    // window that holds the whole LIVE (start → end, or → now while on air) may replace the stored
+    // figures; any other window can only raise them (keepmax).
+    const day0 = launched ? ymd(launched) : null;
+    whole.push(!!day0 && day0 >= from && day0 <= to && (ended ? ymd(ended) <= to : to >= today));
   }
-  // A back-fill chunk only sees part of a LIVE that crosses its edge, so it
-  // never overwrites a row the regular window already wrote.
-  c.rooms += await putFx(c, "rooms", l.advertiser_id, rows, backfill ? "nothing" : "update");
+  c.rooms += await putFx(c, "rooms", l.advertiser_id, rows.filter((_, i) => whole[i]), "update");
+  c.rooms += await putFx(c, "rooms", l.advertiser_id, rows.filter((_, i) => !whole[i]), "keepmax");
 }
 
 /** LIVE campaign level per hour (stat_time_hour allows a 1-day range only). */
@@ -463,7 +477,7 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
       for (const [cid, v] of info) {
         if (!v.active) continue;
         if (left(c) < 4000) return false;
-        await step(c, "Room LIVE", () => pullRooms(c, l, cid, v, from, to, o.backfill));
+        await step(c, "Room LIVE", () => pullRooms(c, l, cid, v, from, to));
       }
     }
     for (const d of o.hourlyDays) {
@@ -670,9 +684,10 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   //    posts snapshot so a busy run still moves it forward.
   if (st.history_status !== "done" && left(c) > 12000) await pullHistory(c, links, st, today, set);
 
-  // 3) Once a day: re-pull day-7..day-2 so late attribution / net cost settle.
+  // 3) Once a day: re-pull day-7..day-1 so late attribution / net cost settle (ending at day-1,
+  //    not day-2, so a LIVE that crossed midnight into yesterday is inside one window whole).
   if (st.week_due && left(c) > 15000) {
-    const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -2), { rooms: true, hourlyDays: [], deep: true, backfill: false });
+    const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -1), { rooms: true, hourlyDays: [], deep: true, backfill: false });
     if (ok2) await set("last_week_sync_at = now()");
   }
   if (left(c) > 15000) await syncAvatars(c, links).catch(() => null);

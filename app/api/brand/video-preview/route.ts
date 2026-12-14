@@ -52,10 +52,10 @@ async function preview(bid: number, id: string): Promise<Preview | Miss> {
   // run it, its creative row tells us the ad account + shop to ask.
   const src = post ?? (await db
     .prepare(
-      `SELECT advertiser_id, store_id FROM tiktok_gmv_creative_daily
+      `SELECT advertiser_id, store_id, item_group_id FROM tiktok_gmv_creative_daily
         WHERE brand_user_id = ? AND item_id = ? AND NOT demo ORDER BY stat_date DESC LIMIT 1`
     )
-    .get<{ advertiser_id: string; store_id: string }>(bid, id));
+    .get<{ advertiser_id: string; store_id: string; item_group_id?: string | null }>(bid, id));
   if (!src) return { ok: false, reason: "not_gmv" };
   const conn = await db
     .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
@@ -85,7 +85,21 @@ async function preview(bid: number, id: string): Promise<Preview | Miss> {
       ...(!list.length || !post ? { need_auth_code_video: true } : {}),
     },
   });
-  const item = ((d?.item_list ?? []) as any[]).find((x) => String(x?.item_id) === id);
+  let item = ((d?.item_list ?? []) as any[]).find((x) => String(x?.item_id) === id);
+  // EXPERIMENT (temporary): the product's customized-post-eligible videos may include affiliates'.
+  const spu = !post && (src as { item_group_id?: string | null }).item_group_id;
+  if (!item && spu) {
+    const d2 = await ttFetch("/gmv_max/video/get/", {
+      token,
+      query: {
+        advertiser_id: adv, store_id: store, store_authorized_bc_id: bc ?? undefined, keyword: id, page: 1, page_size: 5,
+        spu_id_list: [String(spu)], custom_posts_eligible: true, need_auth_code_video: true,
+        ...(list.length ? { identity_list: list.map((i) => identityRef(i, store)) } : {}),
+      },
+    }).catch(() => null);
+    item = ((d2?.item_list ?? []) as any[]).find((x) => String(x?.item_id) === id);
+    if (!item) return { ok: false, reason: d2 ? "no_preview" : "error" };
+  }
   const vi = item?.video_info;
   if (!isUrl(vi?.preview_url)) return { ok: false, reason: "no_preview" };
   const cover = isUrl(vi.video_cover_url) ? vi.video_cover_url : null;

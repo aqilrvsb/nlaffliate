@@ -100,10 +100,18 @@ const putVideos = (bid: number, demo: boolean, rows: Row[]) =>
 
 /* ── API → row mapping ──────────────────────────────────────────── */
 
-/** Unix seconds (UTC) → Malaysia wall-clock "YYYY-MM-DD HH:MM:SS". */
-const wall = (unix: unknown): string | null => {
-  const n = Number(unix);
-  return Number.isFinite(n) && n > 0 ? ts(new Date(n * 1000 + 8 * 3600_000)) : null;
+/**
+ * TikTok time → Malaysia wall-clock "YYYY-MM-DD HH:MM:SS". Older endpoint versions
+ * send unix seconds (UTC); shop_lives/performance 202609 sends the shop-local
+ * datetime string itself ("2026-12-12 09:18:56" = unix 1797038336 + 8 h), which is
+ * kept as is. Reading only the unix form made every 202609 LIVE map to null.
+ */
+const wall = (v: unknown): string | null => {
+  const s = String(v ?? "").trim();
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(s);
+  if (m) return `${m[1]} ${m[2]}`;
+  const n = Number(s);
+  return s && Number.isFinite(n) && n > 0 ? ts(new Date(n * 1000 + 8 * 3600_000)) : null;
 };
 
 function mapHourly(h: Awaited<ReturnType<typeof getShopHourly>>, shopId: string, date: string): Row[] {

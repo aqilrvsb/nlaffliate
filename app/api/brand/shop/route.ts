@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { isDate, prevRange } from "@/lib/brandData";
 import { loadShopBase } from "@/lib/shopData";
-import { joinShopLives } from "@/lib/shopJoin";
+import { joinedLives } from "@/lib/brandAgg";
 import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
 import { affiliateReport } from "@/lib/affReport";
 import { serverLang, serverT } from "@/lib/i18nServer";
@@ -289,7 +289,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       return out(await affiliateReport(bid, shop, from, to, !!base.ads_ready));
 
     case "lives": {
-      const joined = await joinShopLives(bid, from, to, base.ads_ready);
+      const joined = await joinedLives(bid, from, to, !!base.ads_ready);
       const labels = joined.length ? await affiliateLabels(bid) : new Map();
       const rows = joined.map((r) => {
         const hit = labelFor(labels, r.creator_username, r.creator_nickname);

@@ -4,6 +4,7 @@ import { getSetting } from "@/lib/settings";
 import { syncBrand } from "@/lib/tiktokSync";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
+import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,9 @@ export const maxDuration = 60;
  * DB locks (sync_lock_until) keep two workers off the same brand — so with 10–30 brands every
  * brand still gets its turn each cycle, and one slow or failing brand only costs its own job.
  * Each job is logged in brand_sync_runs (duration, how stale it was when picked, error).
+ * After each job the brand's pre-aggregates (lib/brandAgg.ts) are brought up to date, and the
+ * dispatcher finishes with a catch-up pass over brands whose data moved outside the cron
+ * (e.g. "Muat semula"). Until then the Brand reads simply compute from the source tables.
  * Auth: `Authorization: Bearer <secret>` where the secret is env CRON_SECRET or the `cron_secret` setting.
  */
 type Kind = "full" | "live" | "history";
@@ -33,7 +37,29 @@ const PER_WORKER: Record<Kind, number> = { full: 4, live: 5, history: 1 };
 type JobResult = {
   brand: number; source: string; ok: boolean; ms: number;
   error?: string; rooms?: number; pulled?: boolean; changed?: boolean;
+  /** Pre-aggregate refresh after the job: "built 840ms", "fresh", "locked", "moved"… */
+  agg?: string;
 };
+
+/** Bring a brand's pre-aggregates up to date when there is time left in this run. */
+async function aggAfter(bid: number, t0: number, budget: number): Promise<string | undefined> {
+  if (budget - (Date.now() - t0) < 8_000) return "no-time";
+  const r = await refreshBrandAgg(bid).catch((e) => ({ built: false, reason: String(e?.message || e).slice(0, 120), ms: 0 }));
+  return r.built ? `built ${r.ms}ms` : r.reason;
+}
+
+/** Dispatcher's last step: brands whose pre-aggregate no longer matches their data. */
+async function aggCatchUp(t0: number, budget: number): Promise<JobResult[]> {
+  const out: JobResult[] = [];
+  const stale = await staleAggBrands().catch(() => [] as number[]);
+  for (const bid of stale) {
+    if (budget - (Date.now() - t0) < 10_000) break;
+    const s = Date.now();
+    const agg = await aggAfter(bid, t0, budget);
+    out.push({ brand: bid, source: "agg", ok: agg !== undefined && !/error|timeout/i.test(agg), ms: Date.now() - s, agg });
+  }
+  return out;
+}
 
 async function logRun(bid: number, source: string, worker: number, waitS: number | null, ms: number, ok: boolean, error?: string) {
   await db
@@ -120,8 +146,9 @@ async function workFull(worker: number, t0: number): Promise<JobResult[]> {
       continue;
     }
     done.add(`${job.src}:${job.bid}`);
-    out.push({ brand: job.bid, source: job.src, ok: r.ok, ms: Date.now() - s, rooms: r.rooms, error: r.error });
-    await logRun(job.bid, job.src, worker, job.wait_s, Date.now() - s, r.ok, r.error);
+    const ms = Date.now() - s;
+    await logRun(job.bid, job.src, worker, job.wait_s, ms, r.ok, r.error);
+    out.push({ brand: job.bid, source: job.src, ok: r.ok, ms, rooms: r.rooms, error: r.error, agg: await aggAfter(job.bid, t0, BUDGET_MS) });
   }
   return out;
 }
@@ -136,8 +163,9 @@ async function workLive(worker: number, t0: number): Promise<JobResult[]> {
     const s = Date.now();
     const r = await pullLiveNow(bid, 20_000).catch(() => null);
     if (!r || !r.pulled) continue;
-    out.push({ brand: bid, source: "live", ok: true, ms: Date.now() - s, pulled: r.pulled, changed: r.changed });
-    await logRun(bid, "live", worker, null, Date.now() - s, true);
+    const ms = Date.now() - s;
+    await logRun(bid, "live", worker, null, ms, true);
+    out.push({ brand: bid, source: "live", ok: true, ms, pulled: r.pulled, changed: r.changed, agg: await aggAfter(bid, t0, BUDGET_MS) });
   }
   return out;
 }
@@ -153,8 +181,9 @@ async function workHistory(worker: number, t0: number): Promise<JobResult[]> {
     const r: { ok: boolean; skipped?: boolean; error?: string } = await syncBrand(bid, Math.min(44_000, remaining - 4_000), "history")
       .catch((e) => ({ ok: false, error: String(e?.message || e) }));
     if (r.skipped) continue;
-    out.push({ brand: bid, source: "history", ok: r.ok, ms: Date.now() - s, error: r.error });
-    await logRun(bid, "history", worker, null, Date.now() - s, r.ok, r.error);
+    const ms = Date.now() - s;
+    await logRun(bid, "history", worker, null, ms, r.ok, r.error);
+    out.push({ brand: bid, source: "history", ok: r.ok, ms, error: r.error, agg: await aggAfter(bid, t0, 50_000) });
   }
   return out;
 }
@@ -196,6 +225,7 @@ async function handle(req: Request) {
   }
 
   const results = kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0);
+  if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   const others = await Promise.all(spawned);
   return NextResponse.json({ ok: true, kind, worker, workers: 1 + spawned.length, ms: Date.now() - t0, results, others });
 }

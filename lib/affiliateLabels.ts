@@ -1,5 +1,6 @@
 import db from "@/lib/db";
 import { handleFromUrl } from "@/lib/tiktok";
+import { brandAccountKeys } from "@/lib/brandAgg";
 
 /**
  * The name shown for a TikTok account. `affiliate` is the display text ("Name (STAFF)" for a
@@ -94,19 +95,12 @@ export async function brandAffiliates(brandUserId: number): Promise<{ id: number
  * whose TikTok link already matches an account in this brand's data (LIVE, video, GMV Max
  * room) — names the brand already sees in its reports, never the whole affiliate list.
  */
-export async function pickableAffiliates(brandUserId: number): Promise<{ id: number; name: string }[]> {
+export async function pickableAffiliates(brandUserId: number, agg = false): Promise<{ id: number; name: string }[]> {
   const own = await brandAffiliates(brandUserId);
-  const accs = await db
-    .prepare(
-      `SELECT lower(creator_username) AS k FROM tiktok_shop_lives WHERE brand_user_id = ? AND creator_username IS NOT NULL
-       UNION SELECT lower(creator_nickname) FROM tiktok_shop_lives WHERE brand_user_id = ? AND creator_nickname IS NOT NULL
-       UNION SELECT lower(creator_username) FROM tiktok_shop_video_daily WHERE brand_user_id = ? AND creator_username IS NOT NULL
-       UNION SELECT lower(ltrim(tt_account_name, '@')) FROM tiktok_live_rooms WHERE brand_user_id = ? AND tt_account_name IS NOT NULL`
-    )
-    .all<{ k: string }>(brandUserId, brandUserId, brandUserId, brandUserId);
+  const accs = await brandAccountKeys(brandUserId, agg);
   const auto = await affiliateLabels();
   const out = new Map<number, string>(own.map((a) => [a.id, affName(a.name, a.staff_id)]));
-  for (const { k } of accs) {
+  for (const k of accs) {
     const hit = auto.get(accKey(k));
     if (hit?.affiliate_id && !out.has(hit.affiliate_id)) out.set(hit.affiliate_id, hit.affiliate);
   }

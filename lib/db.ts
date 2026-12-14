@@ -253,8 +253,30 @@ function prepare(query: string) {
   };
 }
 
+/** A query inside db.tx(): same `?` placeholders, returns the rows. */
+export type TxQuery = <R = any>(query: string, ...params: any[]) => Promise<R[]>;
+
+/**
+ * Several statements in ONE transaction on one pooled connection (all-or-nothing
+ * swap of pre-aggregated rows). Holds a single gate slot for the whole
+ * transaction, so the POOL_MAX ceiling still holds. No automatic retry: a
+ * failed transaction rolls back and the caller decides.
+ */
+async function tx<T>(fn: (q: TxQuery) => Promise<T>): Promise<T> {
+  await acquireSlot();
+  try {
+    const out = await client().begin(async (sql) =>
+      fn(async (query: string, ...params: any[]) => (await sql.unsafe(toPg(query), params)) as any)
+    );
+    return out as T;
+  } finally {
+    releaseSlot();
+  }
+}
+
 export const db = {
   prepare,
+  tx,
   async exec(query: string): Promise<void> {
     await client().unsafe(query);
   },

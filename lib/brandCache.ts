@@ -26,40 +26,76 @@ const STAMP_MS = 5_000;
 const MAX_BYTES = 48 * 1024 * 1024;
 
 type Entry<T> = { at: number; stamp: string; size: number; p: Promise<T> };
-type Stamp = { at: number; p: Promise<string> };
 type Store = { values: Map<string, Entry<unknown>>; stamps: Map<number, Stamp>; bytes: number };
 
 const g = globalThis as unknown as { _brandCache?: Store };
 const store: Store = (g._brandCache ??= { values: new Map(), stamps: new Map(), bytes: 0 });
 
-// Every input that changes what a Brand read returns, as one comparable string.
-const STAMP_SQL = `
-  SELECT concat_ws('|',
-    (SELECT MAX(GREATEST(last_sync_at, last_deep_sync_at, last_week_sync_at, connected_at, accounts_checked_at, sync_lock_until))
-       FROM tiktok_ads_connections WHERE brand_user_id = ?),
-    (SELECT COUNT(*) || '#' || COUNT(*) FILTER (WHERE selected) FROM tiktok_ads_links WHERE brand_user_id = ?),
-    (SELECT MAX(GREATEST(last_sync_at, last_recent_sync_at, connected_at, revoked_at, sync_lock_until, last_token_refresh_at))
-       FROM tiktok_shop_connections WHERE brand_user_id = ?),
-    (SELECT string_agg(shop_id, ',' ORDER BY shop_id) FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected),
-    (SELECT pulled_at FROM brand_live_pulls WHERE brand_user_id = ?),
-    (SELECT MAX(started_at) FROM brand_sync_runs WHERE brand_user_id = ?),
-    (SELECT MAX(updated_at) || '#' || COUNT(*) FROM brand_account_names WHERE brand_user_id = ?),
-    (SELECT MAX(updated_at) || '#' || COUNT(*) FROM brand_fx_rates WHERE brand_user_id = ?)
-  ) AS s`;
+/**
+ * The synced data's inputs as one comparable string; `ref` is the brand id ("?" or a column).
+ * Shared by this cache and the pre-aggregates (lib/brandAgg.ts) so both react to the same writes.
+ * Every part is COALESCEd so a NULL can never shift the others.
+ */
+export function dataStampSql(ref: string): string {
+  return `concat_ws('|',
+    COALESCE((SELECT MAX(GREATEST(last_sync_at, last_deep_sync_at, last_week_sync_at, connected_at, accounts_checked_at, sync_lock_until))
+       FROM tiktok_ads_connections WHERE brand_user_id = ${ref})::text, '-'),
+    COALESCE((SELECT COUNT(*) || '#' || COUNT(*) FILTER (WHERE selected) FROM tiktok_ads_links WHERE brand_user_id = ${ref}), '-'),
+    COALESCE((SELECT MAX(GREATEST(last_sync_at, last_recent_sync_at, connected_at, revoked_at, sync_lock_until, last_token_refresh_at))
+       FROM tiktok_shop_connections WHERE brand_user_id = ${ref})::text, '-'),
+    COALESCE((SELECT string_agg(shop_id, ',' ORDER BY shop_id) FROM tiktok_shop_shops WHERE brand_user_id = ${ref} AND selected), '-'),
+    COALESCE((SELECT pulled_at FROM brand_live_pulls WHERE brand_user_id = ${ref})::text, '-'),
+    COALESCE((SELECT MAX(started_at) FROM brand_sync_runs WHERE brand_user_id = ${ref})::text, '-'),
+    COALESCE((SELECT MAX(updated_at) || '#' || COUNT(*) FROM brand_fx_rates WHERE brand_user_id = ${ref}), '-'))`;
+}
+const DATA_PARAMS = 7;
 
-function brandStamp(bid: number): Promise<string> {
+// s = every input that changes what a Brand read returns (data + name mappings);
+// a = the data part the pre-aggregates are built from; st / sr = the stored pre-aggregate's stamp / ads-ready flag.
+const STAMP_SQL = `
+  SELECT concat_ws('|', x.a, x.n) AS s, x.a, g.stamp AS st, g.ads_ready AS sr
+    FROM (SELECT ${dataStampSql("?")} AS a,
+                 COALESCE((SELECT MAX(updated_at) || '#' || COUNT(*) FROM brand_account_names WHERE brand_user_id = ?), '-') AS n) x
+    LEFT JOIN brand_agg_state g ON g.brand_user_id = ?`;
+
+type StampRow = { s: string; a: string; st: string | null; sr: boolean | null };
+type Stamp = { at: number; p: Promise<StampRow> };
+
+function brandStamp(bid: number): Promise<StampRow> {
   const now = Date.now();
   const s = store.stamps.get(bid);
   if (s && now - s.at < STAMP_MS) return s.p;
   const p = db
     .prepare(STAMP_SQL)
-    .get<{ s: string | null }>(bid, bid, bid, bid, bid, bid, bid, bid)
-    .then((r) => r?.s ?? "");
+    .get<StampRow>(...Array(DATA_PARAMS + 2).fill(bid))
+    .then((r) => ({ s: r?.s ?? "", a: r?.a ?? "", st: r?.st ?? null, sr: r?.sr ?? null }));
   store.stamps.set(bid, { at: now, p });
   p.catch(() => {
     if (store.stamps.get(bid)?.p === p) store.stamps.delete(bid);
   });
   return p;
+}
+
+/** The brand's data stamp read right now (no memo): what a pre-aggregate build is tagged with. */
+export async function dataStampNow(bid: number, q?: (sql: string, ...params: any[]) => Promise<any[]>): Promise<string> {
+  const sql = `SELECT ${dataStampSql("?")} AS a`;
+  const params = Array(DATA_PARAMS).fill(bid);
+  const row = q ? (await q(sql, ...params))[0] : await db.prepare(sql).get<{ a: string }>(...params);
+  return row?.a ?? "";
+}
+
+/**
+ * True while the brand's stored pre-aggregate was built from its current data (and, when
+ * `ready` is given, with the same Organik/Iklan readiness). Read with the cache stamp, so it
+ * costs no extra query; any doubt (no row, error) → false → callers compute from the source tables.
+ */
+export async function aggUsable(bid: number, ready?: boolean): Promise<boolean> {
+  try {
+    const r = await brandStamp(bid);
+    return !!r.st && r.st === r.a && (ready === undefined || r.sr === ready);
+  } catch {
+    return false;
+  }
 }
 
 function forget(key: string, e?: Entry<unknown>) {
@@ -92,7 +128,7 @@ export async function memoBrand<T>(
   const k = `${bid}|${key}`;
   let stamp: string;
   try {
-    stamp = await brandStamp(bid);
+    stamp = (await brandStamp(bid)).s;
   } catch {
     return compute(); // stamp unreadable → no caching, never a failure
   }

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
-import { joinShopLives } from "@/lib/shopJoin";
+import { joinedLives } from "@/lib/brandAgg";
 import { shopActions } from "@/lib/shopActions";
 import { serverLang, serverT, serverText } from "@/lib/i18nServer";
 import { brandCached, memoBrand } from "@/lib/brandCache";
@@ -556,7 +556,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       }
 
       // 5) TikTok Shop connected (Phase 2): ad gaps inside a LIVE, and big organic-only LIVEs.
-      const lives = await joinShopLives(bid, from, to);
+      const lives = await joinedLives(bid, from, to);
       // One "LIVE organik laku" per account (not per LIVE): accounts with no GMV Max LIVE campaign at all.
       const organicAcc = new Map<string, { n: number; gmv: number; views: number; date: string; type: string }>();
       for (const l of lives) {

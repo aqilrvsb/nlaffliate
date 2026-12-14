@@ -92,7 +92,7 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
               likes::float8 AS likes, comments::float8 AS comments, shares::float8 AS shares, new_followers::float8 AS new_followers
          FROM tiktok_shop_lives
         WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date
-        ORDER BY started_at DESC`
+        ORDER BY started_at DESC, live_id`
     )
     .all<Omit<JoinedLive, "ad_cost" | "ad_gmv" | "ad_match" | "campaign_name" | "source" | "organic_est" | "gap_hours" | "gap_note" | "reasons" | "ad_views" | "ad_budget" | "ad_account">>(bid, from, to);
   if (!sessions.length) return [];
@@ -111,7 +111,9 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
               cost::float8 AS cost, gross_revenue::float8 AS gmv, live_views::float8 AS views,
               COALESCE(advertiser_name, advertiser_id) AS advertiser
          FROM tiktok_live_rooms
-        WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < ?::date`
+        WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < ?::date
+        -- fixed order: one room id can sit under several campaigns, and byId keeps the last one
+        ORDER BY launched_at, id`
     )
     .all<Room>(bid, lo, hi);
   const hourly = await db
@@ -129,7 +131,8 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
         WHERE brand_user_id = ? AND promotion_type = 'LIVE' AND stat_date BETWEEN ?::date AND ?::date
           -- only campaigns of the rooms above: budgets / status are looked up for matched rooms only
           AND campaign_id IN (SELECT campaign_id FROM tiktok_live_rooms
-                               WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < ?::date)`
+                               WHERE brand_user_id = ? AND launched_at >= ?::date AND launched_at < ?::date)
+        ORDER BY campaign_id, stat_date, advertiser_id`
     )
     .all<{ campaign_id: string; d: string; cost: number; operation_status: string | null; budget: number }>(bid, lo, hi, bid, lo, hi);
   const liveAccounts = new Set(

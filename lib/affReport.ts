@@ -1,6 +1,7 @@
 import db from "@/lib/db";
 import { handleFromUrl } from "@/lib/tiktok";
-import { joinShopLives } from "@/lib/shopJoin";
+import { aggUsable } from "@/lib/brandCache";
+import { creatorVideos, joinedLives } from "@/lib/brandAgg";
 import { accKey, affName, affiliateLabels, brandAffiliates, labelFor, pickableAffiliates } from "@/lib/affiliateLabels";
 
 /** Totals of one TikTok account (or one named group of accounts) over the range. */
@@ -36,7 +37,7 @@ function liveSecs(started: string, ended: string | null): number {
  * T+1). Accounts are named by the automatic affiliate match first, then the brand's
  * own "Tetapkan nama" mappings; the rest are returned as `unmatched`.
  */
-export async function affiliateReport(bid: number, shop: string, from: string, to: string, adsReady: boolean) {
+export async function affiliateReport(bid: number, shop: string, from: string, to: string, adsReady: boolean, useAgg?: boolean) {
   const accs = new Map<string, AffAccount>();
   const acc = (username: string, nickname: string | null) => {
     const k = accKey(username);
@@ -48,7 +49,9 @@ export async function affiliateReport(bid: number, shop: string, from: string, t
 
   // LIVE — the same matched rows as Report LIVE, so Viewer follows its rule
   // (GMV Max LIVE views when the LIVE has an ad match, else Seller Center views).
-  const lives = await joinShopLives(bid, from, to, adsReady);
+  // Pre-aggregated when it matches the current data (lib/brandAgg.ts), else computed — same rows either way.
+  const agg = useAgg ?? (await aggUsable(bid, adsReady));
+  const lives = await joinedLives(bid, from, to, adsReady, agg);
   for (const l of lives) {
     const name = l.creator_username || l.creator_nickname;
     if (!name) continue;
@@ -62,28 +65,7 @@ export async function affiliateReport(bid: number, shop: string, from: string, t
   }
 
   // Shop videos: GMV + SKU orders on the days in range; content = videos POSTED in range.
-  const vids = await db
-    .prepare(
-      `WITH v AS (
-         SELECT lower(creator_username) AS k, MAX(creator_username) AS username, MAX(author_type) AS author_type,
-                SUM(gmv)::float8 AS gmv, SUM(sku_orders)::int AS orders
-           FROM tiktok_shop_video_daily
-          WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date AND creator_username IS NOT NULL
-          GROUP BY 1),
-       c AS (
-         SELECT lower(creator_username) AS k, MAX(creator_username) AS username, MAX(author_type) AS author_type,
-                COUNT(DISTINCT video_id)::int AS posts
-           FROM tiktok_shop_video_daily
-          WHERE brand_user_id = ? AND shop_id = ? AND posted_at >= ?::date AND posted_at < (?::date + 1)
-            AND creator_username IS NOT NULL
-          GROUP BY 1)
-       SELECT COALESCE(v.username, c.username) AS username, COALESCE(v.author_type, c.author_type) AS author_type,
-              COALESCE(v.gmv, 0) AS gmv, COALESCE(v.orders, 0) AS orders, COALESCE(c.posts, 0) AS posts
-         FROM v FULL JOIN c ON c.k = v.k`
-    )
-    .all<{ username: string; author_type: string | null; gmv: number; orders: number; posts: number }>(
-      bid, shop, from, to, bid, shop, from, to
-    );
+  const vids = await creatorVideos(bid, shop, from, to, agg);
   for (const v of vids) {
     const a = acc(v.username, null);
     a.video_gmv += Number(v.gmv) || 0;
@@ -147,7 +129,7 @@ export async function affiliateReport(bid: number, shop: string, from: string, t
   return {
     rows: [...rows.values()].sort((x, y) => total(y) - total(x) || x.name.localeCompare(y.name)),
     unmatched: unmatched.sort((x, y) => total(y) - total(x) || x.username.localeCompare(y.username)),
-    affiliates: await pickableAffiliates(bid),
+    affiliates: await pickableAffiliates(bid, agg),
     mappings: mappings.map((m) => ({
       acc: m.acc, affiliate_id: m.affiliate_id ? Number(m.affiliate_id) : null, label: m.label,
       name: m.affiliate_id && m.aff ? affName(m.aff, m.aff_staff) : m.label ?? "",

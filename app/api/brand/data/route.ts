@@ -5,7 +5,8 @@ import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { getRates } from "@/lib/fx";
 import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
 import { serverLang, serverT } from "@/lib/i18nServer";
-import { brandCached, memoBrand } from "@/lib/brandCache";
+import { aggUsable, brandCached, memoBrand } from "@/lib/brandCache";
+import { liveTargets, pairRooms, pairSpend } from "@/lib/brandAgg";
 import type { TFn } from "@/lib/i18n";
 
 export const runtime = "nodejs";
@@ -65,21 +66,10 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
           ORDER BY selected DESC, (link_status = 'no_rate') DESC, (store_id = '') ASC, advertiser_name, store_name`
       )
       .all(bid);
-    const counts = await db
-      .prepare(
-        `SELECT advertiser_id, store_id, COUNT(*)::int AS rooms,
-                to_char(MAX(synced_at) AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS last_row
-           FROM tiktok_live_rooms WHERE brand_user_id = ? GROUP BY advertiser_id, store_id`
-      )
-      .all<{ advertiser_id: string; store_id: string; rooms: number; last_row: string }>(bid);
-    // Per pair: last day with ad spend + spend of the last 30 days (RM, converted if needed).
-    const spend = await db
-      .prepare(
-        `SELECT advertiser_id, store_id, to_char(MAX(stat_date) FILTER (WHERE cost > 0), 'YYYY-MM-DD') AS last_spend,
-                SUM(cost) FILTER (WHERE stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 29)::float8 AS spend_30d
-           FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? GROUP BY advertiser_id, store_id`
-      )
-      .all<{ advertiser_id: string; store_id: string; last_spend: string | null; spend_30d: number | null }>(bid);
+    // Rooms + spend per ad-account/shop pair: pre-aggregated while it matches the data (lib/brandAgg.ts).
+    const agg = await aggUsable(bid);
+    const counts = await pairRooms(bid, agg);
+    const spend = await pairSpend(bid, agg);
     const shops = await db
       .prepare(
         `SELECT s.shop_id, s.shop_name FROM tiktok_shop_shops s
@@ -145,15 +135,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       )
       .get(bid, pf, pt);
     // TikTok "Target ROI" (roas_bid) of each LIVE account's campaign, latest in range.
-    const targets = await db
-      .prepare(
-        `SELECT DISTINCT ON (tt_account_name) tt_account_name, roas_bid::float8 AS roas_bid
-           FROM tiktok_gmv_campaign_daily
-          WHERE brand_user_id = ? AND promotion_type = 'LIVE' AND tt_account_name IS NOT NULL
-            AND roas_bid > 0 AND stat_date <= ?::date
-          ORDER BY tt_account_name, stat_date DESC`
-      )
-      .all<{ tt_account_name: string; roas_bid: number }>(bid, to);
+    const targets = await liveTargets(bid, to, await aggUsable(bid));
     extra = {
       prev: { from: pf, to: pt, ...(prev as object) },
       targets: Object.fromEntries(targets.map((t) => [t.tt_account_name, t.roas_bid])),

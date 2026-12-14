@@ -4,7 +4,6 @@ import { getBrandContext } from "@/lib/brand";
 import { isDate, prevRange } from "@/lib/brandData";
 import { loadShopBase } from "@/lib/shopData";
 import { joinedLives } from "@/lib/brandAgg";
-import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
 import { affiliateReport } from "@/lib/affReport";
 import { serverLang, serverT } from "@/lib/i18nServer";
 import { brandCached, memoBrand } from "@/lib/brandCache";
@@ -28,7 +27,7 @@ export const maxDuration = 30;
  *   videos     videos over the range + whether GMV Max promoted them
  *   hourly     whole-shop GMV per hour + GMV Max LIVE spend per hour (Masa Terbaik)
  *   sheet      one day (&date=) as 20-min slots from per-minute LIVE curves (Reporting Sheet)
- *   affreport  Affiliate tab: per affiliate (LIVE + shop videos), unmatched @accounts, name mappings
+ *   affreport  Affiliate tab: one row per TikTok account (LIVE + shop videos)
  */
 export async function GET(req: Request) {
   const t = serverT();
@@ -289,12 +288,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       return out(await affiliateReport(bid, shop, from, to, !!base.ads_ready));
 
     case "lives": {
-      const joined = await joinedLives(bid, from, to, !!base.ads_ready);
-      const labels = joined.length ? await affiliateLabels(bid) : new Map();
-      const rows = joined.map((r) => {
-        const hit = labelFor(labels, r.creator_username, r.creator_nickname);
-        return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null, aff_custom: !!hit?.custom };
-      });
+      // @username (+ nickname) only — no name mapping on the brand side (owner rule).
+      const rows = await joinedLives(bid, from, to, !!base.ads_ready);
       const prev = await db
         .prepare(
           `SELECT COUNT(*)::int AS lives, COALESCE(SUM(gmv), 0)::float8 AS gmv

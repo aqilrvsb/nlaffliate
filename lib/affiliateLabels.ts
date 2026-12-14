@@ -10,12 +10,11 @@ export type AffLabel = { affiliate: string; marketer: string | null; affiliate_i
 
 /**
  * The names a TikTok account is shown under. Display only — never used in any total.
- *   - With a brand id (every Brand dashboard caller): ONLY the brand's own "Tetapkan nama"
- *     mappings. Owner rule: no automatic matching to affiliate logins on the brand side — an
- *     account gets a name only when the brand sets one (Report LIVE, LIVE cards, Ranking,
- *     Affiliate, WhatsApp all follow it).
+ * The Brand dashboard no longer calls this: brands see @username only (no name mapping, no
+ * match to affiliate logins). Kept with /api/brand/names (unused by the UI) for a later cleanup.
+ *   - With a brand id: only the brand's own brand_account_names mappings.
  *   - Without (pickableAffiliates): TikTok handle (lowercase, no "@") → the affiliate
- *     registered with that TikTok link — only to offer names in the "Tetapkan nama" picker.
+ *     registered with that TikTok link.
  */
 export async function affiliateLabels(brandUserId?: number): Promise<Map<string, AffLabel>> {
   if (brandUserId) return brandNames(brandUserId);

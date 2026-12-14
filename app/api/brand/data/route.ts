@@ -3,7 +3,6 @@ import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
 import { isDate, loadBrandBase, prevRange } from "@/lib/brandData";
 import { getRates } from "@/lib/fx";
-import { affiliateLabels, labelFor } from "@/lib/affiliateLabels";
 import { serverLang, serverT } from "@/lib/i18nServer";
 import { aggUsable, brandCached, memoBrand } from "@/lib/brandCache";
 import { liveTargets, pairRooms, pairSpend } from "@/lib/brandAgg";
@@ -144,13 +143,6 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     return NextResponse.json({ error: t("View tidak sah.") }, { status: 400 });
   }
 
-  const labels = rooms.length ? await affiliateLabels(bid) : new Map();
-  return NextResponse.json({
-    ...base,
-    ...extra,
-    rooms: rooms.map((r) => {
-      const hit = labelFor(labels, r.tt_account_name);
-      return { ...r, affiliate: hit?.affiliate ?? null, marketer: hit?.marketer ?? null, aff_custom: !!hit?.custom };
-    }),
-  });
+  // Accounts are shown by their TikTok name only — no name mapping on the brand side (owner rule).
+  return NextResponse.json({ ...base, ...extra, rooms });
 }

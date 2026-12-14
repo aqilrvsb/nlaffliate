@@ -27,9 +27,6 @@ export type Room = {
   live_name: string | null; live_status: string | null; duration: string | null; demo: boolean;
   launched_at: string | null; ended_at: string | null; synced_at: string | null;
   live_views: number; cost: number; gross_revenue: number; roi: number; orders: number;
-  affiliate: string | null; marketer: string | null;
-  /** affiliate is the brand's own label ("Tetapkan nama"), not a registered affiliate. */
-  aff_custom?: boolean;
 };
 type RoomsResp = Base & { rooms: Room[]; prev?: Prev & { lives: number; views: number }; targets?: Record<string, number> };
 
@@ -122,14 +119,12 @@ export function ActionsPanel({ d, shop, goTab, from }: { d: Base & { rows: Actio
 
 /** One TikTok account over the range — the marketer's "Reporting Live User" columns. */
 type Rank = {
-  /** @account, or the affiliate / brand name when grouped by name (named). */
-  acc: string; named?: boolean; sub: string | null; types: string | null; lives: number; secs: number;
+  /** @account (without "@"). */
+  acc: string; sub: string | null; types: string | null; lives: number; secs: number;
   sales: number | null; viewers: number | null; items: number | null;
   spend: number | null; gross: number | null; target: number | null; label: RankLabel;
 };
 type RankLabel = "Bintang" | "Atas sasaran" | "Perlu coaching" | "";
-/** Name line under an @account: a registered affiliate ("Affiliate: …") or the brand's own label as is. */
-const affSub = (r: { affiliate?: string | null; aff_custom?: boolean }) => (r.aff_custom ? r.affiliate ?? "" : `Affiliate: ${r.affiliate}`);
 const rankRoi = (r: Rank) => (r.spend && r.gross != null ? r.gross / r.spend : null);
 
 export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
@@ -137,7 +132,6 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
   const { win } = useWindow();
-  const [byName, setByName] = useState(false);
   // A connected TikTok Shop is the main source (every LIVE, ads or not); GMV Max adds Spend / Gross / ROI.
   if (shopMain(res.data))
     return <ShopRanking goTab={goTab} targets={res.data?.targets ?? {}} linked={!!res.data?.connection} />;
@@ -146,11 +140,10 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
       {(d) => {
         const rooms = (d.rooms ?? []).filter((r) => inWindow(win, r.launched_at?.replace("T", " "),
           r.live_status === "END" && r.ended_at ? r.ended_at.replace("T", " ") : null));
-        const ranks = rankRooms(rooms, d.targets ?? {}, byName);
+        const ranks = rankRooms(rooms, d.targets ?? {});
         return (
           <>
             <RankKpis ranks={ranks} prev={win.on ? undefined : d.prev} ads />
-            <ByName on={byName} set={setByName} show={rooms.some((r) => r.affiliate)} />
             <RankTable ranks={ranks} from={from} to={to} />
             <Note>
               {t("Tiada TikTok Shop disambung: setiap akaun dari room LIVE GMV Max (tempoh = live_duration). Sambung TikTok Shop untuk Jenis, Total Sales, Viewers & Items.")}{" "}
@@ -170,10 +163,9 @@ function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; t
   const res = useShop<LivesResp>("lives", from, to);
   const { win } = useWindow();
   const ads = !!res.data?.ads_ready;
-  const [byName, setByName] = useState(false);
   const ranks = useMemo(
-    () => rankLives((res.data?.rows ?? []).filter((l) => inWindow(win, l.started_at, l.ended_at)), ads, targets, t, byName),
-    [res.data, ads, targets, t, win, byName]);
+    () => rankLives((res.data?.rows ?? []).filter((l) => inWindow(win, l.started_at, l.ended_at)), ads, targets, t),
+    [res.data, ads, targets, t, win]);
   return (
     <div className="space-y-4">
       {res.data && !ads && <AdsHint goTab={goTab} linked={linked} />}
@@ -182,7 +174,6 @@ function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; t
         {(d) => (
           <>
             <RankKpis ranks={ranks} prev={win.on ? undefined : d.prev} ads={ads} />
-            <ByName on={byName} set={setByName} show={(d.rows ?? []).some((l) => l.affiliate)} />
             <RankTable ranks={ranks} from={from} to={to} />
             <Note>
               {t("Total Sales, Items & Tempoh = Seller Center (setiap LIVE kedai, ikut @akaun). Spend, Gross Revenue & ROI = GMV Max yang dipadankan pada LIVE yang sama (seperti Report LIVE); Viewers = LIVE views GMV Max bila ada iklan, jika tidak views Seller Center. ROI = Gross Revenue ÷ Spend.")}{" "}
@@ -192,18 +183,6 @@ function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; t
         )}
       </ShopFrame>
     </div>
-  );
-}
-
-/** Group the ranking by affiliate / brand name ("Tetapkan nama") instead of by @account. */
-function ByName({ on, set, show }: { on: boolean; set: (v: boolean) => void; show: boolean }) {
-  const t = useT();
-  if (!show && !on) return null;
-  return (
-    <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-ink">
-      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
-      {t("Gabung ikut nama (affiliate / nama brand)")}
-    </label>
   );
 }
 
@@ -242,11 +221,10 @@ function RankTable({ ranks, from, to }: { ranks: Rank[]; from: string; to: strin
   const cols: Col<Rank>[] = [
     { key: "acc", label: "Live User", get: (r) => r.acc, render: (r) => (
       <span className="flex max-w-[260px] items-center gap-2">
-        {/* Grouped by name: the first account's avatar. */}
-        <CreatorAvatar username={r.named ? r.sub?.split(",")[0] : r.acc} />
+        <CreatorAvatar username={r.acc} />
         <span className="block min-w-0">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-semibold text-ink" title={r.named ? r.acc : `@${r.acc}`}>{r.named ? r.acc : `@${r.acc}`}</span>
+            <span className="truncate font-semibold text-ink" title={`@${r.acc}`}>@{r.acc}</span>
             {r.label === "Bintang" && <Star className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label={t("Bintang")} />}
           </span>
           {r.sub && <span className="block truncate text-xs text-muted-fg" title={r.sub}>{r.sub}</span>}
@@ -279,14 +257,13 @@ function RankTable({ ranks, from, to }: { ranks: Rank[]; from: string; to: strin
 }
 
 /** Seller Center LIVEs (with their GMV Max match) → one row per @account. */
-function rankLives(rows: ShopLive[], ads: boolean, targets: Record<string, number>, t: TFn, byName = false): Rank[] {
-  const m = new Map<string, Rank & { typeSet: Set<string>; accs: Set<string> }>();
+function rankLives(rows: ShopLive[], ads: boolean, targets: Record<string, number>, t: TFn): Rank[] {
+  const m = new Map<string, Rank & { typeSet: Set<string> }>();
   for (const l of rows) {
     const acc = l.creator_username || l.creator_nickname || "—";
-    const named = byName && !!l.affiliate;
-    const k = named ? `n:${l.affiliate!.toLowerCase()}` : acc.toLowerCase();
+    const k = acc.toLowerCase();
     const a = m.get(k) ?? {
-      acc: named ? l.affiliate! : acc, named, accs: new Set<string>(),
+      acc,
       sub: null, types: null, typeSet: new Set<string>(), lives: 0, secs: 0, sales: 0, viewers: 0, items: 0,
       spend: ads ? 0 : null, gross: ads ? 0 : null,
       target: targets[l.creator_nickname ?? ""] ?? targets[acc] ?? null, label: "" as RankLabel,
@@ -296,31 +273,27 @@ function rankLives(rows: ShopLive[], ads: boolean, targets: Record<string, numbe
     a.sales! += l.gmv; a.viewers! += ads && l.ad_match && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views; a.items! += l.items_sold;
     if (ads && l.ad_match) { a.spend! += l.ad_cost; a.gross! += l.ad_gmv; }
     if (l.account_type) a.typeSet.add(l.account_type);
-    a.accs.add(`@${acc}`);
-    if (!named) a.sub = a.sub ?? (l.affiliate ? affSub(l) : l.creator_nickname && l.creator_nickname !== acc ? l.creator_nickname : null);
+    a.sub = a.sub ?? (l.creator_nickname && l.creator_nickname !== acc ? l.creator_nickname : null);
     m.set(k, a);
   }
-  const list = [...m.values()].map(({ typeSet, accs, ...a }) => ({
-    ...a, sub: a.named ? [...accs].join(", ") : a.sub, types: [...typeSet].map((x) => accLabel(t, x)).join(", ") || null,
+  const list = [...m.values()].map(({ typeSet, ...a }) => ({
+    ...a, types: [...typeSet].map((x) => accLabel(t, x)).join(", ") || null,
   }));
   return withLabels(list, (a) => a.sales ?? 0);
 }
 
 /** GMV Max rooms (no TikTok Shop connected) → one row per account. */
-function rankRooms(rooms: Room[], targets: Record<string, number>, byName = false): Rank[] {
+function rankRooms(rooms: Room[], targets: Record<string, number>): Rank[] {
   const m = new Map<string, Rank>();
   for (const r of rooms) {
     const acc = r.tt_account_name || "—";
-    const named = byName && !!r.affiliate;
-    const k = named ? `n:${r.affiliate!.toLowerCase()}` : acc;
-    const a = m.get(k) ?? {
-      acc: named ? r.affiliate! : acc, named, sub: named ? null : r.affiliate ? affSub(r) : null, types: null, lives: 0, secs: 0,
+    const a = m.get(acc) ?? {
+      acc, sub: null, types: null, lives: 0, secs: 0,
       sales: null, viewers: null, items: null, spend: 0, gross: 0, target: targets[acc] ?? null, label: "" as RankLabel,
     };
     a.lives += 1; a.secs += durationToSeconds(r.duration);
     a.spend! += r.cost; a.gross! += r.gross_revenue;
-    if (named && !(a.sub ?? "").split(", ").includes(`@${acc}`)) a.sub = a.sub ? `${a.sub}, @${acc}` : `@${acc}`;
-    m.set(k, a);
+    m.set(acc, a);
   }
   return withLabels([...m.values()], (a) => a.gross ?? 0);
 }

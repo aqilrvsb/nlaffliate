@@ -72,10 +72,6 @@ export type ShopLive = {
   gap_note: string | null; reasons: string[];
   /** GMV Max match: room LIVE views, campaign daily budget, ad account(s). */
   ad_views?: number; ad_budget?: number | null; ad_account?: string | null;
-  /** Registered affiliate for this TikTok account (display only). */
-  affiliate?: string | null; marketer?: string | null;
-  /** affiliate is the brand's own label ("Tetapkan nama"), not a registered affiliate. */
-  aff_custom?: boolean;
 };
 export type LivesResp = ShopBase & { rows: ShopLive[]; prev: { lives: number; gmv: number } };
 type ProductRow = {
@@ -1196,7 +1192,6 @@ function SheetSessions({ from, to }: { from: string; to: string }) {
           <CreatorAvatar username={r.creator_username || r.creator_nickname} />
           <div className="min-w-0">
             <p className="font-semibold text-ink">@{r.creator_username || r.creator_nickname || "—"}</p>
-            {r.affiliate && <p className="text-xs text-muted-fg">Affiliate: {r.affiliate}</p>}
           </div>
         </div>
       ) },

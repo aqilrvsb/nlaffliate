@@ -1,22 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { MessageCircle, Loader2, Check, Plus, X, Send, Eye, Users, AlertCircle, KeyRound, Wifi, WifiOff, Activity, Pencil, Trash2 } from "lucide-react";
+import {
+  MessageCircle, Loader2, Check, Plus, X, Send, Eye, Users, AlertCircle, KeyRound, Wifi, WifiOff, Activity, Pencil, Trash2, CalendarClock,
+} from "lucide-react";
 import { alertDialog, confirmDialog } from "@/lib/swal";
 
 /**
  * Profile → "Report LIVE WhatsApp" (every brand login).
- * Device card like PeningBot's (name, Instance, Connected; Check Status / update instance / Delete —
- * no QR here: the brand scans in PeningBot and pastes the instance id). Automatic report ON: every
- * 30 minutes while the listed TikTok accounts are LIVE, a report goes to the brand's WhatsApp groups
- * (lib/liveWaReport.ts). Accounts are added / removed one by one; preview and one test post.
+ *   - Device card like PeningBot's (name, Instance, Connected; Check Status / update instance /
+ *     Delete — no QR: the brand scans in PeningBot and pastes the instance id).
+ *   - Report automatik ON/OFF + LIVE schedule by session (add / edit / delete). Inside a session a
+ *     report goes to the brand's WhatsApp groups every 30 minutes, and REPORT TAMAT LIVE at its end
+ *     (lib/liveWaReport.ts). TikTok accounts added / removed one by one; preview and one test post.
  */
 
 type Log = { at: string; slot: string; mode: string; lives: number; ok: boolean; detail: string | null; group: string | null; attempt: number };
+type Session = { start: string; end: string; slots: { at: string; final: boolean }[] };
 type Cfg = {
-  accounts: string[]; groups: string[]; mode: "off" | "preview" | "send"; anchor: string | null; sent: number;
-  last_at: string | null; last_ok: boolean | null; last_error: string | null; final_report: boolean; product: string | null;
-  log: Log[];
+  accounts: string[]; groups: string[]; mode: "off" | "preview" | "send"; schedule: Session[];
+  next: { at: string; final: boolean } | null; product: string | null; log: Log[];
 };
 type Device = { instance: string | null; name: string | null; number: string | null; status: string | null; connected: boolean | null };
 type Data = { config: Cfg | null; suggestions?: string[]; device?: Device };
@@ -29,10 +32,15 @@ async function post(body: Record<string, unknown>) {
   return { ok: r.ok && !d.error, ...d } as any;
 }
 
-/** "2026-12-14 20:00" + n × 30 min → "20:30". */
-function addSlots(anchor: string, n: number) {
-  const ms = Date.parse(`${anchor.replace(" ", "T")}:00Z`) + n * 30 * 60_000;
-  return new Date(ms).toISOString().slice(11, 16);
+/** "08:30" → "8:30 PAGI" (Malaysia time words, as in the report title). */
+function hmLabel(hm: string) {
+  const h = Number(hm.slice(0, 2)), m = hm.slice(3, 5);
+  const x = (n: number) => (m === "00" ? `${n}` : `${n}:${m}`);
+  if (h === 0) return `${x(12)} TENGAH MALAM`;
+  if (h < 12) return `${x(h)} PAGI`;
+  if (h === 12) return `${x(12)} TENGAH HARI`;
+  if (h < 19) return `${x(h - 12)} PETANG`;
+  return `${x(h - 12)} MALAM`;
 }
 
 export default function LiveWaCard() {
@@ -43,12 +51,18 @@ export default function LiveWaCard() {
   const [product, setProduct] = useState("");
   const [device, setDevice] = useState("");
   const [editDev, setEditDev] = useState(false);
+  // Session editor: index being edited (-1 = the "add" row), and its two times.
+  const [editIdx, setEditIdx] = useState<number | null>(null);
+  const [sStart, setSStart] = useState("");
+  const [sEnd, setSEnd] = useState("");
   const [preview, setPreview] = useState<{ text: string; lives: number; onAir: number } | null>(null);
+  const [grp, setGrp] = useState("");
+  const [grpNames, setGrpNames] = useState<string[] | null>(null);
 
   const load = useCallback(async () => {
     try {
       const r = await fetch("/api/brand/live-wa", { cache: "no-store" });
-      // Not a brand (or no report for this brand): the card simply isn't shown.
+      // Not a brand: the card simply isn't shown.
       if (r.status === 403 || r.status === 404) { setData({ config: null }); return; }
       if (!r.ok) throw new Error();
       const d: Data = await r.json();
@@ -73,6 +87,7 @@ export default function LiveWaCard() {
   const cfg = data.config;
   const dev: Device = data.device ?? { instance: null, name: null, number: null, status: null, connected: null };
   const on = cfg.mode === "send";
+  const noDevice = !dev.instance;
 
   async function run(key: string, body: Record<string, unknown>, after?: (r: any) => void) {
     setBusy(key);
@@ -87,7 +102,7 @@ export default function LiveWaCard() {
     if (!on) {
       const go = await confirmDialog({
         title: "Hidupkan report automatik?",
-        text: `Setiap 30 minit semasa akaun dalam senarai LIVE, report akan dihantar ke ${cfg.groups.join(" dan ")}.`,
+        text: `Dalam setiap sesi jadual, report dihantar setiap 30 minit ke ${cfg.groups.join(" dan ")}, dan REPORT TAMAT LIVE di hujung sesi.`,
         confirmText: "Ya, hidupkan",
       });
       if (!go) return;
@@ -95,15 +110,48 @@ export default function LiveWaCard() {
     await run("mode", { action: "mode", mode: on ? "off" : "send" });
   }
 
+  /* Schedule — by session */
+  const plain = cfg.schedule.map(({ start, end }) => ({ start, end }));
+  function openSession(i: number) {
+    setEditIdx(i);
+    setSStart(i >= 0 ? cfg.schedule[i].start : "");
+    setSEnd(i >= 0 ? cfg.schedule[i].end : "");
+  }
+  async function saveSession() {
+    if (editIdx == null || !sStart || !sEnd) return;
+    const list = editIdx >= 0 ? plain.map((w, i) => (i === editIdx ? { start: sStart, end: sEnd } : w)) : [...plain, { start: sStart, end: sEnd }];
+    await run("sched", { action: "schedule", schedule: list }, () => setEditIdx(null));
+  }
+  async function removeSession(i: number) {
+    const w = cfg.schedule[i];
+    const go = await confirmDialog({ title: `Buang sesi ${w.start}–${w.end}?`, text: "Tiada report untuk waktu ini lagi.", danger: true, confirmText: "Buang" });
+    if (go) await run(`rs-${i}`, { action: "schedule", schedule: plain.filter((_, j) => j !== i) });
+  }
+
   async function addAcc(v = acc) {
     const a = v.trim();
     if (!a) return;
     await run("acc", { action: "add_account", acc: a }, () => setAcc(""));
   }
-
   async function removeAcc(a: string) {
     const go = await confirmDialog({ title: `Buang @${a}?`, text: "Akaun ini tidak akan dimasukkan dalam report lagi.", danger: true, confirmText: "Buang" });
     if (go) await run(`rm-${a}`, { action: "remove_account", acc: a });
+  }
+
+  async function addGroup(v = grp) {
+    const name = v.trim();
+    if (!name) return;
+    await run("grp", { action: "add_group", name }, () => { setGrp(""); setGrpNames(null); });
+  }
+  async function removeGroup(i: number) {
+    const go = await confirmDialog({ title: `Buang group "${cfg.groups[i]}"?`, text: "Report tidak akan dihantar ke group ini lagi.", danger: true, confirmText: "Buang" });
+    if (go) await run(`rg-${i}`, { action: "remove_group", index: i }, () => setGrpNames(null));
+  }
+  /** The instance's group names, fetched once when the group field is first used. */
+  async function loadGroupNames() {
+    if (grpNames || noDevice) return;
+    const r = await post({ action: "group_list" });
+    setGrpNames(r.ok ? r.names ?? [] : []);
   }
 
   async function saveDevice() {
@@ -119,14 +167,10 @@ export default function LiveWaCard() {
     }
     await run("device", { action: "device", device: d }, () => { setDevice(""); setEditDev(false); });
   }
-
   async function checkDevice() {
     setBusy("devchk");
-    try {
-      await load();
-    } finally { setBusy(null); }
+    try { await load(); } finally { setBusy(null); }
   }
-
   async function deleteDevice() {
     const go = await confirmDialog({
       title: "Padam instance?",
@@ -144,7 +188,6 @@ export default function LiveWaCard() {
       else setPreview({ text: r.text, lives: r.lives, onAir: r.onAir });
     } finally { setBusy(null); }
   }
-
   async function doTest() {
     const go = await confirmDialog({
       title: "Hantar satu test ke group?",
@@ -156,19 +199,25 @@ export default function LiveWaCard() {
     try {
       const r = await post({ action: "test" });
       const lines = (r.results || []).map((x: any) => `${x.ok ? "✔" : "✘"} ${x.name}${x.ok ? "" : ` — ${x.detail}`}`).join("\n");
-      await alertDialog({
-        title: r.ok ? "Test dihantar" : "Test tidak berjaya",
-        text: lines || r.error || "Ralat.",
-        variant: r.ok ? "success" : "warning",
-      });
+      await alertDialog({ title: r.ok ? "Test dihantar" : "Test tidak berjaya", text: lines || r.error || "Ralat.", variant: r.ok ? "success" : "warning" });
       await load();
     } finally { setBusy(null); }
   }
 
   const spin = (k: string) => busy === k;
-  const next = cfg.anchor ? addSlots(cfg.anchor, Math.max(1, cfg.sent + 1)) : null;
   const sugg = data.suggestions ?? [];
-  const noDevice = !dev.instance;
+  const sessionForm = (
+    <div className="flex flex-wrap items-center gap-2">
+      <input type="time" step={300} className="input !w-auto" value={sStart} onChange={(e) => setSStart(e.target.value)} aria-label="Mula" />
+      <span className="text-sm text-muted-fg">–</span>
+      <input type="time" step={300} className="input !w-auto" value={sEnd} onChange={(e) => setSEnd(e.target.value)} aria-label="Tamat" />
+      <button className="btn shrink-0" onClick={saveSession} disabled={!!busy || !sStart || !sEnd}>
+        {spin("sched") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
+        Simpan
+      </button>
+      <button className="btn-ghost shrink-0" onClick={() => setEditIdx(null)} disabled={!!busy}>Batal</button>
+    </div>
+  );
 
   return (
     <section className="card scroll-mt-24" id="report-whatsapp">
@@ -179,8 +228,8 @@ export default function LiveWaCard() {
           </span>
           <h2 className="font-bold text-ink">Report LIVE WhatsApp</h2>
         </div>
-        {/* Automatic report on / off */}
-        <button role="switch" aria-checked={on} onClick={toggle} disabled={!!busy || (!on && (noDevice || !cfg.accounts.length))}
+        <button role="switch" aria-checked={on} onClick={toggle}
+          disabled={!!busy || (!on && (noDevice || !cfg.accounts.length || !cfg.schedule.length || !cfg.groups.length))}
           className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-line px-3 py-1.5 text-xs font-bold text-ink transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
           {spin("mode") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : (
             <span className={`relative h-5 w-9 rounded-full transition ${on ? "bg-emerald-600" : "bg-line"}`}>
@@ -191,9 +240,9 @@ export default function LiveWaCard() {
         </button>
       </div>
       <p className="mb-4 text-xs text-muted-fg">
-        Bila ON, setiap 30 minit semasa LIVE, report akaun dalam senarai di bawah dihantar ke group WhatsApp. Jadual ikut majoriti:
-        kalau kebanyakan akaun mula LIVE 8:00, report keluar 8:30, 9:00…; akaun yang mula lewat tetap masuk report seterusnya.
-        Hanya akaun yang sedang LIVE dipaparkan.
+        Bila ON, dalam setiap sesi jadual di bawah, report akaun yang sedang LIVE dihantar ke group WhatsApp setiap 30 minit,
+        dan <b className="text-ink">REPORT TAMAT LIVE</b> di hujung sesi. Di luar jadual tiada report.
+        {on && cfg.next && <> Report seterusnya: <b className="text-ink">{cfg.next.final ? "TAMAT " : ""}{hmLabel(cfg.next.at.slice(11))}</b>.</>}
       </p>
 
       {/* Device — like the PeningBot device card (no QR: paste the instance id) */}
@@ -244,15 +293,52 @@ export default function LiveWaCard() {
                 {spin("device") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
                 Simpan
               </button>
-              {editDev && (
-                <button className="btn-ghost shrink-0" onClick={() => { setEditDev(false); setDevice(""); }} disabled={!!busy}>Batal</button>
-              )}
+              {editDev && <button className="btn-ghost shrink-0" onClick={() => { setEditDev(false); setDevice(""); }} disabled={!!busy}>Batal</button>}
             </div>
             <p className="mt-1.5 text-[11px] text-muted-fg">
               Scan WhatsApp di PeningBot, salin Instance / Device ID, tampal di sini. Ia disemak dengan PeningBot sebelum disimpan.
             </p>
           </>
         )}
+      </div>
+
+      {/* Schedule — CRUD by session */}
+      <div className="mb-5">
+        <p className="label flex items-center gap-1.5"><CalendarClock className="h-4 w-4" aria-hidden="true" />Jadual LIVE ({cfg.schedule.length} sesi)</p>
+        <div className="space-y-2">
+          {cfg.schedule.length === 0 && editIdx !== -1 && <p className="text-xs text-muted-fg">Belum ada sesi — tambah sesi LIVE (contoh 08:00 – 10:00).</p>}
+          {cfg.schedule.map((w, i) => (
+            <div key={`${w.start}-${w.end}`} className="rounded-xl border border-line bg-white px-3 py-2">
+              {editIdx === i ? sessionForm : (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-fg">Sesi {i + 1}</span>
+                  <span className="font-bold tabular-nums text-ink">{w.start} – {w.end}</span>
+                  <span className="min-w-0 flex-1 text-[11px] text-muted-fg">
+                    Report: {w.slots.map((s) => (s.final ? `TAMAT ${s.at}` : s.at)).join(" · ")}
+                  </span>
+                  <span className="flex shrink-0 gap-1">
+                    <button onClick={() => openSession(i)} disabled={!!busy} aria-label={`Ubah sesi ${i + 1}`} title="Ubah"
+                      className="cursor-pointer rounded-lg p-1.5 text-muted-fg transition hover:bg-primary/10 hover:text-primary">
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button onClick={() => removeSession(i)} disabled={!!busy} aria-label={`Buang sesi ${i + 1}`} title="Buang"
+                      className="cursor-pointer rounded-lg p-1.5 text-muted-fg transition hover:bg-danger/10 hover:text-danger">
+                      {spin(`rs-${i}`) ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                    </button>
+                  </span>
+                </div>
+              )}
+            </div>
+          ))}
+          {editIdx === -1 ? (
+            <div className="rounded-xl border border-dashed border-primary/40 px-3 py-2">{sessionForm}</div>
+          ) : (
+            <button onClick={() => openSession(-1)} disabled={!!busy || editIdx != null}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-1.5 text-xs font-semibold text-primary transition hover:bg-primary/10">
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Tambah sesi
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Accounts — add / remove one by one */}
@@ -292,20 +378,36 @@ export default function LiveWaCard() {
         </div>
       )}
 
-      {/* Groups (fixed) */}
+      {/* WhatsApp groups — add (full group name) / remove one by one */}
       <div className="mt-5">
-        <p className="label">Dihantar ke group WhatsApp</p>
-        <div className="flex flex-wrap gap-1.5">
-          {cfg.groups.length === 0 && <span className="text-xs text-muted-fg">Tiada group — hubungi admin.</span>}
-          {cfg.groups.map((g) => (
-            <span key={g} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+        <label className="label" htmlFor="wa-grp">Group WhatsApp ({cfg.groups.length})</label>
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {cfg.groups.length === 0 && <span className="text-xs text-muted-fg">Belum ada group — tambah di bawah.</span>}
+          {cfg.groups.map((g, i) => (
+            <span key={`${g}-${i}`} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 py-1 pl-3 pr-1 text-xs font-semibold text-emerald-800">
               <Users className="h-3.5 w-3.5" aria-hidden="true" />{g}
+              <button onClick={() => removeGroup(i)} disabled={!!busy} aria-label={`Buang ${g}`} title="Buang"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-emerald-800/70 transition hover:bg-danger/10 hover:text-danger">
+                {spin(`rg-${i}`) ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <X className="h-3.5 w-3.5" aria-hidden="true" />}
+              </button>
             </span>
           ))}
         </div>
+        <div className="flex gap-2">
+          <input id="wa-grp" className="input min-w-0 flex-1" placeholder={noDevice ? "Tetapkan Instance ID dahulu" : "Nama penuh group WhatsApp"}
+            autoComplete="off" disabled={noDevice} list="wa-grp-sugg" value={grp} onFocus={loadGroupNames}
+            onChange={(e) => setGrp(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addGroup(); }} />
+          <datalist id="wa-grp-sugg">{(grpNames ?? []).map((n) => <option key={n} value={n} />)}</datalist>
+          <button className="btn shrink-0" onClick={() => addGroup()} disabled={!!busy || noDevice || !grp.trim()}>
+            {spin("grp") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+            Tambah
+          </button>
+        </div>
+        <p className="mt-1.5 text-[11px] text-muted-fg">Tulis nama penuh group (seperti dalam WhatsApp). Nombor instance di atas mesti ahli group itu.</p>
       </div>
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+      {/* Produk */}
+      <div className="mt-5 max-w-md">
         <div>
           <label className="label" htmlFor="wa-prod">Produk (baris &quot;Produk:&quot;)</label>
           <div className="flex gap-2">
@@ -319,24 +421,7 @@ export default function LiveWaCard() {
             </button>
           </div>
         </div>
-        <label className="flex cursor-pointer items-start gap-2.5 self-end text-sm text-ink">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 cursor-pointer accent-[var(--primary)]" checked={cfg.final_report}
-            disabled={!!busy} onChange={(e) => run("final", { action: "final", on: e.target.checked })} />
-          <span>
-            <b>Report TAMAT LIVE</b> bila semua akaun tamat
-            <span className="block text-[11px] text-muted-fg">Satu report penutup dengan angka akhir, ~6 minit selepas LIVE terakhir tamat.</span>
-          </span>
-        </label>
       </div>
-
-      {/* Status */}
-      <div className="mt-5 grid gap-2 text-xs sm:grid-cols-3">
-        <Stat label="Sesi semasa" value={cfg.anchor ? `Mula ${cfg.anchor.slice(11)} · ${cfg.sent} report` : "Tiada LIVE"} />
-        <Stat label="Report seterusnya" value={on && next ? next : "—"} />
-        <Stat label="Terakhir" value={cfg.last_at ? `${cfg.last_at.slice(5, 16)} ${cfg.last_ok === false ? "✘" : "✔"}` : "—"}
-          bad={cfg.last_ok === false} />
-      </div>
-      {cfg.last_ok === false && cfg.last_error && <p className="mt-2 break-words text-xs text-danger">{cfg.last_error}</p>}
 
       <div className="mt-5 flex flex-wrap gap-2">
         <button className="btn-ghost" onClick={doPreview} disabled={!!busy}>
@@ -375,14 +460,5 @@ export default function LiveWaCard() {
         </div>
       </details>
     </section>
-  );
-}
-
-function Stat({ label, value, bad }: { label: string; value: string; bad?: boolean }) {
-  return (
-    <div className="rounded-xl border border-line px-3 py-2">
-      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-fg">{label}</p>
-      <p className={`mt-0.5 font-semibold ${bad ? "text-danger" : "text-ink"}`}>{value}</p>
-    </div>
   );
 }

@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { accKey } from "@/lib/affiliateLabels";
 import { encryptToken } from "@/lib/tiktokAds";
-import { cfgDevice, deviceStatus, previewNow, sendToGroup, type WaGroup } from "@/lib/liveWaReport";
+import { cfgDevice, cleanSchedule, deviceStatus, findGroups, nextSlot, previewNow, sendToGroup, windowSlots, type WaGroup, type WaWindow } from "@/lib/liveWaReport";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,9 +14,11 @@ export const maxDuration = 60;
  *   - its PeningBot instance (device id), like the PeningBot device card: shown to the brand,
  *     check status, update (verified with the gateway — unknown ids rejected), delete. Stored
  *     encrypted; there is no QR scan here (the brand scans in PeningBot and pastes the id).
- *   - its report: automatic switch (on = send, off), TikTok accounts added / removed one by one,
- *     "Produk" line, closing report, preview and one test post. The WhatsApp groups are set
- *     server-side (names only here); without groups the report cannot be switched on.
+ *   - its report: automatic switch (on = send, off), LIVE schedule by session (add / edit / delete,
+ *     e.g. 08:00–10:00: reports 08:30, 09:00, 09:30 and REPORT TAMAT LIVE at 10:00), TikTok accounts
+ *     added / removed one by one, "Produk" line, preview and one test post.
+ *   - its WhatsApp groups, added / removed one by one by FULL group name: the name is looked up in
+ *     the groups its instance is in (gateway /api/groups) and the group id kept server-side.
  * A brand with no wa_live_reports row gets one on its first change.
  */
 
@@ -25,26 +27,29 @@ const DEV_RE = /^[A-Za-z0-9-]{8,80}$/;
 
 type Cfg = {
   id: number | null; accounts: string[]; groups: WaGroup[]; mode: "off" | "preview" | "send";
-  anchor: string | null; sent: number; last_at: string | null; last_ok: boolean | null; last_error: string | null;
-  final_report: boolean; product: string | null; device_enc: string | null;
+  schedule: WaWindow[]; last_at: string | null; last_ok: boolean | null; last_error: string | null;
+  product: string | null; device_enc: string | null;
 };
 
 const EMPTY: Cfg = {
-  id: null, accounts: [], groups: [], mode: "off", anchor: null, sent: 0, last_at: null, last_ok: null,
-  last_error: null, final_report: true, product: null, device_enc: null,
+  id: null, accounts: [], groups: [], mode: "off", schedule: [], last_at: null, last_ok: null,
+  last_error: null, product: null, device_enc: null,
 };
 
 async function cfgFor(bid: number): Promise<Cfg | null> {
   const r = await db
     .prepare(
-      `SELECT id, accounts, groups, mode, to_char(anchor, 'YYYY-MM-DD HH24:MI') AS anchor, sent,
+      `SELECT id, accounts, groups, mode, schedule,
               to_char(last_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS last_at,
-              last_ok, last_error, final_report, product, device_enc
+              last_ok, last_error, product, device_enc
          FROM wa_live_reports WHERE brand_user_id = ?`
     )
     .get<Cfg>(bid);
   if (!r) return null;
-  return { ...r, id: Number(r.id), groups: Array.isArray(r.groups) ? r.groups : [], accounts: r.accounts ?? [] };
+  return {
+    ...r, id: Number(r.id), groups: Array.isArray(r.groups) ? r.groups : [], accounts: r.accounts ?? [],
+    schedule: Array.isArray(r.schedule) ? r.schedule : [],
+  };
 }
 
 /** The brand's row, created on its first change. */
@@ -95,6 +100,9 @@ export async function GET() {
       ...pub,
       // Group names only (the JIDs stay server-side).
       groups: cfg.groups.map((g) => g.name),
+      // Each session with its report times (every 30 min, TAMAT at the end).
+      schedule: cfg.schedule.map((w) => ({ ...w, slots: windowSlots(w) })),
+      next: nextSlot(cfg.schedule),
       log: log.map(({ group_jid, ...l }) => ({ ...l, group: group_jid ? groupName.get(group_jid) ?? "group" : null })),
     },
     suggestions: seen.map((s) => s.u).filter((u) => ACC_RE.test(u) && !cfg.accounts.includes(u)),
@@ -152,14 +160,58 @@ export async function POST(req: Request) {
       if (!["off", "preview", "send"].includes(mode)) return NextResponse.json({ error: "Mod tidak sah." }, { status: 400 });
       if (mode === "send") {
         if (!cfgDevice(cfg)) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
-        if (!cfg.groups.length) return NextResponse.json({ error: "Tiada group WhatsApp untuk brand ini. Hubungi admin." }, { status: 400 });
+        if (!cfg.schedule.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu sesi jadual LIVE." }, { status: 400 });
+        if (!cfg.groups.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu group WhatsApp." }, { status: 400 });
         if (!cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
       }
       await db.prepare("UPDATE wa_live_reports SET mode = ?, updated_at = now() WHERE id = ?").run(mode, id);
       return NextResponse.json({ ok: true });
     }
-    case "final": {
-      await db.prepare("UPDATE wa_live_reports SET final_report = ?, updated_at = now() WHERE id = ?").run(!!body.on, id);
+    case "group_list": {
+      // Names of the groups this brand's instance is in (suggestions for "Tambah group").
+      const dev = cfgDevice(cfg);
+      if (!dev) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
+      const r = await findGroups(dev, "");
+      if (!r.ok) return NextResponse.json({ error: r.error || "Tidak dapat baca group." }, { status: 400 });
+      const have = new Set(cfg.groups.map((g) => g.jid));
+      return NextResponse.json({ ok: true, names: [...new Set(r.groups.filter((g) => g.member && !have.has(g.jid)).map((g) => g.subject))].sort() });
+    }
+    case "add_group": {
+      const name = String(body.name ?? "").replace(/\s+/g, " ").trim();
+      if (!name) return NextResponse.json({ error: "Tulis nama penuh group WhatsApp." }, { status: 400 });
+      const dev = cfgDevice(cfg);
+      if (!dev) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
+      if (cfg.groups.length >= 10) return NextResponse.json({ error: "Maksimum 10 group." }, { status: 400 });
+      const r = await findGroups(dev, name);
+      if (!r.ok) return NextResponse.json({ error: r.error || "Tidak dapat baca group." }, { status: 400 });
+      const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+      const hit = r.groups.filter((g) => norm(g.subject) === norm(name));
+      if (!hit.length)
+        return NextResponse.json({ error: `Group "${name}" tidak dijumpai. Pastikan nama penuh tepat dan nombor instance ini ahli group itu.` }, { status: 400 });
+      if (hit.length > 1) return NextResponse.json({ error: `Ada ${hit.length} group bernama "${name}". Tukar nama salah satu di WhatsApp dahulu.` }, { status: 400 });
+      const g = hit[0];
+      if (!g.member) return NextResponse.json({ error: `Nombor instance ini bukan ahli group "${g.subject}".` }, { status: 400 });
+      if (cfg.groups.some((x) => x.jid === g.jid)) return NextResponse.json({ error: `Group "${g.subject}" sudah ada.` }, { status: 400 });
+      const groups = [...cfg.groups, { jid: g.jid, name: g.subject }];
+      await db.prepare("UPDATE wa_live_reports SET groups = ?::text::jsonb, updated_at = now() WHERE id = ?").run(JSON.stringify(groups), id);
+      return NextResponse.json({ ok: true, name: g.subject });
+    }
+    case "remove_group": {
+      const i = Number(body.index);
+      if (!Number.isInteger(i) || i < 0 || i >= cfg.groups.length) return NextResponse.json({ error: "Group tidak dijumpai." }, { status: 400 });
+      if (cfg.groups.length === 1 && cfg.mode === "send")
+        return NextResponse.json({ error: "Matikan report automatik dahulu sebelum buang group terakhir." }, { status: 400 });
+      const groups = cfg.groups.filter((_, j) => j !== i);
+      await db.prepare("UPDATE wa_live_reports SET groups = ?::text::jsonb, updated_at = now() WHERE id = ?").run(JSON.stringify(groups), id);
+      return NextResponse.json({ ok: true });
+    }
+    case "schedule": {
+      // The whole session list (the card adds / edits / deletes one session and sends the list).
+      const c = cleanSchedule(body.schedule);
+      if (!c.ok) return NextResponse.json({ error: c.error }, { status: 400 });
+      if (!c.windows.length && cfg.mode === "send")
+        return NextResponse.json({ error: "Matikan report automatik dahulu sebelum buang semua sesi." }, { status: 400 });
+      await db.prepare("UPDATE wa_live_reports SET schedule = ?::text::jsonb, updated_at = now() WHERE id = ?").run(JSON.stringify(c.windows), id);
       return NextResponse.json({ ok: true });
     }
     case "product": {
@@ -174,7 +226,7 @@ export async function POST(req: Request) {
       // One manual post of the report as it is now, to every group.
       const device = cfgDevice(cfg);
       if (!device) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
-      if (!cfg.groups.length) return NextResponse.json({ error: "Tiada group WhatsApp untuk brand ini. Hubungi admin." }, { status: 400 });
+      if (!cfg.groups.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu group WhatsApp." }, { status: 400 });
       if (!cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
       const p = await previewNow(data);
       const text = `(TEST) ${p.lives ? p.text : `${p.text}\n\nTiada LIVE untuk akaun dalam senarai (hari ini / semalam).`}`;

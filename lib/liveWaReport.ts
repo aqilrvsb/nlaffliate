@@ -8,17 +8,14 @@ import { decryptToken } from "@/lib/tiktokAds";
 /**
  * "Report LIVE" to WhatsApp groups through the PeningBot gateway (its admin device).
  *
- * One config (wa_live_reports) = one brand + a fixed list of TikTok @accounts + the group JIDs.
- * While any listed account is LIVE, a report goes to every group every 30 minutes:
- *   - Schedule follows the MAJORITY: the anchor is the median start time of the listed LIVEs on
- *     air (rounded to 5 min); reports are due at anchor + 30, + 60, … An account that starts
- *     later joins the next report anyway (its numbers are whatever it has so far). If a new
- *     majority starts off that grid, the schedule re-anchors to it. When nobody listed is on
- *     air, the session ends: if final_report is on and at least one report went out, a last
- *     "REPORT TAMAT LIVE" with every LIVE of the session (final numbers) is sent a few minutes
- *     after the last one ended (the shop figures settle first).
- *   - Each report lists the listed LIVEs on air at that slot, plus any that ended since the
- *     previous slot (their final numbers, once). Numbers are per LIVE, from its start.
+ * One config (wa_live_reports) per brand = its TikTok @accounts, its WhatsApp groups, its LIVE
+ * schedule (windows such as 08:00–10:00, 11:00–13:00, 15:00–17:00) and its PeningBot instance.
+ *   - Inside a window, every 30 minutes (08:30, 09:00, 09:30): the listed accounts on air, plus any
+ *     that ended since the previous report (their final numbers, once). An account that starts
+ *     late is simply in the next report. Nobody LIVE → nothing sent. Outside the windows: nothing.
+ *   - At the window's end: "REPORT TAMAT LIVE 10 PAGI" with every listed LIVE of the window, sent
+ *     once they have all ended (or 30 min after the end). See decide().
+ *   - One block per account (a restarted LIVE is summed). Numbers are per LIVE, from its start.
  *   - Same figures as Report LIVE / LIVE Sekarang: View = GMV Max LIVE views when the LIVE has an
  *     ad match, else Seller Center views; Spend / ROAS = matched GMV Max (ROAS = Gross ÷ Spend);
  *     GMV = Seller Center Total Sales (while on air: the higher of it and GMV Max Gross, since
@@ -32,16 +29,14 @@ import { decryptToken } from "@/lib/tiktokAds";
 
 export const WA_GATEWAY_DEFAULT = "https://dev-muse-automaton-production.up.railway.app";
 const SLOT_MS = 30 * 60_000;
-/** A retryable group send is tried again on a later tick, up to this long after its slot. */
+/** A retryable group send is tried again on a later tick, up to this long after the first try. */
 const RETRY_WINDOW_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 2;
-/** The closing report waits this long after the last LIVE ended. */
-const FINAL_DELAY_MS = 6 * 60_000;
 
 export type WaGroup = { jid: string; name: string };
 export type WaReportCfg = {
   id: number; brand_user_id: number; name: string; accounts: string[]; groups: WaGroup[];
-  mode: "off" | "preview" | "send"; anchor: string | null; sent: number; final_report: boolean;
+  mode: "off" | "preview" | "send"; schedule: WaWindow[]; last_slot: string | null;
   /** "Produk" for every block; empty = the catalogue brand named in the campaign (as Report LIVE). */
   product: string | null;
   /** The brand's PeningBot instance (device) id, encrypted; null = not set (nothing is sent). */
@@ -187,13 +182,6 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
   return out.sort((a, b) => a.start.localeCompare(b.start) || a.acc.localeCompare(b.acc));
 }
 
-/** Median start of the LIVEs on air, rounded to 5 minutes — the majority's start. */
-export function majorityStart(onAir: Item[]): number {
-  const starts = onAir.map((i) => wallMs(i.start)).sort((a, b) => a - b);
-  const mid = starts[Math.floor((starts.length - 1) / 2)];
-  return Math.round(mid / (5 * 60_000)) * 5 * 60_000;
-}
-
 /* ── Gateway ─────────────────────────────────────────────────────── */
 
 export async function waGateway(): Promise<string> {
@@ -231,6 +219,25 @@ export async function deviceStatus(device: string): Promise<{ ok: boolean; known
   }
 }
 
+/** The WhatsApp groups an instance is in whose name contains `subject` (read-only; sends nothing). */
+export async function findGroups(device: string, subject = ""): Promise<{ ok: boolean; groups: { jid: string; subject: string; member: boolean }[]; error?: string }> {
+  try {
+    const q = new URLSearchParams({ device_id: device, subject });
+    const res = await fetch(`${await waGateway()}/api/groups?${q}`, { signal: AbortSignal.timeout(20_000), cache: "no-store" });
+    const j = (await res.json().catch(() => null)) as any;
+    if (!j?.status) return { ok: false, groups: [], error: String(j?.message ?? `HTTP ${res.status}`).replaceAll(device, "****").slice(0, 160) };
+    const list = Array.isArray(j.data) ? j.data : Array.isArray(j.data?.groups) ? j.data.groups : [];
+    return {
+      ok: true,
+      groups: list
+        .map((g: any) => ({ jid: String(g.jid ?? g.id ?? ""), subject: String(g.subject ?? g.name ?? ""), member: g.member !== false }))
+        .filter((g: { jid: string }) => /^\d{6,30}@g\.us$/.test(g.jid)),
+    };
+  } catch {
+    return { ok: false, groups: [], error: "PeningBot tidak dapat dihubungi" };
+  }
+}
+
 export type SendResult = { ok: boolean; retryable: boolean; detail: string };
 
 /** Post one text to one group JID. Never throws; never includes the device id in `detail`. */
@@ -252,6 +259,94 @@ export async function sendToGroup(device: string | null, jid: string, text: stri
     const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
     return { ok: false, retryable: false, detail: timeout ? "timeout (tidak diulang)" : "network error" };
   }
+}
+
+/* ── The schedule (owner-set LIVE windows, e.g. 08:00–10:00) ─────────── */
+
+export type WaWindow = { start: string; end: string };
+const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const hmMin = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+const DAY_MS = 86_400_000;
+/** A 30-min report goes out up to this late (a missed cron tick), never later. */
+const SLOT_GRACE_MS = 8 * 60_000;
+/** The end-of-window report waits for LIVEs still on air, at most this long. */
+const FINAL_MAX_WAIT_MS = 30 * 60_000;
+
+/** Validated windows: "HH:MM", same day, ≥ 30 min, sorted, not overlapping, at most 12. */
+export function cleanSchedule(raw: unknown): { ok: true; windows: WaWindow[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) return { ok: false, error: "Jadual tidak sah." };
+  if (raw.length > 12) return { ok: false, error: "Maksimum 12 slot jadual." };
+  const w = raw.map((x: any) => ({ start: String(x?.start ?? "").trim(), end: String(x?.end ?? "").trim() }));
+  for (const x of w) {
+    if (!HM_RE.test(x.start) || !HM_RE.test(x.end)) return { ok: false, error: "Masa jadual tidak sah (contoh 08:00)." };
+    if (hmMin(x.end) - hmMin(x.start) < 30)
+      return { ok: false, error: `Jadual ${x.start}–${x.end}: masa tamat mesti sekurang-kurangnya 30 minit selepas mula (dalam hari yang sama).` };
+  }
+  w.sort((a, b) => hmMin(a.start) - hmMin(b.start));
+  for (let i = 1; i < w.length; i++)
+    if (hmMin(w[i].start) < hmMin(w[i - 1].end)) return { ok: false, error: `Jadual bertindih: ${w[i - 1].start}–${w[i - 1].end} dan ${w[i].start}–${w[i].end}.` };
+  return { ok: true, windows: w };
+}
+
+/** The windows of yesterday, today and tomorrow as wall-clock ms. */
+function windowsAround(now: number, sched: WaWindow[]) {
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  const out: { s: number; e: number }[] = [];
+  for (const day of [today - DAY_MS, today, today + DAY_MS])
+    for (const w of sched) out.push({ s: day + hmMin(w.start) * 60_000, e: day + hmMin(w.end) * 60_000 });
+  return out;
+}
+
+/** Report times of a window: every 30 min after its start, then TAMAT at its end. */
+export function windowSlots(w: WaWindow): { at: string; final: boolean }[] {
+  const s = hmMin(w.start), e = hmMin(w.end), out: { at: string; final: boolean }[] = [];
+  const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  for (let t = s + 30; t < e; t += 30) out.push({ at: hm(t), final: false });
+  out.push({ at: hm(e), final: true });
+  return out;
+}
+
+/** The next scheduled report time after now (the card's "Report seterusnya"). */
+export function nextSlot(sched: WaWindow[], now = nowWall()): { at: string; final: boolean } | null {
+  let best: { ms: number; final: boolean } | null = null;
+  for (const { s, e } of windowsAround(now, sched)) {
+    for (let t = s + SLOT_MS; t < e; t += SLOT_MS) if (t > now && (!best || t < best.ms)) best = { ms: t, final: false };
+    if (e > now && (!best || e < best.ms)) best = { ms: e, final: true };
+  }
+  return best ? { at: wallStr(best.ms).slice(0, 16), final: best.final } : null;
+}
+
+export type Decision = { kind: "none" } | { kind: "due"; slotMs: number; final: boolean; items: Item[] };
+
+/**
+ * What to send now (pure; the cron calls it every 2 minutes).
+ *   - Inside a window, every 30 min (start + 30, + 60, … before its end): the listed accounts on
+ *     air, plus those that ended since the previous report. Nobody LIVE → nothing is sent.
+ *   - At the window's end: "REPORT TAMAT LIVE <end>" with every listed LIVE of the window (final
+ *     numbers), once they have all ended — or 30 min after the end, whichever is first.
+ * lastSlot = the last report time already claimed (never sent twice).
+ */
+export function decide(sched: WaWindow[], lastSlot: number | null, items: Item[], now: number): Decision {
+  const fresh = (ms: number) => lastSlot == null || ms > lastSlot;
+  for (const { s, e } of windowsAround(now, sched)) {
+    if (s > now) continue;
+    for (let t = s + SLOT_MS; t < e && t <= now; t += SLOT_MS) {
+      if (now - t > SLOT_GRACE_MS || !fresh(t)) continue;
+      const show = items.filter((i) => i.onAir || (!!i.end && wallMs(i.end) > Math.max(t - SLOT_MS, s)));
+      if (show.length) return { kind: "due", slotMs: t, final: false, items: show };
+    }
+    if (e <= now && now - e <= FINAL_MAX_WAIT_MS + SLOT_GRACE_MS && fresh(e)) {
+      const win = items.filter((i) => wallMs(i.start) < e && (i.onAir || (!!i.end && wallMs(i.end) > s)));
+      if (win.length && (!win.some((i) => i.onAir) || now - e >= FINAL_MAX_WAIT_MS))
+        return { kind: "due", slotMs: e, final: true, items: win };
+    }
+  }
+  return { kind: "none" };
+}
+
+/** Within a window, or shortly after one ended (its TAMAT may still be due). */
+function scheduleActive(sched: WaWindow[], now: number) {
+  return windowsAround(now, sched).some(({ s, e }) => now >= s && now <= e + FINAL_MAX_WAIT_MS + SLOT_GRACE_MS);
 }
 
 /* ── The scheduler (cron, every 2 minutes) ───────────────────────── */
@@ -284,16 +379,15 @@ export type RunResult = { id: number; action: string; detail?: string };
 export async function runLiveWaReports(): Promise<RunResult[]> {
   const cfgs = await db
     .prepare(
-      `SELECT id, brand_user_id, name, accounts, groups, mode,
-              to_char(anchor, 'YYYY-MM-DD HH24:MI:SS') AS anchor, sent, final_report, product,
-              device_enc
+      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, device_enc,
+              to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
          FROM wa_live_reports WHERE mode <> 'off' ORDER BY id`
     )
     .all<WaReportCfg>();
   const out: RunResult[] = [];
   for (const cfg of cfgs) {
     try {
-      out.push(await runOne({ ...cfg, groups: Array.isArray(cfg.groups) ? cfg.groups : [] }));
+      out.push(await runOne({ ...cfg, groups: Array.isArray(cfg.groups) ? cfg.groups : [], schedule: Array.isArray(cfg.schedule) ? cfg.schedule : [] }));
     } catch (e: any) {
       out.push({ id: cfg.id, action: "error", detail: String(e?.message || e).slice(0, 200) });
     }
@@ -301,123 +395,59 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
   return out;
 }
 
-/* ── The schedule, as a pure decision (unit-testable) ─────────────── */
-
-export type WaState = { anchor: string | null; sent: number; final_report: boolean };
-export type Decision =
-  | { kind: "idle" }
-  | { kind: "wait-final" }
-  | { kind: "end"; final: { slotMs: number; items: Item[] } | null }
-  | { kind: "wait"; anchor: number; sent: number; k: number; next: number }
-  | { kind: "due"; anchor: number; k: number; slotMs: number; items: Item[] };
-
-/** The LIVEs a 30-min report shows: on air now, plus those that ended since the previous slot. */
-const slotItems = (items: Item[], slotMs: number) => items.filter((i) => i.onAir || (i.end && wallMs(i.end) > slotMs - SLOT_MS));
-
-export function decide(st: WaState, items: Item[], now: number): Decision {
-  const onAir = items.filter((i) => i.onAir);
-  if (!onAir.length) {
-    if (!st.anchor) return { kind: "idle" };
-    // Session over. Its LIVEs = the listed ones that ended after the session anchor.
-    const session = items.filter((i) => i.end && wallMs(i.end) > wallMs(st.anchor!));
-    const lastEnd = Math.max(0, ...session.map((i) => wallMs(i.end!)));
-    const final = st.final_report && st.sent >= 1 && session.length > 0;
-    if (final && now - lastEnd < FINAL_DELAY_MS) return { kind: "wait-final" };
-    return { kind: "end", final: final ? { slotMs: Math.round(lastEnd / (5 * 60_000)) * 5 * 60_000, items: session } : null };
-  }
-  // Anchor: the stored one, unless a new majority started off its 30-min grid after the last
-  // report (re-anchor: e.g. an early starter set it, or a new session overlaps a straggler).
-  const major = majorityStart(onAir);
-  let anchor = st.anchor ? wallMs(st.anchor) : major;
-  let sent = st.anchor ? st.sent : 0;
-  const fresh = onAir.filter((i) => wallMs(i.start) >= anchor + sent * SLOT_MS - 5 * 60_000).length;
-  if (st.anchor && major > anchor && (major - anchor) % SLOT_MS !== 0 && fresh * 2 > onAir.length) {
-    anchor = major;
-    sent = 0;
-  }
-  const k = Math.floor((now - anchor) / SLOT_MS);
-  if (k < 1 || k <= sent) return { kind: "wait", anchor, sent, k, next: anchor + Math.max(1, sent + 1) * SLOT_MS };
-  const slotMs = anchor + k * SLOT_MS;
-  return { kind: "due", anchor, k, slotMs, items: slotItems(items, slotMs) };
-}
-
 async function runOne(cfg: WaReportCfg): Promise<RunResult> {
   const now = nowWall();
-  const items = await liveItems(cfg);
-  const d = decide(cfg, items, now);
-  const done = (ok: boolean, detail: string, slot?: string) =>
-    db
-      .prepare(`UPDATE wa_live_reports SET ${slot ? "last_slot = ?::timestamp, " : ""}last_at = now(), last_ok = ?, last_error = ? WHERE id = ?`)
-      .run(...(slot ? [slot] : []), ok, ok ? null : detail, cfg.id);
+  const last = cfg.last_slot ? wallMs(cfg.last_slot) : null;
+  const done = (ok: boolean, detail: string) =>
+    db.prepare("UPDATE wa_live_reports SET last_at = now(), last_ok = ?, last_error = ? WHERE id = ?").run(ok, ok ? null : detail, cfg.id);
 
-  if (d.kind === "idle" || d.kind === "wait-final") return { id: cfg.id, action: d.kind };
-
-  if (d.kind === "end") {
-    // Close the session (one closer even if two cron runs overlap), then the closing report.
-    const closed = await db
-      .prepare("UPDATE wa_live_reports SET anchor = NULL, sent = 0, updated_at = now() WHERE id = ? AND sent = ? AND anchor = ?::timestamp RETURNING id")
-      .get(cfg.id, cfg.sent, cfg.anchor);
-    if (!closed) return { id: cfg.id, action: "claimed-elsewhere" };
-    if (!d.final) return { id: cfg.id, action: "session-end" };
-    const slot = wallStr(d.final.slotMs);
-    const n = byAccount(d.final.items).length;
-    const r = await deliver(cfg, slot, reportText(d.final.slotMs, d.final.items, true), n, cfg.groups, 1);
-    await done(r.ok, r.detail, slot);
-    return { id: cfg.id, action: cfg.mode === "send" ? "sent-final" : "preview-final", detail: `${slot.slice(11, 16)} · ${n} akaun · ${r.detail}` };
-  }
-
-  if (d.kind === "wait") {
-    // Retry a retryable group failure of the slot just sent (once, within 10 min of the slot).
-    if (d.k >= 1 && d.k === d.sent && cfg.mode === "send" && now - (d.anchor + d.k * SLOT_MS) < RETRY_WINDOW_MS) {
-      const slotMs = d.anchor + d.k * SLOT_MS;
-      const slot = wallStr(slotMs);
-      const last = await db
-        .prepare(
-          `SELECT DISTINCT ON (group_jid) group_jid, ok, retryable, attempt, EXTRACT(EPOCH FROM now() - created_at)::int AS age
-             FROM wa_live_report_log WHERE report_id = ? AND slot = ?::timestamp AND group_jid IS NOT NULL AND mode = 'send'
-            ORDER BY group_jid, created_at DESC`
-        )
-        .all<{ group_jid: string; ok: boolean; retryable: boolean; attempt: number; age: number }>(cfg.id, slot);
-      const redo = last.filter((x) => !x.ok && x.retryable && x.attempt < MAX_ATTEMPTS && x.age >= 25);
-      const groups = cfg.groups.filter((g) => redo.some((x) => x.group_jid === g.jid));
-      if (groups.length) {
-        const show = slotItems(items, slotMs);
-        const r = await deliver(cfg, slot, reportText(slotMs, show), byAccount(show).length, groups, 2);
-        await done(r.ok, r.detail);
-        return { id: cfg.id, action: "retry", detail: r.detail };
-      }
+  // Retry a retryable group failure of the last report (once, same text, within 10 min).
+  if (cfg.mode === "send" && last != null && now - last < RETRY_WINDOW_MS + FINAL_MAX_WAIT_MS) {
+    const rows = await db
+      .prepare(
+        `SELECT DISTINCT ON (group_jid) group_jid, ok, retryable, attempt, lives, body,
+                EXTRACT(EPOCH FROM now() - created_at)::int AS age
+           FROM wa_live_report_log WHERE report_id = ? AND slot = ?::timestamp AND group_jid IS NOT NULL AND mode = 'send'
+          ORDER BY group_jid, created_at DESC`
+      )
+      .all<{ group_jid: string; ok: boolean; retryable: boolean; attempt: number; lives: number; body: string; age: number }>(cfg.id, cfg.last_slot);
+    const redo = rows.filter((x) => !x.ok && x.retryable && x.attempt < MAX_ATTEMPTS && x.age >= 25 && x.age < RETRY_WINDOW_MS / 1000);
+    const groups = cfg.groups.filter((g) => redo.some((x) => x.group_jid === g.jid));
+    if (groups.length) {
+      const r = await deliver(cfg, cfg.last_slot!, redo[0].body, redo[0].lives, groups, 2);
+      await done(r.ok, r.detail);
+      return { id: cfg.id, action: "retry", detail: r.detail };
     }
-    // Keep the first anchor / a re-anchor so the next due time is stable.
-    if (!cfg.anchor || wallStr(d.anchor) !== cfg.anchor || d.sent !== cfg.sent)
-      await db
-        .prepare("UPDATE wa_live_reports SET anchor = ?::timestamp, sent = ?, updated_at = now() WHERE id = ? AND sent = ? AND anchor IS NOT DISTINCT FROM ?::timestamp")
-        .run(wallStr(d.anchor), d.sent, cfg.id, cfg.sent, cfg.anchor);
-    return { id: cfg.id, action: "wait", detail: `next ${wallStr(d.next).slice(11, 16)}` };
   }
 
-  // Due: claim the slot (one sender even if two cron runs overlap), then build and send.
+  if (!scheduleActive(cfg.schedule, now)) return { id: cfg.id, action: "outside-schedule" };
+  const items = await liveItems(cfg);
+  const d = decide(cfg.schedule, last, items, now);
+  if (d.kind === "none") return { id: cfg.id, action: "wait" };
+
+  // Claim the report time (one sender even if two cron runs overlap), then build and send.
   const slot = wallStr(d.slotMs);
   const claim = await db
     .prepare(
-      `UPDATE wa_live_reports SET anchor = ?::timestamp, sent = ?, last_slot = ?::timestamp, updated_at = now()
-        WHERE id = ? AND sent = ? AND anchor IS NOT DISTINCT FROM ?::timestamp RETURNING id`
+      `UPDATE wa_live_reports SET last_slot = ?::timestamp, updated_at = now()
+        WHERE id = ? AND last_slot IS NOT DISTINCT FROM ?::timestamp RETURNING id`
     )
-    .get(wallStr(d.anchor), d.k, slot, cfg.id, cfg.sent, cfg.anchor);
+    .get(slot, cfg.id, cfg.last_slot);
   if (!claim) return { id: cfg.id, action: "claimed-elsewhere" };
   const n = byAccount(d.items).length;
-  const r = await deliver(cfg, slot, reportText(d.slotMs, d.items), n, cfg.groups, 1);
+  const r = await deliver(cfg, slot, reportText(d.slotMs, d.items, d.final), n, cfg.groups, 1);
   await done(r.ok, r.detail);
-  return { id: cfg.id, action: cfg.mode === "send" ? "sent" : "preview", detail: `${slot.slice(11, 16)} · ${n} akaun · ${r.detail}` };
+  return { id: cfg.id, action: `${cfg.mode === "send" ? "sent" : "preview"}${d.final ? "-final" : ""}`, detail: `${slot.slice(11, 16)} · ${n} akaun · ${r.detail}` };
 }
 
-/** The report as it would be right now (admin preview / manual test post). */
+/** The report as it would be right now (preview / manual test post). */
 export async function previewNow(cfg: DataCfg): Promise<{ text: string; lives: number; onAir: number; slot: string }> {
   const items = await liveItems(cfg);
   const onAir = items.filter((i) => i.onAir);
   const now = nowWall();
   const slotMs = Math.floor(now / 60_000) * 60_000;
   // Nobody on air: show today's listed LIVEs (none yet → yesterday's) so the format can be checked.
-  const today = wallStr(now).slice(0, 10), yest = wallStr(now - 86_400_000).slice(0, 10);
+  const today = wallStr(now).slice(0, 10), yest = wallStr(now - DAY_MS).slice(0, 10);
   const day = items.some((i) => i.start.startsWith(today)) ? today : yest;
   const show = onAir.length ? items.filter((i) => i.onAir || (i.end && wallMs(i.end) > now - SLOT_MS)) : items.filter((i) => i.start.startsWith(day));
   return { text: reportText(slotMs, show), lives: byAccount(show).length, onAir: byAccount(onAir).length, slot: wallStr(slotMs) };

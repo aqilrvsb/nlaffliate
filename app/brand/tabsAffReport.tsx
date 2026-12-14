@@ -12,30 +12,42 @@ import { type ShopBase, ShopFrame, accLabel, useShop } from "./tabsShop";
 
 /* ── Types (lib/affReport.ts) ───────────────────────────────────── */
 
-type Totals = { lives: number; secs: number; live_gmv: number; video_gmv: number; orders: number; viewers: number; contents: number };
+type Totals = { lives: number; secs: number; live_gmv: number; video_gmv: number; orders: number; viewers: number; contents: number; spend: number };
 /** One TikTok account (@username) over the range. */
 type Row = Totals & { acc: string; username: string; nickname: string | null; types: string[]; aff?: string | null };
 /** CSV name: "Name (AFL-…) · @username" for a linked affiliate, else "@username". */
 const accName = (r: Row) => (r.aff ? `${r.aff} · @${r.username}` : `@${r.username}`);
-type Resp = ShopBase & { rows: Row[]; video_to: string | null };
+type Resp = ShopBase & { rows: Row[]; video_to: string | null; spend_unmatched?: number };
 
 const sales = (r: Totals) => r.live_gmv + r.video_gmv;
+/** Owner's ROI: Total Sales ÷ Total Spend × 100 (null when there is no spend). */
+const roiPct = (r: Totals) => (r.spend > 0 ? (sales(r) / r.spend) * 100 : null);
+const roiTxt = (r: Totals) => {
+  const v = roiPct(r);
+  return v == null ? "—" : v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
 const hmm = (secs: number) => {
   const m = Math.round(secs / 60);
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 };
 const totalOf = (rows: Totals[]): Totals => rows.reduce<Totals>((a, r) => ({
   lives: a.lives + r.lives, secs: a.secs + r.secs, live_gmv: a.live_gmv + r.live_gmv, video_gmv: a.video_gmv + r.video_gmv,
-  orders: a.orders + r.orders, viewers: a.viewers + r.viewers, contents: a.contents + r.contents,
-}), { lives: 0, secs: 0, live_gmv: 0, video_gmv: 0, orders: 0, viewers: 0, contents: 0 });
-const active = (r: Totals) => r.lives > 0 || r.contents > 0 || sales(r) > 0 || r.orders > 0;
+  orders: a.orders + r.orders, viewers: a.viewers + r.viewers, contents: a.contents + r.contents, spend: a.spend + r.spend,
+}), { lives: 0, secs: 0, live_gmv: 0, video_gmv: 0, orders: 0, viewers: 0, contents: 0, spend: 0 });
+const active = (r: Totals) => r.lives > 0 || r.contents > 0 || sales(r) > 0 || r.orders > 0 || r.spend > 0;
 
 /** The owner's sheet columns, in order (BM text is the i18n key). */
 const COLS = [
-  "TOTAL DURATION", "TOTAL GMV (LIVE)", "SALES BEG KUNING", "TOTAL ORDER", "VIEWER", "BIL CONTENT", "TOTAL SALES",
+  "TOTAL DURATION", "TOTAL GMV (LIVE)", "SALES BEG KUNING", "TOTAL ORDER", "VIEWER", "BIL CONTENT", "TOTAL SALES", "TOTAL SPEND", "ROI (%)",
 ] as const;
-const cells = (r: Totals) => [hmm(r.secs), fmtRM(r.live_gmv), fmtRM(r.video_gmv), fmtNum(r.orders), fmtNum(Math.round(r.viewers)), fmtNum(r.contents), fmtRM(sales(r))];
-const csvCells = (r: Totals) => [hmm(r.secs), r.live_gmv.toFixed(2), r.video_gmv.toFixed(2), r.orders, Math.round(r.viewers), r.contents, sales(r).toFixed(2)];
+const cells = (r: Totals) => [
+  hmm(r.secs), fmtRM(r.live_gmv), fmtRM(r.video_gmv), fmtNum(r.orders), fmtNum(Math.round(r.viewers)), fmtNum(r.contents), fmtRM(sales(r)),
+  fmtRM(r.spend), roiTxt(r),
+];
+const csvCells = (r: Totals) => [
+  hmm(r.secs), r.live_gmv.toFixed(2), r.video_gmv.toFixed(2), r.orders, Math.round(r.viewers), r.contents, sales(r).toFixed(2),
+  r.spend.toFixed(2), roiPct(r) == null ? "" : roiPct(r)!.toFixed(2),
+];
 
 /* ── Tab ────────────────────────────────────────────────────────── */
 
@@ -105,7 +117,7 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
       </div>
 
       <div className="glass relative overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[980px] border-collapse text-sm">
+        <table className="w-full min-w-[1180px] border-collapse text-sm">
           <caption className="sr-only">{t("Affiliate")} · {range}</caption>
           <thead>
             <tr>
@@ -143,7 +155,7 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
             })}
             {!rows.length && (
               <tr>
-                <td colSpan={8} className="border border-line px-3 py-6 text-center text-sm text-muted-fg">
+                <td colSpan={10} className="border border-line px-3 py-6 text-center text-sm text-muted-fg">
                   {t("Tiada LIVE atau video dalam julat ini.")}
                 </td>
               </tr>
@@ -163,7 +175,8 @@ function Report({ d, from, to }: { d: Resp; from: string; to: string }) {
       </div>
 
       <Note>
-        {t("Semua angka dari TikTok Shop (Seller Center) — tiada Spend dalam report ini.")}{" "}
+        {t("Sales, Order, Viewer & Content dari TikTok Shop (Seller Center). TOTAL SPEND dari GMV Max: spend LIVE yang dipadankan (sama seperti Report LIVE) + spend video kempen produk bagi akaun itu (mata wang lain ditukar ikut kadar Profile). ROI (%) = TOTAL SALES ÷ TOTAL SPEND × 100.")}{" "}
+        {(d.spend_unmatched ?? 0) > 0 && <>{t("Spend video {rm} tidak dapat dipadankan dengan mana-mana akaun (tidak dikira dalam baris).", { rm: fmtRM(d.spend_unmatched ?? 0) })}{" "}</>}
         {t("LIVE (Tempoh, GMV LIVE, Viewer) hampir masa nyata; LIVE hari ini dikemas kini setiap ~10 minit.")}{" "}
         {t("Beg Kuning, Order video & Bil Content ialah data TikTok T+1 (sehingga {d}).", { d: d.video_to ? fmtDate(d.video_to) : "—" })}{" "}
         {t("TOTAL ORDER = pesanan SKU LIVE + video. VIEWER = LIVE views GMV Max bila LIVE itu beriklan, jika tidak views Seller Center (sama seperti Report LIVE). Bil Content = video yang dipos dalam julat ini.")}{" "}
@@ -181,6 +194,7 @@ function waBlock(title: string, r: Totals, t: TFn) {
     `${t("Beg Kuning")}: ${fmtRM(r.video_gmv)} | Order: ${fmtNum(r.orders)}`,
     `Viewer: ${fmtNum(Math.round(r.viewers))} | Content: ${fmtNum(r.contents)}`,
     `${t("Total Sales")}: *${fmtRM(sales(r))}*`,
+    `Spend ${fmtRM(r.spend)} · ROI ${roiTxt(r)}`,
   ].join("\n");
 }
 

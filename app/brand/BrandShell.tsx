@@ -12,11 +12,12 @@ import {
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
-import { LangToggle, useT, useText } from "@/lib/lang";
+import { LangToggle, useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
   type Base, type Col, type Prev, AdsHint, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
-  BrandName, SpendGmvChart, SyncStamp, fmtRoas, roas, shopMain, shopMode, sum, todayMY, useBrandName, useJson, useRange,
+  BrandName, SpendGmvChart, SyncStamp, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
+  useJson, useRange, useWindow, winLabel, type TimeWin,
 } from "./kit";
 import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
 import {
@@ -97,6 +98,8 @@ const BOTTOM: TabDef[] = [
   { key: "sambungan", label: "Sambungan", icon: Plug },
 ];
 const ALL_TABS: TabDef[] = [...TOP, ...GROUPS.flatMap((g) => g.children), ...BOTTOM];
+/** Tabs that follow the time-of-day window (?wf=&wt=): per-LIVE-session tables + LIVE sales. */
+const WIN_TABS = new Set(["report", "live-organik", "reporting-sheet", "ranking", "creator", "sales-live", "sales-live-campaign"]);
 const TITLES: Record<string, string> = {
   "sales-live": "Sales · Live", "sales-live-campaign": "Sales · Live Campaign", "sales-product": "Sales · Product",
   "sales-product-campaign": "Sales · Product Campaign", "product-card": "Sales · Product Card",
@@ -166,13 +169,14 @@ export default function BrandShell({
     Object.fromEntries(GROUPS.map((g) => [g.key, g.children.some((c) => c.key === key) || g.key === "g-live"]))
   );
 
-  /** Switch tab, keeping the selected date range (?from=&to=). */
+  /** Switch tab, keeping the selected date range (?from=&to=) and time window (?wf=&wt=&ws=). */
   function goTab(k: string) {
     const q = new URLSearchParams();
     if (k !== "live") q.set("tab", k);
-    const pf = params.get("from"), pt = params.get("to");
-    if (pf) q.set("from", pf);
-    if (pt) q.set("to", pt);
+    for (const p of ["from", "to", "wf", "wt", "ws"]) {
+      const v = params.get(p);
+      if (v) q.set(p, v);
+    }
     const s = q.toString();
     router.push(s ? `/brand?${s}` : "/brand");
     setNavOpen(false);
@@ -319,6 +323,7 @@ export default function BrandShell({
           )}
 
           {active.dated && <DateBar from={from} to={to} onChange={setRange} />}
+          {WIN_TABS.has(active.key) && <WindowBar />}
 
           <BrandName.Provider value={brandLabel}>
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
@@ -744,10 +749,18 @@ function repCols(t: TFn, brand: string): Col<RepRow>[] {
  * WhatsApp format, one block per account. GMV = Total Sales (Seller Center) when the shop is
  * connected; ROAS = ROI (GMV Max Gross ÷ Spend).
  */
-function waGroups(rows: RepRow[], t: TFn) {
+function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
   const groups = new Map<string, { key: string; title: string; rows: RepRow[] }>();
   for (const r of rows) {
     if (!r.end) continue;
+    // A time window: one block per MYT start date, titled with the window ("12:00–2:00 PTG").
+    if (win?.on) {
+      const d = r.date || r.start.slice(0, 10);
+      const title = t("REPORT TAMAT LIVE {slot} ({d}/{m})", { slot: winLabel(win, en), d: Number(d.slice(8, 10)), m: Number(d.slice(5, 7)) });
+      if (!groups.has(d)) groups.set(d, { key: d, title, rows: [] });
+      groups.get(d)!.rows.push(r);
+      continue;
+    }
     const e = new Date(`${r.end.replace(" ", "T").slice(0, 19)}Z`);
     e.setUTCMinutes(e.getUTCMinutes() + 30);
     const h = e.getUTCHours();
@@ -798,13 +811,16 @@ function ReportKpis({ rows, prev, ads }: { rows: RepRow[]; prev?: { lives?: numb
 }
 
 /** Buttons + WhatsApp block + KPIs + table, shared by both sources. */
-function ReportBody({ rows, prev, ads, from, to }: {
+function ReportBody({ rows: all, prev, ads, from, to }: {
   rows: RepRow[]; prev?: { lives?: number; gmv?: number; spend?: number }; ads: boolean; from: string; to: string;
 }) {
   const t = useT();
+  const en = useLang() === "en";
   const brand = useBrandName();
+  const { win } = useWindow();
   const [showWa, setShowWa] = useState(false);
-  const groups = useMemo(() => waGroups(rows, t), [rows, t]);
+  const rows = useMemo(() => (win.on ? all.filter((r) => inWindow(win, r.start, r.end)) : all), [all, win]);
+  const groups = useMemo(() => waGroups(rows, t, win, en), [rows, t, win, en]);
   const cols = useMemo(() => repCols(t, brand), [t, brand]);
   return (
     <>
@@ -815,7 +831,7 @@ function ReportBody({ rows, prev, ads, from, to }: {
         </button>
       </div>
       {showWa && groups.length > 0 && <WaBlock groups={groups} />}
-      <ReportKpis rows={rows} prev={prev} ads={ads} />
+      <ReportKpis rows={rows} prev={win.on ? undefined : prev} ads={ads} />
       <DataTable title={t("Report LIVE — setiap sesi")} rows={rows} cols={cols} rowKey={(r) => r.key} minWidth={1320}
         csvName={`report-live-${from}_${to}.csv`} empty={t("Tiada LIVE dalam julat tarikh ini.")} />
     </>

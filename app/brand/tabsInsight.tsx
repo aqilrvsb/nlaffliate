@@ -9,6 +9,7 @@ import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import { useT, useText, useLang } from "@/lib/lang";
 import {
   type Base, type Col, type Prev, AdsHint, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMain, shopMode, sum, useJson, useRange,
+  hourInWindow, inWindow, useWindow,
 } from "./kit";
 import {
   type LivesResp, type ShopLive, ShopBaseHint, ShopFrame, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking, ShopTopPV,
@@ -120,17 +121,19 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<RoomsResp>(`/api/brand/data?view=report&from=${from}&to=${to}`);
+  const { win } = useWindow();
   // A connected TikTok Shop is the main source (every LIVE, ads or not); GMV Max adds Spend / Gross / ROI.
   if (shopMain(res.data))
     return <ShopRanking goTab={goTab} targets={res.data?.targets ?? {}} linked={!!res.data?.connection} />;
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
-        const rooms = d.rooms ?? [];
+        const rooms = (d.rooms ?? []).filter((r) => inWindow(win, r.launched_at?.replace("T", " "),
+          r.live_status === "END" && r.ended_at ? r.ended_at.replace("T", " ") : null));
         const ranks = rankRooms(rooms, d.targets ?? {});
         return (
           <>
-            <RankKpis ranks={ranks} prev={d.prev} ads />
+            <RankKpis ranks={ranks} prev={win.on ? undefined : d.prev} ads />
             <RankTable ranks={ranks} from={from} to={to} />
             <Note>
               {t("Tiada TikTok Shop disambung: setiap akaun dari room LIVE GMV Max (tempoh = live_duration). Sambung TikTok Shop untuk Jenis, Total Sales, Viewers & Items.")}{" "}
@@ -148,8 +151,11 @@ function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; t
   const t = useT();
   const { from, to } = useRange();
   const res = useShop<LivesResp>("lives", from, to);
+  const { win } = useWindow();
   const ads = !!res.data?.ads_ready;
-  const ranks = useMemo(() => rankLives(res.data?.rows ?? [], ads, targets, t), [res.data, ads, targets, t]);
+  const ranks = useMemo(
+    () => rankLives((res.data?.rows ?? []).filter((l) => inWindow(win, l.started_at, l.ended_at)), ads, targets, t),
+    [res.data, ads, targets, t, win]);
   return (
     <div className="space-y-4">
       {res.data && !ads && <AdsHint goTab={goTab} linked={linked} />}
@@ -157,7 +163,7 @@ function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; t
         what="ranking akaun LIVE kedai">
         {(d) => (
           <>
-            <RankKpis ranks={ranks} prev={d.prev} ads={ads} />
+            <RankKpis ranks={ranks} prev={win.on ? undefined : d.prev} ads={ads} />
             <RankTable ranks={ranks} from={from} to={to} />
             <Note>
               {t("Total Sales, Items & Tempoh = Seller Center (setiap LIVE kedai, ikut @akaun). Spend, Gross Revenue & ROI = GMV Max yang dipadankan pada LIVE yang sama (seperti Report LIVE); Viewers = LIVE views GMV Max bila ada iklan, jika tidak views Seller Center. ROI = Gross Revenue ÷ Spend.")}{" "}
@@ -510,6 +516,7 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<Base & { rows: HourRow[]; prev: Prev }>(`/api/brand/stats?view=hourly&from=${from}&to=${to}`);
+  const { win } = useWindow();
   const cols: Col<HourRow>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.hour.slice(0, 10), fmt: "date", className: "whitespace-nowrap" },
     { key: "hour", label: t("Jam"), get: (r) => r.hour.slice(11, 13),
@@ -527,15 +534,15 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
     {!shopMode(res.data) && <ShopSheetSection goTab={goTab} />}
     <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopSheetSection goTab={goTab} />}>
       {(d) => {
-        const rows = d.rows ?? [];
+        const rows = (d.rows ?? []).filter((r) => hourInWindow(win, r.hour));
         return (
           <>
-            <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={d.prev} icons={ICONS}
+            <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={win.on ? null : d.prev} icons={ICONS}
               extra={[{ Icon: Eye, label: "LIVE views", value: fmtNum(sum(rows, (r) => r.views)) }]} />
             <DataTable title={t("Reporting Sheet — LIVE ikut jam & akaun")} rows={rows} cols={cols}
               csvName={`reporting-sheet-${from}_${to}.csv`} minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.hour}`} />
             <Note>
-              {t("Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 20 minit & R.Target ada di bahagian atas; V.Boost / C.V.Boost tiada dalam API.")}
+              {t("Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 20 minit ada di bahagian atas.")}
             </Note>
           </>
         );
@@ -757,8 +764,8 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
 type CreatorDay = { date: string; creators: number; affiliates: number; official: number; others: number; videos: number; unmapped: number; cost: number; gmv: number; orders: number };
 type CreatorAgg = { tt_account_name: string; authorization_type: string | null; videos: number; days: number; cost: number; gmv: number; orders: number };
 type PostDay = {
-  date: string; posts: number; posts_with_links: number; creators: number; mass_auth_creators: number;
-  post_mass?: number; identities?: number | null; creator_gmv?: number; has_meta?: boolean;
+  date: string; posts: number; posts_with_links: number; creators: number; mass_auth_creators: number | null;
+  post_mass?: number | null; identities?: number | null; creator_gmv?: number; has_meta?: boolean;
   errors: number; partial: number; skipped?: number; stores?: number; error: string | null; gmv: number;
 };
 const allSkipped = (r: PostDay) => !!r.skipped && r.skipped === r.stores;
@@ -817,7 +824,7 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
     { key: "type", label: t("Jenis identiti"), get: (r) => (r.identity_type ?? "").split(", ").map((a) => (AUTH_LABEL[a] !== undefined ? t(AUTH_LABEL[a]) : a)).join(", ") || "—" },
     { key: "posts", label: "Post", get: (r) => r.posts, fmt: "num", right: true, total: true },
     { key: "links", label: t("Post berpautan"), get: (r) => r.posts_with_links, fmt: "num", right: true, total: true },
-    { key: "mass", label: "Mass authorization", get: (r) => (r.mass_auth ? t("Ya") : "—"),
+    { key: "mass", label: "Mass authorization", get: (r) => (r.mass_auth == null ? null : r.mass_auth ? t("Ya") : "—"),
       render: (r) => (r.mass_auth ? <span className="chip bg-amber-100 text-amber-900"><BadgeCheck className="h-3 w-3" aria-hidden="true" />{t("Ya")}</span> : <span className="text-muted-fg">—</span>) },
     { key: "gmv", label: t("GMV (julat)"), get: (r) => r.gmv, fmt: "rm", right: true, total: true },
     { key: "cost", label: t("Spend (julat)"), get: (r) => r.cost, fmt: "rm", right: true, total: true },
@@ -855,7 +862,7 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
             <Kpi Icon={TrendingUp} label="Gross revenue" value={fmtRM(cur.gmv)} {...k("gmv")} />
             <Kpi Icon={Link2} label="Posts with links" value={fmtNum(cur.posts_with_links)} {...k("posts_with_links")} />
             <Kpi Icon={ClipboardList} label="Total authorized posts" value={fmtNum(cur.posts)} {...k("posts")} />
-            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={cur.has_meta === false ? "—" : fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
+            {cur.has_meta !== false && cur.mass_auth_creators != null && <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />}
           </div>
         </div>
         <div className="glass min-w-0 space-y-2 rounded-2xl p-3">
@@ -864,7 +871,7 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
             <Kpi Icon={TrendingUp} label="Gross revenue" value={fmtRM(cur.gmv)} {...k("gmv")} />
             <Kpi Icon={ClipboardList} label="Total authorized posts" value={fmtNum(cur.posts)} {...k("posts")} />
             <Kpi Icon={Users} label="Total creators" value={fmtNum(cur.creators)} {...k("creators")} />
-            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={cur.has_meta === false ? "—" : fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
+            {cur.has_meta !== false && cur.mass_auth_creators != null && <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />}
           </div>
         </div>
       </div>
@@ -873,13 +880,13 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
           {t("Data kreator bermula {d} — TikTok tidak memberi sejarah (snapshot diambil sekali sehari sejak itu).", { d: fmtDate(snap.first) })}
         </p>
       )}
-      <DataTable title={t("Beg Kuning — ikut hari")} rows={days} cols={dCols} csvName={`beg-kuning-${from}_${to}.csv`}
+      <DataTable title={t("Beg Kuning — ikut hari")} rows={days} cols={dCols} csvName={`beg-kuning-${from}_${to}.csv`} dropEmpty={["pmass", "cgmv", "mass"]}
         minWidth={1180} rowKey={(r) => r.date} />
       <DataTable title={t("Creator post dibenarkan (snapshot terkini)")} rows={creators} cols={cCols}
-        csvName={`beg-kuning-creator-${from}_${to}.csv`} minWidth={980} defaultSort={{ key: "posts", dir: -1 }}
+        csvName={`beg-kuning-creator-${from}_${to}.csv`} minWidth={980} defaultSort={{ key: "posts", dir: -1 }} dropEmpty={["mass"]}
         rowKey={(r) => `${r.user_name ?? r.identity_id ?? "?"}:${r.identity_type ?? ""}`} />
       <Note>
-        {t("Sumber: TikTok GMV Max — /gmv_max/identity/get/ dan /gmv_max/video/get/, sekali sehari setiap akaun iklan × kedai, unik ikut item_id. Post Gross Rev = GMV semua video GMV Max hari itu; Posts w/ Links = post yang ada spu_id_list; Post Authorized = bilangan post dibenarkan; Post Mass Auth = post daripada creator yang kreatifnya berjenis AFFILIATE; Creator Gross Rev = GMV video berjenis AFFILIATE sahaja; Creator Authorized = identiti dengan product_gmv_max_available (snapshot hari itu); Total Creators = akaun TikTok berbeza; Creator Mass Auth = creator berjenis AFFILIATE. Kiraan unik merentas semua akaun iklan × kedai. \"—\" pada lajur affiliate = tiada metadata kreatif (jenis kebenaran) untuk kedai ini lagi.")}
+        {t("Sumber: TikTok GMV Max — /gmv_max/identity/get/ dan /gmv_max/video/get/, sekali sehari setiap akaun iklan × kedai, unik ikut item_id. Post Gross Rev = GMV semua video GMV Max hari itu; Posts w/ Links = post yang ada spu_id_list; Post Authorized = bilangan post dibenarkan; Post Mass Auth = post daripada creator yang kreatifnya berjenis AFFILIATE; Creator Gross Rev = GMV video berjenis AFFILIATE sahaja; Creator Authorized = identiti dengan product_gmv_max_available (snapshot hari itu); Total Creators = akaun TikTok berbeza; Creator Mass Auth = creator berjenis AFFILIATE. Kiraan unik merentas semua akaun iklan × kedai. Lajur yang sumbernya tiada untuk kedai ini tidak ditunjukkan (cth. Mass Auth bila post datang dari identiti Business Center tanpa username, atau tiada metadata kreatif).")}
       </Note>
     </section>
   );

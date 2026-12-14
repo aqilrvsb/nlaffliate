@@ -377,7 +377,8 @@ export async function GET(req: Request) {
                     COUNT(DISTINCT p.item_id) FILTER (WHERE p.spu_count > 0) AS posts_with_links,
                     COUNT(DISTINCT lower(COALESCE(p.user_name, p.identity_id))) AS creators,
                     COUNT(DISTINCT lower(p.user_name)) FILTER (WHERE lower(p.user_name) IN (SELECT a FROM aff)) AS mass,
-                    COUNT(DISTINCT p.item_id) FILTER (WHERE lower(p.user_name) IN (SELECT a FROM aff)) AS post_mass
+                    COUNT(DISTINCT p.item_id) FILTER (WHERE lower(p.user_name) IN (SELECT a FROM aff)) AS post_mass,
+                    COUNT(p.user_name) AS named
                FROM d JOIN tiktok_gmv_posts p
                  ON p.brand_user_id = ? AND p.first_seen <= d.snap_date AND p.last_seen >= d.snap_date
               GROUP BY d.snap_date),
@@ -391,7 +392,9 @@ export async function GET(req: Request) {
               WHERE cd.brand_user_id = ? AND cd.item_id NOT IN ('-1', '') AND cd.stat_date BETWEEN ?::date AND ?::date GROUP BY cd.stat_date)
            SELECT to_char(d.snap_date, 'YYYY-MM-DD') AS date, COALESCE(x.posts, 0)::int AS posts,
                   COALESCE(x.posts_with_links, 0)::int AS posts_with_links, COALESCE(x.creators, 0)::int AS creators,
-                  COALESCE(x.mass, 0)::int AS mass_auth_creators, COALESCE(x.post_mass, 0)::int AS post_mass,
+                  -- Mass-auth splits need the post's username (Business Center identities have none): else unknown.
+                  CASE WHEN COALESCE(x.named, 0) > 0 THEN COALESCE(x.mass, 0) END::int AS mass_auth_creators,
+                  CASE WHEN COALESCE(x.named, 0) > 0 THEN COALESCE(x.post_mass, 0) END::int AS post_mass,
                   d.identities, (SELECT has FROM meta) AS has_meta, d.errors, d.partial, d.skipped, d.stores, d.error,
                   COALESCE(g.gmv, 0)::float8 AS gmv, COALESCE(g.creator_gmv, 0)::float8 AS creator_gmv
              FROM d LEFT JOIN x ON x.snap_date = d.snap_date LEFT JOIN g ON g.stat_date = d.snap_date

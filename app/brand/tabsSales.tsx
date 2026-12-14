@@ -5,14 +5,46 @@ import { Wallet, TrendingUp, Gauge, ShoppingBag, Eye, Layers, Search } from "luc
 import { fmtNum } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import {
-  type Base, type Col, type Prev, DataTable, Frame, KpiRow, Note, SpendGmvChart, dayLabel, daysIn,
-  roas, sum, useBrandName, useJson, useRange,
+  type Base, type Col, type Prev, type TimeWin, DataTable, Frame, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
+  hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
 } from "./kit";
 import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
 const cpo = (cost: number, orders: number) => (orders > 0 ? cost / orders : null);
+/** GMV Max LIVE campaigns by hour (/api/brand/stats?view=hourly): the source for a time window. */
+type HourRow = { hour: string; campaign_id: string; campaign_name: string | null; tt_account_name: string | null; cost: number; gmv: number; orders: number; views: number };
+const hourUrl = (from: string, to: string) => `/api/brand/stats?view=hourly&from=${from}&to=${to}`;
+/** Hours that overlap the window, per day. */
+function hourDays(rows: HourRow[], win: TimeWin): SalesDay[] {
+  const m = new Map<string, SalesDay & { ids: Set<string> }>();
+  for (const r of rows) {
+    if (!hourInWindow(win, r.hour)) continue;
+    const date = r.hour.slice(0, 10);
+    const a = m.get(date) ?? { date, campaigns: 0, cost: 0, net_cost: null, net_n: 0, gmv: 0, orders: 0, live_views: 0, budget: 0, ids: new Set<string>() };
+    a.cost += r.cost; a.gmv += r.gmv; a.orders += r.orders; a.live_views = (a.live_views ?? 0) + r.views; a.ids.add(r.campaign_id);
+    a.campaigns = a.ids.size;
+    m.set(date, a);
+  }
+  return [...m.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+/** Hours that overlap the window, per campaign × day. */
+function hourCamps(rows: HourRow[], win: TimeWin): CampRow[] {
+  const m = new Map<string, CampRow>();
+  for (const r of rows) {
+    if (!hourInWindow(win, r.hour)) continue;
+    const date = r.hour.slice(0, 10), k = `${r.campaign_id}:${date}`;
+    const a = m.get(k) ?? {
+      date, advertiser_id: "", advertiser_name: "", campaign_id: r.campaign_id, campaign_name: r.campaign_name, operation_status: null,
+      tt_account_name: r.tt_account_name, bid_type: null, roas_bid: null, budget: 0, cost: 0, net_cost: null, gmv: 0, orders: 0, roi: 0, live_views: 0,
+    };
+    a.cost += r.cost; a.gmv += r.gmv; a.orders += r.orders; a.live_views = (a.live_views ?? 0) + r.views;
+    m.set(k, a);
+  }
+  return [...m.values()].sort((a, b) => b.date.localeCompare(a.date) || b.cost - a.cost);
+}
+
 /** A campaign-day with no cost, no gross and no orders (TikTok lists every campaign every day). */
 const isEmpty = (r: { cost: number; gmv: number; orders: number }) => !(r.cost > 0) && !(r.gmv > 0) && !(r.orders > 0);
 
@@ -53,6 +85,9 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
   const { from, to } = useRange();
   const res = useJson<Base & { rows: SalesDay[]; prev: Prev }>(`/api/brand/stats?view=sales&type=${type}&from=${from}&to=${to}`);
   const live = type === "LIVE";
+  const { win } = useWindow();
+  const byHour = live && win.on;
+  const hres = useJson<Base & { rows: HourRow[] }>(byHour ? hourUrl(from, to) : null);
   const brand = useBrandName();
   // Marketer columns: No, Brand, Date, Cost, SKU Orders, Cost / Order, Gross Revenue, ROI (+ LIVE Views).
   const cols: Col<SalesDay>[] = [
@@ -70,11 +105,12 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
   return (
     <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopSalesDaily kind={type} goTab={goTab} />}>
       {(d) => {
-        const rows = d.rows ?? [];
+        if (byHour && !hres.data) return <Loading />;
+        const rows = byHour ? hourDays(hres.data?.rows ?? [], win) : d.rows ?? [];
         const spend = sum(rows, (r) => r.cost), gmv = sum(rows, (r) => r.gmv), orders = sum(rows, (r) => r.orders);
         return (
           <>
-            <KpiRow spend={spend} gmv={gmv} orders={orders} prev={d.prev} icons={ICONS}
+            <KpiRow spend={spend} gmv={gmv} orders={orders} prev={byHour ? null : d.prev} icons={ICONS}
               extra={live ? [{ Icon: Eye, label: "LIVE views", value: fmtNum(sum(rows, (r) => r.live_views)) }] : [{ Icon: Layers, label: t("Hari berdata"), value: fmtNum(rows.length) }]} />
             <SpendGmvChart title={t("Spend & GMV harian — {type} GMV Max (RM)", { type: live ? "LIVE" : "Product" })}
               periods={dailyPeriods(rows, from, to, d.data_from, (r) => r.cost, (r) => r.gmv)} />
@@ -84,6 +120,7 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
             <Note>
               {t("Sumber: TikTok GMV Max report, peringkat kempen ({type}) per hari. ROI = Gross Revenue ÷ Cost; Cost / Order = Cost ÷ SKU Orders.", { type: live ? "LIVE" : "PRODUCT" })}
               {live ? "" : " " + t("Angka Product tidak termasuk pesanan dari LIVE (definisi TikTok).")}
+              {byHour && " " + t("Slot masa: angka dari laporan GMV Max LIVE ikut jam (setiap jam yang bertindih dengan slot); data ikut jam disimpan untuk 30 hari terakhir.")}
             </Note>
           </>
         );
@@ -107,6 +144,9 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
   const [q, setQ] = useState("");
   const [showEmpty, setShowEmpty] = useState(false);
   const live = type === "LIVE";
+  const { win } = useWindow();
+  const byHour = live && win.on;
+  const hres = useJson<Base & { rows: HourRow[] }>(byHour ? hourUrl(from, to) : null);
   const brand = useBrandName();
   // Marketer columns: No, Brand, Date, Campaign, Cost, SKU Orders, Cost / Order, Gross Revenue, ROI (+ LIVE Views).
   const cols: Col<CampRow>[] = [
@@ -133,7 +173,8 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
-        const raw = d.rows ?? [];
+        if (byHour && !hres.data) return <Loading />;
+        const raw = byHour ? hourCamps(hres.data?.rows ?? [], win) : d.rows ?? [];
         const empties = raw.filter(isEmpty).length;
         const all = showEmpty ? raw : raw.filter((r) => !isEmpty(r));
         const needle = q.trim().toLowerCase();
@@ -143,7 +184,7 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
         return (
           <>
             <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)}
-              prev={needle ? null : d.prev} icons={ICONS}
+              prev={needle || byHour ? null : d.prev} icons={ICONS}
               extra={[{ Icon: Layers, label: t("Kempen"), value: fmtNum(new Set(rows.map((r) => r.campaign_id)).size) }]} />
             <label className="glass flex max-w-md items-center gap-2 rounded-xl px-3 py-2">
               <Search className="h-4 w-4 shrink-0 text-muted-fg" aria-hidden="true" />
@@ -156,6 +197,7 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
               rowKey={(r) => `${r.advertiser_id}:${r.campaign_id}:${r.date}`} />
             <Note>
               {t("Sumber: TikTok GMV Max report, peringkat kempen per hari. ROI = Gross Revenue ÷ Cost; Cost / Order = Cost ÷ SKU Orders.")}
+              {byHour && " " + t("Slot masa: angka dari laporan GMV Max LIVE ikut jam (setiap jam yang bertindih dengan slot); data ikut jam disimpan untuk 30 hari terakhir.")}
             </Note>
           </>
         );

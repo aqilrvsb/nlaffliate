@@ -170,13 +170,16 @@ export function inWindow(win: TimeWin, start: string | null | undefined, end: st
   return false;
 }
 
-/** An hour block ("YYYY-MM-DD HH…") overlapping the window (hourly GMV Max rows). */
-export const hourInWindow = (win: TimeWin, hour: string) => {
+/** A block of the day (date + minute of day + length in minutes) overlapping the window. */
+export function spanInWindow(win: TimeWin, date: string, startMin: number, lenMin: number) {
   if (!win.on) return true;
-  const s = `${hour.slice(0, 10)} ${hour.slice(11, 13)}:00:00`;
-  const e = new Date(wallOf(s) + 3600_000).toISOString().slice(0, 19).replace("T", " ");
-  return inWindow(win, s, e, true);
-};
+  const s = Date.parse(`${date.slice(0, 10)}T00:00:00Z`) + startMin * 60_000;
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+  return inWindow(win, iso(s), iso(s + lenMin * 60_000), true);
+}
+/** An hour row ("YYYY-MM-DDTHH…", hourly GMV Max) overlapping the window. */
+export const hourInWindow = (win: TimeWin, hour: string) =>
+  spanInWindow(win, hour.slice(0, 10), Number(hour.slice(11, 13)) * 60, 60);
 
 /** "2:00 PTG" / "2:00 PM". */
 export function clock12(hhmm: string, en: boolean) {
@@ -575,13 +578,18 @@ export function downloadCsv(name: string, head: string[], lines: (string | numbe
 }
 
 export function DataTable<T>({
-  title, subtitle, rows, cols, csvName, minWidth = 760, empty: emptyProp,
-  defaultSort, rowKey, rowClass,
+  title, subtitle, rows, cols: colsIn, csvName, minWidth = 760, empty: emptyProp,
+  defaultSort, rowKey, rowClass, dropEmpty,
 }: {
   title?: string; subtitle?: ReactNode; rows: T[]; cols: Col<T>[]; csvName?: string; minWidth?: number;
   empty?: string; defaultSort?: { key: string; dir: 1 | -1 }; rowKey?: (r: T, i: number) => string;
   rowClass?: (r: T) => string;
+  /** Column keys to leave out when no row has a value (the source can't supply it for this brand). */
+  dropEmpty?: string[];
 }) {
+  const cols = useMemo(
+    () => (dropEmpty?.length && rows.length ? colsIn.filter((c) => !dropEmpty.includes(c.key) || rows.some((r) => c.get(r) != null)) : colsIn),
+    [colsIn, rows, dropEmpty]);
   const t = useT();
   const lang = useLang();
   const empty = emptyProp === undefined ? t("Tiada data dalam julat tarikh ini.") : emptyProp;

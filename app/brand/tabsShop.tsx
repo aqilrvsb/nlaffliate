@@ -13,7 +13,7 @@ import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
   type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
-  downloadCsv, useBrandName, useJson, useRange,
+  addDays, downloadCsv, inWindow, spanInWindow, useBrandName, useJson, useRange, useWindow, type TimeWin,
 } from "./kit";
 import { type PlayableVideo, VideoCard, VideoModal, VideoStats, VideoThumb, mmss, ttUrl, useMore } from "./videoPlayer";
 
@@ -880,6 +880,9 @@ export function ShopCreatorRanking({ goTab, counts }: { goTab: (k: string) => vo
   const t = useT();
   const { from, to } = useRange();
   const res = useShop<ShopBase & { rows: ShopCreator[] }>("creators", from, to);
+  const { win } = useWindow();
+  // Time window: the LIVE columns are recounted from the LIVEs that overlap it (video columns stay full-day).
+  const lv = useJson<LivesResp>(win.on ? `/api/brand/shop?view=lives&from=${from}&to=${to}` : null);
   const cols: Col<ShopCreator>[] = [
     { key: "acc", label: "Creator", get: (r) => r.username,
       render: (r) => (<div className="max-w-[200px]"><p className="truncate font-semibold text-ink">@{r.username}</p>
@@ -903,7 +906,10 @@ export function ShopCreatorRanking({ goTab, counts }: { goTab: (k: string) => vo
   return (
     <ShopSection res={res} goTab={goTab} from={from} uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE", "videos"]}
       what="ranking creator seluruh kedai (LIVE + video, organik + iklan)" title={t("Ranking creator — seluruh kedai (TikTok Shop)")}>
-      {(d) => (
+      {(d0) => {
+        if (win.on && !lv.data) return lv.error ? <ErrorBox text={lv.error} retry={lv.reload} /> : <Loading />;
+        const d = win.on ? { ...d0, rows: winCreators(d0.rows ?? [], lv.data?.rows ?? [], win, !!lv.data?.ads_ready) } : d0;
+        return (
         <>
           {adsOff(d) && <AdsHint goTab={goTab} />}
           {counts && (() => {
@@ -923,11 +929,28 @@ export function ShopCreatorRanking({ goTab, counts }: { goTab: (k: string) => vo
             rowKey={(r) => r.username} empty={t("Tiada LIVE atau video kedai dalam julat ini.")} />
           <Note>
             {t("Sumber: TikTok Shop Analytics — setiap LIVE (akaun rasmi, marketing & affiliate) dan setiap video kedai, ikut creator_username. Jam LIVE = tamat − mula. Penonton = jumlah penonton unik setiap LIVE. Spend iklan LIVE & ROAS iklan = room GMV Max LIVE pada akaun TikTok yang sama; GMV LIVE ÷ spend = semua GMV LIVE (organik + iklan) berbanding spend itu. Post video = bilangan video kedai creator itu yang ada data dalam julat.")}
+            {win.on && " " + t("Slot masa: lajur LIVE dikira semula dari LIVE yang bertindih dengan slot (Spend = kempen GMV Max yang dipadankan pada LIVE itu); lajur video kekal jumlah sehari penuh.")}
           </Note>
         </>
-      )}
+        );
+      }}
     </ShopSection>
   );
+}
+
+/** Creator rows with the LIVE columns recounted from the LIVEs in the time window (creators without one drop out). */
+function winCreators(rows: ShopCreator[], lives: ShopLive[], win: TimeWin, ads: boolean): ShopCreator[] {
+  const m = new Map<string, { lives: number; secs: number; gmv: number; items_sold: number; orders: number; viewers: number; views: number; spend: number; ad_gmv: number }>();
+  for (const l of lives) {
+    if (!inWindow(win, l.started_at, l.ended_at)) continue;
+    const k = (l.creator_username || l.creator_nickname || "").toLowerCase();
+    const a = m.get(k) ?? { lives: 0, secs: 0, gmv: 0, items_sold: 0, orders: 0, viewers: 0, views: 0, spend: 0, ad_gmv: 0 };
+    const matched = ads && !!l.ad_match;
+    a.lives += 1; a.secs += liveSecs(l); a.gmv += l.gmv; a.items_sold += l.items_sold; a.orders += l.orders;
+    a.viewers += l.viewers; a.views += l.views; a.spend += matched ? l.ad_cost : 0; a.ad_gmv += matched ? l.ad_gmv : 0;
+    m.set(k, a);
+  }
+  return rows.filter((r) => m.has(r.username.toLowerCase())).map((r) => ({ ...r, ...m.get(r.username.toLowerCase())! }));
 }
 
 /* ── Reporting Sheet: 20-minute slots from per-minute LIVE curves ── */
@@ -953,6 +976,7 @@ const MIN_STATUS: Record<string, string> = { done: "", empty: "TikTok tiada data
 export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
+  const { win } = useWindow();
   const [day, setDay] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const pick = day && day >= from && day <= to ? `&date=${day}` : "";
@@ -971,16 +995,19 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
               <SheetSessions from={from} to={to} />
             </>
           );
-        const slots = new Map((d.slots ?? []).map((s) => [s.slot, s]));
-        const hours = new Map((d.hours ?? []).filter((h) => h.cost > 0).map((h) => [h.hour, h]));
-        const otherCost = sum(d.hours ?? [], (h) => h.cost_all - h.cost);
-        const lives = d.lives ?? [];
+        // Time window: only the 20-minute slots / hours / 2-hour sessions that overlap it.
+        const inSlots = (d.slots ?? []).filter((s) => spanInWindow(win, d.date, s.slot * 20, 20));
+        const inHours = (d.hours ?? []).filter((h) => spanInWindow(win, d.date, h.hour * 60, 60));
+        const slots = new Map(inSlots.map((s) => [s.slot, s]));
+        const hours = new Map(inHours.filter((h) => h.cost > 0).map((h) => [h.hour, h]));
+        const otherCost = sum(inHours, (h) => h.cost_all - h.cost);
+        const lives = (d.lives ?? []).filter((l) => inWindow(win, `${d.date} ${l.start}:00`, l.end ? `${l.end < l.start ? addDays(d.date, 1) : d.date} ${l.end}:00` : null));
         const days = d.days ?? [];
-        const used = SHEET.filter((ss) => all
-          || [0, 1, 2, 3, 4, 5].some((j) => slots.has(ss.i * 6 + j)) || [0, 1].some((k) => hours.has(ss.i * 2 + k)));
-        const tGmv = sum(d.slots ?? [], (s) => s.gmv), tCost = sum(d.hours ?? [], (h) => h.cost);
-        const tMin = sum(d.slots ?? [], (s) => s.minutes);
-        const peak = Math.max(0, ...(d.slots ?? []).map((s) => s.peak));
+        const used = SHEET.filter((ss) => spanInWindow(win, d.date, ss.i * 120, 120) && (all
+          || [0, 1, 2, 3, 4, 5].some((j) => slots.has(ss.i * 6 + j)) || [0, 1].some((k) => hours.has(ss.i * 2 + k))));
+        const tGmv = sum(inSlots, (s) => s.gmv), tCost = sum(inHours, (h) => h.cost);
+        const tMin = sum(inSlots, (s) => s.minutes);
+        const peak = Math.max(0, ...inSlots.map((s) => s.peak));
         const pending = lives.filter((l) => l.running || !l.minutes_status).length;
         const opts = days.some((x) => x.date === d.date) ? days : [{ date: d.date, lives: 0 }, ...days];
         const R = "px-2 py-1 text-right tabular-nums";
@@ -1028,8 +1055,6 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                       <th className="px-2 py-2 text-right font-bold">G.Revenue</th>
                       <th className="px-2 py-2 text-right font-bold" title={t("Spend GMV Max LIVE ikut jam")}>Cost</th>
                       <th className="px-2 py-2 text-right font-bold" title={t("G.Revenue jam itu ÷ Cost jam itu")}>ROI</th>
-                      <th className="px-2 py-2 text-right font-bold" title={t("Tiada dalam API TikTok")}>V.Boost</th>
-                      <th className="px-2 py-2 text-right font-bold" title={t("Tiada dalam API TikTok")}>C.V.Boost</th>
                       <th className="px-2 py-2 text-right font-bold">D.Time</th>
                     </tr>
                   </thead>
@@ -1054,8 +1079,6 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                               {hr && hr.cost > 0 ? fmtRoas(roas(sum([0, 1, 2], (k) => slots.get(h * 3 + k)?.gmv ?? 0), hr.cost)) : "—"}
                             </td>
                           )}
-                          <td className={`${R} text-muted-fg`}>—</td>
-                          <td className={`${R} text-muted-fg`}>—</td>
                           <td className={R}>{sl ? `${sl.minutes} min` : "—"}</td>
                         </tr>
                       );
@@ -1068,7 +1091,6 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                       <td className={R}>{fmtRM(tGmv)}</td>
                       <td className={R}>{fmtRM(tCost)}</td>
                       <td className={R}>{tCost > 0 ? fmtRoas(roas(tGmv, tCost)) : "—"}</td>
-                      <td className={R} colSpan={2} />
                       <td className={R}>{tMin} min</td>
                     </tr>
                   </tfoot>
@@ -1093,7 +1115,7 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
               </ul>
             )}
             <Note>
-              {t("Sumber: TikTok Shop Analytics (LIVE Performance Per Minute) — hanya LIVE akaun rasmi & marketing yang sudah tamat (7 hari terakhir semasa disambung, kemudian setiap LIVE baharu); LIVE affiliate tiada data seminit. C.Viewers = purata penonton seminit dalam slot (LIVE serentak dijumlahkan; puncak dalam tooltip). G.Revenue = GMV LIVE semua sumber (organik + iklan). D.Time = minit LIVE dalam slot. Cost ikut jam (GMV Max LIVE, stat_time_hour) bagi kempen pada akaun LIVE rasmi / marketing kedai sahaja — satu nilai untuk 3 slot jam itu; ROI = G.Revenue jam itu ÷ Cost. V.Boost / C.V.Boost: tiada dalam API TikTok. Jadual ikut sesi = satu baris setiap LIVE (termasuk affiliate) dari Seller Center + GMV Max.")}
+              {t("Sumber: TikTok Shop Analytics (LIVE Performance Per Minute) — hanya LIVE akaun rasmi & marketing yang sudah tamat (7 hari terakhir semasa disambung, kemudian setiap LIVE baharu); LIVE affiliate tiada data seminit. C.Viewers = purata penonton seminit dalam slot (LIVE serentak dijumlahkan; puncak dalam tooltip). G.Revenue = GMV LIVE semua sumber (organik + iklan). D.Time = minit LIVE dalam slot. Cost ikut jam (GMV Max LIVE, stat_time_hour) bagi kempen pada akaun LIVE rasmi / marketing kedai sahaja — satu nilai untuk 3 slot jam itu; ROI = G.Revenue jam itu ÷ Cost. Jadual ikut sesi = satu baris setiap LIVE (termasuk affiliate) dari Seller Center + GMV Max.")}
             </Note>
           </>
         );
@@ -1111,8 +1133,9 @@ type SessRow = ShopLive & { secs: number; cv: number; spend: number | null; adGr
 function SheetSessions({ from, to }: { from: string; to: string }) {
   const t = useT();
   const res = useShop<LivesResp>("lives", from, to);
+  const { win } = useWindow();
   const ads = !!res.data?.ads_ready;
-  const rows: SessRow[] = (res.data?.rows ?? []).map((l) => {
+  const rows: SessRow[] = (res.data?.rows ?? []).filter((l) => inWindow(win, l.started_at, l.ended_at)).map((l) => {
     const matched = ads && !!l.ad_match;
     return {
       ...l, secs: liveSecs(l), cv: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views,
@@ -1140,16 +1163,14 @@ function SheetSessions({ from, to }: { from: string; to: string }) {
     { key: "cost", label: "Cost", get: (r) => r.spend, fmt: "rm", right: true, total: true },
     { key: "roi", label: "ROI", get: (r) => (r.spend && r.spend > 0 ? roas(r.adGross ?? 0, r.spend) : null), fmt: "roas", right: true,
       total: (rs: SessRow[]) => roas(sum(rs, (r) => r.adGross ?? 0), sum(rs, (r) => r.spend ?? 0)) },
-    { key: "vb", label: "V.Boost", get: () => null, right: true },
-    { key: "cvb", label: "C.V.Boost", get: () => null, right: true },
     { key: "dt", label: "D.Time", get: (r) => r.secs, fmt: "dur", right: true, total: true },
   ];
   return (
     <>
       <DataTable title={t("Reporting Sheet — ikut sesi LIVE")} rows={rows} cols={cols} csvName={`reporting-sheet-sesi-${from}_${to}.csv`}
-        minWidth={1180} defaultSort={{ key: "masa", dir: -1 }} rowKey={(r) => r.live_id} />
+        minWidth={1020} defaultSort={{ key: "masa", dir: -1 }} rowKey={(r) => r.live_id} />
       <Note>
-        {t("Satu baris setiap LIVE (rasmi, marketing & affiliate). G.Revenue = GMV LIVE Seller Center (organik + iklan). C.Viewers = LIVE views GMV Max bila LIVE dipadankan dengan kempen GMV Max, jika tidak penonton Seller Center. Cost & ROI = kempen GMV Max LIVE yang dipadankan (ROI = gross revenue GMV Max ÷ Cost, sama seperti Report LIVE); — = tiada padanan. D.Time = tempoh LIVE. V.Boost / C.V.Boost: tiada dalam API TikTok.")}
+        {t("Satu baris setiap LIVE (rasmi, marketing & affiliate). G.Revenue = GMV LIVE Seller Center (organik + iklan). C.Viewers = LIVE views GMV Max bila LIVE dipadankan dengan kempen GMV Max, jika tidak penonton Seller Center. Cost & ROI = kempen GMV Max LIVE yang dipadankan (ROI = gross revenue GMV Max ÷ Cost, sama seperti Report LIVE); — = tiada padanan. D.Time = tempoh LIVE.")}
       </Note>
     </>
   );
@@ -1291,6 +1312,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
   const tx = useText();
   const { from, to } = useRange();
   const res = useShop<LivesResp>("lives", from, to);
+  const { win } = useWindow();
   const [acc, setAcc] = useState("");
   const [src, setSrc] = useState<"" | "Iklan" | "Organik" | "gap">("");
   // reasons / gap_note are composed on the server (lib/shopJoin) — tx() maps them (incl. the RM budget pattern).
@@ -1300,6 +1322,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
       <span className="whitespace-nowrap tabular-nums">{fmtDate(r.date)}<br />
         <span className="text-xs text-muted-fg">{r.started_at.slice(11, 16)}–{r.ended_at ? r.ended_at.slice(11, 16) : "?"}</span></span>
     ) },
+    { key: "dur", label: t("Tempoh"), get: (r) => liveSecs(r), fmt: "dur", right: true, total: true },
     { key: "acc", label: t("Akaun"), get: (r) => r.creator_username, render: (r) => (
       <span className="block max-w-[200px]">
         <span className="block truncate font-semibold text-ink">@{r.creator_username || "—"}</span>
@@ -1337,7 +1360,7 @@ export function ShopLivesTab({ goTab }: { goTab: (k: string) => void }) {
       <ShopFrame res={res} goTab={goTab} from={from} to={to} lives uses={["live OFFICIAL", "live MARKETING", "live AFFILIATE"]} what="setiap LIVE (rasmi, marketing & affiliate) dengan tanda Iklan / Organik">
         {(d) => {
           const off = adsOff(d);
-          const all = d.rows ?? [];
+          const all = (d.rows ?? []).filter((r) => inWindow(win, r.started_at, r.ended_at));
           const rows = all.filter((r) =>
             (!acc || r.account_type === acc) &&
             (off || !src || (src === "gap" ? r.gap_hours.length > 0 : r.source === src)));

@@ -59,8 +59,8 @@ export const EN_INSIGHT: Record<string, string> = {
 
   // ── Reporting Sheet (LIVE per jam)
   "Reporting Sheet — LIVE ikut jam & akaun": "Reporting Sheet — LIVE by hour & account",
-  "Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 20 minit & R.Target ada di bahagian atas; V.Boost / C.V.Boost tiada dalam API.":
-    "Source: TikTok GMV Max, LIVE campaigns by hour (stat_time_hour) — each LIVE campaign is tied to one TikTok account. 20-minute slots & R.Target are in the section above; V.Boost / C.V.Boost are not available in the API.",
+  "Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 20 minit ada di bahagian atas.":
+    "Source: TikTok GMV Max, LIVE campaigns by hour (stat_time_hour) — each LIVE campaign is tied to one TikTok account. 20-minute slots are in the section above.",
 
   // ── Produk & Video Terbaik
   "Terbaik": "Best",

@@ -447,6 +447,12 @@ export const EN_SHOP: Record<string, string> = {
   "Salin URL": "Copy URL",
   "Dimainkan dengan pemain rasmi TikTok. Video peribadi atau dipadam tidak boleh dimainkan.":
     "Played with TikTok's official player. Private or deleted videos can't be played.",
+  "Pratonton rasmi TikTok (GMV Max). Video yang bukan post GMV Max dibuka di TikTok.":
+    "Official TikTok preview (GMV Max). Videos that aren't GMV Max posts open on TikTok.",
+  "Video ini tidak boleh dimainkan di sini.": "This video can't be played here.",
+  "Main di TikTok": "Play on TikTok",
+  "Memuatkan video…": "Loading video…",
+  "ID video tidak sah.": "Invalid video ID.",
   "Jadual": "Table",
   "Kad video": "Video cards",
   "{n} video · klik ▶ untuk main": "{n} videos · click ▶ to play",

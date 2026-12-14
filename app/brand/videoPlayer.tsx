@@ -2,14 +2,16 @@
 
 /**
  * TikTok video preview + player, in-page (no jump to TikTok).
- * The TikTok Shop video id IS the TikTok post id (verified against tiktok.com/@user/video/{id}),
- * so TikTok's official embed player (www.tiktok.com/player/v1/{id}) plays it right here.
- * TikTok's oEmbed no longer returns covers, so the in-card player itself is the preview
- * (it shows the post's cover until played). Demo shops have made-up ids → placeholder only.
+ * The TikTok Shop video id IS the TikTok post id. Playback uses TikTok's official Business API:
+ * /api/brand/video-preview → /gmv_max/video/get/ preview_url (MP4) + cover, read fresh when a
+ * player opens, played in a plain <video>. TikTok's embed iframe (player/v1) is no longer used: it
+ * could load its UI and stay black. A video with no official preview (not a GMV Max post, or the
+ * URL fails) shows a clear "Main di TikTok" tile instead — never a dead player.
+ * Demo shops have made-up ids → placeholder only.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Copy, ExternalLink, Play, X, VideoOff } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Copy, ExternalLink, Loader2, Play, X, VideoOff } from "lucide-react";
 import { useT } from "@/lib/lang";
 import { toast } from "@/lib/swal";
 
@@ -22,9 +24,6 @@ export type PlayableVideo = {
 /** Public TikTok link of a post. */
 export const ttUrl = (v: { id: string; creator: string | null }) =>
   v.creator ? `https://www.tiktok.com/@${v.creator.replace(/^@/, "")}/video/${v.id}` : `https://www.tiktok.com/player/v1/${v.id}`;
-/** TikTok's official embed player. */
-const playerSrc = (id: string, autoplay: boolean) =>
-  `https://www.tiktok.com/player/v1/${id}?autoplay=${autoplay ? 1 : 0}&rel=0&music_info=0&description=0&closed_caption=0`;
 /** 34 → "0:34", 75 → "1:15". */
 export const mmss = (secs: number | null | undefined) =>
   secs == null || !Number.isFinite(Number(secs)) ? "" : `${Math.floor(Number(secs) / 60)}:${String(Math.round(Number(secs)) % 60).padStart(2, "0")}`;
@@ -60,28 +59,109 @@ function Unavailable({ demo }: { demo?: boolean }) {
   );
 }
 
-/** 9:16 frame holding the TikTok player. `lazy` = only loads when scrolled into view. */
-function Player({ v, autoplay }: { v: PlayableVideo; autoplay: boolean }) {
+type PreviewState = { s: "loading" } | { s: "ok"; url: string; cover: string | null } | { s: "none" };
+
+/** The post's official preview (fetched once `on`); `fail` = the URL did not play → fall back. */
+function usePreview(v: PlayableVideo, on: boolean): [PreviewState, () => void] {
+  const [st, setSt] = useState<PreviewState>({ s: "loading" });
+  useEffect(() => {
+    if (v.demo || !on) return;
+    let alive = true;
+    setSt({ s: "loading" });
+    fetch(`/api/brand/video-preview?id=${encodeURIComponent(v.id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (alive) setSt(j?.ok && j.url ? { s: "ok", url: j.url, cover: j.cover ?? null } : { s: "none" }); })
+      .catch(() => { if (alive) setSt({ s: "none" }); });
+    return () => { alive = false; };
+  }, [v.id, v.demo, on]);
+  return [st, useCallback(() => setSt({ s: "none" }), [])];
+}
+
+/** True once the element has scrolled near the viewport (cards fetch their preview only then). */
+function useSeen<T extends Element>(): [(el: T | null) => void, boolean] {
+  const [seen, setSeen] = useState(false);
+  const io = useRef<IntersectionObserver | null>(null);
+  const ref = useCallback((el: T | null) => {
+    io.current?.disconnect();
+    io.current = null;
+    if (!el || seen) return;
+    io.current = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) { setSeen(true); io.current?.disconnect(); }
+    }, { rootMargin: "200px" });
+    io.current.observe(el);
+  }, [seen]);
+  useEffect(() => () => io.current?.disconnect(), []);
+  return [ref, seen];
+}
+
+/** No official preview for this post: say so and offer TikTok itself. */
+function OpenOnTikTok({ v }: { v: PlayableVideo }) {
   const t = useT();
-  if (v.demo) return <Unavailable demo />;
   return (
-    <iframe src={playerSrc(v.id, autoplay)} title={v.title || t("Video TikTok")} loading="lazy"
-      allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen
-      className="h-full w-full border-0 bg-black" />
+    <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-slate-700 to-slate-900 p-4 text-center text-white">
+      <VideoOff className="h-7 w-7 opacity-80" aria-hidden="true" />
+      <p className="text-xs leading-snug opacity-90">{t("Video ini tidak boleh dimainkan di sini.")}</p>
+      <a className="btn !py-1.5 text-xs" href={ttUrl(v)} target="_blank" rel="noopener noreferrer">
+        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t("Main di TikTok")}
+      </a>
+    </div>
   );
 }
 
 /**
- * A video card: the TikTok player inline (shows the cover, plays in place on click), with
- * the caption, creator, link and the caller's metrics under it.
+ * 9:16 stage: loading → cover with a play button (or straight into playback when `autoplay`)
+ * → the official MP4 in a native player. Anything that can't play shows OpenOnTikTok.
+ */
+function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: boolean }) {
+  const t = useT();
+  const [st, fail] = usePreview(v, on);
+  const [playing, setPlaying] = useState(autoplay);
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || st.s !== "ok" || !playing) return;
+    // With sound when the browser allows it, else muted (the controls can unmute).
+    el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
+  }, [st, playing]);
+  if (v.demo) return <Unavailable demo />;
+  if (st.s === "none") return <OpenOnTikTok v={v} />;
+  if (st.s === "loading")
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-slate-700 to-slate-900 text-xs text-white/80">
+        <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+        {on ? t("Memuatkan video…") : null}
+      </div>
+    );
+  if (!playing)
+    return (
+      <button type="button" onClick={() => setPlaying(true)} title={t("Main video")}
+        className="group relative flex h-full w-full cursor-pointer items-center justify-center bg-slate-800">
+        {st.cover && <img src={st.cover} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />}
+        <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white transition-colors group-hover:bg-primary">
+          <Play className="h-6 w-6 fill-white" aria-hidden="true" />
+        </span>
+        <span className="sr-only">{t("Main video")}</span>
+      </button>
+    );
+  return (
+    <video ref={ref} src={st.url} poster={st.cover ?? undefined} controls playsInline preload="auto" onError={fail}
+      aria-label={v.title || t("Video TikTok")} className="h-full w-full bg-black object-contain" />
+  );
+}
+
+/**
+ * A video card: the official preview inline (cover first, plays in place on click), with
+ * the caption, creator, link and the caller's metrics under it. The preview is only asked
+ * for once the card scrolls into view.
  */
 export function VideoCard({ v, children, onExpand }: { v: PlayableVideo; children?: ReactNode; onExpand?: () => void }) {
   const t = useT();
   const url = ttUrl(v);
+  const [seenRef, seen] = useSeen<HTMLDivElement>();
   return (
     <div className="glass flex min-w-0 flex-col overflow-hidden rounded-2xl">
-      <div className="relative aspect-[9/16] w-full overflow-hidden bg-black">
-        <Player v={v} autoplay={false} />
+      <div ref={seenRef} className="relative aspect-[9/16] w-full overflow-hidden bg-slate-800">
+        <Stage v={v} autoplay={false} on={seen} />
         {v.duration_secs != null && (
           <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-1.5 text-xs lg:text-[10px] font-semibold tabular-nums text-white">{mmss(v.duration_secs)}</span>
         )}
@@ -125,8 +205,8 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
       <div role="dialog" aria-modal="true" aria-label={v.title || t("Video TikTok")}
         className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl md:flex-row"
         onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto aspect-[9/16] h-[60vh] max-h-[640px] shrink-0 bg-black md:h-[80vh]">
-          <Player v={v} autoplay />
+        <div className="mx-auto aspect-[9/16] h-[60vh] max-h-[640px] shrink-0 bg-slate-800 md:h-[80vh]">
+          <Stage key={v.id} v={v} autoplay on />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           <div className="flex items-start justify-between gap-2">
@@ -152,7 +232,7 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
               </div>
             </div>
           )}
-          <p className="text-xs text-muted-fg">{t("Dimainkan dengan pemain rasmi TikTok. Video peribadi atau dipadam tidak boleh dimainkan.")}</p>
+          <p className="text-xs text-muted-fg">{t("Pratonton rasmi TikTok (GMV Max). Video yang bukan post GMV Max dibuka di TikTok.")}</p>
         </div>
       </div>
     </div>

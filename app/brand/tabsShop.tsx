@@ -96,7 +96,6 @@ function videoStats(t: TFn, r: VideoRow): [string, string][] {
   return [
     ["GMV", fmtRM(r.gmv)], ["Views", fmtNum(r.views)], [t("Pesanan SKU"), fmtNum(r.sku_orders)], [t("Item terjual"), fmtNum(r.items_sold)],
     [t("Klik produk"), fmtNum(r.clicks)], ["CTR", r.impressions > 0 ? `${((r.clicks / r.impressions) * 100).toFixed(1)}%` : "—"],
-    ["Likes", fmtNum(r.likes)], [t("Komen"), fmtNum(r.comments)], [t("Share"), fmtNum(r.shares)],
     [t("Tempoh"), mmss(r.duration_secs) || "—"], [t("Dipos"), r.posted_at ? fmtDate(r.posted_at.slice(0, 10)) : "—"],
     [t("Produk"), r.product_name || "—"],
   ];

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   AlertOctagon, AlertTriangle, Rocket, Star, GraduationCap, Target, Radio, Wallet, TrendingUp, Gauge, ShoppingBag,
   Eye, Film, Package, Users, Layers, Trophy, Link2, ClipboardList, BadgeCheck,
@@ -16,6 +16,7 @@ import {
   accLabel, liveSecs, useShop,
 } from "./tabsShop";
 import { CreatorAvatar } from "./avatar";
+import { type PlayableVideo, VideoModal, VideoStats, VideoThumb, ttUrl } from "./videoPlayer";
 import type { TFn } from "@/lib/i18n";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
@@ -580,7 +581,56 @@ type CreativeAgg = {
   campaign_id: string; campaign_name: string | null; item_group_id: string; product_name: string | null; item_id: string;
   title: string | null; tt_account_name: string | null; authorization_type: string | null; delivery_status: string | null;
   cost: number; gmv: number; orders: number; impressions: number | null; clicks: number | null;
+  /** Stored cover (lib/videoCovers.ts), if one was kept already. */
+  thumb?: string | null;
 };
+
+/* ── GMV Max creatives as playable videos (same player as Video Kedai) ── */
+
+type CreativeLike = { item_id: string; tt_account_name: string | null; title: string | null; thumb?: string | null };
+/** item_id is the TikTok post id; Product Card ("-1") has no video. Demo ids are made up → placeholder. */
+const creativeVideo = (r: CreativeLike, demo: boolean): PlayableVideo | null =>
+  !r.item_id || r.item_id === "-1"
+    ? null
+    : { id: r.item_id, creator: r.tt_account_name, title: r.title, duration_secs: null, demo, thumb: r.thumb ?? null };
+/** 9:16 play tile (opens the player); screen only, not in the CSV. */
+function playCol<T extends CreativeLike>(t: TFn, demo: boolean, open: (r: T) => void): Col<T> {
+  return {
+    key: "play", label: t("Main video"), get: () => null, csv: false,
+    render: (r) => {
+      const v = creativeVideo(r, demo);
+      return v ? <VideoThumb v={v} onOpen={() => open(r)} /> : <span className="text-muted-fg">—</span>;
+    },
+  };
+}
+/** TikTok link of the post (CSV gets the URL, like Video Kedai). */
+function urlCol<T extends CreativeLike>(demo: boolean): Col<T> {
+  return {
+    key: "url", label: "URL", get: (r) => { const v = creativeVideo(r, demo); return v && !demo ? ttUrl(v) : ""; },
+    render: (r) => {
+      const v = creativeVideo(r, demo);
+      if (!v || demo) return <span className="text-muted-fg">—</span>;
+      const u = ttUrl(v);
+      return <a className="touch-link inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary hover:underline" target="_blank" rel="noopener noreferrer" href={u} title={u}>TikTok ↗</a>;
+    },
+  };
+}
+/** Title + id cell; the title opens the player when the creative is a video. */
+function CreativeTitle({ r, demo, onOpen, sub }: { r: CreativeLike; demo: boolean; onOpen: () => void; sub: string }) {
+  const v = creativeVideo(r, demo);
+  return (
+    <div className="max-w-[260px]">
+      {v ? (
+        <button type="button" onClick={onOpen} title={r.title ?? ""}
+          className="block max-w-full cursor-pointer truncate text-left font-semibold text-ink hover:text-primary hover:underline">{r.title || "—"}</button>
+      ) : (
+        <p className="truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || "—"}</p>
+      )}
+      <p className="font-mono text-xs text-muted-fg">{sub}</p>
+    </div>
+  );
+}
+const statusText = (s: string | null) => (s ? STATUS_LABEL[s]?.label ?? s : "—");
 
 export const STATUS_LABEL: Record<string, { label: string; chip: string }> = {
   IN_QUEUE: { label: "In queue", chip: "bg-slate-100 text-slate-700" },
@@ -611,6 +661,8 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const { from, to } = useRange();
   const res = useJson<Base & { products: ProductAgg[]; creatives: CreativeAgg[] }>(`/api/brand/stats?view=products&from=${from}&to=${to}`);
   const [weakOnly, setWeakOnly] = useState(false);
+  const [openC, setOpenC] = useState<CreativeAgg | null>(null);
+  const closeC = useCallback(() => setOpenC(null), []);
   return (
     <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopTopPV goTab={goTab} />}>
       {(d) => {
@@ -620,6 +672,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
         const pKind = (p: ProductAgg) => (bestP.has(p.item_group_id) ? "best" : p.cost >= 50 && roas(p.gmv, p.cost) < 1 ? "weak" : null);
         const bestC = new Set([...creatives].sort((a, b) => b.gmv - a.gmv).filter((c) => c.gmv > 0).slice(0, 5).map((c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`));
         const cKind = (c: CreativeAgg) => (bestC.has(`${c.campaign_id}:${c.item_group_id}:${c.item_id}`) ? "best" : c.cost >= 30 && roas(c.gmv, c.cost) < 1 ? "weak" : null);
+        const demo = !!d.connection?.demo;
         const pRows = weakOnly ? products.filter((p) => pKind(p) === "weak") : products;
         const cRows = weakOnly ? creatives.filter((c) => cKind(c) === "weak") : creatives;
 
@@ -636,8 +689,9 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
         ];
         const cCols: Col<CreativeAgg>[] = [
           { key: "label", label: t("Prestasi"), get: (c) => cKind(c), render: (c) => <PerfChip kind={cKind(c)} /> },
+          playCol<CreativeAgg>(t, demo, setOpenC),
           { key: "video", label: "Video", get: (c) => c.title || c.item_id,
-            render: (c) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={c.title ?? ""}>{c.title || "—"}</p><p className="font-mono text-xs text-muted-fg">{c.item_id}</p></div>) },
+            render: (c) => <CreativeTitle r={c} demo={demo} onOpen={() => setOpenC(c)} sub={c.item_id} /> },
           { key: "creator", label: "Creator", get: (c) => c.tt_account_name, render: (c) => (c.tt_account_name ? `@${c.tt_account_name}` : "—") },
           { key: "product", label: t("Produk"), get: (c) => c.product_name, className: "max-w-[200px] truncate text-xs" },
           { key: "status", label: "Status", get: (c) => c.delivery_status, render: (c) => <StatusChip s={c.delivery_status} /> },
@@ -646,7 +700,9 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
           { key: "roas", label: "ROAS", get: (c) => roas(c.gmv, c.cost), fmt: "roas", right: true, total: roasTotal((c) => c.gmv, (c) => c.cost) },
           { key: "orders", label: "Orders", get: (c) => c.orders, fmt: "num", right: true, total: true },
           { key: "ctr", label: t("Klik produk %"), get: (c) => (c.impressions ? ((c.clicks ?? 0) / c.impressions) * 100 : null), fmt: "dec", right: true },
+          urlCol<CreativeAgg>(demo),
         ];
+        const ov = openC ? creativeVideo(openC, demo) : null;
         return (
           <>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -661,7 +717,18 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
             <DataTable title={t("Produk terbaik (ikut GMV)")} rows={pRows} cols={pCols} csvName={`produk-terbaik-${from}_${to}.csv`}
               minWidth={820} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(p) => p.item_group_id} />
             <DataTable title={t("Video terbaik (ikut GMV)")} rows={cRows} cols={cCols} csvName={`video-terbaik-${from}_${to}.csv`}
-              minWidth={1240} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`} />
+              minWidth={1400} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`} />
+            <VideoModal v={ov} onClose={closeC}>
+              {openC && (
+                <VideoStats items={[
+                  ["Spend", fmtRM(openC.cost)], ["GMV", fmtRM(openC.gmv)],
+                  ["ROAS", fmtRoas(roas(openC.gmv, openC.cost))], ["Orders", fmtNum(openC.orders)],
+                  ["Status", statusText(openC.delivery_status)], ["Creator", openC.tt_account_name ? `@${openC.tt_account_name}` : "—"],
+                  [t("Produk"), openC.product_name || "—"],
+                  [t("Klik produk %"), openC.impressions ? (((openC.clicks ?? 0) / openC.impressions) * 100).toFixed(2) : "—"],
+                ]} />
+              )}
+            </VideoModal>
             <Note>
               {t("Sumber: TikTok GMV Max peringkat produk (item_group_id, product_name) dan kreatif (item_id, title, tt_account_name, creative_delivery_status).")}{" "}
               <b>{t("Terbaik")}</b> {t("= 3 produk / 5 video teratas ikut GMV.")}{" "}
@@ -681,6 +748,8 @@ type QualityRow = {
   campaign_id: string; campaign_name: string | null; item_group_id: string; product_name: string | null; item_id: string;
   title: string | null; tt_account_name: string | null; authorization_type: string | null; shop_content_type: string | null;
   delivery_status: string | null; last_seen: string; status_date?: string | null; synced_at: string;
+  /** Stored cover (lib/videoCovers.ts), if one was kept already. */
+  thumb?: string | null;
 };
 const STATUS_ORDER = Object.keys(STATUS_LABEL);
 type StatusDay = { date: string; item_group_id: string; product_name: string | null; delivery_status: string | null; n: number };
@@ -690,10 +759,13 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<Base & { rows: QualityRow[]; daily?: StatusDay[]; coverage?: Coverage | null }>(`/api/brand/stats?view=quality&from=${from}&to=${to}`);
+  const [openQ, setOpenQ] = useState<QualityRow | null>(null);
+  const closeQ = useCallback(() => setOpenQ(null), []);
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
         const rows = d.rows ?? [];
+        const demo = !!d.connection?.demo;
         type P = { key: string; product: string; total: number } & Record<string, number | string>;
         const byProduct = new Map<string, P>();
         for (const r of rows) {
@@ -711,14 +783,17 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
           { key: "total", label: "Total", get: (p) => p.total, fmt: "num", right: true, total: true, className: "font-bold text-ink" },
         ];
         const dCols: Col<QualityRow>[] = [
+          playCol<QualityRow>(t, demo, setOpenQ),
           { key: "product", label: t("Produk"), get: (r) => r.product_name, className: "max-w-[200px] truncate text-xs" },
           { key: "title", label: t("Kreatif"), get: (r) => r.title || r.item_id,
-            render: (r) => (<div className="max-w-[260px]"><p className="truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || "—"}</p><p className="font-mono text-xs text-muted-fg">{r.item_id === "-1" ? "Product Card" : r.item_id}</p></div>) },
+            render: (r) => <CreativeTitle r={r} demo={demo} onOpen={() => setOpenQ(r)} sub={r.item_id === "-1" ? "Product Card" : r.item_id} /> },
           { key: "type", label: t("Jenis"), get: (r) => (r.shop_content_type === "PRODUCT_CARD" ? "Product Card" : r.shop_content_type === "VIDEO" ? "Video" : r.shop_content_type) },
           { key: "creator", label: "Creator", get: (r) => r.tt_account_name, render: (r) => (r.tt_account_name ? `@${r.tt_account_name}` : "—") },
           { key: "status", label: "Status", get: (r) => r.delivery_status, render: (r) => <StatusChip s={r.delivery_status} /> },
           { key: "seen", label: t("Terakhir dilihat"), get: (r) => r.last_seen, fmt: "date", className: "whitespace-nowrap" },
+          urlCol<QualityRow>(demo),
         ];
+        const oq = openQ ? creativeVideo(openQ, demo) : null;
         type DP = { key: string; date: string; product: string; total: number } & Record<string, number | string>;
         const byDay = new Map<string, DP>();
         for (const r of d.daily ?? []) {
@@ -767,7 +842,16 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
               </p>
             )}
             <DataTable title={t("Butiran kreatif")} rows={rows} cols={dCols} csvName={`data-quality-butiran-${from}_${to}.csv`}
-              minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.item_group_id}:${r.item_id}`} />
+              minWidth={1160} rowKey={(r) => `${r.campaign_id}:${r.item_group_id}:${r.item_id}`} />
+            <VideoModal v={oq} onClose={closeQ}>
+              {openQ && (
+                <VideoStats items={[
+                  ["Status", statusText(openQ.delivery_status)], ["Creator", openQ.tt_account_name ? `@${openQ.tt_account_name}` : "—"],
+                  [t("Produk"), openQ.product_name || "—"], [t("Kempen"), openQ.campaign_name || openQ.campaign_id],
+                  [t("Terakhir dilihat"), openQ.last_seen ? fmtDate(openQ.last_seen) : "—"],
+                ]} />
+              )}
+            </VideoModal>
             <Note>
               {t("Sumber: TikTok GMV Max peringkat kreatif — creative_delivery_status (label rasmi TikTok). API hanya beri status semasa, jadi kami rekod snapshot setiap hari (semakan terakhir {last}).", { last: snap ? `${snap.slice(11, 16)} ${fmtDate(snap.slice(0, 10))}` : "—" })}{" "}
               {t("Kad & jadual produk = set kreatif yang sama dengan jadual ikut hari, pada status terkini dalam julat (julat 1 hari = sama dengan baris hari itu). Julat sebelum snapshot pertama: kreatif yang dilihat dalam julat, status semasa.")}{" "}

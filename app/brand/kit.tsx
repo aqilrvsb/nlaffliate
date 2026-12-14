@@ -556,6 +556,8 @@ export type Col<T> = {
   className?: string;
   /** Header tooltip (what the column counts). */
   hint?: string;
+  /** false = shown on screen only, left out of the CSV (e.g. a play tile). */
+  csv?: false;
 };
 
 function show(v: unknown, fmt?: Col<unknown>["fmt"], lang: Lang = "bm"): string {
@@ -616,7 +618,8 @@ export function DataTable<T>({
     setSort((s) => (s && s.key === k ? (s.dir === -1 ? { key: k, dir: 1 } : null) : { key: k, dir: -1 }));
 
   function exportCsv() {
-    downloadCsv(csvName || "brand.csv", cols.map((c) => c.label), sorted.map((r, i) => cols.map((c) => {
+    const out = cols.filter((c) => c.csv !== false);
+    downloadCsv(csvName || "brand.csv", out.map((c) => c.label), sorted.map((r, i) => out.map((c) => {
       if (c.fmt === "no") return i + 1;
       const v = c.get(r);
       if (typeof v === "number" && c.fmt === "dur") return Math.round(v / 36) / 100; // seconds → hours, 2dp

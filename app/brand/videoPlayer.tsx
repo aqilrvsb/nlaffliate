@@ -43,7 +43,8 @@ export function VideoThumb({ v, onOpen }: { v: PlayableVideo; onOpen: () => void
   return (
     <button type="button" onClick={onOpen} title={t("Main video")}
       className="relative flex h-[85px] w-[48px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg bg-gradient-to-b from-slate-700 to-slate-900 text-white ring-1 ring-black/10 hover:from-primary/80 hover:to-slate-900">
-      <Play className="h-5 w-5 fill-white" aria-hidden="true" />
+      {v.thumb && <img src={v.thumb} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />}
+      <Play className="relative h-5 w-5 fill-white drop-shadow" aria-hidden="true" />
       <span className="sr-only">{t("Main video")}</span>
       {v.duration_secs != null && (
         <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1 text-xs lg:text-[9px] font-semibold tabular-nums">{mmss(v.duration_secs)}</span>

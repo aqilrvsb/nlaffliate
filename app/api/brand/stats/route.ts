@@ -250,16 +250,17 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
         .prepare(
           `WITH ${CN}, ${PN}
            SELECT c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
-                  a.title, a.tt_account_name, a.authorization_type, a.delivery_status,
+                  a.title, a.tt_account_name, a.authorization_type, a.delivery_status, vc.url AS thumb,
                   SUM(c.cost)::float8 AS cost, SUM(c.gross_revenue)::float8 AS gmv, SUM(c.orders)::int AS orders,
                   SUM(c.product_impressions)::float8 AS impressions, SUM(c.product_clicks)::float8 AS clicks
              FROM tiktok_gmv_creative_daily c
              LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
                   AND a.campaign_id = c.campaign_id AND a.item_group_id = c.item_group_id AND a.item_id = c.item_id
              LEFT JOIN cn ON cn.campaign_id = c.campaign_id LEFT JOIN pn ON pn.item_group_id = c.item_group_id
+             LEFT JOIN tiktok_video_covers vc ON vc.video_id = c.item_id
             WHERE c.brand_user_id = ? AND c.item_id <> '-1' AND c.stat_date BETWEEN ?::date AND ?::date
             GROUP BY c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
-                     a.title, a.tt_account_name, a.authorization_type, a.delivery_status
+                     a.title, a.tt_account_name, a.authorization_type, a.delivery_status, vc.url
             ORDER BY SUM(c.gross_revenue) DESC LIMIT 500`
         )
         .all(bid, bid, bid, from, to);
@@ -286,11 +287,13 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                   COALESCE(s.delivery_status, a.delivery_status) AS delivery_status,
                   to_char(a.last_seen_date, 'YYYY-MM-DD') AS last_seen,
                   to_char(s.snap_date, 'YYYY-MM-DD') AS status_date,
-                  to_char(a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at
+                  to_char(a.synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at,
+                  vc.url AS thumb
              FROM tiktok_gmv_creatives a
              LEFT JOIN snap s ON s.advertiser_id = a.advertiser_id AND s.campaign_id = a.campaign_id
                   AND s.item_group_id = a.item_group_id AND s.item_id = a.item_id
              LEFT JOIN cn ON cn.campaign_id = a.campaign_id LEFT JOIN pn ON pn.item_group_id = a.item_group_id
+             LEFT JOIN tiktok_video_covers vc ON vc.video_id = a.item_id
             WHERE a.brand_user_id = ? AND a.item_id <> ''
               AND CASE WHEN (SELECT has_snap FROM has) THEN s.item_id IS NOT NULL
                        ELSE a.last_seen_date BETWEEN ?::date AND ?::date END

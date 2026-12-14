@@ -196,15 +196,75 @@ export function winLabel(win: TimeWin, en: boolean) {
   return a.suf === b.suf ? `${a.time}–${b.time} ${b.suf}` : `${a.time} ${a.suf}–${b.time} ${b.suf}`;
 }
 
-const STEPS = Array.from({ length: 96 }, (_, i) => `${p2(Math.floor(i / 4))}:${p2((i % 4) * 15)}`);
-const addMins = (hhmm: string, d: number) => { const m = (((minsOf(hhmm) + d) % 1440) + 1440) % 1440; return m === 0 && d > 0 ? "24:00" : `${p2(Math.floor(m / 60))}:${p2(m % 60)}`; };
+type Ap = "AM" | "PM";
+/** "17:30" → { text "5:30", PM }; "08:00" → { "8", AM }; "00:00" / "24:00" → { "12", AM }. */
+function to12(hhmm: string): { text: string; ap: Ap } {
+  const m = minsOf(hhmm) % 1440, h = Math.floor(m / 60), mm = m % 60;
+  return { text: mm ? `${h % 12 || 12}:${p2(mm)}` : String(h % 12 || 12), ap: h < 12 ? "AM" : "PM" };
+}
+/**
+ * Typed time + AM/PM → "HH:MM", or null when it isn't a time. Takes "5", "5:30" or "5.30";
+ * 13–23 and 0 are read as 24-hour (AM/PM ignored). On the Hingga side 12 AM is the end of the
+ * day ("24:00"). "" → "" (empty field).
+ */
+function from12(text: string, ap: Ap, end: boolean): string | null {
+  if (!text.trim()) return "";
+  const m = /^\s*(\d{1,2})(?:\s*[:.]\s*(\d{2}))?\s*$/.exec(text);
+  if (!m) return null;
+  const h = Number(m[1]), mm = m[2] == null ? 0 : Number(m[2]);
+  if (h > 23 || mm > 59) return null;
+  const h24 = h >= 13 || h === 0 ? h : (h % 12) + (ap === "PM" ? 12 : 0);
+  if (end && h24 === 0 && mm === 0) return "24:00";
+  return `${p2(h24)}:${p2(mm)}`;
+}
 
-/** Dari / Hingga (15-minute steps, MYT) + Sepanjang hari + "started in window only". */
+/** Dari / Hingga (type the hour, pick AM/PM; MYT) + Sepanjang hari + "started in window only". */
 export function WindowBar() {
   const t = useT();
   const en = useLang() === "en";
   const { win, setWin } = useWindow();
-  const lab = (s: string) => { const c = clock12(s, en); return `${c.time} ${c.suf}`; };
+  // Drafts: what is typed. The filter applies once both sides are valid times.
+  const [f, setF] = useState({ text: "", ap: "AM" as Ap });
+  const [to, setTo] = useState({ text: "", ap: "AM" as Ap });
+  const [bad, setBad] = useState<"" | "from" | "to">("");
+  const keepDrafts = useRef(false); // we just turned the filter off because one side was emptied
+  useEffect(() => {
+    if (keepDrafts.current) { keepDrafts.current = false; return; }
+    setF(win.on ? to12(win.from) : { text: "", ap: "AM" });
+    setTo(win.on ? to12(win.to) : { text: "", ap: "AM" });
+    setBad("");
+  }, [win.on, win.from, win.to]);
+  const apply = (nf: { text: string; ap: Ap }, nt: { text: string; ap: Ap }) => {
+    const a = from12(nf.text, nf.ap, false), b = from12(nt.text, nt.ap, true);
+    if (a === null) return setBad("from");
+    if (b === null) return setBad("to");
+    if (a && b && a === b) return setBad("to");
+    setBad("");
+    if (!a && !b) { if (win.on) setWin(null, null); return; } // both cleared → whole day
+    if (!a || !b) { if (win.on) { keepDrafts.current = true; setWin(null, null); } return; } // one side empty → whole day until it is filled
+    if (!win.on || a !== win.from || b !== win.to) setWin(a, b, win.started);
+  };
+  const half = f.text.trim() !== "" ? to.text.trim() === "" : to.text.trim() !== "";
+  const field = (label: string, side: "from" | "to") => {
+    const v = side === "from" ? f : to, set = side === "from" ? setF : setTo;
+    const both = (nv: typeof v) => (side === "from" ? apply(nv, to) : apply(f, nv));
+    return (
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+        <label htmlFor={`win-${side}`}>{label}</label>
+        <input id={`win-${side}`} inputMode="decimal" autoComplete="off" placeholder="—" value={v.text}
+          aria-invalid={bad === side}
+          className={`input min-h-[40px] !w-16 !py-1.5 text-center text-xs ${bad === side ? "!border-red-500 !ring-red-200" : ""}`}
+          onChange={(e) => { set({ ...v, text: e.target.value }); if (bad === side) setBad(""); }}
+          onBlur={() => both(v)}
+          onKeyDown={(e) => { if (e.key === "Enter") both(v); }} />
+        <select className="input min-h-[40px] !w-auto !py-1.5 text-xs" value={v.ap} aria-label={`${label} AM/PM`}
+          onChange={(e) => { const nv = { ...v, ap: e.target.value as Ap }; set(nv); both(nv); }}>
+          <option value="AM">AM</option>
+          <option value="PM">PM</option>
+        </select>
+      </div>
+    );
+  };
   return (
     <div className="glass flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
       <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
@@ -213,26 +273,21 @@ export function WindowBar() {
           !win.on ? "bg-primary text-primary-fg" : "bg-white/70 text-ink hover:bg-primary/10"}`}>
         {t("Sepanjang hari")}
       </button>
-      <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-        {t("Dari")}
-        <select className="input min-h-[40px] !w-auto !py-1.5 text-xs" value={win.on ? win.from : ""}
-          onChange={(e) => { const v = e.target.value; if (!v) setWin(null, null); else setWin(v, win.on && win.to !== v ? win.to : addMins(v, 120), win.started); }}>
-          {!win.on && <option value="">—</option>}
-          {STEPS.map((s) => <option key={s} value={s}>{lab(s)}</option>)}
-        </select>
-      </label>
-      <label className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-        {t("Hingga")}
-        <select className="input min-h-[40px] !w-auto !py-1.5 text-xs" value={win.on ? win.to : ""}
-          onChange={(e) => { const v = e.target.value; if (!v) setWin(null, null); else setWin(win.on && win.from !== v ? win.from : addMins(v, -120), v, win.started); }}>
-          {!win.on && <option value="">—</option>}
-          {[...STEPS.slice(1), "24:00"].map((s) => <option key={s} value={s}>{lab(s)}</option>)}
-        </select>
-      </label>
+      {field(t("Dari"), "from")}
+      {field(t("Hingga"), "to")}
       <label className={`flex items-center gap-1.5 text-xs text-ink ${win.on ? "" : "opacity-50"}`}>
         <input type="checkbox" checked={win.started} disabled={!win.on} onChange={(e) => setWin(win.from, win.to, e.target.checked)} />
         {t("Mula dalam slot sahaja")}
       </label>
+      {bad ? (
+        <p className="basis-full text-xs font-semibold text-red-600" role="alert">
+          {bad === "to" && from12(f.text, f.ap, false) === from12(to.text, to.ap, true)
+            ? t("Masa Hingga mesti lain daripada Dari.")
+            : t("Masa tidak sah — tulis jam seperti 5 atau 5:30, kemudian pilih AM / PM.")}
+        </p>
+      ) : !win.on && half ? (
+        <p className="basis-full text-xs text-muted-fg">{t("Isi kedua-dua Dari dan Hingga untuk tapis ikut masa.")}</p>
+      ) : null}
       {win.on && (
         <p className="basis-full text-xs text-muted-fg">
           <b className="text-ink">{winLabel(win, en)}</b> · {win.started

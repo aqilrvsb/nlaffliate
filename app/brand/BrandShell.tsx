@@ -676,7 +676,7 @@ type RepRow = {
   key: string; user: string; sub: string | null; date: string; start: string; end: string | null;
   sales: number | null; viewers: number | null; items: number | null; secs: number;
   budget: number | null; spend: number | null; gross: number | null;
-  /** WhatsApp "View": GMV Max LIVE views when the LIVE has an ad match (as in Ads Manager), else the shop's. */
+  /** WhatsApp "View" (= the Viewers column): GMV Max LIVE views when the LIVE has an ad match, else the shop's views. */
   views: number; adAccount: string | null; product: string;
 };
 const repRoi = (r: RepRow) => (r.spend && r.gross != null ? r.gross / r.spend : null);
@@ -689,7 +689,7 @@ function scRow(l: ShopLive, ads: boolean, catalogue: Cat[]): RepRow {
     key: `s${l.live_id}`, user: l.creator_username || l.creator_nickname || "—",
     sub: l.affiliate ? `Affiliate: ${l.affiliate}` : nick,
     date: l.date, start: l.started_at, end: l.ended_at,
-    sales: l.gmv, viewers: l.viewers, items: l.items_sold, secs: liveSecs(l),
+    sales: l.gmv, viewers: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views, items: l.items_sold, secs: liveSecs(l),
     budget: matched ? l.ad_budget ?? null : null, spend: matched ? l.ad_cost : null, gross: matched ? l.ad_gmv : null,
     views: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views, adAccount: matched ? l.ad_account ?? null : null,
     product: productName(l.campaign_name, catalogue),
@@ -859,7 +859,7 @@ function ScReport({ catalogue, goTab, linked }: { catalogue: Cat[]; goTab: (k: s
             <ReportBody rows={rows} prev={d.prev} ads={ads} from={from} to={to} />
             <Note>
               {ads
-                ? t("Total Sales, Viewers & Items = Seller Center (setiap LIVE kedai). Budget, Spend, Gross & ROI = GMV Max, dipadankan ikut ID LIVE, atau akaun + masa; \"—\" = LIVE tanpa iklan. ROI = Gross ÷ Spend. Format WhatsApp: GMV = Total Sales, ROAS = ROI.")
+                ? t("Total Sales & Items = Seller Center (setiap LIVE kedai). Budget, Spend, Gross & ROI = GMV Max, dipadankan ikut ID LIVE, atau akaun + masa; \"—\" = LIVE tanpa iklan. Viewers = LIVE views GMV Max bila LIVE ada iklan, jika tidak views Seller Center (sama seperti View dalam WhatsApp). ROI = Gross ÷ Spend. Format WhatsApp: GMV = Total Sales, ROAS = ROI.")
                 : t("Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga GMV Max disambung.")}
             </Note>
           </>

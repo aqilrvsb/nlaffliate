@@ -363,31 +363,41 @@ export async function GET(req: Request) {
              SELECT snap_date, COUNT(*) FILTER (WHERE status = 'error')::int AS errors,
                     COUNT(*) FILTER (WHERE status = 'partial')::int AS partial,
                     COUNT(*) FILTER (WHERE status = 'skipped')::int AS skipped, COUNT(*)::int AS stores,
-                    MAX(error) FILTER (WHERE status IN ('error', 'partial')) AS error
+                    MAX(error) FILTER (WHERE status IN ('error', 'partial')) AS error,
+                    MAX(identities)::int AS identities
                FROM tiktok_gmv_post_daily
               WHERE brand_user_id = ? AND snap_date BETWEEN ?::date AND ?::date GROUP BY snap_date),
            aff AS (
              SELECT DISTINCT lower(tt_account_name) AS a FROM tiktok_gmv_creatives
               WHERE brand_user_id = ? AND authorization_type = 'AFFILIATE' AND tt_account_name IS NOT NULL),
+           -- Affiliate splits need creative metadata (authorization type); without any, they are unknown, not 0.
+           meta AS (SELECT EXISTS (SELECT 1 FROM tiktok_gmv_creatives WHERE brand_user_id = ? AND item_id NOT IN ('-1', '')) AS has),
            x AS (
              SELECT d.snap_date, COUNT(DISTINCT p.item_id) AS posts,
                     COUNT(DISTINCT p.item_id) FILTER (WHERE p.spu_count > 0) AS posts_with_links,
                     COUNT(DISTINCT lower(COALESCE(p.user_name, p.identity_id))) AS creators,
-                    COUNT(DISTINCT lower(p.user_name)) FILTER (WHERE lower(p.user_name) IN (SELECT a FROM aff)) AS mass
+                    COUNT(DISTINCT lower(p.user_name)) FILTER (WHERE lower(p.user_name) IN (SELECT a FROM aff)) AS mass,
+                    COUNT(DISTINCT p.item_id) FILTER (WHERE lower(p.user_name) IN (SELECT a FROM aff)) AS post_mass
                FROM d JOIN tiktok_gmv_posts p
                  ON p.brand_user_id = ? AND p.first_seen <= d.snap_date AND p.last_seen >= d.snap_date
               GROUP BY d.snap_date),
+           -- Video GMV that day: all videos (Post Gross Rev) and affiliate creators' videos (Creator Gross Rev).
            g AS (
-             SELECT stat_date, SUM(gross_revenue) AS gmv FROM tiktok_gmv_creative_daily
-              WHERE brand_user_id = ? AND item_id NOT IN ('-1', '') AND stat_date BETWEEN ?::date AND ?::date GROUP BY stat_date)
+             SELECT cd.stat_date, SUM(cd.gross_revenue) AS gmv,
+                    SUM(cd.gross_revenue) FILTER (WHERE EXISTS (
+                      SELECT 1 FROM tiktok_gmv_creatives c
+                       WHERE c.brand_user_id = cd.brand_user_id AND c.item_id = cd.item_id AND c.authorization_type = 'AFFILIATE')) AS creator_gmv
+               FROM tiktok_gmv_creative_daily cd
+              WHERE cd.brand_user_id = ? AND cd.item_id NOT IN ('-1', '') AND cd.stat_date BETWEEN ?::date AND ?::date GROUP BY cd.stat_date)
            SELECT to_char(d.snap_date, 'YYYY-MM-DD') AS date, COALESCE(x.posts, 0)::int AS posts,
                   COALESCE(x.posts_with_links, 0)::int AS posts_with_links, COALESCE(x.creators, 0)::int AS creators,
-                  COALESCE(x.mass, 0)::int AS mass_auth_creators, d.errors, d.partial, d.skipped, d.stores, d.error,
-                  COALESCE(g.gmv, 0)::float8 AS gmv
+                  COALESCE(x.mass, 0)::int AS mass_auth_creators, COALESCE(x.post_mass, 0)::int AS post_mass,
+                  d.identities, (SELECT has FROM meta) AS has_meta, d.errors, d.partial, d.skipped, d.stores, d.error,
+                  COALESCE(g.gmv, 0)::float8 AS gmv, COALESCE(g.creator_gmv, 0)::float8 AS creator_gmv
              FROM d LEFT JOIN x ON x.snap_date = d.snap_date LEFT JOIN g ON g.stat_date = d.snap_date
             ORDER BY d.snap_date DESC`
         )
-        .all(bid, from, to, bid, bid, bid, from, to);
+        .all(bid, from, to, bid, bid, bid, bid, from, to);
       const postCreators = await db
         .prepare(
           `WITH cur AS (

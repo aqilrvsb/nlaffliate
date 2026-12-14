@@ -160,7 +160,7 @@ function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; t
             <RankKpis ranks={ranks} prev={d.prev} ads={ads} />
             <RankTable ranks={ranks} from={from} to={to} />
             <Note>
-              {t("Total Sales, Viewers, Items & Tempoh = Seller Center (setiap LIVE kedai, ikut @akaun). Spend, Gross Revenue & ROI = GMV Max yang dipadankan pada LIVE yang sama (seperti Report LIVE). ROI = Gross Revenue ÷ Spend.")}{" "}
+              {t("Total Sales, Items & Tempoh = Seller Center (setiap LIVE kedai, ikut @akaun). Spend, Gross Revenue & ROI = GMV Max yang dipadankan pada LIVE yang sama (seperti Report LIVE); Viewers = LIVE views GMV Max bila ada iklan, jika tidak views Seller Center. ROI = Gross Revenue ÷ Spend.")}{" "}
               {ads && <RankLegend by="Total Sales" />}
             </Note>
           </>
@@ -249,7 +249,8 @@ function rankLives(rows: ShopLive[], ads: boolean, targets: Record<string, numbe
       target: targets[l.creator_nickname ?? ""] ?? targets[acc] ?? null, label: "" as RankLabel,
     };
     a.lives += 1; a.secs += liveSecs(l);
-    a.sales! += l.gmv; a.viewers! += l.viewers; a.items! += l.items_sold;
+    // Viewers: same source as Report LIVE — GMV Max LIVE views when matched, else Seller Center views.
+    a.sales! += l.gmv; a.viewers! += ads && l.ad_match && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views; a.items! += l.items_sold;
     if (ads && l.ad_match) { a.spend! += l.ad_cost; a.gross! += l.ad_gmv; }
     if (l.account_type) a.typeSet.add(l.account_type);
     a.sub = a.sub ?? (l.affiliate ? `Affiliate: ${l.affiliate}` : l.creator_nickname && l.creator_nickname !== acc ? l.creator_nickname : null);
@@ -659,7 +660,6 @@ type Coverage = { pairs: number; checked_today: number; since: string | null };
 
 export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
-  const en = useLang() === "en";
   const { from, to } = useRange();
   const res = useJson<Base & { rows: QualityRow[]; daily?: StatusDay[]; coverage?: Coverage | null }>(`/api/brand/stats?view=quality&from=${from}&to=${to}`);
   return (
@@ -678,9 +678,9 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
         }
         const pCols: Col<P>[] = [
           { key: "product", label: t("Produk"), get: (p) => p.product, className: "max-w-[260px] truncate font-semibold text-ink" },
-          // A count of creatives (t("Kreatif") = "Creative" names one creative in the details table).
-          { key: "total", label: en ? "Creatives" : "Kreatif", get: (p) => p.total, fmt: "num", right: true, total: true },
           ...STATUS_ORDER.map((s) => ({ key: s, label: STATUS_LABEL[s].label, get: (p: P) => Number(p[s]) || 0, fmt: "num" as const, right: true, total: true })),
+          // Marketer layout: statuses first, then the creative count as "Total" in the last column.
+          { key: "total", label: "Total", get: (p) => p.total, fmt: "num", right: true, total: true, className: "font-bold text-ink" },
         ];
         const dCols: Col<QualityRow>[] = [
           { key: "product", label: t("Produk"), get: (r) => r.product_name, className: "max-w-[200px] truncate text-xs" },
@@ -704,8 +704,8 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
         const dayCols: Col<DP>[] = [
           { key: "date", label: t("Tarikh"), get: (p) => p.date, fmt: "date", className: "whitespace-nowrap" },
           { key: "product", label: t("Produk"), get: (p) => p.product, className: "max-w-[240px] truncate font-semibold text-ink" },
-          { key: "total", label: en ? "Creatives" : "Kreatif", get: (p) => p.total, fmt: "num", right: true, total: true },
           ...STATUS_ORDER.map((st) => ({ key: st, label: STATUS_LABEL[st].label, get: (p: DP) => Number(p[st]) || 0, fmt: "num" as const, right: true, total: true })),
+          { key: "total", label: "Total", get: (p) => p.total, fmt: "num", right: true, total: true, className: "font-bold text-ink" },
         ];
         const cov = d.coverage;
         const count = (s: string) => rows.filter((r) => r.delivery_status === s).length;
@@ -758,6 +758,7 @@ type CreatorDay = { date: string; creators: number; affiliates: number; official
 type CreatorAgg = { tt_account_name: string; authorization_type: string | null; videos: number; days: number; cost: number; gmv: number; orders: number };
 type PostDay = {
   date: string; posts: number; posts_with_links: number; creators: number; mass_auth_creators: number;
+  post_mass?: number; identities?: number | null; creator_gmv?: number; has_meta?: boolean;
   errors: number; partial: number; skipped?: number; stores?: number; error: string | null; gmv: number;
 };
 const allSkipped = (r: PostDay) => !!r.skipped && r.skipped === r.stores;
@@ -791,11 +792,15 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
   const k = (key: keyof PostDay) => ({ cur: Number(cur[key]) || 0, prev: prev ? Number(prev[key]) || 0 : undefined });
   const dCols: Col<PostDay>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "gmv", label: "Gross revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
-    { key: "links", label: "Posts with links", get: (r) => r.posts_with_links, fmt: "num", right: true },
-    { key: "posts", label: "Total authorized posts", get: (r) => r.posts, fmt: "num", right: true },
-    { key: "creators", label: "Total creators", get: (r) => r.creators, fmt: "num", right: true },
-    { key: "mass", label: "Creators with mass authorization", get: (r) => r.mass_auth_creators, fmt: "num", right: true },
+    // Marketer "Creator Quantity" columns, in the marketer's order.
+    { key: "gmv", label: "Post Gross Rev", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "links", label: "Posts w/ Links", get: (r) => r.posts_with_links, fmt: "num", right: true },
+    { key: "posts", label: "Post Authorized", get: (r) => r.posts, fmt: "num", right: true },
+    { key: "pmass", label: "Post Mass Auth", get: (r) => (r.has_meta === false ? null : r.post_mass ?? null), fmt: "num", right: true },
+    { key: "cgmv", label: "Creator Gross Rev", get: (r) => (r.has_meta === false ? null : r.creator_gmv ?? null), fmt: "rm", right: true, total: true },
+    { key: "cauth", label: "Creator Authorized", get: (r) => r.identities ?? null, fmt: "num", right: true },
+    { key: "creators", label: "Total Creators", get: (r) => r.creators, fmt: "num", right: true },
+    { key: "mass", label: "Creator Mass Auth", get: (r) => (r.has_meta === false ? null : r.mass_auth_creators), fmt: "num", right: true },
     { key: "st", label: "Status", get: (r) => t(r.errors ? "Gagal" : r.partial ? "Separa" : allSkipped(r) ? "Dilangkau" : "OK"),
       render: (r) => r.errors
         ? <span className="chip bg-red-100 text-red-800" title={tx(r.error)}>{t("Gagal")}</span>
@@ -848,7 +853,7 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
             <Kpi Icon={TrendingUp} label="Gross revenue" value={fmtRM(cur.gmv)} {...k("gmv")} />
             <Kpi Icon={Link2} label="Posts with links" value={fmtNum(cur.posts_with_links)} {...k("posts_with_links")} />
             <Kpi Icon={ClipboardList} label="Total authorized posts" value={fmtNum(cur.posts)} {...k("posts")} />
-            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
+            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={cur.has_meta === false ? "—" : fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
           </div>
         </div>
         <div className="glass min-w-0 space-y-2 rounded-2xl p-3">
@@ -857,17 +862,17 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
             <Kpi Icon={TrendingUp} label="Gross revenue" value={fmtRM(cur.gmv)} {...k("gmv")} />
             <Kpi Icon={ClipboardList} label="Total authorized posts" value={fmtNum(cur.posts)} {...k("posts")} />
             <Kpi Icon={Users} label="Total creators" value={fmtNum(cur.creators)} {...k("creators")} />
-            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
+            <Kpi Icon={BadgeCheck} label="Creators with mass authorization" value={cur.has_meta === false ? "—" : fmtNum(cur.mass_auth_creators)} {...k("mass_auth_creators")} />
           </div>
         </div>
       </div>
       <DataTable title={t("Beg Kuning — ikut hari")} rows={days} cols={dCols} csvName={`beg-kuning-${from}_${to}.csv`}
-        minWidth={980} rowKey={(r) => r.date} />
+        minWidth={1180} rowKey={(r) => r.date} />
       <DataTable title={t("Creator post dibenarkan (snapshot terkini)")} rows={creators} cols={cCols}
         csvName={`beg-kuning-creator-${from}_${to}.csv`} minWidth={980} defaultSort={{ key: "posts", dir: -1 }}
         rowKey={(r) => `${r.user_name ?? "?"}:${r.identity_type ?? ""}`} />
       <Note>
-        {t("Sumber: TikTok GMV Max — /gmv_max/identity/get/ (identiti dengan product_gmv_max_available) dan /gmv_max/video/get/ (need_auth_code_video + identity_list), sekali sehari setiap akaun iklan × kedai, unik ikut item_id. Total authorized posts = bilangan post; Posts with links = post yang ada spu_id_list; Total creators = akaun TikTok berbeza; Creators with mass authorization = creator yang kreatifnya berjenis AFFILIATE (tt_account_authorization_type). Gross revenue = GMV video GMV Max hari itu. Kiraan unik merentas semua akaun iklan × kedai (post hadir pada hari itu = dilihat sebelum/pada hari itu dan masih ada pada snapshot seterusnya).")}
+        {t("Sumber: TikTok GMV Max — /gmv_max/identity/get/ dan /gmv_max/video/get/, sekali sehari setiap akaun iklan × kedai, unik ikut item_id. Post Gross Rev = GMV semua video GMV Max hari itu; Posts w/ Links = post yang ada spu_id_list; Post Authorized = bilangan post dibenarkan; Post Mass Auth = post daripada creator yang kreatifnya berjenis AFFILIATE; Creator Gross Rev = GMV video berjenis AFFILIATE sahaja; Creator Authorized = identiti dengan product_gmv_max_available (snapshot hari itu); Total Creators = akaun TikTok berbeza; Creator Mass Auth = creator berjenis AFFILIATE. Kiraan unik merentas semua akaun iklan × kedai. \"—\" pada lajur affiliate = tiada metadata kreatif (jenis kebenaran) untuk kedai ini lagi.")}
       </Note>
     </section>
   );

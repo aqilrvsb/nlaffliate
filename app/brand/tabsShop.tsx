@@ -13,7 +13,7 @@ import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
   type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, roas, sum, todayMY,
-  downloadCsv, useJson, useRange,
+  downloadCsv, useBrandName, useJson, useRange,
 } from "./kit";
 import { type PlayableVideo, VideoCard, VideoModal, VideoStats, VideoThumb, mmss, ttUrl, useMore } from "./videoPlayer";
 
@@ -458,6 +458,7 @@ function SourceChart({ rows, from, to }: { rows: DayRow[]; from: string; to: str
 
 export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
+  const brand = useBrandName();
   const { from, to } = useRange();
   const res = useShop<SummaryResp>("summary", from, to);
   return (
@@ -477,21 +478,30 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
         const organic = Math.max(0, gmv - adGmv);
         const p = d.prev;
         const parts = SRC.map((s) => ({ ...s, v: sum(rows, (r) => r[s.key as SrcKey]) }));
-        type Line = DayRow & { spend: number; ad_gmv: number };
-        const lines: Line[] = rows.map((r) => ({ ...r, spend: spendOf(r.date), ad_gmv: adGmvOf(r.date) }));
+        // Marketer "Overall" columns: Date, Brand, Overall GMV (Seller Center), Overall Spend + Gross Revenue + ROI
+        // (GMV Max: LIVE + Product), SKU Orders, Visitors, Impressions, Clicks, then the GMV split.
+        type Line = DayRow & { gm_cost: number; gm_gmv: number };
+        const lines: Line[] = rows.map((r) => {
+          const a = ads.get(r.date);
+          return { ...r, gm_cost: a?.gmvmax_cost ?? 0, gm_gmv: a?.gmvmax_gmv ?? 0 };
+        });
         const cols: Col<Line>[] = [
           { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-          { key: "gmv", label: t("GMV kedai"), get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
-          { key: "live", label: "LIVE", get: (r) => r.live_gmv, fmt: "rm", right: true, total: true },
-          { key: "video", label: "Video", get: (r) => r.video_gmv, fmt: "rm", right: true, total: true },
-          { key: "card", label: t("Kad produk"), get: (r) => r.card_gmv, fmt: "rm", right: true, total: true },
-          { key: "other", label: t("Lain-lain"), get: (r) => r.other_gmv, fmt: "rm", right: true, total: true },
-          { key: "spend", label: t("Spend iklan"), get: (r) => r.spend, fmt: "rm", right: true, total: true },
-          { key: "adg", label: t("GMV iklan"), get: (r) => r.ad_gmv, fmt: "rm", right: true, total: true },
-          { key: "org", label: t("Organik (anggaran)"), get: (r) => Math.max(0, r.gmv - r.ad_gmv), fmt: "rm", right: true, total: true },
-          { key: "broas", label: t("ROAS gabungan"), get: (r) => roas(r.gmv, r.spend), fmt: "roas", right: true,
-            total: (rs) => roas(sum(rs, (x) => x.gmv), sum(rs, (x) => x.spend)) },
-          { key: "orders", label: t("Pesanan"), get: (r) => r.orders, fmt: "num", right: true, total: true },
+          { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+          { key: "gmv", label: "Overall GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
+          { key: "spend", label: "Overall Spend", get: (r) => r.gm_cost, fmt: "rm", right: true, total: true },
+          { key: "adg", label: "Gross Revenue", get: (r) => r.gm_gmv, fmt: "rm", right: true, total: true },
+          { key: "roi", label: "ROI", get: (r) => (r.gm_cost > 0 ? roas(r.gm_gmv, r.gm_cost) : null), fmt: "roas", right: true,
+            total: (rs) => { const c = sum(rs, (x) => x.gm_cost); return c > 0 ? roas(sum(rs, (x) => x.gm_gmv), c) : null; } },
+          { key: "sku", label: "SKU Orders", get: (r) => r.sku_orders, fmt: "num", right: true, total: true },
+          { key: "visitors", label: "Visitors", get: (r) => r.visitors, fmt: "num", right: true, total: true },
+          { key: "impr", label: "Impressions", get: (r) => r.product_impressions, fmt: "num", right: true, total: true },
+          { key: "clicks", label: "Clicks", get: (r) => r.product_clicks, fmt: "num", right: true, total: true },
+          { key: "lc", label: "LIVE · Creator", get: (r) => r.creator_live_gmv, fmt: "rm", right: true, total: true },
+          { key: "ls", label: "LIVE · Seller", get: (r) => r.seller_live_gmv, fmt: "rm", right: true, total: true },
+          { key: "vc", label: "Video · Creator", get: (r) => r.creator_video_gmv, fmt: "rm", right: true, total: true },
+          { key: "vs", label: "Video · Seller", get: (r) => r.seller_video_gmv, fmt: "rm", right: true, total: true },
+          { key: "card", label: "Product Card", get: (r) => r.card_gmv, fmt: "rm", right: true, total: true },
         ];
         return (
           <>
@@ -528,10 +538,10 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
               ))}
             </div>
             <DataTable title={t("Seluruh kedai — ikut hari")} rows={lines} cols={keepCols(cols, off)} csvName={`kedai-overall-${from}_${to}.csv`}
-              minWidth={off ? 900 : 1180} rowKey={(r) => r.date} defaultSort={{ key: "date", dir: -1 }}
+              minWidth={off ? 1400 : 1700} rowKey={(r) => r.date} defaultSort={{ key: "date", dir: -1 }}
               empty={t("Tiada data kedai dalam julat ini (analitik TikTok Shop ialah T+1).")} />
             <Note>
-              {t("GMV kedai, pecahan LIVE / Video / Kad produk dan pesanan dari TikTok Shop Analytics (Get Shop Performance). Spend & GMV iklan = GMV Max (LIVE + Product) + TTAM pada hari yang sama. Organik (anggaran) = GMV kedai − GMV iklan (minimum 0) — atribusi TikTok Shop dan iklan berbeza, jadi ia anggaran. Dikira hanya untuk hari yang ada data kedai.")}
+              {t("Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama; TTAM di tab TTAM. Kad atas: spend & GMV iklan termasuk TTAM; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.")}
             </Note>
           </>
         );
@@ -954,13 +964,12 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
         // Only affiliate LIVEs in the range: there will never be 20-minute data — say why instead of an empty sheet.
         if (d.own_lives === 0 && (d.affiliate_lives ?? 0) > 0)
           return (
-            <p className="rounded-xl border border-line bg-white/70 px-4 py-3 text-sm text-ink">
-              {t("Slot 20 minit perlukan LIVE dari akaun rasmi atau marketing kedai sendiri. Semua {n} LIVE kedai ini dalam julat ini ialah LIVE affiliate — TikTok tidak memberi data seminit untuk LIVE affiliate.", { n: d.affiliate_lives })}
-              {" "}
-              <button className="cursor-pointer font-semibold text-primary underline-offset-2 hover:underline" onClick={() => goTab("report")}>
-                {t("Lihat setiap LIVE di Report LIVE →")}
-              </button>
-            </p>
+            <>
+              <p className="rounded-xl border border-line bg-white/70 px-4 py-3 text-sm text-ink">
+                {t("Slot 20 minit perlukan LIVE dari akaun rasmi atau marketing kedai sendiri. Semua {n} LIVE kedai ini dalam julat ini ialah LIVE affiliate — jadual di bawah menunjukkan satu baris bagi setiap sesi LIVE.", { n: d.affiliate_lives })}
+              </p>
+              <SheetSessions from={from} to={to} />
+            </>
           );
         const slots = new Map((d.slots ?? []).map((s) => [s.slot, s]));
         const hours = new Map((d.hours ?? []).filter((h) => h.cost > 0).map((h) => [h.hour, h]));
@@ -1016,9 +1025,9 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                       <th className="px-3 py-2 text-left font-bold">{t("Sesi")}</th>
                       <th className="px-2 py-2 text-left font-bold">{t("Masa")}</th>
                       <th className="px-2 py-2 text-right font-bold" title={t("Purata penonton seminit dalam slot")}>C.Viewers</th>
-                      <th className="px-2 py-2 text-right font-bold" title={t("Sasaran ROAS kempen GMV Max LIVE (ikut jam)")}>R.Target</th>
                       <th className="px-2 py-2 text-right font-bold">G.Revenue</th>
                       <th className="px-2 py-2 text-right font-bold" title={t("Spend GMV Max LIVE ikut jam")}>Cost</th>
+                      <th className="px-2 py-2 text-right font-bold" title={t("G.Revenue jam itu ÷ Cost jam itu")}>ROI</th>
                       <th className="px-2 py-2 text-right font-bold" title={t("Tiada dalam API TikTok")}>V.Boost</th>
                       <th className="px-2 py-2 text-right font-bold" title={t("Tiada dalam API TikTok")}>C.V.Boost</th>
                       <th className="px-2 py-2 text-right font-bold">D.Time</th>
@@ -1035,17 +1044,15 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                             {(2 * ss.i) % 12 || 12}.{j + 1} <span className="text-muted-fg">{pad2(h)}:{pad2(m)}–{pad2(h)}:{pad2(m + 19)}</span>
                           </td>
                           <td className={R} title={sl ? t("Puncak {p} · {v} views", { p: fmtNum(sl.peak), v: fmtNum(sl.views) }) : undefined}>{sl ? fmtNum(sl.viewers) : "—"}</td>
-                          {s % 3 === 0 && (
-                            <td rowSpan={3} className={`${R} border-l border-line/40 align-middle`}>
-                              {!hr?.bids?.length ? "—" : hr.bids.length > 2
-                                ? `${Math.min(...hr.bids).toFixed(2)}–${Math.max(...hr.bids).toFixed(2)}`
-                                : hr.bids.map((b) => b.toFixed(2)).join(" / ")}
-                            </td>
-                          )}
                           <td className={`${R} font-semibold text-ink`} title={sl ? `${fmtNum(sl.orders)} SKU orders` : undefined}>{sl ? fmtRM(sl.gmv) : "—"}</td>
                           {s % 3 === 0 && (
                             <td rowSpan={3} className={`${R} border-x border-line/40 align-middle`}
                               title={hr ? t("GMV iklan LIVE {v}", { v: fmtRM(hr.ad_gmv) }) : undefined}>{hr ? fmtRM(hr.cost) : "—"}</td>
+                          )}
+                          {s % 3 === 0 && (
+                            <td rowSpan={3} className={`${R} border-r border-line/40 align-middle`}>
+                              {hr && hr.cost > 0 ? fmtRoas(roas(sum([0, 1, 2], (k) => slots.get(h * 3 + k)?.gmv ?? 0), hr.cost)) : "—"}
+                            </td>
                           )}
                           <td className={`${R} text-muted-fg`}>—</td>
                           <td className={`${R} text-muted-fg`}>—</td>
@@ -1058,9 +1065,9 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                     <tr>
                       <td className="px-3 py-2" colSpan={2}>{t("Jumlah")}</td>
                       <td className={R}>{t("puncak {n}", { n: fmtNum(peak) })}</td>
-                      <td className={R} />
                       <td className={R}>{fmtRM(tGmv)}</td>
                       <td className={R}>{fmtRM(tCost)}</td>
+                      <td className={R}>{tCost > 0 ? fmtRoas(roas(tGmv, tCost)) : "—"}</td>
                       <td className={R} colSpan={2} />
                       <td className={R}>{tMin} min</td>
                     </tr>
@@ -1073,6 +1080,7 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                 {t("GMV Max LIVE juga berbelanja {c} pada {d} untuk akaun lain (bukan akaun LIVE rasmi / marketing kedai, cth. affiliate) — tidak dikira dalam Cost & ROI di atas. Lihat jadual ikut jam di bawah.", { c: fmtRM(otherCost), d: fmtDate(d.date) })}
               </p>
             )}
+            <SheetSessions from={from} to={to} />
             {lives.length > 0 && (
               <ul className="flex flex-wrap gap-2 text-xs">
                 {lives.map((l) => (
@@ -1085,12 +1093,65 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
               </ul>
             )}
             <Note>
-              {t("Sumber: TikTok Shop Analytics (LIVE Performance Per Minute) — hanya LIVE akaun rasmi & marketing yang sudah tamat (7 hari terakhir semasa disambung, kemudian setiap LIVE baharu); LIVE affiliate tiada data seminit. C.Viewers = purata penonton seminit dalam slot (LIVE serentak dijumlahkan; puncak dalam tooltip). G.Revenue = GMV LIVE semua sumber (organik + iklan). D.Time = minit LIVE dalam slot. Cost & R.Target ikut jam (GMV Max LIVE, stat_time_hour) bagi kempen pada akaun LIVE rasmi / marketing kedai sahaja — satu nilai untuk 3 slot jam itu; R.Target = sasaran ROAS kempen (roas_bid). V.Boost / C.V.Boost: tiada dalam API TikTok.")}
+              {t("Sumber: TikTok Shop Analytics (LIVE Performance Per Minute) — hanya LIVE akaun rasmi & marketing yang sudah tamat (7 hari terakhir semasa disambung, kemudian setiap LIVE baharu); LIVE affiliate tiada data seminit. C.Viewers = purata penonton seminit dalam slot (LIVE serentak dijumlahkan; puncak dalam tooltip). G.Revenue = GMV LIVE semua sumber (organik + iklan). D.Time = minit LIVE dalam slot. Cost ikut jam (GMV Max LIVE, stat_time_hour) bagi kempen pada akaun LIVE rasmi / marketing kedai sahaja — satu nilai untuk 3 slot jam itu; ROI = G.Revenue jam itu ÷ Cost. V.Boost / C.V.Boost: tiada dalam API TikTok. Jadual ikut sesi = satu baris setiap LIVE (termasuk affiliate) dari Seller Center + GMV Max.")}
             </Note>
           </>
         );
       }}
     </ShopSection>
+  );
+}
+
+/**
+ * Reporting Sheet per LIVE session: one row per LIVE (affiliate included) from Seller Center,
+ * with GMV Max Cost / LIVE views when the LIVE matched a GMV Max LIVE campaign. Used when the
+ * 20-minute curves don't exist (TikTok gives per-minute data only for the shop's own LIVEs).
+ */
+type SessRow = ShopLive & { secs: number; cv: number; spend: number | null; adGross: number | null };
+function SheetSessions({ from, to }: { from: string; to: string }) {
+  const t = useT();
+  const res = useShop<LivesResp>("lives", from, to);
+  const ads = !!res.data?.ads_ready;
+  const rows: SessRow[] = (res.data?.rows ?? []).map((l) => {
+    const matched = ads && !!l.ad_match;
+    return {
+      ...l, secs: liveSecs(l), cv: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views,
+      spend: matched ? l.ad_cost : null, adGross: matched ? l.ad_gmv : null,
+    };
+  });
+  if (res.error) return <ErrorBox text={res.error} retry={res.reload} />;
+  if (!res.data) return <Loading />;
+  if (!rows.length) return null;
+  const hm = (w: string | null) => (w ? w.slice(11, 16) : "");
+  const cols: Col<SessRow>[] = [
+    { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
+    { key: "sesi", label: t("Sesi"), get: (r) => SHEET[Math.floor(Number(r.started_at.slice(11, 13)) / 2)]?.label ?? null, className: "whitespace-nowrap text-xs" },
+    { key: "masa", label: t("Masa"), get: (r) => r.started_at,
+      render: (r) => <span className="whitespace-nowrap tabular-nums">{hm(r.started_at)}–{r.ended_at ? hm(r.ended_at) : t("sedang LIVE")}</span> },
+    { key: "acc", label: "Live User", get: (r) => r.creator_username || r.creator_nickname,
+      render: (r) => (
+        <div className="min-w-0">
+          <p className="font-semibold text-ink">@{r.creator_username || r.creator_nickname || "—"}</p>
+          {r.affiliate && <p className="text-[11px] text-muted-fg">Affiliate: {r.affiliate}</p>}
+        </div>
+      ) },
+    { key: "cv", label: "C.Viewers", get: (r) => r.cv, fmt: "num", right: true, total: true },
+    { key: "gmv", label: "G.Revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "cost", label: "Cost", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "roi", label: "ROI", get: (r) => (r.spend && r.spend > 0 ? roas(r.adGross ?? 0, r.spend) : null), fmt: "roas", right: true,
+      total: (rs: SessRow[]) => roas(sum(rs, (r) => r.adGross ?? 0), sum(rs, (r) => r.spend ?? 0)) },
+    { key: "vb", label: "V.Boost", get: () => null, right: true },
+    { key: "cvb", label: "C.V.Boost", get: () => null, right: true },
+    { key: "dt", label: "D.Time", get: (r) => r.secs, fmt: "dur", right: true, total: true },
+  ];
+  return (
+    <>
+      <DataTable title={t("Reporting Sheet — ikut sesi LIVE")} rows={rows} cols={cols} csvName={`reporting-sheet-sesi-${from}_${to}.csv`}
+        minWidth={1180} defaultSort={{ key: "masa", dir: -1 }} rowKey={(r) => r.live_id} />
+      <Note>
+        {t("Satu baris setiap LIVE (rasmi, marketing & affiliate). G.Revenue = GMV LIVE Seller Center (organik + iklan). C.Viewers = LIVE views GMV Max bila LIVE dipadankan dengan kempen GMV Max, jika tidak penonton Seller Center. Cost & ROI = kempen GMV Max LIVE yang dipadankan (ROI = gross revenue GMV Max ÷ Cost, sama seperti Report LIVE); — = tiada padanan. D.Time = tempoh LIVE. V.Boost / C.V.Boost: tiada dalam API TikTok.")}
+      </Note>
+    </>
   );
 }
 

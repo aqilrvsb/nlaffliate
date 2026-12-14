@@ -6,7 +6,7 @@ import { fmtNum } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import {
   type Base, type Col, type Prev, DataTable, Frame, KpiRow, Note, SpendGmvChart, dayLabel, daysIn,
-  roas, sum, useJson, useRange,
+  roas, sum, useBrandName, useJson, useRange,
 } from "./kit";
 import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
 
@@ -39,18 +39,19 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
   const { from, to } = useRange();
   const res = useJson<Base & { rows: SalesDay[]; prev: Prev }>(`/api/brand/stats?view=sales&type=${type}&from=${from}&to=${to}`);
   const live = type === "LIVE";
+  const brand = useBrandName();
+  // Marketer columns: No, Brand, Date, Cost, SKU Orders, Cost / Order, Gross Revenue, ROI (+ LIVE Views).
   const cols: Col<SalesDay>[] = [
+    { key: "no", label: "No", get: () => null, fmt: "no" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "campaigns", label: t("Kempen"), get: (r) => r.campaigns, fmt: "num", right: true },
     { key: "cost", label: "Cost", get: (r) => r.cost, fmt: "rm", right: true, total: true },
-    { key: "net_cost", label: "Net cost", get: (r) => (r.net_n > 0 ? r.net_cost : null), fmt: "rm", right: true, total: true },
-    { key: "gmv", label: "Gross revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
-    { key: "roi", label: "ROI", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
-    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
-    { key: "cpo", label: "Cost / order", get: (r) => cpo(r.cost, r.orders), fmt: "rm", right: true,
+    { key: "orders", label: "SKU Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+    { key: "cpo", label: "Cost / Order", get: (r) => cpo(r.cost, r.orders), fmt: "rm", right: true,
       total: (rows) => cpo(sum(rows, (r) => r.cost), sum(rows, (r) => r.orders)) },
-    ...(live ? [{ key: "views", label: "LIVE views", get: (r: SalesDay) => r.live_views, fmt: "num" as const, right: true, total: true }] : []),
-    { key: "budget", label: t("Bajet (kempen aktif)"), get: (r) => r.budget, fmt: "rm", right: true },
+    { key: "gmv", label: "Gross Revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
+    { key: "roi", label: "ROI", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
+    ...(live ? [{ key: "views", label: "LIVE Views", get: (r: SalesDay) => r.live_views, fmt: "num" as const, right: true, total: true }] : []),
   ];
   return (
     <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopSalesDaily kind={type} goTab={goTab} />}>
@@ -64,10 +65,10 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
             <SpendGmvChart title={t("Spend & GMV harian — {type} GMV Max (RM)", { type: live ? "LIVE" : "Product" })}
               periods={dailyPeriods(rows, from, to, d.data_from, (r) => r.cost, (r) => r.gmv)} />
             <DataTable title={t("Sales · {type} — ikut hari", { type: live ? "LIVE" : "Product" })} rows={rows} cols={cols}
-              csvName={`sales-${live ? "live" : "product"}-${from}_${to}.csv`} minWidth={live ? 980 : 900}
+              csvName={`sales-${live ? "live" : "product"}-${from}_${to}.csv`} minWidth={live ? 960 : 860}
               rowKey={(r) => r.date} />
             <Note>
-              {t("Sumber: TikTok GMV Max report, peringkat kempen ({type}) per hari. ROI = Gross revenue ÷ Cost. Net cost (tolak kredit/kupon iklan) boleh lewat sehingga 11 jam — kosong (—) sehingga TikTok mengeluarkannya.", { type: live ? "LIVE" : "PRODUCT" })}
+              {t("Sumber: TikTok GMV Max report, peringkat kempen ({type}) per hari. ROI = Gross Revenue ÷ Cost; Cost / Order = Cost ÷ SKU Orders.", { type: live ? "LIVE" : "PRODUCT" })}
               {live ? "" : " " + t("Angka Product tidak termasuk pesanan dari LIVE (definisi TikTok).")}
             </Note>
           </>
@@ -91,28 +92,28 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
   const res = useJson<Base & { rows: CampRow[]; prev: Prev }>(`/api/brand/stats?view=campaigns&type=${type}&from=${from}&to=${to}`);
   const [q, setQ] = useState("");
   const live = type === "LIVE";
+  const brand = useBrandName();
+  // Marketer columns: No, Brand, Date, Campaign, Cost, SKU Orders, Cost / Order, Gross Revenue, ROI (+ LIVE Views).
   const cols: Col<CampRow>[] = [
+    { key: "no", label: "No", get: () => null, fmt: "no" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "campaign", label: t("Kempen"), get: (r) => r.campaign_name || r.campaign_id,
+    { key: "campaign", label: "Campaign", get: (r) => r.campaign_name || r.campaign_id,
       render: (r) => (
-        <div className="max-w-[260px]">
+        <div className="max-w-[280px]">
           <p className="truncate font-semibold text-ink" title={r.campaign_name ?? ""}>{r.campaign_name || "—"}</p>
-          <p className="truncate font-mono text-[11px] text-muted-fg">{r.campaign_id}</p>
+          <p className="truncate font-mono text-[11px] text-muted-fg" title={r.advertiser_name}>
+            {r.campaign_id}{live && r.tt_account_name ? ` · @${r.tt_account_name}` : ""}
+          </p>
         </div>
       ) },
-    ...(live ? [{ key: "acc", label: t("Akaun TikTok"), get: (r: CampRow) => r.tt_account_name, render: (r: CampRow) => (r.tt_account_name ? `@${r.tt_account_name}` : "—") }] : []),
-    { key: "adv", label: t("Akaun iklan"), get: (r) => r.advertiser_name, className: "max-w-[180px] truncate text-xs text-muted-fg" },
-    { key: "status", label: "Status", get: (r) => r.operation_status,
-      render: (r) => <span className={`chip ${r.operation_status === "ENABLE" ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-fg"}`}>{r.operation_status === "ENABLE" ? "On" : r.operation_status === "DISABLE" ? "Off" : "—"}</span> },
-    { key: "target", label: t("Sasaran ROI"), get: (r) => r.roas_bid, fmt: "dec", right: true },
-    { key: "budget", label: t("Bajet"), get: (r) => r.budget || null, fmt: "rm", right: true },
     { key: "cost", label: "Cost", get: (r) => r.cost, fmt: "rm", right: true, total: true },
-    { key: "net", label: "Net cost", get: (r) => r.net_cost, fmt: "rm", right: true, total: true },
-    { key: "gmv", label: "Gross revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
+    { key: "orders", label: "SKU Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+    { key: "cpo", label: "Cost / Order", get: (r) => cpo(r.cost, r.orders), fmt: "rm", right: true,
+      total: (rows) => cpo(sum(rows, (r) => r.cost), sum(rows, (r) => r.orders)) },
+    { key: "gmv", label: "Gross Revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
     { key: "roi", label: "ROI", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
-    { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
-    { key: "cpo", label: "Cost / order", get: (r) => cpo(r.cost, r.orders), fmt: "rm", right: true },
-    ...(live ? [{ key: "views", label: "LIVE views", get: (r: CampRow) => r.live_views, fmt: "num" as const, right: true, total: true }] : []),
+    ...(live ? [{ key: "views", label: "LIVE Views", get: (r: CampRow) => r.live_views, fmt: "num" as const, right: true, total: true }] : []),
   ];
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
@@ -133,10 +134,10 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
                 value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("Cari kempen")} />
             </label>
             <DataTable title={t("Sales · {type} Campaign — ikut kempen & hari", { type: live ? "LIVE" : "Product" })} rows={rows} cols={cols}
-              csvName={`sales-${live ? "live" : "product"}-campaign-${from}_${to}.csv`} minWidth={live ? 1400 : 1280}
+              csvName={`sales-${live ? "live" : "product"}-campaign-${from}_${to}.csv`} minWidth={live ? 1120 : 1020}
               rowKey={(r) => `${r.advertiser_id}:${r.campaign_id}:${r.date}`} />
             <Note>
-              {t("Sumber: TikTok GMV Max report, peringkat kempen per hari — nama, status on/off, sasaran ROI (roas_bid) dan bajet (target_roi_budget / max_delivery_budget) ialah atribut kempen dari TikTok.")}
+              {t("Sumber: TikTok GMV Max report, peringkat kempen per hari. ROI = Gross Revenue ÷ Cost; Cost / Order = Cost ÷ SKU Orders.")}
             </Note>
           </>
         );
@@ -156,14 +157,23 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<Base & { rows: CardRow[]; prev: Prev }>(`/api/brand/stats?view=card&from=${from}&to=${to}`);
+  const brand = useBrandName();
+  // Marketer columns: No, Brand, Date, Campaign Name, Campaign ID, Product ID, Cost, SKU Order, Cost / Order, Gross Revenue, ROI.
   const cols: Col<CardRow>[] = [
+    { key: "no", label: "No", get: () => null, fmt: "no" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
     { key: "campaign", label: "Campaign Name", get: (r) => r.campaign_name, className: "max-w-[240px] truncate font-semibold text-ink" },
     { key: "cid", label: "Campaign ID", get: (r) => r.campaign_id, className: "font-mono text-xs" },
-    { key: "pid", label: "Product ID", get: (r) => r.item_group_id, className: "font-mono text-xs" },
-    { key: "product", label: t("Produk"), get: (r) => r.product_name, className: "max-w-[240px] truncate" },
+    { key: "pid", label: "Product ID", get: (r) => r.item_group_id,
+      render: (r) => (
+        <span className="block max-w-[220px]">
+          <span className="block font-mono text-xs">{r.item_group_id}</span>
+          {r.product_name && <span className="block truncate text-[11px] text-muted-fg" title={r.product_name}>{r.product_name}</span>}
+        </span>
+      ) },
     { key: "cost", label: "Cost", get: (r) => r.cost, fmt: "rm", right: true, total: true },
-    { key: "orders", label: "SKU Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
+    { key: "orders", label: "SKU Order", get: (r) => r.orders, fmt: "num", right: true, total: true },
     { key: "cpo", label: "Cost / Order", get: (r) => cpo(r.cost, r.orders), fmt: "rm", right: true,
       total: (rows) => cpo(sum(rows, (r) => r.cost), sum(rows, (r) => r.orders)) },
     { key: "gmv", label: "Gross Revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
@@ -180,7 +190,7 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
             <SpendGmvChart title={t("Product Card — Spend & GMV harian (RM)")}
               periods={dailyPeriods(rows, from, to, d.data_from, (r) => r.cost, (r) => r.gmv)} />
             <DataTable title={t("Product Card — ikut kempen, produk & hari")} rows={rows} cols={cols}
-              csvName={`product-card-${from}_${to}.csv`} minWidth={1180}
+              csvName={`product-card-${from}_${to}.csv`} minWidth={1240}
               rowKey={(r) => `${r.campaign_id}:${r.item_group_id}:${r.date}`} />
             <Note>
               {t("Sumber: TikTok GMV Max report peringkat kreatif — baris dengan item_id = -1 ialah Product Card (ditetapkan oleh TikTok). TikTok hanya memulangkan kreatif yang ada kos pada hari itu.")}
@@ -196,18 +206,29 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
 /* ── TTAM (non-GMV-Max auction ads) ───────────────────────────────── */
 
 type TtamRow = { date: string; advertiser_id: string; advertiser_name: string; spend: number; gmv: number; purchases: number };
+type TtamDay = { date: string; spend: number; gmv: number };
+/** Every ad account's TTAM row of a day → one row per day (newest first). */
+function ttamDays(rows: TtamRow[]): TtamDay[] {
+  const m = new Map<string, TtamDay>();
+  for (const r of rows) {
+    const d = m.get(r.date) ?? { date: r.date, spend: 0, gmv: 0 };
+    d.spend += r.spend; d.gmv += r.gmv;
+    m.set(r.date, d);
+  }
+  return [...m.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
 
 export function TtamTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<Base & { rows: TtamRow[]; prev: Prev }>(`/api/brand/stats?view=ttam&from=${from}&to=${to}`);
-  const cols: Col<TtamRow>[] = [
+  const brand = useBrandName();
+  // Marketer columns: Date, Brand, TTAM Cost, TTAM Gross Revenue — one row per day (all ad accounts).
+  const cols: Col<TtamDay>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "adv", label: t("Akaun iklan"), get: (r) => r.advertiser_name, className: "max-w-[260px] truncate" },
-    { key: "spend", label: "Spend", get: (r) => r.spend, fmt: "rm", right: true, total: true },
-    { key: "gmv", label: "Gross revenue (Shop)", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
-    { key: "roas", label: "ROAS (Shop)", get: (r) => roas(r.gmv, r.spend), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.spend) },
-    { key: "purchases", label: "Purchases (Shop)", get: (r) => r.purchases, fmt: "num", right: true, total: true },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "spend", label: "TTAM Cost", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "gmv", label: "TTAM Gross Revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
   ];
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
@@ -218,8 +239,8 @@ export function TtamTab({ goTab }: { goTab: (k: string) => void }) {
             <KpiRow spend={sum(rows, (r) => r.spend)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.purchases)} prev={d.prev} icons={ICONS} />
             <SpendGmvChart title={t("TTAM — Spend & Gross revenue (Shop) harian (RM)")}
               periods={dailyPeriods(rows, from, to, d.data_from, (r) => r.spend, (r) => r.gmv)} />
-            <DataTable title={t("TTAM — iklan bukan GMV Max, ikut akaun iklan & hari")} rows={rows} cols={cols}
-              csvName={`ttam-${from}_${to}.csv`} minWidth={720} rowKey={(r) => `${r.advertiser_id}:${r.date}`} />
+            <DataTable title={t("TTAM — iklan bukan GMV Max, ikut hari")} rows={ttamDays(rows)} cols={cols}
+              csvName={`ttam-${from}_${to}.csv`} minWidth={560} rowKey={(r) => r.date} />
             <Note>
               {t("Sumber: TikTok /report/integrated/get/ (BASIC, AUCTION_ADVERTISER) — metrik spend, total_onsite_shopping_value (Gross revenue Shop) dan onsite_shopping (Purchases Shop). Menurut dokumentasi TikTok, kempen GMV Max tidak termasuk dalam laporan ini (ia ada di tab Sales).")}
             </Note>
@@ -244,18 +265,21 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<Base & { rows: OverallRow[]; prev: Prev }>(`/api/brand/stats?view=overall&from=${from}&to=${to}`);
+  const brand = useBrandName();
+  const gmCost = (r: OverallRow) => r.live_cost + r.prod_cost, gmGmv = (r: OverallRow) => r.live_gmv + r.prod_gmv;
   const cols: Col<OverallRow>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "gs", label: "Overall Spend", get: gmCost, fmt: "rm", right: true, total: true, className: "font-semibold" },
+    { key: "gg", label: "Gross Revenue", get: gmGmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
+    { key: "groi", label: "ROI", get: (r) => roas(gmGmv(r), gmCost(r)), fmt: "roas", right: true, total: roasTotal(gmGmv, gmCost) },
+    { key: "gord", label: "SKU Orders", get: (r) => r.live_orders + r.prod_orders, fmt: "num", right: true, total: true },
     { key: "lc", label: "LIVE spend", get: (r) => r.live_cost, fmt: "rm", right: true, total: true },
     { key: "lg", label: "LIVE GMV", get: (r) => r.live_gmv, fmt: "rm", right: true, total: true },
     { key: "pc", label: "Product spend", get: (r) => r.prod_cost, fmt: "rm", right: true, total: true },
     { key: "pg", label: "Product GMV", get: (r) => r.prod_gmv, fmt: "rm", right: true, total: true },
     { key: "tc", label: "TTAM spend", get: (r) => r.ttam_cost, fmt: "rm", right: true, total: true },
     { key: "tg", label: "TTAM GMV (Shop)", get: (r) => r.ttam_gmv, fmt: "rm", right: true, total: true },
-    { key: "sc", label: t("Jumlah spend"), get: tCost, fmt: "rm", right: true, total: true, className: "font-semibold" },
-    { key: "sg", label: t("Jumlah GMV"), get: tGmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
-    { key: "roas", label: "ROAS", get: (r) => roas(tGmv(r), tCost(r)), fmt: "roas", right: true, total: roasTotal(tGmv, tCost) },
-    { key: "orders", label: "Orders", get: tOrd, fmt: "num", right: true, total: true },
   ];
   return (
     <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopOverallSection goTab={goTab} />}>
@@ -270,8 +294,8 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
               extra={[{ Icon: Layers, label: t("Pecahan GMV"), value: `${parts.live}% LIVE`, sub: `${parts.prod}% Product · ${parts.ttam}% TTAM` }]} />
             <SpendGmvChart title={t("Overall — Spend & GMV harian (LIVE + Product + TTAM, RM)")}
               periods={dailyPeriods(rows, from, to, d.data_from, tCost, tGmv)} />
-            <DataTable title={t("Overall — ikut hari")} rows={rows} cols={cols} csvName={`overall-${from}_${to}.csv`}
-              minWidth={1240} rowKey={(r) => r.date} />
+            <DataTable title={t("Overall iklan — ikut hari (GMV Max + TTAM)")} rows={rows} cols={cols} csvName={`overall-iklan-${from}_${to}.csv`}
+              minWidth={1320} rowKey={(r) => r.date} />
             <Note>
               {t("Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) + TTAM (laporan BASIC) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.")}
             </Note>

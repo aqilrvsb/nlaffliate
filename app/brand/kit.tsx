@@ -440,6 +440,7 @@ export function DataTable<T>({
     downloadCsv(csvName || "brand.csv", cols.map((c) => c.label), sorted.map((r) => cols.map((c) => {
       const v = c.get(r);
       if (typeof v === "number" && c.fmt === "dur") return Math.round(v / 36) / 100; // seconds → hours, 2dp
+      if (typeof v === "string" && c.fmt === "date") return fmtDate(v); // DD-MM-YYYY, as on screen
       return typeof v === "number" ? (c.fmt === "num" ? Math.round(v) : Math.round(v * 100) / 100) : v ?? "";
     })));
   }

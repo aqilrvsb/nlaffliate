@@ -191,15 +191,21 @@ export async function joinShopLives(bid: number, from: string, to: string, ready
     let note: string | null = null;
     if (source === "Iklan") {
       const camps = [...new Set(matched.map((r) => r.campaign_id))];
-      // Walk the LIVE hour by hour; a gap hour must overlap the LIVE by ≥ 15 min.
+      // Walk the LIVE hour by hour; a gap hour must overlap the LIVE by ≥ 15 min. Only finished hours count
+      // (15 min after the hour ends, so its hourly spend has been pulled): an on-air LIVE's later hours
+      // haven't happened yet, and judging them flagged every running LIVE as "ads stopped".
+      const judged = Date.now() + 8 * 3600_000 - 15 * 60_000; // Malaysia wall clock, same scale as ms()
       const hours: { k: string; on: boolean }[] = [];
       for (let t = Math.floor(sStart / 3600_000) * 3600_000; t < sEnd; t += 3600_000) {
+        if (t + 3600_000 > judged) break;
         const overlap = Math.min(sEnd, t + 3600_000) - Math.max(sStart, t);
         if (overlap < 15 * 60_000) continue;
         const k = hourKey(t);
         hours.push({ k, on: camps.some((c) => (spend.get(`${c}|${k}`) ?? 0) > 0) });
       }
-      if (!hours.some((h) => h.on)) {
+      if (!hours.length) {
+        // still in its first hour — nothing to judge yet
+      } else if (!hours.some((h) => h.on)) {
         note = "Tiada data spend ikut jam untuk LIVE ini";
       } else {
         const firstOn = hours.findIndex((h) => h.on);

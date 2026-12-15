@@ -34,7 +34,8 @@ const ROOM_COLS = `
   to_char(ended_at, 'YYYY-MM-DD"T"HH24:MI:SS') AS ended_at,
   live_views::float8 AS live_views, cost::float8 AS cost,
   gross_revenue::float8 AS gross_revenue, roi::float8 AS roi, orders,
-  to_char(synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at`;
+  to_char(synced_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS synced_at,
+  to_char(cost_changed_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS cost_changed_at`;
 
 export async function GET(req: Request) {
   const t = serverT();

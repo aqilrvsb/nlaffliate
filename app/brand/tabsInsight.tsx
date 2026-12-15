@@ -28,6 +28,8 @@ export type Room = {
   live_name: string | null; live_status: string | null; duration: string | null; demo: boolean;
   launched_at: string | null; ended_at: string | null; synced_at: string | null;
   live_views: number; cost: number; gross_revenue: number; roi: number; orders: number;
+  /** When the spend last went up (Malaysia time; set by a DB trigger on every sync that raises it). */
+  cost_changed_at?: string | null;
   /** "Name (AFL-…)" of the registered affiliate linked to tt_account_name (display only). */
   aff?: string | null;
 };

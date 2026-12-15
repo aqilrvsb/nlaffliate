@@ -554,8 +554,10 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
   }, [acts.data]);
   const cardActs = (c: WallCard) => {
     const out: Action[] = [];
+    // "gap" (an earlier finished hour with no spend) is left to the actions list: the card shows the
+    // live spend state instead (Iklan berjalan / Iklan berhenti, from the last 10 minutes).
     for (const k of new Set([c.username, c.account, c.nickname, c.room?.tt_account_name].map(accKey).filter(Boolean)))
-      for (const a of badges.get(k) ?? []) if (!out.some((x) => x.badge === a.badge)) out.push(a);
+      for (const a of badges.get(k) ?? []) if (a.badge !== "gap" && !out.some((x) => x.badge === a.badge)) out.push(a);
     return out;
   };
 
@@ -650,12 +652,29 @@ function Flash({ value, children }: { value: number | null | undefined; children
   return <span className={cls}>{children}</span>;
 }
 
+/** Spend unchanged this long while on air = the LIVE's ads have stopped. */
+const AD_IDLE_MS = 10 * 60_000;
+
 /** One LIVE on the wall. */
 function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[] }) {
   const t = useT();
   const [tip, setTip] = useState<string | null>(null);
   const secs = (wallMs(nowWall()) - wallMs(c.started)) / 1000;
   const r = c.room;
+  // Ad spend state: running while the spend rose in the last 10 min, stopped once it hasn't for 10 min.
+  // Judged only on fresh data (synced in the last 8 min) so a stalled sync doesn't read as "stopped".
+  const ad = (() => {
+    if (!withAds || !r?.cost_changed_at || !r.synced_at || r.ended_at) return null;
+    const now = wallMs(nowWall());
+    if (now - wallMs(r.synced_at) > 8 * 60_000) return null;
+    const idle = Math.max(0, now - wallMs(r.cost_changed_at));
+    const at = fmtTime(r.cost_changed_at.slice(11, 16));
+    return idle >= AD_IDLE_MS
+      ? { on: false, label: t("Iklan berhenti"), cls: "bg-red-100 text-red-800",
+          tip: t("Spend tidak berubah sejak {time} ({n} minit) — semak bajet & status kempen GMV Max akaun ini.", { time: at, n: Math.floor(idle / 60_000) }) }
+      : { on: true, label: t("Iklan berjalan"), cls: "bg-emerald-100 text-emerald-800",
+          tip: t("Spend masih naik — kali terakhir berubah {time}.", { time: at }) };
+  })();
   const cell = (label: string, value: string, n?: number | null) => (
     <div className="min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{label}</dt>
       <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd></div>
@@ -682,8 +701,14 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
           : <span className="chip bg-yellow-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-yellow-800">{t("Tiada iklan")}</span>)}
         {c.demo && <span className="chip bg-amber-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-amber-800">{t("DEMO")}</span>}
       </div>
-      {acts.length > 0 && (
+      {(acts.length > 0 || ad) && (
         <div className="mt-1 flex flex-wrap gap-1">
+          {ad && (
+            <button type="button" onClick={() => setTip((v) => (v === "ad" ? null : "ad"))} title={ad.tip} aria-expanded={tip === "ad"}
+              className={`chip cursor-pointer !px-1.5 !py-0 text-xs lg:text-[10px] font-semibold ${ad.cls}`}>
+              <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${ad.on ? "bg-emerald-500" : "bg-red-500"}`} aria-hidden="true" />{ad.label}
+            </button>
+          )}
           {acts.map((a) => (
             <button key={a.badge} type="button" onClick={() => setTip((v) => (v === a.badge ? null : a.badge!))}
               title={`${a.kind}: ${a.action}`} aria-expanded={tip === a.badge}
@@ -693,7 +718,8 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
           ))}
         </div>
       )}
-      {tip && (() => {
+      {tip === "ad" && ad && <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink">{ad.tip}</p>}
+      {tip && tip !== "ad" && (() => {
         const a = acts.find((x) => x.badge === tip);
         return a ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink"><b>{a.kind}</b> — {a.action}</p> : null;
       })()}

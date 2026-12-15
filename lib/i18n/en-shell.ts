@@ -241,6 +241,10 @@ export const EN_SHELL: Record<string, string> = {
   "Tiada jualan": "No sales",
   "Bajet hampir habis": "Budget almost used",
   "Iklan berhenti": "Ads stopped",
+  "Iklan berjalan": "Ads running",
+  "Spend tidak berubah sejak {time} ({n} minit) — semak bajet & status kempen GMV Max akaun ini.":
+    "Spend hasn't changed since {time} ({n} min) — check this account's GMV Max campaign budget & status.",
+  "Spend masih naik — kali terakhir berubah {time}.": "Spend is still rising — last changed {time}.",
   "Prestasi tinggi — tambah bajet": "High performance — raise budget",
   "Laku tanpa iklan": "Selling without ads",
   "Akaun terbaik": "Top account",

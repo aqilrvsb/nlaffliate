@@ -13,8 +13,9 @@ import { decryptToken } from "@/lib/tiktokAds";
  *   - Inside a window, every 30 minutes (08:30, 09:00, 09:30): the listed accounts on air, plus any
  *     that ended since the previous report (their final numbers, once). An account that starts
  *     late is simply in the next report. Nobody LIVE → nothing sent. Outside the windows: nothing.
- *   - At the window's end: "REPORT TAMAT LIVE 10 PAGI" with every listed LIVE of the window, sent
- *     once they have all ended (or 30 min after the end). See decide().
+ *   - At the window's end (e.g. 10:00 sharp): "REPORT TAMAT LIVE 10 PAGI" with every listed LIVE of
+ *     the window; one still on air goes in with its numbers so far (owner: send on time, follow the
+ *     majority, don't wait for a host who runs over). See decide().
  *   - One block per account (a restarted LIVE is summed). Numbers are per LIVE, from its start.
  *   - Same figures as Report LIVE / LIVE Sekarang: View = GMV Max LIVE views when the LIVE has an
  *     ad match, else Seller Center views; Spend / ROAS = matched GMV Max (ROAS = Gross ÷ Spend);
@@ -275,8 +276,8 @@ const hmMin = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
 const DAY_MS = 86_400_000;
 /** A 30-min report goes out up to this late (a missed cron tick), never later. */
 const SLOT_GRACE_MS = 8 * 60_000;
-/** The end-of-window report waits for LIVEs still on air, at most this long. */
-const FINAL_MAX_WAIT_MS = 30 * 60_000;
+/** A TAMAT missed at the window's end (cron down, a deploy) still goes out up to this late. */
+const FINAL_CATCHUP_MS = 30 * 60_000;
 
 /** Validated windows: "HH:MM", same day, ≥ 30 min, sorted, not overlapping, at most 12. */
 export function cleanSchedule(raw: unknown): { ok: true; windows: WaWindow[] } | { ok: false; error: string } {
@@ -341,10 +342,10 @@ export function decide(sched: WaWindow[], lastSlot: number | null, items: Item[]
       const show = items.filter((i) => i.onAir || (!!i.end && wallMs(i.end) > Math.max(t - SLOT_MS, s)));
       if (show.length) return { kind: "due", slotMs: t, final: false, items: show };
     }
-    if (e <= now && now - e <= FINAL_MAX_WAIT_MS + SLOT_GRACE_MS && fresh(e)) {
+    if (e <= now && now - e <= FINAL_CATCHUP_MS && fresh(e)) {
+      // Sent at the end time itself; a LIVE still on air is included with its numbers so far.
       const win = items.filter((i) => wallMs(i.start) < e && (i.onAir || (!!i.end && wallMs(i.end) > s)));
-      if (win.length && (!win.some((i) => i.onAir) || now - e >= FINAL_MAX_WAIT_MS))
-        return { kind: "due", slotMs: e, final: true, items: win };
+      if (win.length) return { kind: "due", slotMs: e, final: true, items: win };
     }
   }
   return { kind: "none" };
@@ -352,7 +353,7 @@ export function decide(sched: WaWindow[], lastSlot: number | null, items: Item[]
 
 /** Within a window, or shortly after one ended (its TAMAT may still be due). */
 function scheduleActive(sched: WaWindow[], now: number) {
-  return windowsAround(now, sched).some(({ s, e }) => now >= s && now <= e + FINAL_MAX_WAIT_MS + SLOT_GRACE_MS);
+  return windowsAround(now, sched).some(({ s, e }) => now >= s && now <= e + FINAL_CATCHUP_MS);
 }
 
 /* ── The scheduler (cron, every 2 minutes) ───────────────────────── */
@@ -408,7 +409,7 @@ async function runOne(cfg: WaReportCfg): Promise<RunResult> {
     db.prepare("UPDATE wa_live_reports SET last_at = now(), last_ok = ?, last_error = ? WHERE id = ?").run(ok, ok ? null : detail, cfg.id);
 
   // Retry a retryable group failure of the last report (once, same text, within 10 min).
-  if (cfg.mode === "send" && last != null && now - last < RETRY_WINDOW_MS + FINAL_MAX_WAIT_MS) {
+  if (cfg.mode === "send" && last != null && now - last < RETRY_WINDOW_MS + FINAL_CATCHUP_MS) {
     const rows = await db
       .prepare(
         `SELECT DISTINCT ON (group_jid) group_jid, ok, retryable, attempt, lives, body,

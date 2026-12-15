@@ -83,8 +83,8 @@ export function SwitchBrand() {
                   {b.name.charAt(0).toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-ink">{b.name}</span>
-                  <span className="block truncate font-mono text-xs text-muted-fg">{b.staff_id}</span>
+                  <span className="pv block truncate text-sm font-semibold text-ink">{b.name}</span>
+                  <span className="pv block truncate font-mono text-xs text-muted-fg">{b.staff_id}</span>
                 </span>
                 {busy === b.id ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden="true" />
                   : b.current ? <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> : null}

@@ -79,10 +79,10 @@ export function AccLabel({ username, aff, sub, className = "font-semibold", extr
   return (
     <span className="block min-w-0">
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className={`truncate text-ink ${className}`} title={aff ?? at}>{aff ?? at}</span>
+        <span className={`pv truncate text-ink ${className}`} title={aff ?? at}>{aff ?? at}</span>
         {extra}
       </span>
-      {second && <span className="block truncate text-xs text-muted-fg" title={second}>{second}</span>}
+      {second && <span className="pv block truncate text-xs text-muted-fg" title={second}>{second}</span>}
     </span>
   );
 }

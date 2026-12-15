@@ -228,3 +228,6 @@
   .live-card-in, .live-shimmer::after, .live-flash-up, .live-flash-down { animation: none; }
   .live-card-out { transition: none; }
 }
+
+/* Privacy blur (Blur button beside BM | EN): names marked .pv are unreadable, figures stay clear. */
+.privacy-blur .pv { filter: blur(0.4em); user-select: none; }

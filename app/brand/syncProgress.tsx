@@ -148,7 +148,7 @@ export function SyncSourceBar({ s }: { s: SyncSource }) {
               {s.accounts.map((a, i) => (
                 <li key={`${a.name}-${i}`} className="text-xs">
                   <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2">
-                    <span className="min-w-0 break-all font-semibold text-ink">{a.name}</span>
+                    <span className="pv min-w-0 break-all font-semibold text-ink">{a.name}</span>
                     <span className="tabular-nums text-muted-fg">
                       {a.finished ? <span className="font-semibold text-emerald-700">✓ {t("{n} hari", { n: a.need })}</span>
                         : <>{a.pct}% · {t("{d} / {n} hari", { d: a.done, n: a.need })}{a.cursor ? ` · ${t("sehingga {d}", { d: fmtDate(a.cursor) })}` : ""}</>}

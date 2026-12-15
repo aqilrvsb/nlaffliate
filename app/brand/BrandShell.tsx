@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -13,6 +13,7 @@ import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { LangToggle, useLang, useT, useText } from "@/lib/lang";
+import { PrivacyToggle } from "@/lib/privacy";
 import type { TFn } from "@/lib/i18n";
 import {
   type Base, type Col, type Prev, AdsHint, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
@@ -231,7 +232,7 @@ export default function BrandShell({
           <span className="mb-1 px-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Brand</span>
           <div className="mb-3 flex flex-wrap gap-1 px-2">
             {catalogue.map((c) => (
-              <span key={c.id} className="chip bg-primary/10 text-primary">{c.name}</span>
+              <span key={c.id} className="pv chip bg-primary/10 text-primary">{c.name}</span>
             ))}
           </div>
 
@@ -272,8 +273,8 @@ export default function BrandShell({
                   {ctx.name.charAt(0).toUpperCase()}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-ink">{ctx.name}</p>
-                  <p className="truncate font-mono text-xs text-muted-fg">{ctx.staff_id}</p>
+                  <p className="pv truncate text-sm font-semibold text-ink">{ctx.name}</p>
+                  <p className="pv truncate font-mono text-xs text-muted-fg">{ctx.staff_id}</p>
                 </div>
                 <Settings className="h-3.5 w-3.5 shrink-0 text-muted-fg" aria-hidden="true" />
               </Link>
@@ -308,10 +309,11 @@ export default function BrandShell({
           <div className="min-w-0">
             <h1 className="truncate text-lg font-extrabold tracking-tight text-ink">{t(TITLES[active.key] ?? active.label)}</h1>
             <p className="hidden text-xs text-muted-fg sm:block">
-              {ctx.name} · {ctx.staff_id} · {t("Data automatik dari TikTok Marketing API & TikTok Shop")}
+              <span className="pv inline-block">{ctx.name} · {ctx.staff_id}</span> · {t("Data automatik dari TikTok Marketing API & TikTok Shop")}
             </p>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            <PrivacyToggle label={t("Kaburkan nama brand & akaun (untuk screenshot)")} />
             <LangToggle />
             {demo && (
               <span className="chip shrink-0 bg-amber-100 text-amber-800">
@@ -327,7 +329,7 @@ export default function BrandShell({
             <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
               {inline(
                 t("Anda (admin {a}) sedang mengurus brand {el} ({id}).", { a: ctx.adminName, id: ctx.staff_id }),
-                <b>{ctx.name}</b>
+                <b className="pv">{ctx.name}</b>
               )}
             </p>
           )}
@@ -738,7 +740,7 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
         {withAds && cell("ROAS", r ? fmtRoas(r.roi) : "—", r?.roi)}
       </dl>
-      {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: {c.product}</p>}
+      {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       <div className="mt-auto flex items-center justify-between gap-1 pt-1">
         <p className="text-xs lg:text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>
         {c.username && !c.demo && (
@@ -816,7 +818,7 @@ function repCols(t: TFn, brand: string): Col<RepRow>[] {
         <AccLabel username={r.user} aff={r.aff} sub={r.sub} />
       </span>
     ) },
-    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "pv whitespace-nowrap" },
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap tabular-nums" },
     { key: "time", label: t("Masa"), get: (r) => `${hm(r.start.replace(" ", "T"))}–${r.end ? hm(r.end.replace(" ", "T")) : "LIVE"}`,
       render: (r) => (
@@ -833,7 +835,7 @@ function repCols(t: TFn, brand: string): Col<RepRow>[] {
     { key: "gross", label: "Gross", get: (r) => r.gross, fmt: "rm", right: true, total: true },
     { key: "roi", label: "ROI", get: repRoi, fmt: "roas", right: true, className: "font-semibold",
       total: (rows) => { const s = sum(rows, (r) => r.spend ?? 0); return s > 0 ? roas(sum(rows, (r) => r.gross ?? 0), s) : null; } },
-    { key: "adacc", label: t("Akaun Iklan"), get: (r) => r.adAccount, className: "max-w-[180px] truncate text-xs text-muted-fg" },
+    { key: "adacc", label: t("Akaun Iklan"), get: (r) => r.adAccount, className: "pv max-w-[180px] truncate text-xs text-muted-fg" },
   ];
 }
 
@@ -1107,7 +1109,7 @@ function AggTable({ title, rows, label }: { title: string; rows: Agg[]; label: (
             <tr><td colSpan={5} className="px-4 py-6 text-center text-muted-fg">{t("Tiada data.")}</td></tr>
           ) : rows.map((a) => (
             <tr key={a.key} className="border-t border-line/60">
-              <td className="max-w-[220px] truncate px-3 py-2 font-semibold text-ink" title={a.key}>{label(a.key)}</td>
+              <td className="pv max-w-[220px] truncate px-3 py-2 font-semibold text-ink" title={a.key}>{label(a.key)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{a.lives}</td>
               <td className="px-3 py-2 text-right tabular-nums">{fmtRM(a.spend)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{fmtRM(a.gmv)}</td>
@@ -1142,7 +1144,13 @@ function WaBlock({ groups }: { groups: { key: string; title: string; n: number; 
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin")}
               </button>
             </div>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink">{g.text}</pre>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink">
+              {/* Product & account names are privacy-blurred; the copied text is unchanged. */}
+              {g.text.split("\n").map((line, i) => {
+                const head = ["Acc : ", `${t("Produk")}: `].find((p) => line.startsWith(p));
+                return <Fragment key={i}>{i > 0 && "\n"}{head ? <>{head}<span className="pv">{line.slice(head.length)}</span></> : line}</Fragment>;
+              })}
+            </pre>
           </div>
         ))}
       </div>
@@ -1200,7 +1208,7 @@ function ShopSummary({ goTab }: { goTab: (k: string) => void }) {
   ];
   const aCols: Col<ShopAgg>[] = [
     { key: "key", label: t("Akaun"), get: (a) => a.key, render: (a) => (
-      <span className="block max-w-[200px]"><span className="block truncate font-semibold text-ink">@{a.key}</span>
+      <span className="block max-w-[200px]"><span className="pv block truncate font-semibold text-ink">@{a.key}</span>
         <span className="text-xs text-muted-fg">{accLabel(t, a.type)}</span></span>
     ) },
     { key: "lives", label: "LIVE", get: (a) => a.lives, fmt: "num", right: true },
@@ -1279,13 +1287,13 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 return (
                   <tr key={k} className={`border-t border-line/60 ${l.selected ? "" : "text-muted-fg"}`}>
                     <td className="px-4 py-2.5">
-                      <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.advertiser_name || l.advertiser_id}</p>
+                      <p className={`pv font-semibold ${l.selected ? "text-ink" : ""}`}>{l.advertiser_name || l.advertiser_id}</p>
                       <p className="font-mono text-xs text-muted-fg">{l.advertiser_id}</p>
                     </td>
                     <td className="px-4 py-2.5">
                       {l.store_id ? (
                         <>
-                          <p className={`font-semibold ${l.selected ? "text-ink" : ""}`}>{l.store_name || l.store_id}</p>
+                          <p className={`pv font-semibold ${l.selected ? "text-ink" : ""}`}>{l.store_name || l.store_id}</p>
                           <p className="font-mono text-xs text-muted-fg">
                             {l.store_id}{!l.gmv_max_available && ` · ${t("GMV Max tidak tersedia")}`}
                           </p>
@@ -1505,7 +1513,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
               {!conn.demo && links.length > 0 && (conn.links_selected ?? 0) === 0 && (
                 <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   {shops.length
-                    ? t("Tiada akaun iklan dalam akaun TikTok for Business ini yang menjalankan GMV Max untuk {shop}.", { shop: shopNames })
+                    ? inline(t("Tiada akaun iklan dalam akaun TikTok for Business ini yang menjalankan GMV Max untuk {shop}.", { shop: "{el}" }), <span className="pv">{shopNames}</span>)
                     : t("Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.")}
                 </p>
               )}
@@ -1542,7 +1550,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
         <div className="glass overflow-x-auto rounded-2xl">
           <div className="border-b border-line px-4 py-3">
             <p className="text-sm font-bold text-ink">
-              {shopNames ? t("Akaun iklan ditemui untuk {shop}", { shop: shopNames }) : t("Akaun iklan & kedai GMV Max")}
+              {shopNames ? inline(t("Akaun iklan ditemui untuk {shop}", { shop: "{el}" }), <span className="pv">{shopNames}</span>) : t("Akaun iklan & kedai GMV Max")}
             </p>
             <p className="text-xs text-muted-fg">
               {t("Dipadankan automatik ikut ID kedai TikTok Shop (Seller Center) — tiada pilihan manual. Report menjumlahkan semua akaun yang disambung; akaun bermata wang lain ditukar ke RM pada kadar tetap di Profil → Tukaran Mata Wang.")}

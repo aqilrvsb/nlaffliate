@@ -239,7 +239,7 @@ function AccPicker({ rows, sel, onChange }: { rows: Row[]; sel: string[]; onChan
               <li key={r.acc}>
                 <label className="flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-pink-50">
                   <input type="checkbox" checked={sel.includes(r.acc)} onChange={() => toggle(r.acc)} />
-                  <span className="min-w-0 flex-1 truncate" title={[r.aff, `@${r.username}`, r.nickname].filter(Boolean).join(" · ")}>
+                  <span className="pv min-w-0 flex-1 truncate" title={[r.aff, `@${r.username}`, r.nickname].filter(Boolean).join(" · ")}>
                     {r.aff ? <>{r.aff} <span className="text-muted-fg">@{r.username}</span></> : `@${r.username}`}
                   </span>
                   <span className="text-xs tabular-nums text-muted-fg">{fmtRM(sales(r))}</span>

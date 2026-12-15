@@ -227,7 +227,7 @@ export function VideoCard({ v, children, onExpand }: { v: PlayableVideo; childre
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1 p-3">
         <p className="line-clamp-2 text-xs font-semibold text-ink" title={v.title ?? ""}>{v.title || v.id}</p>
-        <p className="truncate text-xs text-muted-fg">@{v.creator || "—"}</p>
+        <p className="pv truncate text-xs text-muted-fg">@{v.creator || "—"}</p>
         {children}
         <div className="mt-auto flex flex-wrap gap-1.5 pt-1">
           {onExpand && (
@@ -270,7 +270,7 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
         <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-sm font-extrabold text-ink">@{v.creator || "—"}</p>
+              <p className="pv text-sm font-extrabold text-ink">@{v.creator || "—"}</p>
               <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-fg">{v.title || v.id}</p>
             </div>
             <button ref={closeRef} type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} aria-label={t("Tutup")}>
@@ -299,13 +299,14 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
 }
 
 /** Label / value list for the modal and cards. */
-export function VideoStats({ items }: { items: [string, string][] }) {
+/** [label, value, private?] — private values (creator, campaign) blur with the privacy toggle. */
+export function VideoStats({ items }: { items: [string, string, boolean?][] }) {
   return (
     <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-      {items.map(([k, val]) => (
+      {items.map(([k, val, pv]) => (
         <div key={k} className="min-w-0">
           <dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{k}</dt>
-          <dd className="truncate font-semibold tabular-nums text-ink">{val}</dd>
+          <dd className={`${pv ? "pv " : ""}truncate font-semibold tabular-nums text-ink`}>{val}</dd>
         </div>
       ))}
     </dl>

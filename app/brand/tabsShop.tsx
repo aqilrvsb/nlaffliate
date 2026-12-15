@@ -91,12 +91,12 @@ type VideoRow = {
 const playable = (r: VideoRow, demo: boolean): PlayableVideo =>
   ({ id: r.video_id, creator: r.creator, title: r.title, duration_secs: r.duration_secs, demo });
 /** The numbers shown beside a playing video. */
-function videoStats(t: TFn, r: VideoRow): [string, string][] {
+function videoStats(t: TFn, r: VideoRow): [string, string, boolean?][] {
   return [
     ["GMV", fmtRM(r.gmv)], ["Views", fmtNum(r.views)], [t("Pesanan SKU"), fmtNum(r.sku_orders)], [t("Item terjual"), fmtNum(r.items_sold)],
     [t("Klik produk"), fmtNum(r.clicks)], ["CTR", r.impressions > 0 ? `${((r.clicks / r.impressions) * 100).toFixed(1)}%` : "—"],
     [t("Tempoh"), mmss(r.duration_secs) || "—"], [t("Dipos"), r.posted_at ? fmtDate(r.posted_at.slice(0, 10)) : "—"],
-    [t("Produk"), r.product_name || "—"],
+    [t("Produk"), r.product_name || "—", true],
   ];
 }
 /** Play tile + TikTok link columns of a video table. */
@@ -244,7 +244,7 @@ function ShopStamp({ shop, to, uses, dataTo }: { shop: ShopConn; to?: string; us
     <div className="space-y-2">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-fg">
         <Store className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-        <span>TikTok Shop{shop.shop_name ? ` · ${shop.shop_name}` : ""}</span>
+        <span>TikTok Shop{shop.shop_name ? <> · <span className="pv">{shop.shop_name}</span></> : ""}</span>
         {shop.demo && <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}</span>}
         <span>· {t("data sehingga")} <b className="text-ink">{latest ? fmtDate(latest) : "—"}</b> (TikTok T+1)</span>
         {shop.last_sync_at && <span>· {t("dikemas kini")} {shop.last_sync_at.slice(11, 16)}</span>}
@@ -519,7 +519,7 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
         });
         const cols: Col<Line>[] = [
           { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-          { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+          { key: "brand", label: "Brand", get: () => brand || "—", className: "pv whitespace-nowrap" },
           { key: "gmv", label: "Overall GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
           { key: "spend", label: "Overall Spend", get: (r) => r.gm_cost, fmt: "rm", right: true, total: true },
           { key: "adg", label: "Gross Revenue", get: (r) => r.gm_gmv, fmt: "rm", right: true, total: true },
@@ -1143,7 +1143,7 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
               <ul className="flex flex-wrap gap-2 text-xs">
                 {lives.map((l) => (
                   <li key={l.live_id} className="rounded-lg border border-line bg-white/70 px-2.5 py-1 text-ink">
-                    <b>@{l.creator_username ?? "—"}</b> · {ACC[l.account_type] ? t(ACC[l.account_type]) : l.account_type} · {l.start}–{l.end ?? t("sedang LIVE")} · {fmtRM(l.gmv)}
+                    <b className="pv">@{l.creator_username ?? "—"}</b> ·{ACC[l.account_type] ? t(ACC[l.account_type]) : l.account_type} · {l.start}–{l.end ?? t("sedang LIVE")} · {fmtRM(l.gmv)}
                     {l.running ? ` · ${t("belum tamat")}` : !l.minutes_status ? ` · ${t("menunggu data seminit")}`
                       : MIN_STATUS[l.minutes_status] ? ` · ${t(MIN_STATUS[l.minutes_status])}` : ""}
                   </li>
@@ -1469,7 +1469,7 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
           ? <img src={r.image_url} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" />
           : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted"><PackageSearch className="h-4 w-4 text-muted-fg" aria-hidden="true" /></span>}
         <span className="min-w-0">
-          <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.product_id}</span>
+          <span className="pv block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.product_id}</span>
           <span className="block font-mono text-xs text-muted-fg">{r.product_id}{r.status && r.status !== "LIVE" ? ` · ${r.status}` : ""}</span>
         </span>
       </span>
@@ -1542,7 +1542,7 @@ function VideoGrid({ rows, demo, n, onMore, onOpen, title, subtitle, csv }: {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
           {rows.slice(0, n).map((r) => (
             <VideoCard key={r.video_id} v={playable(r, demo)} onExpand={() => onOpen(r)}>
-              <VideoStats items={[["GMV", fmtRM(r.gmv)], ["Views", fmtNum(r.views)], [t("Pesanan SKU"), fmtNum(r.sku_orders)], [t("Produk"), r.product_name || "—"]]} />
+              <VideoStats items={[["GMV", fmtRM(r.gmv)], ["Views", fmtNum(r.views)], [t("Pesanan SKU"), fmtNum(r.sku_orders)], [t("Produk"), r.product_name || "—", true]]} />
             </VideoCard>
           ))}
         </div>
@@ -1573,14 +1573,14 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "title", label: "Video", get: (r) => r.title, render: (r) => (
       <span className="block max-w-[260px]">
         <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.video_id}</span>
-        <span className="block truncate text-xs text-muted-fg">@{r.creator || "—"}{r.author_type ? ` · ${accLabel(t, r.author_type)}` : ""}</span>
+        <span className="block truncate text-xs text-muted-fg"><span className="pv">@{r.creator || "—"}</span>{r.author_type ? ` · ${accLabel(t, r.author_type)}` : ""}</span>
       </span>
     ) },
     { key: "src", label: t("Sumber"), get: (r) => (r.ad_cost > 0 ? t("Iklan") : t("Organik")), render: (r) => r.ad_cost > 0
       ? <span className="chip bg-sky-100 text-sky-800"><Megaphone className="h-3 w-3" aria-hidden="true" />{t("Iklan")}</span>
       : <span className="chip bg-yellow-100 text-yellow-800"><Sprout className="h-3 w-3" aria-hidden="true" />{t("Organik")}</span> },
     { key: "posted", label: t("Dipos"), get: (r) => r.posted_at, render: (r) => <span className="whitespace-nowrap text-xs tabular-nums">{r.posted_at ? fmtDate(r.posted_at.slice(0, 10)) : "—"}</span> },
-    { key: "prod", label: t("Produk"), get: (r) => r.product_name, render: (r) => <span className="block max-w-[160px] truncate text-xs" title={r.product_name ?? ""}>{r.product_name || "—"}</span> },
+    { key: "prod", label: t("Produk"), get: (r) => r.product_name, render: (r) => <span className="pv block max-w-[160px] truncate text-xs" title={r.product_name ?? ""}>{r.product_name || "—"}</span> },
     { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
     { key: "sku", label: t("Pesanan SKU"), get: (r) => r.sku_orders, fmt: "num", right: true, total: true },
     { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
@@ -1836,8 +1836,8 @@ export function ShopConnectCard() {
             {partial && <span className="chip bg-amber-100 text-amber-800"><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Sebahagian data gagal")}</span>}
           </div>
           <dl className="mb-3 grid grid-cols-2 gap-2 text-sm [&_dd]:break-words">
-            <div><dt className="text-xs text-muted-fg">{t("Kedai")}</dt><dd className="font-semibold">{conn.shop_name || "—"}{conn.shop_region ? ` (${conn.shop_region})` : ""}</dd></div>
-            <div><dt className="text-xs text-muted-fg">{t("Penjual")}</dt><dd className="font-semibold">{conn.seller_name || "—"}</dd></div>
+            <div><dt className="text-xs text-muted-fg">{t("Kedai")}</dt><dd className="font-semibold"><span className="pv">{conn.shop_name || "—"}</span>{conn.shop_region ? ` (${conn.shop_region})` : ""}</dd></div>
+            <div><dt className="text-xs text-muted-fg">{t("Penjual")}</dt><dd className="pv font-semibold">{conn.seller_name || "—"}</dd></div>
             <div><dt className="text-xs text-muted-fg">{t("Segerak terakhir")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${conn.last_sync_at.slice(11, 16)}` : "—"}</dd></div>
             <div><dt className="text-xs text-muted-fg">{t("Data sehingga (T+1)")}</dt><dd className="font-semibold">{conn.latest_available_date ? fmtDate(conn.latest_available_date) : "—"}</dd></div>
             <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{conn.data_from ? fmtDate(conn.data_from) : "—"}</dd></div>
@@ -1875,7 +1875,7 @@ export function ShopConnectCard() {
               ) : shops.map((s) => (
                 <label key={s.shop_id} className="flex cursor-pointer items-center gap-2 text-sm">
                   <input type="radio" name="tts-shop" checked={s.selected} disabled={!!busy} onChange={() => pick(s.shop_id)} />
-                  <span className="min-w-0 truncate">{s.shop_name || s.shop_id} <span className="text-xs text-muted-fg">{s.region}</span></span>
+                  <span className="min-w-0 truncate"><span className="pv">{s.shop_name || s.shop_id}</span> <span className="text-xs text-muted-fg">{s.region}</span></span>
                 </label>
               ))}
             </div>
@@ -2037,7 +2037,7 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
   const pCols: Col<ProductRow>[] = [
     { key: "title", label: t("Produk"), get: (r) => r.title, render: (r) => (
       <span className="block max-w-[300px]">
-        <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.product_id}</span>
+        <span className="pv block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.product_id}</span>
         <span className="block font-mono text-xs text-muted-fg">{r.product_id}</span>
       </span>
     ) },
@@ -2050,10 +2050,10 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
     { key: "title", label: "Video", get: (r) => r.title, render: (r) => (
       <span className="block max-w-[280px]">
         <span className="block truncate font-semibold text-ink" title={r.title ?? ""}>{r.title || r.video_id}</span>
-        <span className="block truncate text-xs text-muted-fg">@{r.creator || "—"}{r.author_type ? ` · ${accLabel(t, r.author_type)}` : ""}</span>
+        <span className="block truncate text-xs text-muted-fg"><span className="pv">@{r.creator || "—"}</span>{r.author_type ? ` · ${accLabel(t, r.author_type)}` : ""}</span>
       </span>
     ) },
-    { key: "prod", label: t("Produk"), get: (r) => r.product_name, render: (r) => <span className="block max-w-[180px] truncate text-xs" title={r.product_name ?? ""}>{r.product_name || "—"}</span> },
+    { key: "prod", label: t("Produk"), get: (r) => r.product_name, render: (r) => <span className="pv block max-w-[180px] truncate text-xs" title={r.product_name ?? ""}>{r.product_name || "—"}</span> },
     { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
     { key: "sku", label: t("Pesanan SKU"), get: (r) => r.sku_orders, fmt: "num", right: true, total: true },
     { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },

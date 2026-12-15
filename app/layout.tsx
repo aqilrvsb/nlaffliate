@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import NavProgress from "@/components/NavProgress";
+import { PRIVACY_BOOT } from "@/lib/privacyBoot";
 
 // Typography: "Friendly SaaS" pairing — single versatile family.
 const jakarta = Plus_Jakarta_Sans({
@@ -33,7 +34,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={jakarta.variable}>
+    // suppressHydrationWarning: the privacy-blur boot script may add a class to <html> before React hydrates.
+    <html lang="en" className={jakarta.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: PRIVACY_BOOT }} />
+      </head>
       <body>
         <NavProgress />
         {children}

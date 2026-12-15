@@ -229,11 +229,11 @@ function RankTable({ ranks, from, to }: { ranks: Rank[]; from: string; to: strin
         <CreatorAvatar username={r.acc} />
         <span className="block min-w-0">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-semibold text-ink" title={r.aff ?? `@${r.acc}`}>{r.aff ?? `@${r.acc}`}</span>
+            <span className="pv truncate font-semibold text-ink" title={r.aff ?? `@${r.acc}`}>{r.aff ?? `@${r.acc}`}</span>
             {r.label === "Bintang" && <Star className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label={t("Bintang")} />}
           </span>
           {(r.aff ? `@${r.acc}` : r.sub) && (
-            <span className="block truncate text-xs text-muted-fg" title={r.aff ? `@${r.acc}` : r.sub!}>{r.aff ? `@${r.acc}` : r.sub}</span>
+            <span className="pv block truncate text-xs text-muted-fg" title={r.aff ? `@${r.acc}` : r.sub!}>{r.aff ? `@${r.acc}` : r.sub}</span>
           )}
           {r.label && r.label !== "Bintang" && (
             <span className={`chip mt-0.5 !py-0 text-xs lg:text-[10px] ${r.label === "Atas sasaran" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
@@ -545,8 +545,8 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "date", label: t("Tarikh"), get: (r) => r.hour.slice(0, 10), fmt: "date", className: "whitespace-nowrap" },
     { key: "hour", label: t("Jam"), get: (r) => r.hour.slice(11, 13),
       render: (r) => { const h = Number(r.hour.slice(11, 13)); return <span className="whitespace-nowrap tabular-nums">{hh(h)}–{hh((h + 1) % 24)}</span>; } },
-    { key: "acc", label: t("Akaun TikTok"), get: (r) => r.tt_account_name, render: (r) => <span className="font-semibold text-ink">{r.tt_account_name ? `@${r.tt_account_name}` : "—"}</span> },
-    { key: "camp", label: t("Kempen"), get: (r) => r.campaign_name || r.campaign_id, className: "max-w-[240px] truncate text-xs text-muted-fg" },
+    { key: "acc", label: t("Akaun TikTok"), get: (r) => r.tt_account_name, render: (r) => <span className="pv font-semibold text-ink">{r.tt_account_name ? `@${r.tt_account_name}` : "—"}</span> },
+    { key: "camp", label: t("Kempen"), get: (r) => r.campaign_name || r.campaign_id, className: "pv max-w-[240px] truncate text-xs text-muted-fg" },
     { key: "views", label: "Views", get: (r) => r.views, fmt: "num", right: true, total: true },
     { key: "cost", label: "Spend", get: (r) => r.cost, fmt: "rm", right: true, total: true },
     { key: "gmv", label: "GMV", get: (r) => r.gmv, fmt: "rm", right: true, total: true },
@@ -681,7 +681,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
         const pCols: Col<ProductAgg>[] = [
           { key: "label", label: t("Prestasi"), get: (p) => pKind(p), render: (p) => <PerfChip kind={pKind(p)} /> },
           { key: "name", label: t("Produk"), get: (p) => p.product_name || p.item_group_id,
-            render: (p) => (<div className="max-w-[280px]"><p className="truncate font-semibold text-ink" title={p.product_name ?? ""}>{p.product_name || "—"}</p><p className="font-mono text-xs text-muted-fg">{p.item_group_id}{p.product_status === "unavailable" ? " · unavailable" : ""}</p></div>) },
+            render: (p) => (<div className="max-w-[280px]"><p className="pv truncate font-semibold text-ink" title={p.product_name ?? ""}>{p.product_name || "—"}</p><p className="font-mono text-xs text-muted-fg">{p.item_group_id}{p.product_status === "unavailable" ? " · unavailable" : ""}</p></div>) },
           // A count of campaigns (t("Kempen") = "Campaign" names one campaign elsewhere).
           { key: "camps", label: en ? "Campaigns" : "Kempen", get: (p) => p.campaigns, fmt: "num", right: true },
           { key: "cost", label: "Spend", get: (p) => p.cost, fmt: "rm", right: true, total: true },
@@ -694,8 +694,8 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
           playCol<CreativeAgg>(t, demo, setOpenC),
           { key: "video", label: "Video", get: (c) => c.title || c.item_id,
             render: (c) => <CreativeTitle r={c} demo={demo} onOpen={() => setOpenC(c)} sub={c.item_id} /> },
-          { key: "creator", label: "Creator", get: (c) => c.tt_account_name, render: (c) => (c.tt_account_name ? `@${c.tt_account_name}` : "—") },
-          { key: "product", label: t("Produk"), get: (c) => c.product_name, className: "max-w-[200px] truncate text-xs" },
+          { key: "creator", label: "Creator", get: (c) => c.tt_account_name, render: (c) => (c.tt_account_name ? `@${c.tt_account_name}` : "—"), className: "pv" },
+          { key: "product", label: t("Produk"), get: (c) => c.product_name, className: "pv max-w-[200px] truncate text-xs" },
           { key: "status", label: "Status", get: (c) => c.delivery_status, render: (c) => <StatusChip s={c.delivery_status} /> },
           { key: "cost", label: "Spend", get: (c) => c.cost, fmt: "rm", right: true, total: true },
           { key: "gmv", label: "GMV", get: (c) => c.gmv, fmt: "rm", right: true, total: true },
@@ -725,8 +725,8 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
                 <VideoStats items={[
                   ["Spend", fmtRM(openC.cost)], ["GMV", fmtRM(openC.gmv)],
                   ["ROAS", fmtRoas(roas(openC.gmv, openC.cost))], ["Orders", fmtNum(openC.orders)],
-                  ["Status", statusText(openC.delivery_status)], ["Creator", openC.tt_account_name ? `@${openC.tt_account_name}` : "—"],
-                  [t("Produk"), openC.product_name || "—"],
+                  ["Status", statusText(openC.delivery_status)], ["Creator", openC.tt_account_name ? `@${openC.tt_account_name}` : "—", true],
+                  [t("Produk"), openC.product_name || "—", true],
                   [t("Klik produk %"), openC.impressions ? (((openC.clicks ?? 0) / openC.impressions) * 100).toFixed(2) : "—"],
                 ]} />
               )}
@@ -779,18 +779,18 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
           byProduct.set(k, p);
         }
         const pCols: Col<P>[] = [
-          { key: "product", label: t("Produk"), get: (p) => p.product, className: "max-w-[260px] truncate font-semibold text-ink" },
+          { key: "product", label: t("Produk"), get: (p) => p.product, className: "pv max-w-[260px] truncate font-semibold text-ink" },
           ...STATUS_ORDER.map((s) => ({ key: s, label: STATUS_LABEL[s].label, get: (p: P) => Number(p[s]) || 0, fmt: "num" as const, right: true, total: true })),
           // Marketer layout: statuses first, then the creative count as "Total" in the last column.
           { key: "total", label: "Total", get: (p) => p.total, fmt: "num", right: true, total: true, className: "font-bold text-ink" },
         ];
         const dCols: Col<QualityRow>[] = [
           playCol<QualityRow>(t, demo, setOpenQ),
-          { key: "product", label: t("Produk"), get: (r) => r.product_name, className: "max-w-[200px] truncate text-xs" },
+          { key: "product", label: t("Produk"), get: (r) => r.product_name, className: "pv max-w-[200px] truncate text-xs" },
           { key: "title", label: t("Kreatif"), get: (r) => r.title || r.item_id,
             render: (r) => <CreativeTitle r={r} demo={demo} onOpen={() => setOpenQ(r)} sub={r.item_id === "-1" ? "Product Card" : r.item_id} /> },
           { key: "type", label: t("Jenis"), get: (r) => (r.shop_content_type === "PRODUCT_CARD" ? "Product Card" : r.shop_content_type === "VIDEO" ? "Video" : r.shop_content_type) },
-          { key: "creator", label: "Creator", get: (r) => r.tt_account_name, render: (r) => (r.tt_account_name ? `@${r.tt_account_name}` : "—") },
+          { key: "creator", label: "Creator", get: (r) => r.tt_account_name, render: (r) => (r.tt_account_name ? `@${r.tt_account_name}` : "—"), className: "pv" },
           { key: "status", label: "Status", get: (r) => r.delivery_status, render: (r) => <StatusChip s={r.delivery_status} /> },
           { key: "seen", label: t("Terakhir dilihat"), get: (r) => r.last_seen, fmt: "date", className: "whitespace-nowrap" },
           urlCol<QualityRow>(demo),
@@ -808,7 +808,7 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
         }
         const dayCols: Col<DP>[] = [
           { key: "date", label: t("Tarikh"), get: (p) => p.date, fmt: "date", className: "whitespace-nowrap" },
-          { key: "product", label: t("Produk"), get: (p) => p.product, className: "max-w-[240px] truncate font-semibold text-ink" },
+          { key: "product", label: t("Produk"), get: (p) => p.product, className: "pv max-w-[240px] truncate font-semibold text-ink" },
           ...STATUS_ORDER.map((st) => ({ key: st, label: STATUS_LABEL[st].label, get: (p: DP) => Number(p[st]) || 0, fmt: "num" as const, right: true, total: true })),
           { key: "total", label: "Total", get: (p) => p.total, fmt: "num", right: true, total: true, className: "font-bold text-ink" },
         ];
@@ -848,8 +848,8 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
             <VideoModal v={oq} onClose={closeQ}>
               {openQ && (
                 <VideoStats items={[
-                  ["Status", statusText(openQ.delivery_status)], ["Creator", openQ.tt_account_name ? `@${openQ.tt_account_name}` : "—"],
-                  [t("Produk"), openQ.product_name || "—"], [t("Kempen"), openQ.campaign_name || openQ.campaign_id],
+                  ["Status", statusText(openQ.delivery_status)], ["Creator", openQ.tt_account_name ? `@${openQ.tt_account_name}` : "—", true],
+                  [t("Produk"), openQ.product_name || "—", true], [t("Kempen"), openQ.campaign_name || openQ.campaign_id, true],
                   [t("Terakhir dilihat"), openQ.last_seen ? fmtDate(openQ.last_seen) : "—"],
                 ]} />
               )}
@@ -926,8 +926,8 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
     // Business Center / non-TikTok identities have no username: show the display name, never an ID.
     { key: "acc", label: "Creator", get: (r) => r.user_name ?? r.display_name,
       render: (r) => (<div className="max-w-[220px]">
-        <p className="truncate font-semibold text-ink">{r.user_name ? `@${r.user_name}` : r.display_name || t("(tanpa nama)")}</p>
-        {r.user_name && r.display_name && r.display_name !== r.user_name && <p className="truncate text-xs text-muted-fg">{r.display_name}</p>}</div>) },
+        <p className="pv truncate font-semibold text-ink">{r.user_name ? `@${r.user_name}` : r.display_name || t("(tanpa nama)")}</p>
+        {r.user_name && r.display_name && r.display_name !== r.user_name && <p className="pv truncate text-xs text-muted-fg">{r.display_name}</p>}</div>) },
     { key: "type", label: t("Jenis identiti"), get: (r) => (r.identity_type ?? "").split(", ").map((a) => (AUTH_LABEL[a] !== undefined ? t(AUTH_LABEL[a]) : a)).join(", ") || "—" },
     { key: "posts", label: "Post", get: (r) => r.posts, fmt: "num", right: true, total: true },
     { key: "links", label: t("Post berpautan"), get: (r) => r.posts_with_links, fmt: "num", right: true, total: true },
@@ -1026,7 +1026,7 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "orders", label: "Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
   ];
   const cCols: Col<CreatorAgg>[] = [
-    { key: "acc", label: "Creator", get: (r) => r.tt_account_name || null, render: (r) => <span className="font-semibold text-ink">{r.tt_account_name ? `@${r.tt_account_name}` : t("(belum diketahui)")}</span> },
+    { key: "acc", label: "Creator", get: (r) => r.tt_account_name || null, render: (r) => <span className="pv font-semibold text-ink">{r.tt_account_name ? `@${r.tt_account_name}` : t("(belum diketahui)")}</span> },
     { key: "auth", label: t("Jenis kebenaran"), get: (r) => { const l = AUTH_LABEL[r.authorization_type ?? ""]; return l !== undefined ? t(l) : r.authorization_type; } },
     { key: "videos", label: "Video", get: (r) => r.videos, fmt: "num", right: true, total: true },
     { key: "days", label: t("Hari aktif"), get: (r) => r.days, fmt: "num", right: true },

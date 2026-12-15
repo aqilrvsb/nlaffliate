@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
+import { PrivacyToggle } from "@/lib/privacy";
 import { DateBar, ErrorBox, Kpi, Loading, Note, fmtRoas, roas, sum, todayMY, useJson } from "../kit";
 import { AccLabel, CreatorAvatar } from "../avatar";
 import { type ShopBase, accLabel } from "../tabsShop";
@@ -110,6 +111,7 @@ export default function AccVideos({ acc: acc0, from: from0, to: to0 }: { acc: st
           <p className="mt-0.5 text-xs tabular-nums text-muted-fg">{rangeTxt}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <PrivacyToggle label={t("Kaburkan nama brand & akaun (untuk screenshot)")} />
           {acc && (
             <a className="btn-ghost !py-2 text-xs" href={`https://www.tiktok.com/@${encodeURIComponent(username)}`} target="_blank" rel="noopener noreferrer">
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t("Profil TikTok")}
@@ -183,7 +185,7 @@ export default function AccVideos({ acc: acc0, from: from0, to: to0 }: { acc: st
                     {r.duration_secs != null ? ` · ${mmss(r.duration_secs)}` : ""}
                   </p>
                   <div className="mt-1"><VideoStats items={stats(r)} /></div>
-                  {r.product_name && <p className="mt-1 truncate text-xs text-muted-fg" title={r.product_name}>{t("Produk")}: {r.product_name}</p>}
+                  {r.product_name && <p className="mt-1 truncate text-xs text-muted-fg" title={r.product_name}>{t("Produk")}: <span className="pv">{r.product_name}</span></p>}
                 </VideoCard>
               ))}
             </div>
@@ -202,7 +204,7 @@ export default function AccVideos({ acc: acc0, from: from0, to: to0 }: { acc: st
                 <p className="text-2xl font-extrabold tabular-nums text-ink">{fmtRM(open.gmv)}</p>
                 <VideoStats items={[
                   [t("Dipos"), open.posted_at ? fmtDate(open.posted_at.slice(0, 10)) : "—"],
-                  [t("Produk"), open.product_name || "—"],
+                  [t("Produk"), open.product_name || "—", true],
                   ...stats(open),
                 ]} />
               </>

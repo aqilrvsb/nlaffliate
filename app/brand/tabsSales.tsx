@@ -92,7 +92,7 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
   // Marketer columns: No, Brand, Date, Cost, SKU Orders, Cost / Order, Gross Revenue, ROI (+ LIVE Views).
   const cols: Col<SalesDay>[] = [
     { key: "no", label: "No", get: () => null, fmt: "no" },
-    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "pv whitespace-nowrap" },
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
     { key: "cost", label: "Cost", get: (r) => r.cost, fmt: "rm", right: true, total: true },
     { key: "orders", label: "SKU Orders", get: (r) => r.orders, fmt: "num", right: true, total: true },
@@ -151,14 +151,14 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
   // Marketer columns: No, Brand, Date, Campaign, Cost, SKU Orders, Cost / Order, Gross Revenue, ROI (+ LIVE Views).
   const cols: Col<CampRow>[] = [
     { key: "no", label: "No", get: () => null, fmt: "no" },
-    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "pv whitespace-nowrap" },
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
     { key: "campaign", label: "Campaign", get: (r) => r.campaign_name || r.campaign_id,
       render: (r) => (
         <div className="max-w-[280px]">
-          <p className="truncate font-semibold text-ink" title={r.campaign_name ?? ""}>{r.campaign_name || "—"}</p>
+          <p className="pv truncate font-semibold text-ink" title={r.campaign_name ?? ""}>{r.campaign_name || "—"}</p>
           <p className="truncate font-mono text-xs text-muted-fg" title={r.advertiser_name}>
-            {r.campaign_id}{live && r.tt_account_name ? ` · @${r.tt_account_name}` : ""}
+            {r.campaign_id}{live && r.tt_account_name ? <> · <span className="pv">@{r.tt_account_name}</span></> : ""}
           </p>
         </div>
       ) },
@@ -222,15 +222,15 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
   // Marketer columns: No, Brand, Date, Campaign Name, Campaign ID, Product ID, Cost, SKU Order, Cost / Order, Gross Revenue, ROI.
   const cols: Col<CardRow>[] = [
     { key: "no", label: "No", get: () => null, fmt: "no" },
-    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "pv whitespace-nowrap" },
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "campaign", label: "Campaign Name", get: (r) => r.campaign_name, className: "max-w-[240px] truncate font-semibold text-ink" },
+    { key: "campaign", label: "Campaign Name", get: (r) => r.campaign_name, className: "pv max-w-[240px] truncate font-semibold text-ink" },
     { key: "cid", label: "Campaign ID", get: (r) => r.campaign_id, className: "font-mono text-xs" },
     { key: "pid", label: "Product ID", get: (r) => r.item_group_id,
       render: (r) => (
         <span className="block max-w-[220px]">
           <span className="block font-mono text-xs">{r.item_group_id}</span>
-          {r.product_name && <span className="block truncate text-xs text-muted-fg" title={r.product_name}>{r.product_name}</span>}
+          {r.product_name && <span className="pv block truncate text-xs text-muted-fg" title={r.product_name}>{r.product_name}</span>}
         </span>
       ) },
     { key: "cost", label: "Cost", get: (r) => r.cost, fmt: "rm", right: true, total: true },
@@ -290,7 +290,7 @@ export function TtamTab({ goTab }: { goTab: (k: string) => void }) {
   // Marketer columns: Date, Brand, TTAM Cost, TTAM Gross Revenue — one row per day (all ad accounts).
   const cols: Col<TtamDay>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "pv whitespace-nowrap" },
     { key: "spend", label: "TTAM Cost", get: (r) => r.spend, fmt: "rm", right: true, total: true },
     { key: "gmv", label: "TTAM Gross Revenue", get: (r) => r.gmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
   ];
@@ -335,7 +335,7 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
   const gmCost = (r: OverallRow) => r.live_cost + r.prod_cost, gmGmv = (r: OverallRow) => r.live_gmv + r.prod_gmv;
   const allCols: Col<OverallRow>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.date, fmt: "date", className: "whitespace-nowrap" },
-    { key: "brand", label: "Brand", get: () => brand || "—", className: "whitespace-nowrap" },
+    { key: "brand", label: "Brand", get: () => brand || "—", className: "pv whitespace-nowrap" },
     { key: "gs", label: "Overall Spend", get: gmCost, fmt: "rm", right: true, total: true, className: "font-semibold" },
     { key: "gg", label: "Gross Revenue", get: gmGmv, fmt: "rm", right: true, total: true, className: "font-semibold" },
     { key: "groi", label: "ROI", get: (r) => roas(gmGmv(r), gmCost(r)), fmt: "roas", right: true, total: roasTotal(gmGmv, gmCost) },

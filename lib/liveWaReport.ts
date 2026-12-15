@@ -19,8 +19,8 @@ import { decryptToken } from "@/lib/tiktokAds";
  *   - One block per account (a restarted LIVE is summed). Numbers are per LIVE, from its start.
  *   - Same figures as Report LIVE / LIVE Sekarang: View = GMV Max LIVE views when the LIVE has an
  *     ad match, else Seller Center views; Spend / ROAS = matched GMV Max (ROAS = Gross ÷ Spend);
- *     GMV = Seller Center Total Sales (while on air: the higher of it and GMV Max Gross, since
- *     the shop figure lags).
+ *     GMV = Seller Center Total Sales, on air too (= TikTok LIVE Dashboard "Attributed GMV"; GMV Max
+ *     Gross is pre-discount and only used for a LIVE Seller Center has no row for yet).
  * mode: off | preview (built + logged, nothing sent) | send.
  * Gateway rules (PeningBot): POST /api/send device_id + number (group JID) + message; status:false
  * = failure; retry only "device not connected" / "device is starting", never a timeout (a send
@@ -172,7 +172,9 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
     const gross = Math.max(matched ? l.ad_gmv : 0, r?.gross ?? 0);
     out.push({
       key: `s${l.live_id}`, acc: l.creator_username || l.creator_nickname || acc, start: l.started_at, end: l.ended_at,
-      onAir, views, spend, gross, gmv: onAir ? Math.max(l.gmv, gross) : l.gmv,
+      // GMV = Seller Center (= TikTok LIVE Dashboard "Attributed GMV"), on air too: GMV Max gross is
+      // the pre-discount price and always ran higher (RM1,000 vs RM800).
+      onAir, views, spend, gross, gmv: l.gmv,
       product: productName(l.campaign_name ?? r?.campaign_name ?? r?.live_name, catalogue),
     });
   }

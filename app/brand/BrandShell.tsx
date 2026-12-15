@@ -519,7 +519,10 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         key: `l${s?.live_id ?? r.room_id ?? r.id}`, account: s?.creator_username || r.tt_account_name || "—",
         nickname: s?.creator_nickname ?? (s ? null : null), username: s?.creator_username ?? null,
         type: s?.account_type ?? null, started: r.launched_at || wallT(s?.started_at) || now,
-        gmv: Math.max(r.gross_revenue, s?.gmv ?? 0), views: Math.max(r.live_views, s?.views ?? 0),
+        // Sales = Seller Center (TikTok LIVE Dashboard "Attributed GMV", after discounts). GMV Max
+        // gross is the pre-discount price (e.g. RM1,000 vs RM800), so it is only the fallback while
+        // Seller Center has no row for this LIVE yet.
+        gmv: s ? s.gmv : r.gross_revenue, views: Math.max(r.live_views, s?.views ?? 0),
         viewers: s ? s.viewers : null, orders: Math.max(r.orders, s?.orders ?? 0), items: s ? s.items_sold : null,
         room: r, product: productOf(r, catalogue), updated: upd, demo: r.demo, aff: s?.aff ?? r.aff ?? null,
       });

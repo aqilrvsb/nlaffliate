@@ -142,8 +142,10 @@ async function windowStats(g: UsageGroup, sinceSql: string, limitMin: number | n
     .get<{ n: number; eps: string | null }>();
   const fz = await db
     .prepare(
+      // Live/UI + regular sync only (tier ≤ 1): history/repair work gives up by design when its time
+      // budget ends — that is scheduling, not the limit being full.
       `SELECT (COALESCE(SUM(drops), 0) + COUNT(*) FILTER (WHERE max_wait_ms > 30000))::int AS n
-         FROM tt_rate_stats WHERE grp = ANY(?::text[]) AND minute >= ${sinceSql}`
+         FROM tt_rate_stats WHERE grp = ANY(?::text[]) AND tier <= 1 AND minute >= ${sinceSql}`
     )
     .get<{ n: number }>(g === "ads:app" ? ["ads:other", "ads:write"] : STAT_GROUPS[g]);
   return { peak: Number(r?.peak) || 0, m90: Number(r?.m90) || 0, refusals: Number(ref?.n) || 0, endpoints: ref?.eps ?? null, fuse: Number(fz?.n) || 0 };

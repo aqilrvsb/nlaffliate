@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
+import { getSetting } from "@/lib/settings";
 import { TikTokError, decryptToken, ttFetchMeta } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 
@@ -22,11 +23,15 @@ function shape(v: any, depth = 0): any {
  * Admin only, READ only: runs the GMV Max / Smart+ / balance read endpoints once with a brand's
  * stored ads token and reports per endpoint ok / TikTok code + message + the response SHAPE (keys
  * only), to see which reads the token's scopes allow. ?brand=112[&values=1 for the first
- * campaign's own fields: name / status / budget / ROI only].
+ * campaign's own fields: name / status / budget / ROI only]. Auth: admin session or the cron secret.
  */
 export async function GET(req: Request) {
+  // Admin session, or the cron secret (server-side checks from the ops scripts).
+  const given = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  const secrets = [process.env.CRON_SECRET, await getSetting("cron_secret")].filter((x): x is string => !!x && x.length >= 16);
   const u = await getRealSession();
-  if (!u || u.role !== "admin") return NextResponse.json({ error: "Admin only." }, { status: 403 });
+  if (!(given && secrets.includes(given)) && (!u || u.role !== "admin"))
+    return NextResponse.json({ error: "Admin only." }, { status: 403 });
   const url = new URL(req.url);
   const bid = Number(url.searchParams.get("brand"));
   const conn = await db

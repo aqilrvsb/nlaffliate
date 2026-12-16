@@ -3,7 +3,8 @@ import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
 import { protectionDays } from "@/lib/roiProtection";
-import { NO_COUNTS, protectionImpact, type ProtChange, type ProtCounts } from "@/lib/roiProtectionRules";
+import { NO_COUNTS, lostReasons, protectionImpact, type ProtChange, type ProtCounts } from "@/lib/roiProtectionRules";
+import { SESSION_ACTIONS, planSession, verifySessions, type SessionAction } from "@/lib/adsSession";
 
 /**
  * GMV Max campaign actions for "Run Iklan GMV": the fresh "before" state of a campaign, validation,
@@ -19,8 +20,8 @@ import { NO_COUNTS, protectionImpact, type ProtChange, type ProtCounts } from "@
  * statusRequest() is the one place that builds on/off/delete. We never send campaign-level
  * custom_anchor_video_list (sunset 15 Jan 2027) — creatives go through creative/update only.
  */
-export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "creative";
-export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget", "creative"];
+export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "creative" | SessionAction;
+export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget", "creative", ...SESSION_ACTIONS];
 
 /** Creative statuses that count as "running" (spending or about to). */
 const RUNNING = new Set(["DELIVERING", "LEARNING", "IN_QUEUE"]);
@@ -153,6 +154,17 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
     if (r.reason) warnings.push(r.reason);
     else if (r.already) warnings.push("ROI protection hari ini sudah hilang — perubahan ini tidak menjejaskannya lagi.");
   };
+
+  // Boost sessions (Product): lib/adsSession.ts validates and builds the request.
+  if ((SESSION_ACTIONS as string[]).includes(action)) {
+    const sp = await planSession(bid, s, action as SessionAction, value);
+    if (sp.endsProtection && s.bid_type !== "NO_BID" && !lostReasons(s.type, counts).length) {
+      const reason = "Kempen yang ada produk guna max delivery tidak layak ROI protection.";
+      protection = { loses: true, already: false, reason, counts, rehearsal: prot.rehearsal };
+      sp.warnings.unshift(reason);
+    }
+    return { before: sp.before, after: sp.after, warnings: sp.warnings, path: sp.path, body: sp.body, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
+  }
 
   if (action === "status") {
     const op = String(value?.operation_status ?? "");
@@ -291,6 +303,7 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
 export async function verifyCampaign(token: string, adv: string, cid: string, action: GmvAction): Promise<unknown> {
   // TikTok updates a creative's status ~20 min later: the detail panel shows it as pending until then.
   if (action === "creative") return { note: "creative status updates in ~20 min" };
+  if ((SESSION_ACTIONS as string[]).includes(action)) return verifySessions(token, adv, cid);
   if (action === "status" || action === "delete") {
     const d = await ttFetch("/gmv_max/campaign/get/", {
       token, bigIntSafe: true,

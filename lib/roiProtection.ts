@@ -12,7 +12,7 @@ export type ProtDay = { counts: ProtCounts; lastRoiChange: string | null; calmUn
 
 const FALLBACK_TZ = "Asia/Kuala_Lumpur";
 
-function localParts(at: Date, tz: string): { day: string; time: string } {
+export function localParts(at: Date, tz: string): { day: string; time: string } {
   try {
     const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, x.value]));
@@ -22,7 +22,7 @@ function localParts(at: Date, tz: string): { day: string; time: string } {
   }
 }
 
-const validTz = (tz: string | null | undefined) => {
+export const validTz = (tz: string | null | undefined) => {
   if (!tz) return FALLBACK_TZ;
   try { new Intl.DateTimeFormat("en-CA", { timeZone: tz }); return tz; } catch { return FALLBACK_TZ; }
 };

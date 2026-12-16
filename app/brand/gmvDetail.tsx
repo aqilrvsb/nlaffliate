@@ -7,20 +7,37 @@
  * button. All from stored data; a video plays in-page with the same player as Video Kedai.
  */
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, CheckCircle2, Clock, ExternalLink, Film, Info, Lightbulb, Package, Radio, RotateCcw, ShieldAlert, ShieldCheck,
-  ShieldOff, Trash2, XCircle,
+  AlertTriangle, CheckCircle2, Clock, ExternalLink, Film, Info, Lightbulb, Package, Pencil, Radio, Rocket, RotateCcw, ShieldAlert,
+  ShieldCheck, ShieldOff, Square, Trash2, XCircle,
 } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign } from "@/lib/adsControl";
 import type { DetailCreative, GmvDetail } from "@/lib/adsGmvDetail";
+import type { BoostSession, SessionList } from "@/lib/adsSession";
 import { ErrorBox, Loading, fmtRoas, useJson } from "./kit";
 import { type PlayableVideo, VideoModal, VideoStats, VideoThumb, ttUrl } from "./videoPlayer";
 
 const RUNNING = new Set(["DELIVERING", "LEARNING", "IN_QUEUE"]);
+/** Videos TikTok won't boost. */
+const NO_BOOST = new Set(["AUTHORIZATION_NEEDED", "EXCLUDED", "REJECTED", "UNAVAILABLE"]);
+
+/** A boost action picked in the panel; tabsAds opens the confirm modal with it. */
+export type SessionPick = {
+  op: "create" | "update" | "delete";
+  kind: "max_delivery" | "creative_boost";
+  item_id?: string; title?: string | null;
+  /** Products to choose from (create) — for a video, the products it is linked to. */
+  products: { spu: string; name: string | null }[];
+  session?: BoostSession;
+  tz: string;
+};
+const money = (n: number | null | undefined, cur: string) =>
+  n == null ? "—" : cur === "MYR" ? fmtRM(n) : `${cur} ${Number(n).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const dmhm = (s: string | null) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : "—");
 const roi1 = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(Number(n) * 100) / 100));
 const pct = (n: number | null) => (n == null ? "—" : `${(n * 100).toFixed(2)}%`);
 
@@ -287,9 +304,10 @@ function ProductsSection({ d, target }: { d: GmvDetail; target: number | null })
 
 const isRemoved = (c: DetailCreative) => (c.pending ? c.pending.op === "REMOVE" : c.status === "EXCLUDED");
 
-function CreativesSection({ d, c, can, onCreative }: {
+function CreativesSection({ d, c, can, onCreative, onBoost }: {
   d: GmvDetail; c: GmvCampaign; can: boolean;
   onCreative: (item: { item_id: string; title: string | null; op: "REMOVE" | "ADD" }) => void;
+  onBoost: (x: DetailCreative) => void;
 }) {
   const t = useT();
   const cs = useCreativeStatus();
@@ -377,6 +395,14 @@ function CreativesSection({ d, c, can, onCreative }: {
                     {removed ? t("Pulihkan") : t("Buang")}
                   </button>
                 )}
+                {c.type === "PRODUCT" && !removed && !NO_BOOST.has(x.status ?? "") && (
+                  <button type="button" disabled={!canEdit}
+                    className="btn-ghost !px-2.5 !py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40"
+                    title={!canEdit ? (c.status !== "ENABLE" ? t("Kempen mesti aktif untuk mula boost.") : t("Kawalan iklan dikunci")) : t("Creative boost: bajet harian tambahan untuk video ini")}
+                    onClick={() => onBoost(x)}>
+                    <Rocket className="h-3.5 w-3.5" aria-hidden="true" />{t("Boost")}
+                  </button>
+                )}
                 {!d.demo && (
                   <a className="btn-ghost !px-2.5 !py-1 text-xs" href={ttUrl({ id: x.item_id, creator: x.handle })} target="_blank" rel="noopener noreferrer">
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t("Buka di TikTok")}
@@ -405,17 +431,92 @@ function CreativesSection({ d, c, can, onCreative }: {
   );
 }
 
+/* ── Boost sessions (Product) ───────────────────────────────────── */
+
+type SessionPayload = SessionList & { currency: string; status: string; bid_type: string | null };
+
+function BoostSection({ d, c, can, reloadKey, onSession, onList }: {
+  d: GmvDetail; c: GmvCampaign; can: boolean; reloadKey: number;
+  onSession: (p: SessionPick) => void; onList: (l: SessionPayload | null) => void;
+}) {
+  const t = useT();
+  const url = `/api/brand/ads/gmv/sessions?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`;
+  const { data, loading, error, reload } = useJson<SessionPayload>(url);
+  useEffect(() => { onList(data ?? null); }, [data, onList]);
+  const prodName = (spu: string | null) => (spu ? d.products.find((p) => p.spu === spu)?.name || spu : "—");
+  const vidTitle = (id: string | null) => (id ? d.creatives.find((x) => x.item_id === id)?.title || id : "—");
+  const products = d.products.map((p) => ({ spu: p.spu, name: p.name }));
+  const tz = data?.tz ?? "Asia/Kuala_Lumpur";
+  const canCreate = can && c.status === "ENABLE";
+  const mdOk = c.bid_type !== "NO_BID";
+  const btn = "btn-ghost !px-2.5 !py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40";
+  return (
+    <div className="space-y-2">
+      <p className="flex items-center gap-1.5 text-sm font-extrabold text-ink">
+        <Rocket className="h-4 w-4" aria-hidden="true" />{t("Boost (bajet tambahan)")}
+        <span className="text-[10px] font-normal text-muted-fg">Max delivery · Creative boost</span>
+      </p>
+      <p className="text-xs text-muted-fg">{t("Max delivery: belanja maksimum untuk satu produk. Creative boost: tolak satu video dengan bajet harian tambahan. Kedua-duanya tidak dilindungi ROI protection.")}</p>
+      {loading && !data && <Loading />}
+      {error && !data && <ErrorBox text={error} retry={reload} />}
+      {data?.note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{data.note}</p>}
+      {data && !data.sessions.length && !data.note && <p className="text-sm text-muted-fg">{t("Tiada sesi boost aktif.")}</p>}
+      {data?.sessions.map((s) => (
+        <div key={s.session_id} className="flex flex-wrap items-start gap-2 rounded-lg border border-line bg-white/60 px-3 py-2 text-xs">
+          <div className="min-w-0 flex-1 basis-56">
+            <p className="flex flex-wrap items-center gap-1.5">
+              <span className={`chip ${s.kind === "max_delivery" ? "bg-violet-100 text-violet-800" : "bg-sky-100 text-sky-800"}`}>
+                {s.kind === "max_delivery" ? t("Max delivery") : t("Creative boost")}
+              </span>
+              {data.source === "demo" && <span className="text-muted-fg">({t("ujian")})</span>}
+            </p>
+            <p className="pv mt-1 line-clamp-2 break-words font-semibold text-ink">{s.kind === "creative_boost" ? vidTitle(s.item_id) : prodName(s.spu_id)}</p>
+            {s.kind === "creative_boost" && <p className="pv truncate text-muted-fg">{t("Produk")}: {prodName(s.spu_id)}</p>}
+            <p className="tabular-nums text-muted-fg">
+              {t("Bajet harian")} <b className="text-ink">{money(s.budget, data.currency)}</b> · {t("Mula")} {dmhm(s.start_local)} · {t("Tamat")} {s.end_local ? dmhm(s.end_local) : t("Berterusan")}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={btn} disabled={!can}
+              onClick={() => onSession({ op: "update", kind: s.kind, session: s, products, tz, item_id: s.item_id ?? undefined, title: s.kind === "creative_boost" ? vidTitle(s.item_id) : prodName(s.spu_id) })}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Ubah")}
+            </button>
+            <button type="button" className={`${btn} !text-red-700`} disabled={!can}
+              onClick={() => onSession({ op: "delete", kind: s.kind, session: s, products, tz, item_id: s.item_id ?? undefined, title: s.kind === "creative_boost" ? vidTitle(s.item_id) : prodName(s.spu_id) })}>
+              <Square className="h-3.5 w-3.5" aria-hidden="true" />{t("Tamatkan")}
+            </button>
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={btn} disabled={!canCreate || !mdOk || !products.length}
+          title={!mdOk ? t("Kempen Max Delivery penuh tidak perlukan sesi max delivery.") : !canCreate ? t("Kempen mesti aktif untuk mula boost.") : undefined}
+          onClick={() => onSession({ op: "create", kind: "max_delivery", products, tz })}>
+          <Rocket className="h-3.5 w-3.5" aria-hidden="true" />{t("Mula max delivery produk")}
+        </button>
+        <span className="text-xs text-muted-fg">{t("Creative boost: tekan Boost pada video di bawah.")}</span>
+      </div>
+      {data && <p className="text-[11px] text-muted-fg">{t("Masa ikut zon waktu akaun iklan ({tz}).", { tz })}</p>}
+    </div>
+  );
+}
+
 /* ── Panel ──────────────────────────────────────────────────────── */
 
-export function CampaignDetail({ c, account, can, reloadKey, onCreative }: {
+export function CampaignDetail({ c, account, can, reloadKey, onCreative, onSession }: {
   c: GmvCampaign; account: GmvAccount | undefined; can: boolean; reloadKey: number;
   onCreative: (item: { item_id: string; title: string | null; op: "REMOVE" | "ADD" }) => void;
+  onSession: (p: SessionPick) => void;
 }) {
   const t = useT();
   const url = `/api/brand/ads/gmv/detail?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`;
   const { data, loading, error, reload } = useJson<GmvDetail>(url);
   const tips = useMemo(() => adviceFor(c, account, data, t), [c, account, data, t]);
   const target = c.bid_type === "NO_BID" ? null : c.roas_bid;
+  const [sessTz, setSessTz] = useState("Asia/Kuala_Lumpur");
+  const onList = useCallback((l: SessionPayload | null) => { if (l?.tz) setSessTz(l.tz); }, []);
+  const boostVideo = (x: DetailCreative) =>
+    onSession({ op: "create", kind: "creative_boost", item_id: x.item_id, title: x.title, products: x.products.map((p) => ({ spu: p.spu, name: p.name })), tz: sessTz });
   return (
     <div className="mt-3 space-y-4 border-t border-line pt-3">
       <Advice tips={tips} />
@@ -426,7 +527,8 @@ export function CampaignDetail({ c, account, can, reloadKey, onCreative }: {
         <>
           {data.type === "LIVE" && <LiveSection d={data} />}
           {data.type === "PRODUCT" && <ProductsSection d={data} target={target} />}
-          <CreativesSection d={data} c={c} can={can} onCreative={onCreative} />
+          {data.type === "PRODUCT" && <BoostSection d={data} c={c} can={can} reloadKey={reloadKey} onSession={onSession} onList={onList} />}
+          <CreativesSection d={data} c={c} can={can} onCreative={onCreative} onBoost={boostVideo} />
           {data.synced_at && (
             <p className="text-xs text-muted-fg">{t("Data video dikemas kini {d}.", { d: `${data.synced_at.slice(8, 10)}/${data.synced_at.slice(5, 7)} ${data.synced_at.slice(11, 16)}` })}</p>
           )}

@@ -9,8 +9,13 @@ import { fmtNum, fmtRM } from "@/lib/format";
 import { useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { SpAccount, SpAd, SpAdgroup, SpCampaign, SpChange, SpDetail, SpMetric, SpPayload, SpReview } from "@/lib/adsSmart";
+import type { SpCreativeExtra } from "@/lib/adsSmartCreative";
 import { ErrorBox, Loading, Note, useJson } from "./kit";
 import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, actionLabel, money } from "./tabsAds";
+import { AdCreatives, TtamLink } from "./smartCreatives";
+
+/** The campaign's creative extras (playable videos, identities, forms, per-creative metrics). */
+type Extra = { data: SpCreativeExtra | null; loading: boolean };
 
 /**
  * "Run Iklan TTAM" (tab key run-smart): Upgraded Smart+ campaigns (Leads, Traffic, community interaction, video
@@ -139,7 +144,10 @@ function CampaignCard({ c, acc, can, reloadKey, onAct, onReview }: {
         <MetricBlock label={t("7 hari")} m={c.d7} cur={c.currency} per={per} />
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <LastChange c={c.last_change} />
+        <div className="flex min-w-0 flex-col gap-1">
+          <LastChange c={c.last_change} />
+          <TtamLink adv={c.advertiser_id} />
+        </div>
         <button type="button" className="btn-ghost !px-2.5 !py-1 text-xs" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
           {open ? t("Sembunyi ad group & iklan") : t("Lihat ad group & iklan")}
@@ -156,8 +164,12 @@ function CampaignDetail({ c, per, can, reloadKey, onAct, onReview }: {
 }) {
   const t = useT();
   const tx = useText();
-  const { data, loading, error, reload } = useJson<SpDetail>(
-    `/api/brand/ads/smart?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`);
+  const q = `advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}`;
+  const { data, loading, error, reload } = useJson<SpDetail>(`/api/brand/ads/smart?${q}&k=${reloadKey}`);
+  // Creatives load after the ad list (same campaign, read once it is open; cached on the server).
+  const hasAds = !!data && !data.error && data.ads.length > 0;
+  const cr = useJson<SpCreativeExtra>(hasAds ? `/api/brand/ads/smart/creatives?${q}` : null);
+  const extra: Extra = { data: cr.data, loading: hasAds && cr.loading && !cr.data };
   if (loading && !data) return <div className="mt-3"><Loading /></div>;
   if (error && !data) return <div className="mt-3"><ErrorBox text={error} retry={reload} /></div>;
   if (!data) return null;
@@ -165,16 +177,22 @@ function CampaignDetail({ c, per, can, reloadKey, onAct, onReview }: {
   if (!data.adgroups.length) return <p className="mt-3 text-sm text-muted-fg">{t("Tiada ad group dalam kempen ini.")}</p>;
   return (
     <div className="mt-3 space-y-2 border-t border-line pt-3">
+      {cr.error && !cr.data && <ErrorBox text={cr.error} retry={cr.reload} />}
+      {cr.data && cr.data.notes.length > 0 && (
+        <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {cr.data.notes.map((n) => <p key={n}>{tx(n)}</p>)}
+        </div>
+      )}
       {data.adgroups.map((g) => (
         <AdgroupBlock key={g.adgroup_id} g={g} c={c} per={per} can={can} ads={data.ads.filter((a) => a.adgroup_id === g.adgroup_id)}
-          changes={data.last_changes} onAct={onAct} onReview={onReview} />
+          changes={data.last_changes} extra={extra} onAct={onAct} onReview={onReview} />
       ))}
     </div>
   );
 }
 
-function AdgroupBlock({ g, c, per, can, ads, changes, onAct, onReview }: {
-  g: SpAdgroup; c: SpCampaign; per: number | null; can: boolean; ads: SpAd[]; changes: Record<string, SpChange>;
+function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview }: {
+  g: SpAdgroup; c: SpCampaign; per: number | null; can: boolean; ads: SpAd[]; changes: Record<string, SpChange>; extra: Extra;
   onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
 }) {
   const t = useT();
@@ -210,21 +228,21 @@ function AdgroupBlock({ g, c, per, can, ads, changes, onAct, onReview }: {
         <MetricBlock label={t("7 hari")} m={g.d7} cur={c.currency} per={per} />
       </div>
       <LastChange c={changes[g.adgroup_id]} />
+      <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-fg"><span>ID {g.adgroup_id}</span><TtamLink adv={c.advertiser_id} /></p>
       <div className="mt-2 space-y-2">
-        {ads.length ? ads.map((a) => <AdBlock key={a.ad_id} a={a} c={c} can={can} change={changes[a.ad_id]} onAct={onAct} onReview={onReview} />)
+        {ads.length ? ads.map((a) => <AdBlock key={a.ad_id} a={a} c={c} can={can} change={changes[a.ad_id]} extra={extra} onAct={onAct} onReview={onReview} />)
           : <p className="text-xs text-muted-fg">{t("Tiada iklan dalam ad group ini.")}</p>}
       </div>
     </div>
   );
 }
 
-function AdBlock({ a, c, can, change, onAct, onReview }: {
-  a: SpAd; c: SpCampaign; can: boolean; change: SpChange | undefined;
+function AdBlock({ a, c, can, change, extra, onAct, onReview }: {
+  a: SpAd; c: SpCampaign; can: boolean; change: SpChange | undefined; extra: Extra;
   onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
 }) {
   const t = useT();
   const base = { adv: c.advertiser_id, currency: c.currency, level: "ad" as const, id: a.ad_id, name: a.name };
-  const enabled = a.creatives.filter((x) => x.status === "ENABLE").length;
   return (
     <div className="rounded-lg border border-line bg-white p-2.5 sm:p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -250,29 +268,9 @@ function AdBlock({ a, c, can, change, onAct, onReview }: {
           )}
         </div>
       </div>
-      {a.creatives.length > 0 && (
-        <div className="mt-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Kreatif ({on}/{n} hidup)", { on: enabled, n: a.creatives.length })}</p>
-          <ul className="mt-1 space-y-1">
-            {a.creatives.map((cr) => {
-              const on = cr.status === "ENABLE";
-              const last = on && enabled <= 1;
-              return (
-                <li key={cr.material_id || cr.label} className="flex flex-wrap items-center gap-2 rounded-md bg-slate-50 px-2 py-1.5 text-xs">
-                  <span className={`chip ${on ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>{on ? t("Hidup") : t("Mati")}</span>
-                  <span className="pv min-w-[8rem] flex-1 break-words text-ink">{cr.label}</span>
-                  <button type="button" className={`${BTN} ml-auto !py-1`} disabled={!can || !cr.material_id || last}
-                    title={last ? t("Sekurang-kurangnya satu kreatif mesti kekal hidup dalam iklan ini.") : undefined}
-                    onClick={() => onAct({ ...base, action: "creative_status", current: { creative: cr.label },
-                      value: { material_id: cr.material_id, operation_status: on ? "DISABLE" : "ENABLE" } })}>
-                    {on ? t("Matikan") : t("Hidupkan")}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
+      <AdCreatives a={a} adv={c.advertiser_id} cur={c.currency} extra={extra.data} extraLoading={extra.loading} can={can}
+        onToggle={(cr, on) => onAct({ ...base, action: "creative_status", current: { creative: cr.label },
+          value: { material_id: cr.material_id, operation_status: on ? "DISABLE" : "ENABLE" } })} />
       <LastChange c={change} />
     </div>
   );

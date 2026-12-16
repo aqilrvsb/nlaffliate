@@ -29,11 +29,20 @@ export const SP_ACTIONS: SpAction[] = ["status", "budget", "rename", "creative_s
 export const SP_LEVELS: SpLevel[] = ["campaign", "adgroup", "ad"];
 
 export type SpMetric = { spend: number; impressions: number; clicks: number; reach: number; results: number; cpr: number | null; ctr: number | null };
-export type SpCreative = { material_id: string; status: string; format: string; label: string; tiktok_item_id: string | null; video_id: string | null };
+/** Who the ad shows as (TikTok account / custom identity): looked up by id in /identity/get/. */
+export type SpIdentityRef = { type: string; id: string; bc: string | null };
+export type SpCreative = {
+  material_id: string; status: string; format: string; label: string; tiktok_item_id: string | null; video_id: string | null;
+  /** Image ids (web_uri): the images of an image / carousel ad, or a video's cover. */
+  images?: string[]; identity?: SpIdentityRef | null;
+};
 export type SpReview = "approved" | "review" | "partial" | "rejected" | null;
 export type SpAd = {
   ad_id: string; adgroup_id: string; campaign_id: string; name: string; status: string;
   secondary_status: string | null; review: SpReview; creatives: SpCreative[];
+  /** Optional: absent in detail payloads cached before these were read. */
+  texts?: string[]; ctas?: string[]; cta_dynamic?: boolean; identity?: SpIdentityRef | null;
+  landing?: string[]; utm?: { key: string; value: string }[]; page_ids?: string[]; disclaimer?: string | null;
 };
 export type SpAdgroup = {
   adgroup_id: string; campaign_id: string; name: string; status: string; secondary_status: string | null;
@@ -55,8 +64,8 @@ export type SpPayload = {
 };
 export type SpDetail = { adgroups: SpAdgroup[]; ads: SpAd[]; error: string | null; last_changes: Record<string, SpChange> };
 
-const mytToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-const addDays = (d: string, n: number) => {
+export const mytToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+export const addDays = (d: string, n: number) => {
   const t = new Date(`${d}T00:00:00Z`);
   t.setUTCDate(t.getUTCDate() + n);
   return t.toISOString().slice(0, 10);
@@ -84,17 +93,17 @@ export function reviewOf(secondary: string | null, effective?: string | null): S
 
 const CACHE_TTL_MIN = 3;
 
-async function cacheGet<T>(bid: number, key: string): Promise<T | null> {
+export async function cacheGet<T>(bid: number, key: string, ttlMin = CACHE_TTL_MIN): Promise<T | null> {
   const c = await db
     .prepare(
       `SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ?
           AND fetched_at > now() - make_interval(mins => ?)`
     )
-    .get<{ data: unknown }>(bid, key, CACHE_TTL_MIN)
+    .get<{ data: unknown }>(bid, key, ttlMin)
     .catch(() => null);
   return c ? obj<T>(c.data) : null;
 }
-async function cachePut(bid: number, key: string, data: unknown) {
+export async function cachePut(bid: number, key: string, data: unknown) {
   await db
     .prepare(
       `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
@@ -128,20 +137,38 @@ const parseAdgroup = (x: any): Omit<SpAdgroup, "today" | "d7"> => ({
   budget: nOrNull(x.budget) && Number(x.budget) > 0 ? Number(x.budget) : null, budget_mode: x.budget_mode ? str(x.budget_mode) : null,
   optimization_goal: x.optimization_goal ? str(x.optimization_goal) : null, bid_type: x.bid_type ? str(x.bid_type) : null,
 });
-const parseAd = (x: any): SpAd => {
+/** [{ad_text: "a"}, {ad_text: "b"}] → ["a", "b"] (blank / missing entries dropped). */
+const listOf = (v: unknown, k: string) =>
+  (Array.isArray(v) ? v : []).map((x: any) => str(x?.[k]).trim()).filter(Boolean);
+const identityOf = (o: any): SpIdentityRef | null =>
+  o?.identity_id ? { type: str(o.identity_type), id: str(o.identity_id), bc: o.identity_authorized_bc_id ? str(o.identity_authorized_bc_id) : null } : null;
+export const parseAd = (x: any): SpAd => {
   const creatives: SpCreative[] = (Array.isArray(x.creative_list) ? x.creative_list : []).map((cr: any, i: number) => {
     const ci = cr?.creative_info ?? {};
     const mid = str(cr?.ad_material_id);
     const item = ci.tiktok_item_id ? str(ci.tiktok_item_id) : null;
     const vid = ci.video_info?.video_id ? str(ci.video_info.video_id) : null;
     const label = str(ci.video_info?.file_name) || str(ci.material_name) || (item ? `TikTok post ${item}` : vid ? `Video ${vid}` : `#${i + 1}`);
-    return { material_id: mid, status: str(cr?.material_operation_status ?? cr?.operation_status) || "ENABLE", format: str(ci.ad_format), label, tiktok_item_id: item, video_id: vid };
+    return {
+      material_id: mid, status: str(cr?.material_operation_status ?? cr?.operation_status) || "ENABLE", format: str(ci.ad_format), label,
+      tiktok_item_id: item, video_id: vid, images: listOf(ci.image_info, "web_uri"), identity: identityOf(ci),
+    };
   });
   const secondary = x.secondary_status ? str(x.secondary_status) : null;
+  const ctas = listOf(x.call_to_action_list, "call_to_action");
+  const d = x.disclaimer;
+  const disclaimer = str(d?.disclaimer_text?.text).trim()
+    || (Array.isArray(d?.disclaimer_clickable_texts) ? d.disclaimer_clickable_texts.map((c: any) => str(c?.text)).filter(Boolean).join(" · ") : "");
   return {
     ad_id: str(x.smart_plus_ad_id), adgroup_id: str(x.adgroup_id), campaign_id: str(x.campaign_id),
     name: str(x.ad_name) || str(x.smart_plus_ad_id), status: str(x.operation_status) || "UNKNOWN",
     secondary_status: secondary, review: reviewOf(secondary, x.effective_status ? str(x.effective_status) : null), creatives,
+    texts: listOf(x.ad_text_list, "ad_text"), ctas, cta_dynamic: !ctas.length && !!x.call_to_action_id,
+    identity: identityOf(x.ad_configuration) ?? creatives.find((c) => c.identity)?.identity ?? null,
+    landing: listOf(x.landing_page_url_list, "landing_page_url"),
+    utm: (Array.isArray(x.utm_params) ? x.utm_params : [])
+      .map((u: any) => ({ key: str(u?.key).trim(), value: str(u?.value) })).filter((u: { key: string }) => u.key),
+    page_ids: listOf(x.page_list, "page_id"), disclaimer: disclaimer || null,
   };
 };
 
@@ -179,7 +206,7 @@ async function reportBy(token: string, adv: string, level: "campaign" | "adgroup
 
 /* ── Demo data (BRD-REVIEW / demo brands only; nothing goes to TikTok) ── */
 
-const hash = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+export const hash = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
 const DEMO_CAMPAIGNS = [
   { obj: "LEAD_GENERATION", name: "Leads — Borang Daftar Ejen Disember", budget: 120, status: "ENABLE" },
   { obj: "TRAFFIC", name: "Traffic — Laman Promosi Hujung Tahun", budget: null, status: "ENABLE" },
@@ -199,7 +226,7 @@ function demoMetric(id: string, days: number, on: boolean, objective: string): S
   const results = objective === "REACH" ? reach : Math.max(0, Math.round(spend / per));
   return metric(spend, impressions, clicks, reach, results);
 }
-type DemoTree = { campaign: SpCampaign; adgroups: SpAdgroup[]; ads: SpAd[] };
+export type DemoTree = { campaign: SpCampaign; adgroups: SpAdgroup[]; ads: SpAd[] };
 function demoTrees(adv: string, idx: number, today: string): DemoTree[] {
   const tail = adv.replace(/\D/g, "").slice(-3) || String(idx + 1);
   const picks = idx === 0 ? DEMO_CAMPAIGNS.slice(0, 3) : idx === 1 ? DEMO_CAMPAIGNS.slice(3) : [];
@@ -221,6 +248,8 @@ function demoTrees(adv: string, idx: number, today: string): DemoTree[] {
       [1, 2].slice(0, gi === 0 ? 2 : 1).map((a) => {
         const aid = `${g.adgroup_id}A${a}`;
         const rejected = i === 1 && gi === 0 && a === 2;
+        const lead = p.obj === "LEAD_GENERATION";
+        const identity = { type: "TT_USER", id: `DEMO-TT-${tail}`, bc: null };
         return {
           ad_id: aid, adgroup_id: g.adgroup_id, campaign_id: cid, name: `Iklan ${a} — ${["Testimoni", "Demo produk", "Promosi"][(i + a) % 3]}`,
           status: rejected ? "ENABLE" : g.status, secondary_status: rejected ? "AD_STATUS_AUDIT_DENY" : "AD_STATUS_DELIVERY_OK",
@@ -228,8 +257,18 @@ function demoTrees(adv: string, idx: number, today: string): DemoTree[] {
           creatives: [1, 2, 3].map((k) => ({
             material_id: `${aid}M${k}`, status: k === 3 && a === 1 ? "DISABLE" : "ENABLE", format: "SINGLE_VIDEO",
             label: `Video ${["hook soalan", "before–after", "testimoni pelanggan"][k - 1]} (${aid.slice(-4)}-${k})`,
-            tiktok_item_id: null, video_id: null,
+            tiktok_item_id: null, video_id: `DEMO-V-${aid}-${k}`, images: [], identity,
           })),
+          texts: a === 1
+            ? ["Ramai tak tahu cara ni boleh jimat sampai 40% setiap bulan 👀", "Tengok sampai habis — ramai pelanggan kami dah cuba!"]
+            : ["Promosi hujung tahun: harga istimewa untuk 100 orang terawal."],
+          ctas: lead ? [] : p.obj === "VIDEO_VIEWS" ? ["WATCH_NOW"] : p.obj === "ENGAGEMENT" ? ["VIEW_PROFILE"] : ["LEARN_MORE", "SHOP_NOW"],
+          cta_dynamic: lead, identity,
+          landing: lead || p.obj === "ENGAGEMENT" ? [] : ["https://www.contoh-kedai.my/promo-hujung-tahun"],
+          utm: lead || p.obj === "ENGAGEMENT" ? [] : [
+            { key: "utm_source", value: "tiktok" }, { key: "utm_medium", value: "paid" }, { key: "utm_campaign", value: "__CAMPAIGN_NAME__" },
+          ],
+          page_ids: lead ? [`DEMO-FORM-${tail}`] : [], disclaimer: null,
         } satisfies SpAd;
       }));
     const sum = (k: "today" | "d7") => adgroups.reduce((m, g) => metric(m.spend + g[k].spend, m.impressions + g[k].impressions,
@@ -242,7 +281,7 @@ function demoTrees(adv: string, idx: number, today: string): DemoTree[] {
     return { campaign, adgroups, ads };
   });
 }
-async function demoAll(bid: number, today: string): Promise<DemoTree[]> {
+export async function demoAll(bid: number, today: string): Promise<DemoTree[]> {
   const links = await brandLinks(bid, true);
   const advs = [...new Set(links.map((l) => l.advertiser_id))].sort();
   return advs.flatMap((a, i) => demoTrees(a, i, today));
@@ -251,7 +290,7 @@ async function demoAll(bid: number, today: string): Promise<DemoTree[]> {
 /* ── Accounts / connection ──────────────────────────────────────── */
 
 type Conn = { demo: boolean; access_token_enc: string | null } | undefined;
-const getConn = (bid: number): Promise<Conn> =>
+export const getConn = (bid: number): Promise<Conn> =>
   db.prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
 
@@ -272,7 +311,7 @@ async function smartAccounts(bid: number, demo: boolean): Promise<Omit<SpAccount
     .all<Omit<SpAccount, "per_myr" | "error">>(bid);
 }
 
-async function ownsAccount(bid: number, adv: string, demo: boolean): Promise<boolean> {
+export async function ownsAccount(bid: number, adv: string, demo: boolean): Promise<boolean> {
   return (await smartAccounts(bid, demo)).some((a) => a.advertiser_id === adv);
 }
 

@@ -23,11 +23,17 @@ export type PlayableVideo = {
   thumb?: string | null;
   /** false = TikTok has no in-page preview for this post (not a GMV Max post): no lookup, TikTok tile. */
   playable?: boolean;
+  /** Preview URL already known (an uploaded ad video from /file/video/ad/info/): played as is, no lookup. */
+  src?: { url: string; cover: string | null } | null;
+  /** Link to open outside the app. Default: the TikTok post. null = none (the video is not a TikTok post). */
+  external?: string | null;
 };
 
 /** Public TikTok link of a post. */
 export const ttUrl = (v: { id: string; creator: string | null }) =>
   v.creator ? `https://www.tiktok.com/@${v.creator.replace(/^@/, "")}/video/${v.id}` : `https://www.tiktok.com/player/v1/${v.id}`;
+/** Where "open outside" goes: the caller's link, else the TikTok post; null = nowhere. */
+const linkOf = (v: PlayableVideo) => (v.external === undefined ? ttUrl(v) : v.external);
 /** 34 → "0:34", 75 → "1:15". */
 export const mmss = (secs: number | null | undefined) =>
   secs == null || !Number.isFinite(Number(secs)) ? "" : `${Math.floor(Number(secs) / 60)}:${String(Math.round(Number(secs)) % 60).padStart(2, "0")}`;
@@ -102,8 +108,9 @@ function previewSlot(urgent: boolean): Promise<() => void> {
 
 /** The post's official preview (fetched once `on`); `fail` = the URL did not play → fall back. */
 function usePreview(v: PlayableVideo, on: boolean, urgent: boolean): [PreviewState, () => void] {
-  const [st, setSt] = useState<PreviewState>({ s: "loading" });
+  const [st, setSt] = useState<PreviewState>(v.src ? { s: "ok", url: v.src.url, cover: v.src.cover } : { s: "loading" });
   useEffect(() => {
+    if (v.src) { setSt({ s: "ok", url: v.src.url, cover: v.src.cover }); return; }
     if (v.demo || !on || v.playable === false) return;
     let alive = true;
     const ctrl = new AbortController();
@@ -124,7 +131,7 @@ function usePreview(v: PlayableVideo, on: boolean, urgent: boolean): [PreviewSta
     return () => { alive = false; ctrl.abort(); };
     // `urgent` only orders the queue when the request starts; it isn't a reason to refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [v.id, v.demo, v.playable, on]);
+  }, [v.id, v.demo, v.playable, v.src?.url, on]);
   return [st, useCallback(() => setSt({ s: "none" }), [])];
 }
 
@@ -148,13 +155,16 @@ function useSeen<T extends Element>(): [(el: T | null) => void, boolean] {
 /** No official preview for this post: say so and offer TikTok itself. */
 function OpenOnTikTok({ v }: { v: PlayableVideo }) {
   const t = useT();
+  const url = linkOf(v);
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-slate-700 to-slate-900 p-4 text-center text-white">
       <VideoOff className="h-7 w-7 opacity-80" aria-hidden="true" />
       <p className="text-xs leading-snug opacity-90">{t("Video ini tidak boleh dimainkan di sini.")}</p>
-      <a className="btn !py-1.5 text-xs" href={ttUrl(v)} target="_blank" rel="noopener noreferrer">
-        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t("Main di TikTok")}
-      </a>
+      {url && (
+        <a className="btn !py-1.5 text-xs" href={url} target="_blank" rel="noopener noreferrer">
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t("Main di TikTok")}
+        </a>
+      )}
     </div>
   );
 }
@@ -224,7 +234,7 @@ function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: b
  */
 export function VideoCard({ v, children, onExpand }: { v: PlayableVideo; children?: ReactNode; onExpand?: () => void }) {
   const t = useT();
-  const url = ttUrl(v);
+  const url = linkOf(v);
   const [seenRef, seen] = useSeen<HTMLDivElement>();
   return (
     <div className="glass flex min-w-0 flex-col overflow-hidden rounded-2xl">
@@ -244,7 +254,7 @@ export function VideoCard({ v, children, onExpand }: { v: PlayableVideo; childre
               <Play className="h-3 w-3" aria-hidden="true" />{t("Besarkan")}
             </button>
           )}
-          {!v.demo && (
+          {!v.demo && url && (
             <a className="touch-link btn-ghost !px-2 !py-1 text-xs" href={url} target="_blank" rel="noopener noreferrer">
               <ExternalLink className="h-3 w-3" aria-hidden="true" />TikTok
             </a>
@@ -256,7 +266,11 @@ export function VideoCard({ v, children, onExpand }: { v: PlayableVideo; childre
 }
 
 /** Full player in a dialog, next to the video's numbers. */
-export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; onClose: () => void; children?: ReactNode }) {
+export function VideoModal({ v, onClose, children, note }: {
+  v: PlayableVideo | null; onClose: () => void; children?: ReactNode;
+  /** Footnote on where the video comes from (default: the GMV Max post preview note). */
+  note?: string;
+}) {
   const t = useT();
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -267,7 +281,7 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
     return () => window.removeEventListener("keydown", onKey);
   }, [v, onClose]);
   if (!v) return null;
-  const url = ttUrl(v);
+  const url = linkOf(v);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={v.title || t("Video TikTok")}
@@ -287,7 +301,7 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
             </button>
           </div>
           {children}
-          {!v.demo && (
+          {!v.demo && url && (
             <div className="space-y-2">
               <p className="break-all rounded-lg bg-slate-50 px-2 py-1.5 font-mono text-xs text-ink">{url}</p>
               <div className="flex flex-wrap gap-2">
@@ -300,7 +314,7 @@ export function VideoModal({ v, onClose, children }: { v: PlayableVideo | null; 
               </div>
             </div>
           )}
-          <p className="text-xs text-muted-fg">{t("Pratonton rasmi TikTok (GMV Max). Video yang bukan post GMV Max dibuka di TikTok.")}</p>
+          <p className="text-xs text-muted-fg">{note ?? t("Pratonton rasmi TikTok (GMV Max). Video yang bukan post GMV Max dibuka di TikTok.")}</p>
         </div>
       </div>
     </div>

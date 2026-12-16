@@ -563,6 +563,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
     : action === "session_update" && !sessionReady ? t("Ubah bajet harian atau masa tamat untuk teruskan.")
     : action === "rename" && !name.trim() ? t("Isi nama kempen untuk teruskan.")
     : action === "promotion_days" && pdOn && pdRanges.some((r) => !r.start !== !r.end) ? t("Lengkapkan tarikh Dari dan Hingga untuk teruskan.")
+    : action === "promotion_days" && pdOn && pdRanges.some((r) => r.start && r.end && r.end < r.start) ? t("Tarikh tamat promosi mesti sama atau selepas tarikh mula.")
     : action === "promotion_days" && pdOn && !pdAuto && !pdRanges.some((r) => r.start && r.end) ? t("Tambah sekurang-kurangnya satu tarikh promosi untuk teruskan.")
     : "";
   const recommend = rec?.recommend ?? null;
@@ -730,7 +731,9 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                               <label className="block min-w-0">
                                 <span className="label">{t("Dari")}</span>
                                 <input type="date" className="input !px-2" value={r.start}
-                                  onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, start: e.target.value, end: x.end || e.target.value } : x)))} />
+                                  onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i
+                                    ? { ...x, start: e.target.value, end: !x.end || (e.target.value && x.end < e.target.value) ? e.target.value : x.end }
+                                    : x)))} />
                               </label>
                               <label className="block min-w-0">
                                 <span className="label">{t("Hingga (termasuk)")}</span>
@@ -738,6 +741,9 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                                   onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)))} />
                               </label>
                             </div>
+                            {r.start && r.end && r.end < r.start && (
+                              <p className="mt-1 text-xs font-semibold text-red-700">{t("Tarikh tamat promosi mesti sama atau selepas tarikh mula.")}</p>
+                            )}
                           </div>
                         ))}
                         {pdRanges.length < 50 && (

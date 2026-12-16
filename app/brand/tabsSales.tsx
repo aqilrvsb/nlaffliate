@@ -5,7 +5,7 @@ import { Wallet, TrendingUp, Gauge, ShoppingBag, Eye, Layers, Search, Megaphone,
 import { fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import {
-  type Base, type Col, type Prev, type TimeWin, DataTable, Frame, Kpi, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
+  type Base, type Col, type Prev, type TimeWin, Approx, DataTable, Frame, Kpi, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
   TtamOn, fmtRoas, hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
 } from "./kit";
 import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
@@ -407,7 +407,7 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
   const overText = t("GMV Max lebih tinggi daripada GMV kedai — atribusi iklan mengira jualan secara berbeza.");
   const cols: Col<GsProduct>[] = [
     { key: "name", label: t("Produk"), get: (r) => r.name ?? r.product_id, render: (r) => (
-      <span className="flex min-w-0 max-w-[260px] items-center gap-2">
+      <span className="flex min-w-0 max-w-[170px] items-center gap-2 sm:max-w-[260px]">
         {r.image_url
           // eslint-disable-next-line @next/next/no-img-element
           ? <img src={r.image_url} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" />
@@ -441,8 +441,11 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Kpi Icon={Megaphone} label={t("GMV Max (atribusi iklan)")} value={fmtRM(sum(products, (r) => r.gmv_max))}
           sub={t("{n} produk · kempen Product", { n: products.length })} />
-        <Kpi Icon={Store} label={t("GMV kedai (Shop Analytics)")} value={linked ? fmtRM(sum(products, (r) => r.shop_gmv)) : "—"}
-          sub={linked ? t("Produk yang sama · semua saluran") : t("Kedai belum disambung")} />
+        {/* Shop Analytics GMV is the shop's own MYR — never converted, so no "≈". */}
+        <Approx.Provider value={null}>
+          <Kpi Icon={Store} label={t("GMV kedai (Shop Analytics)")} value={linked ? fmtRM(sum(products, (r) => r.shop_gmv)) : "—"}
+            sub={linked ? t("Produk yang sama · semua saluran") : t("Kedai belum disambung")} />
+        </Approx.Provider>
       </div>
       {flags.length > 0 && (
         <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950" role="note">

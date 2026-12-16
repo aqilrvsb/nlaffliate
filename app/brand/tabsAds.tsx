@@ -299,7 +299,7 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
             </span>
             {mg?.profit != null && (
               <span>
-                <b className={mg.profit >= 0 ? "text-emerald-700" : "text-red-700"}>{fmtRM(mg.profit)}</b>{" "}
+                <b className={mg.profit >= 0 ? "text-emerald-700" : "text-red-700"}>{mg.profit < 0 ? `-${fmtRM(-mg.profit)}` : fmtRM(mg.profit)}</b>{" "}
                 <span className="text-xs text-muted-fg">{t("untung anggaran 7 hari")}</span>
               </span>
             )}

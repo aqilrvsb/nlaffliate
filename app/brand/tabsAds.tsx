@@ -22,7 +22,7 @@ import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget";
 type Gate = GmvPayload["gate"];
 
-const money = (n: number | null | undefined, cur: string) =>
+export const money = (n: number | null | undefined, cur: string) =>
   n == null ? "—" : cur === "MYR" ? fmtRM(n) : cur ? `${cur} ${fmtNum(n, 2)}` : fmtNum(n, 2);
 const roi1 = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(Number(n) * 100) / 100));
 
@@ -32,7 +32,7 @@ function statusLabel(s: string, t: TFn) {
   if (s === "DELETE") return t("Dipadam");
   return s || "—";
 }
-function StatusChip({ s }: { s: string }) {
+export function StatusChip({ s }: { s: string }) {
   const t = useT();
   const tone = s === "ENABLE" ? "bg-emerald-100 text-emerald-800" : s === "DELETE" ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700";
   return <span className={`chip ${tone}`}>{statusLabel(s, t)}</span>;
@@ -53,7 +53,7 @@ const daysText = (d: number | null, t: TFn) =>
 
 /* ── Banners ────────────────────────────────────────────────────── */
 
-function ModeBanner({ mode, demo }: { mode: string; demo: boolean }) {
+export function ModeBanner({ mode, demo }: { mode: string; demo: boolean }) {
   const t = useT();
   if (mode === "live" && !demo)
     return (
@@ -75,7 +75,7 @@ function ModeBanner({ mode, demo }: { mode: string; demo: boolean }) {
   );
 }
 
-function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => void }) {
+export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => void }) {
   const t = useT();
   const tx = useText();
   if (gate.allowed) return null;
@@ -167,9 +167,10 @@ function MetricCell({ label, m }: { label: string; m: Metric }) {
   );
 }
 
-function actionLabel(a: string, t: TFn) {
+export function actionLabel(a: string, t: TFn) {
   return a === "status" ? t("Status") : a === "delete" ? t("Padam") : a === "budget_roi" ? t("Bajet & ROI")
-    : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "control_toggle" ? t("Suis kawalan iklan") : a;
+    : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "control_toggle" ? t("Suis kawalan iklan")
+    : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan") : a;
 }
 
 function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAction: (c: GmvCampaign, a: Action) => void }) {
@@ -244,12 +245,15 @@ function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAct
 
 const FIELD: Record<string, string> = {
   operation_status: "Status", budget: "Bajet harian", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet",
+  adgroup_name: "Nama ad group", creative: "Kreatif", appeal_reason: "Sebab rayuan", review: "Semakan",
 };
+const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative"]);
 function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (v == null || v === "—") return "—";
   if (k === "operation_status") return statusLabel(String(v), t);
   if (k === "budget") return money(Number(v), cur);
   if (k === "roas_bid") return roi1(Number(v));
+  if (k === "review") return v === "rejected" ? t("Ditolak") : String(v);
   if (k === "auto_budget" && typeof v === "object") {
     const a = v as { auto_budget_enabled?: boolean; budget_increase_percentage?: number; increase_limit?: number };
     return a.auto_budget_enabled
@@ -258,7 +262,7 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   }
   return String(v);
 }
-function BeforeAfter({ before, after, cur }: { before: Record<string, unknown>; after: Record<string, unknown>; cur: string }) {
+export function BeforeAfter({ before, after, cur }: { before: Record<string, unknown>; after: Record<string, unknown>; cur: string }) {
   const t = useT();
   const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((k) => k in after);
   return (
@@ -267,9 +271,9 @@ function BeforeAfter({ before, after, cur }: { before: Record<string, unknown>; 
         <div key={k} className="rounded-lg bg-slate-50 px-3 py-2 text-sm">
           <p className="text-xs font-semibold text-muted-fg">{t(FIELD[k] ?? k)}</p>
           <p className="flex flex-wrap items-center gap-2 tabular-nums">
-            <span className={`text-muted-fg line-through ${k === "campaign_name" ? "pv" : ""}`}>{fmtField(k, before[k], cur, t)}</span>
+            <span className={`text-muted-fg line-through ${NAME_KEYS.has(k) ? "pv" : ""}`}>{fmtField(k, before[k], cur, t)}</span>
             <ArrowRight className="h-3.5 w-3.5 text-muted-fg" aria-hidden="true" />
-            <b className={`text-ink ${k === "campaign_name" ? "pv" : ""}`}>{fmtField(k, after[k], cur, t)}</b>
+            <b className={`text-ink ${NAME_KEYS.has(k) ? "pv" : ""}`}>{fmtField(k, after[k], cur, t)}</b>
           </p>
         </div>
       ))}
@@ -643,11 +647,11 @@ function summarize(r: AuditRow, t: TFn) {
     .join(" · ");
 }
 
-function HistorySection({ reloadKey }: { reloadKey: number }) {
+export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey: number; platform?: "gmv_max" | "smart_plus" }) {
   const t = useT();
   const tx = useText();
   const [open, setOpen] = useState(false);
-  const { data, loading, error, reload } = useJson<{ rows: AuditRow[] }>(open ? `/api/brand/ads/audit?platform=gmv_max&k=${reloadKey}` : null);
+  const { data, loading, error, reload } = useJson<{ rows: AuditRow[] }>(open ? `/api/brand/ads/audit?platform=${platform}&k=${reloadKey}` : null);
   return (
     <details className="glass rounded-2xl p-4" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary className="flex cursor-pointer items-center gap-2 font-bold text-ink">

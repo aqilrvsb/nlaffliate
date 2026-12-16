@@ -7,7 +7,7 @@ import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
   Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
-  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Rocket,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Rocket, Sparkles,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
@@ -27,6 +27,7 @@ import {
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
 import { AdsBalanceChips, RunGmvTab } from "./tabsAds";
+import { RunSmartTab } from "./tabsSmart";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
@@ -100,6 +101,7 @@ const BOTTOM: TabDef[] = [
   { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
   { key: "ringkasan", label: "Ringkasan", icon: Gauge, dated: true },
   { key: "run-gmv", label: "Run Iklan GMV", icon: Rocket },
+  { key: "run-smart", label: "Run Iklan Smart+", icon: Sparkles },
   { key: "sambungan", label: "Sambungan", icon: Plug },
   { key: "affiliate-report", label: "Affiliate", icon: ClipboardList, dated: true },
 ];
@@ -385,6 +387,7 @@ export default function BrandShell({
           {active.key === "ttam" && <TtamTab goTab={goTab} />}
           {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
           {active.key === "run-gmv" && <RunGmvTab goTab={goTab} />}
+          {active.key === "run-smart" && <RunSmartTab goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
           </TtamOn.Provider>

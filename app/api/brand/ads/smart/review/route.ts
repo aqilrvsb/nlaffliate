@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+import { getBrandContext } from "@/lib/brand";
+import { serverT } from "@/lib/i18nServer";
+import { smartReviewInfo } from "@/lib/adsSmart";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+/** Why TikTok rejected a Smart+ ad (read only). ?advertiser_id=…&ad_id=…&lang=ms|en */
+export async function GET(req: Request) {
+  const t = serverT();
+  const ctx = await getBrandContext();
+  if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
+  const url = new URL(req.url);
+  const adv = url.searchParams.get("advertiser_id") ?? "";
+  const ad = url.searchParams.get("ad_id") ?? "";
+  if (!adv || !ad) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
+  try {
+    const d = await smartReviewInfo(ctx.brandUserId, adv, ad, url.searchParams.get("lang") === "en" ? "en" : "ms");
+    return NextResponse.json(d, { headers: { "Cache-Control": "no-store" } });
+  } catch (e: any) {
+    return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
+  }
+}

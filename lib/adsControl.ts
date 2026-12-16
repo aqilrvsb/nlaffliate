@@ -159,11 +159,11 @@ const demoBalance = (adv: string, avg7: number) => {
   return Math.round(avg7 * (0.6 + (h % 55) / 10) * 100) / 100;
 };
 
-type Link = { advertiser_id: string; advertiser_name: string; store_id: string; store_name: string; currency: string };
+export type Link = { advertiser_id: string; advertiser_name: string; store_id: string; store_name: string; currency: string };
 type Conn = { demo: boolean; access_token_enc: string | null } | undefined;
 
 /** Accounts: the ticked links (real), or the accounts of the demo rows. */
-async function brandLinks(bid: number, demo: boolean): Promise<Link[]> {
+export async function brandLinks(bid: number, demo: boolean): Promise<Link[]> {
   return demo
     ? db
         .prepare(

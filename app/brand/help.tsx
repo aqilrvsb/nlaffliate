@@ -1,14 +1,16 @@
 "use client";
 
 import { useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { HelpCircle } from "lucide-react";
 import { useT } from "@/lib/lang";
 import { Beginner } from "./kit";
 
 /**
  * Small "(?)" next to an ads term: 1–2 plain-Malay sentences with an RM example. Shown in both
- * modes; beginner mode makes the icon bigger and coloured. The popover is fixed-positioned and
- * clamped to the viewport, so it never widens the page on a phone.
+ * modes; beginner mode makes the icon bigger and coloured. The popover is portalled to <body>
+ * (a .glass card's backdrop-filter would otherwise make "fixed" relative to the card) and clamped
+ * to the viewport, so it is always on screen and never widens the page on a phone.
  */
 export type HelpKey =
   | "roas" | "roi_target" | "max_delivery" | "roi_protection" | "break_even" | "take_rate" | "learning" | "promotion_days";
@@ -93,14 +95,15 @@ export function Help({ k, className = "" }: { k: HelpKey; className?: string }) 
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (pos) setPos(null); else open(); }}>
         <HelpCircle className={beginner ? "h-4 w-4" : "h-3 w-3"} aria-hidden="true" />
       </button>
-      {pos && (
+      {pos && createPortal(
         <span data-help-pop role="tooltip"
           className="fixed z-[70] block rounded-xl border border-line bg-white p-3 text-left text-xs font-normal normal-case leading-relaxed tracking-normal text-ink shadow-xl"
           style={{ left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.w }}
           onClick={(e) => e.stopPropagation()}>
           <span className="mb-0.5 block font-bold">{t(h.title)}</span>
           <span className="block text-muted-fg">{t(h.text)}</span>
-        </span>
+        </span>,
+        document.body,
       )}
     </>
   );

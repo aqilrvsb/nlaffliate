@@ -64,14 +64,18 @@ const parseJobs = (v: string | null): FullJob[] =>
   (v ?? "").split(",").map((x) => x.split(":")).filter(([src, bid]) => (src === "ads" || src === "shop") && Number(bid) > 0)
     .map(([src, bid]) => ({ src: src as "ads" | "shop", bid: Number(bid), wait_s: null, locked: false, demo: false }));
 
-/** Each brand's GMV Max report calls per full-sync cycle (sync tier, average of the last 6 hours). */
+/**
+ * Each brand's GMV Max report calls per full-sync job: its largest run of the last 70 minutes
+ * (a run fits inside its 2-minute slot; runs grow through the day as rooms and creatives add up,
+ * and a run cut short undercounts, so the recent maximum is the safe size).
+ */
 async function adsCallEstimate(): Promise<Map<number, number>> {
   const rows = await db
     .prepare(
-      `SELECT brand_user_id AS b, CEIL(AVG(n))::int AS n FROM (
-         SELECT brand_user_id, floor(extract(epoch FROM minute) / 600) AS c, SUM(grants) AS n
+      `SELECT brand_user_id AS b, MAX(n)::int AS n FROM (
+         SELECT brand_user_id, floor(extract(epoch FROM minute) / 120) AS slot, SUM(grants) AS n
            FROM tt_rate_stats
-          WHERE grp = 'ads:report' AND tier = 1 AND minute > now() - interval '6 hours'
+          WHERE grp = 'ads:report' AND tier = 1 AND minute > now() - interval '70 minutes'
           GROUP BY 1, 2) x
         GROUP BY 1`
     )
@@ -232,7 +236,7 @@ async function workFull(worker: number, t0: number, assigned: FullJob[]): Promis
     const job = due.get(jobKey(pending.splice(idx, 1)[0]))!;
     const s = Date.now();
     const r: { ok: boolean; skipped?: boolean; error?: string; rooms?: number } = job.src === "ads"
-      ? await syncBrand(job.bid, Math.min(40_000, left - 4_000)).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
+      ? await syncBrand(job.bid, Math.min(44_000, left - 3_000)).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
       : await syncShop(job.bid, Math.min(30_000, left - 4_000)).catch((e) => ({ ok: false, error: String(e?.message || e) }));
     if (r.skipped) {
       // Another worker (or a LIVE pull) took it a moment ago.

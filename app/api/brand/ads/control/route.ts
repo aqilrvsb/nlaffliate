@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   await db
     .prepare(
       `INSERT INTO ads_write_audit (brand_user_id, actor_user_id, actor_name, actor_role, platform, action, before, after, mode, status)
-       VALUES (?, ?, ?, ?, 'gmv_max', 'control_toggle', ?::jsonb, ?::jsonb, ?, 'ok')`
+       VALUES (?, ?, ?, ?, 'gmv_max', 'control_toggle', ?::text::jsonb, ?::text::jsonb, ?, 'ok')`
     )
     .run(ctx.brandUserId, me.id, me.name, ctx.viaAdmin ? "admin" : me.role,
       JSON.stringify({ enabled: !b.enabled }), JSON.stringify({ enabled: b.enabled }), adsWriteMode());

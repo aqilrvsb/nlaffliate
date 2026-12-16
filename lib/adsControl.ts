@@ -49,6 +49,8 @@ const addDays = (d: string, n: number) => {
 const metric = (spend: number, gmv: number): Metric => ({ spend, gmv, roas: spend > 0 ? gmv / spend : null });
 
 const ACCOUNT_TTL_MIN = 5;
+/** jsonb read back: an object (or, for rows written as JSON text, parsed). */
+const obj = <T,>(v: unknown): T => (typeof v === "string" ? JSON.parse(v) : v) as T;
 const CAMPAIGN_TTL_MIN = 2;
 
 /** advertiser/info (balance) + store/list (exclusive authorisation), cached 5 min per account. */
@@ -60,7 +62,7 @@ async function accountInfo(bid: number, token: string, links: { advertiser_id: s
         WHERE brand_user_id = ? AND advertiser_id NOT LIKE '%:%' AND fetched_at > now() - make_interval(mins => ?)`
     )
     .all<{ advertiser_id: string; data: any; fetched_at: string }>(bid, ACCOUNT_TTL_MIN);
-  for (const c of cached) out.set(c.advertiser_id, { ...c.data, fetched_at: c.fetched_at });
+  for (const c of cached) out.set(c.advertiser_id, { ...obj<object>(c.data), fetched_at: c.fetched_at } as any);
   const need = links.filter((l) => !out.has(l.advertiser_id));
   if (!need.length) return out;
   await withTtContext(bid, "ui", 25_000, async () => {
@@ -89,7 +91,7 @@ async function accountInfo(bid: number, token: string, links: { advertiser_id: s
       const data = { balance: balances.get(l.advertiser_id) ?? null, exclusive, error };
       await db
         .prepare(
-          `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::jsonb, now())
+          `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
            ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
         )
         .run(bid, l.advertiser_id, JSON.stringify(data));
@@ -110,7 +112,7 @@ async function tiktokCampaigns(bid: number, token: string, adv: string): Promise
           AND fetched_at > now() - make_interval(mins => ?)`
     )
     .get<{ data: TtCampaign[] }>(bid, key, CAMPAIGN_TTL_MIN);
-  if (c) return c.data;
+  if (c) return obj<TtCampaign[]>(c.data);
   const list: TtCampaign[] = [];
   try {
     await withTtContext(bid, "ui", 20_000, async () => {
@@ -136,7 +138,7 @@ async function tiktokCampaigns(bid: number, token: string, adv: string): Promise
   }
   await db
     .prepare(
-      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::jsonb, now())
+      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
        ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
     )
     .run(bid, key, JSON.stringify(list));

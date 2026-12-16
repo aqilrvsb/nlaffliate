@@ -120,9 +120,10 @@ export async function writeGate(bid: number, platform: Platform): Promise<Gate> 
   if (!conn) return no("no_conn", "Sambung akaun iklan TikTok dahulu di tab Sambungan.");
   if (mode === "off") return no("mode_off", "Kawalan iklan dimatikan di pelayan.");
   if (await killSwitchOn()) return no("kill", "Admin telah menghentikan semua kawalan iklan buat sementara.");
-  if (!(await brandAdsControl(bid)).enabled) return no("toggle", "Hidupkan \"Benarkan kawalan iklan\" di Profil dahulu.");
+  // A token without the scope can't be helped by the switch: ask for the reconnect first.
   if (!demo && !(await scopeOk(bid, platform)).ok)
     return no("scope", "Token TikTok ini belum ada kebenaran kawalan iklan — sila sambung semula akaun iklan TikTok.");
+  if (!(await brandAdsControl(bid)).enabled) return no("toggle", "Hidupkan \"Benarkan kawalan iklan\" di Profil dahulu.");
   return { allowed: true, mode, demo, reason: null, reasonKey: null };
 }
 
@@ -157,7 +158,7 @@ async function audit(w: WriteInput, mode: WriteMode, status: WriteResult["status
       `INSERT INTO ads_write_audit (brand_user_id, actor_user_id, actor_name, actor_role, platform, advertiser_id, object_type,
           object_id, object_name, action, before, after, warnings, request_path, request_body, mode, status,
           response_code, response_message, request_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?::jsonb, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?::text::jsonb, ?, ?, ?, ?, ?)
        RETURNING id`
     )
     .get<{ id: number }>(
@@ -234,7 +235,7 @@ export async function runWrite(w: WriteInput): Promise<WriteResult> {
   if (status === "ok" && w.verify) {
     await sleep(1500);
     verified = await withTtContext(w.bid, "ui", 15_000, () => w.verify!(token)).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }));
-    await db.prepare("UPDATE ads_write_audit SET verified = ?::jsonb WHERE id = ?").run(JSON.stringify(verified ?? null), id).catch(() => null);
+    await db.prepare("UPDATE ads_write_audit SET verified = ?::text::jsonb WHERE id = ?").run(JSON.stringify(verified ?? null), id).catch(() => null);
   }
   return { auditId: id, mode: "live", status, code, message, requestId, verified, request };
 }

@@ -676,14 +676,18 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const { data, loading, error, reload } = useJson<GmvPayload>("/api/brand/ads/gmv");
   const [type, setType] = useState<"ALL" | "LIVE" | "PRODUCT">("ALL");
   const [q, setQ] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const [modal, setModal] = useState<{ c: GmvCampaign; a: Action } | null>(null);
   const [histKey, setHistKey] = useState(0);
 
-  const campaigns = useMemo(() => {
+  // Default: campaigns that are on or spent in the last 7 days (old paused ones behind "Tunjuk semua").
+  const { campaigns, hidden } = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (data?.campaigns ?? []).filter((c) => (type === "ALL" || c.type === type)
+    const match = (data?.campaigns ?? []).filter((c) => (type === "ALL" || c.type === type)
       && (!s || c.name.toLowerCase().includes(s) || c.campaign_id.includes(s) || (c.tt_account_name ?? "").toLowerCase().includes(s)));
-  }, [data, type, q]);
+    const recent = match.filter((c) => c.status === "ENABLE" || c.d7.spend > 0);
+    return { campaigns: showAll || s ? match : recent, hidden: showAll || s ? 0 : match.length - recent.length };
+  }, [data, type, q, showAll]);
 
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
@@ -722,6 +726,15 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
             </button>
           </div>
+
+          {(hidden > 0 || showAll) && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-fg">
+              <span>{showAll ? t("Semua kempen 30 hari ditunjukkan.") : t("Ditunjukkan: kempen aktif atau berbelanja dalam 7 hari. {n} kempen lain disembunyikan.", { n: hidden })}</span>
+              <button type="button" className="btn-ghost !px-3 !py-1 text-xs" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? t("Aktif / 7 hari sahaja") : t("Tunjuk semua kempen")}
+              </button>
+            </div>
+          )}
 
           {!data.demo && !data.scope.ok && (
             <Note>{t("Senarai kempen dari data segerak terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.")}</Note>

@@ -87,6 +87,10 @@ export const EN_ADS: Record<string, string> = {
   "Sahkan padam": "Confirm delete",
   "Sahkan": "Confirm",
   "Semak perubahan": "Review change",
+  "Semua kempen 30 hari ditunjukkan.": "Showing every campaign of the last 30 days.",
+  "Ditunjukkan: kempen aktif atau berbelanja dalam 7 hari. {n} kempen lain disembunyikan.": "Showing campaigns that are on or spent in the last 7 days. {n} other campaigns hidden.",
+  "Aktif / 7 hari sahaja": "On / last 7 days only",
+  "Tunjuk semua kempen": "Show all campaigns",
   // History
   "Ujian": "Test",
   "Berjaya": "Success",

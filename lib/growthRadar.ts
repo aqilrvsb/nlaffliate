@@ -95,7 +95,10 @@ export async function growthRadar(bid: number): Promise<GrowthRadar> {
   const avg = s && days > 0 ? s.gmv / days : null;
   const take = spend != null && s && s.gmv > 0 ? (spend / s.gmv) * 100 : null;
   const gmvOver = avg == null ? null : avg > threshold;
-  const takeUnder = take == null ? null : take < 5;
+  // Spend of an ad account with no exchange rate is missing: a counted take rate under the limit may
+  // only be low because of that, so it can't be judged until the rate is set. At or above the limit
+  // it stays a clear "no" (the missing spend can only raise it).
+  const takeUnder = take == null ? null : take < 5 ? (uncounted.length ? null : true) : false;
   const atRisk = gmvOver === false || takeUnder === false ? false : gmvOver && takeUnder ? true : null;
 
   return {

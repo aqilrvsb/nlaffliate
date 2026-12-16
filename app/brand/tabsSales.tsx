@@ -502,7 +502,7 @@ function RadarTile({ Icon, label, term, value, bad, state, sub }: {
         {term && <span className="font-normal normal-case tracking-normal">({term})</span>}
       </p>
       <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl">{value}</p>
-      {state && <p className={`text-xs font-semibold ${bad ? "text-red-700" : "text-emerald-700"}`}>{state}</p>}
+      {state && <p className={`text-xs font-semibold ${bad == null ? "text-amber-800" : bad ? "text-red-700" : "text-emerald-700"}`}>{state}</p>}
       <p className="text-xs text-muted-fg">{sub}</p>
     </div>
   );
@@ -541,7 +541,11 @@ function GrowthRadarCard() {
           sub={!r.shop_linked ? t("Kedai belum disambung")
             : <>{limit}{r.shop_days < 30 ? <> · {t("{n} hari data", { n: r.shop_days })}</> : null}</>} />
         <RadarTile Icon={Gauge} label={t("Kadar iklan")} term="take rate" value={r.take_rate != null ? pct(r.take_rate) : "—"}
-          bad={r.take_under} state={r.take_under == null ? null : r.take_under ? t("Bawah 5%") : t("5% atau lebih")}
+          bad={r.take_under}
+          state={r.take_under != null ? (r.take_under ? t("Bawah 5%") : t("5% atau lebih"))
+            : r.take_rate != null && r.uncounted.length
+              ? t("Belum dapat dinilai — tetapkan kadar {c} di Profil → Tukaran Mata Wang", { c: r.uncounted.join(", ") })
+              : null}
           sub={!r.ads_ready ? t("Akaun iklan GMV Max belum disambung")
             : r.spend != null && r.shop_gmv != null
               ? t("Spend GMV Max {s} ÷ GMV kedai {g} · had 5% (3% jika kategori utama elektronik)", { s: fmtRM(r.spend), g: fmtRM(r.shop_gmv) })

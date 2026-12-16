@@ -19,7 +19,7 @@ import { AccessNote, ProposedNote, ProposalsPanel, commitText, useGateText, type
 type Extra = { data: SpCreativeExtra | null; loading: boolean };
 
 /**
- * "Run Iklan TTAM" (tab key run-smart): Upgraded Smart+ campaigns (Leads, Traffic, community interaction, video
+ * "Kempen TTAM" (tab key run-smart): Upgraded Smart+ campaigns (Leads, Traffic, community interaction, video
  * views, reach) of the brand's ad accounts. Campaign → ad group → ad → creative, each with
  * human-click actions: pause / enable, budget, rename, creative on/off, appeal a rejected ad.
  * Every action is preview → confirm → commit through lib/adsWrite.ts (dry_run = log only).
@@ -603,7 +603,7 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
       <ModeBanner mode={data.mode} demo={data.demo} />
       <div className="flex items-start gap-2 rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
         <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <p>{t("Iklan TTAM di sini ialah kempen Smart+ bukan-Shop. Ia tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Run Iklan GMV.")}</p>
+        <p>{t("Iklan TTAM di sini ialah kempen Smart+ bukan-Shop. Ia tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Kempen GMV Max.")}</p>
       </div>
       <GateCard gate={data.gate} goTab={goTab} />
       <ProposalsPanel platform="smart_plus" onChanged={reload} />

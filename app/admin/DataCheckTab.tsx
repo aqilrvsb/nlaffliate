@@ -31,7 +31,7 @@ const PAGE = 100;
 function note(r: Row): string {
   if (r.kind === "total_day" && r.detail) {
     const d = r.detail;
-    const base = `Tidak dikira dalam tab Affiliate: kad produk ${fmtRM(d.product_card ?? 0)} · video tanpa akaun ${fmtRM(d.video_unmatched ?? 0)} · room tanpa padanan LIVE ${fmtRM(d.live_unmatched ?? 0)}`;
+    const base = `Tidak dikira dalam tab Laporan Affiliate: kad produk ${fmtRM(d.product_card ?? 0)} · video tanpa akaun ${fmtRM(d.video_unmatched ?? 0)} · room tanpa padanan LIVE ${fmtRM(d.live_unmatched ?? 0)}`;
     return d.data_diff ? `${base} · beza data akaun (lihat baris LIVE/produk) ${fmtRM(d.data_diff)}` : base;
   }
   if (r.kind === "live_day" && r.status === "warn") return "Beza sehari sahaja — jumlah 7 hari sepadan (LIVE melintasi tengah malam).";

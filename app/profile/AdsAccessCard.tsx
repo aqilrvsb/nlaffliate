@@ -6,7 +6,7 @@ import { confirmDialog, toast } from "@/lib/swal";
 
 /**
  * Profile → "Akses Iklan Marketer" (brand logins, and admin managing a brand).
- * The brand names the marketers who may work on its ads (Run Iklan GMV / Run Iklan TTAM only) and
+ * The brand names the marketers who may work on its ads (Kempen GMV Max / Kempen TTAM only) and
  * sets the limits they work within. Enforced on the server (lib/adsAccess.ts); every change here
  * is written to the ads audit log.
  */
@@ -103,7 +103,7 @@ export default function AdsAccessCard() {
     if (!sid) return;
     const ok = await confirmDialog({
       title: `Beri akses iklan kepada ${sid}?`,
-      text: "Marketer ini boleh membuka tab Run Iklan GMV dan Run Iklan TTAM brand ini sahaja, dalam had yang anda tetapkan. Perubahan besar dihantar kepada anda sebagai cadangan untuk diluluskan.",
+      text: "Marketer ini boleh membuka tab Kempen GMV Max dan Kempen TTAM brand ini sahaja, dalam had yang anda tetapkan. Perubahan besar dihantar kepada anda sebagai cadangan untuk diluluskan.",
       confirmText: "Beri akses",
     });
     if (ok && (await send({ op: "grant", staff_id: sid }))) { setStaff(""); toast("Akses diberi."); }
@@ -140,7 +140,7 @@ export default function AdsAccessCard() {
         <div className="min-w-0 flex-1">
           <h2 className="font-bold text-ink">Akses Iklan Marketer</h2>
           <p className="text-sm text-muted-fg">
-            Benarkan marketer tertentu mengurus iklan brand ini (tab <b>Run Iklan GMV</b> dan <b>Run Iklan TTAM</b> sahaja).
+            Benarkan marketer tertentu mengurus iklan brand ini (tab <b>Kempen GMV Max</b> dan <b>Kempen TTAM</b> sahaja).
             Setiap tindakan tetap perlu klik pengesahan dan direkod dalam log. Tiada automasi.
           </p>
         </div>
@@ -150,8 +150,8 @@ export default function AdsAccessCard() {
           {!d.gmv_enabled && !d.smart_enabled
             ? <>&quot;Kawalan iklan GMV Max&quot; dan &quot;Kawalan iklan TTAM&quot; di tab Sambungan masih MATI — marketer boleh melihat kempen, tetapi semua butang tindakan dikunci sehingga anda menghidupkannya.</>
             : !d.gmv_enabled
-              ? <>&quot;Kawalan iklan GMV Max&quot; di tab Sambungan masih MATI — butang tindakan tab Run Iklan GMV dikunci sehingga anda menghidupkannya.</>
-              : <>&quot;Kawalan iklan TTAM&quot; di tab Sambungan masih MATI — butang tindakan tab Run Iklan TTAM dikunci sehingga anda menghidupkannya.</>}{" "}
+              ? <>&quot;Kawalan iklan GMV Max&quot; di tab Sambungan masih MATI — butang tindakan tab Kempen GMV Max dikunci sehingga anda menghidupkannya.</>
+              : <>&quot;Kawalan iklan TTAM&quot; di tab Sambungan masih MATI — butang tindakan tab Kempen TTAM dikunci sehingga anda menghidupkannya.</>}{" "}
           <a href="/brand?tab=sambungan" className="font-semibold underline">Buka Sambungan</a>
         </p>
       )}

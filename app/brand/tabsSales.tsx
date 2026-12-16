@@ -578,7 +578,7 @@ function GrowthRadarCard() {
           <li>{t("Semak e-mel dan notifikasi Seller Center tentang \"Growth Reinvestment Program\".")}</li>
           <li>{t("Hubungi Account Manager TikTok Shop anda, atau hantar tiket di Seller Center (Bantuan → Hubungi kami).")}</li>
           <li>{t("Minta keluar (opt-out) daripada program. TikTok mengambil masa sehingga 15 hari bekerja.")}</li>
-          <li>{t("Selepas diluluskan, hidupkan semula kempen GMV Max anda di tab Run Iklan GMV.")}</li>
+          <li>{t("Selepas diluluskan, hidupkan semula kempen GMV Max anda di tab Kempen GMV Max.")}</li>
         </ol>
       </details>
       <Note>

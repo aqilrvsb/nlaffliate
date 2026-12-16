@@ -583,7 +583,7 @@ export function ShopOverallSection({ goTab }: { goTab: (k: string) => void }) {
               empty={t("Tiada data kedai dalam julat ini (analitik TikTok Shop ialah T+1).")} />
             <Note>
               {ttamOn
-                ? t("Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama; TTAM di tab TTAM. Kad atas: spend & GMV iklan termasuk TTAM; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.")
+                ? t("Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama; TTAM di tab Laporan TTAM. Kad atas: spend & GMV iklan termasuk TTAM; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.")
                 : t("Overall GMV, SKU Orders, Visitors, Impressions, Clicks dan pecahan GMV (LIVE & Video: creator / kedai, Product Card) dari TikTok Shop Analytics (Get Shop Performance). Overall Spend, Gross Revenue & ROI dalam jadual = GMV Max (LIVE + Product) pada hari yang sama. Kad atas: spend & GMV iklan GMV Max; Organik (anggaran) = GMV kedai − GMV iklan (minimum 0). Dikira hanya untuk hari yang ada data kedai.")}
             </Note>
           </>

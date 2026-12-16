@@ -7,7 +7,7 @@ import { MY_FEES, breakEvenRoi, type Margin } from "@/lib/margin";
 
 /**
  * Profile → "Margin kasar anggaran (%)" (brand logins, and admin editing as a brand). Optional and
- * empty by default; once set, Run Iklan GMV shows "ROI pulang modal" and "untung anggaran" per
+ * empty by default; once set, Kempen GMV Max shows "ROI pulang modal" and "untung anggaran" per
  * campaign (hidden until then). Never shown to a granted marketer: it reveals product cost.
  */
 
@@ -72,7 +72,7 @@ export default function MarginCard() {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || "Gagal simpan");
       fill(j);
-      setMsg({ ok: true, text: "Disimpan — tab Run Iklan GMV kini tunjuk ROI pulang modal & untung anggaran." });
+      setMsg({ ok: true, text: "Disimpan — tab Kempen GMV Max kini tunjuk ROI pulang modal & untung anggaran." });
     } catch (e: any) {
       setMsg({ ok: false, text: e?.message || "Gagal simpan" });
     } finally {
@@ -82,7 +82,7 @@ export default function MarginCard() {
   async function clear() {
     if (!(await confirmDialog({
       title: "Kosongkan margin?",
-      text: "ROI pulang modal & untung anggaran akan disembunyikan semula di tab Run Iklan GMV.",
+      text: "ROI pulang modal & untung anggaran akan disembunyikan semula di tab Kempen GMV Max.",
       danger: true,
     }))) return;
     setBusy(true); setMsg(null);
@@ -107,7 +107,7 @@ export default function MarginCard() {
         <span className="text-xs font-normal text-muted-fg">ROI pulang modal</span>
       </h2>
       <p className="mb-4 text-sm text-muted-fg">
-        Pilihan. Bila diisi, tab Run Iklan GMV tunjuk <b className="text-ink">ROI pulang modal</b> dan{" "}
+        Pilihan. Bila diisi, tab Kempen GMV Max tunjuk <b className="text-ink">ROI pulang modal</b> dan{" "}
         <b className="text-ink">untung anggaran</b> setiap kempen. Kosong = tidak ditunjukkan.
       </p>
       {!d ? (

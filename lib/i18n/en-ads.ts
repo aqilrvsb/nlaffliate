@@ -1,6 +1,6 @@
-/** English for "Run Iklan GMV" (app/brand/tabsAds.tsx) — key = the exact Malay text passed to t(). */
+/** English for "Kempen GMV Max" (app/brand/tabsAds.tsx) — key = the exact Malay text passed to t(). */
 export const EN_ADS: Record<string, string> = {
-  "Run Iklan GMV": "Run GMV Ads",
+  "Kempen GMV Max": "GMV Max Campaigns",
   // Status / labels
   "Aktif": "Active",
   "Dijeda": "Paused",
@@ -264,7 +264,7 @@ export const EN_ADS: Record<string, string> = {
   "Sebab rayuan terlalu panjang (maksimum 1000 aksara).": "Appeal reason is too long (max 1000 characters).",
   "Selepas rayuan dihantar, semakan semula TikTok mengambil masa; semak status iklan kemudian.": "After the appeal is sent, TikTok's re-review takes time; check the ad status later.",
   "Iklan tidak dijumpai.": "Ad not found.",
-  "Iklan TTAM di sini ialah kempen Smart+ bukan-Shop. Ia tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Run Iklan GMV.": "TTAM ads here are non-Shop Smart+ campaigns. They can't sell TikTok Shop products — for Shop sales use Run GMV Ads.",
+  "Iklan TTAM di sini ialah kempen Smart+ bukan-Shop. Ia tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Kempen GMV Max.": "TTAM ads here are non-Shop Smart+ campaigns. They can't sell TikTok Shop products — for Shop sales use GMV Max Campaigns.",
   "Iklan TikTok Ads Manager (Smart+) — Leads, Traffic, Interaksi, Tontonan video, Capaian": "TikTok Ads Manager ads (Smart+) — Leads, Traffic, Engagement, Video views, Reach",
   "Kempen TTAM belum boleh dibaca": "TTAM campaigns can't be read yet",
   "Token TikTok akaun iklan ini dibuat sebelum kebenaran Smart+ diluluskan. Sambung semula akaun iklan TikTok untuk melihat dan mengurus kempen TTAM.": "This ad account's TikTok token was created before the Smart+ permissions were approved. Reconnect the TikTok ad account to view and manage TTAM campaigns.",
@@ -272,7 +272,7 @@ export const EN_ADS: Record<string, string> = {
   "{n} kempen TTAM": "{n} TTAM campaigns",
   "Tiada kempen TTAM dalam akaun iklan yang dipilih.": "No TTAM campaigns in the selected ad accounts.",
   "Tidak dapat membaca kempen TTAM.": "Can't read TTAM campaigns.",
-  "Run Iklan TTAM": "Run TTAM Ads",
+  "Kempen TTAM": "TTAM Campaigns",
   "Paparan": "Impressions",
   "Semua data dan sejarah dikekalkan — hanya token ditukar.": "All data and history are kept — only the token is replaced.",
   "Lihat {n} ID kebenaran TikTok": "See {n} TikTok permission IDs",
@@ -944,10 +944,10 @@ export const EN_ADS: Record<string, string> = {
   "Kawalan iklan": "Ads control",
   "Kawalan iklan GMV Max": "GMV Max ads control",
   "Kawalan iklan TTAM": "TTAM ads control",
-  "Tab Run Iklan GMV — jeda/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.": "Run GMV Ads tab — pause/enable, budget & ROI, auto budget, Promotion days, boost, name, delete.",
-  "Tab Run Iklan TTAM — jeda/aktifkan, bajet, nama.": "Run TTAM Ads tab — pause/enable, budget, name.",
-  "Anda boleh jeda / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Run Iklan GMV. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change budget & ROI target, auto budget, Promotion days, boost, rename and delete GMV Max campaigns from the Run GMV Ads tab. Every action needs a confirmation and is logged.",
-  "Anda boleh jeda / aktifkan, ubah bajet dan tukar nama kempen dari tab Run Iklan TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change the budget and rename campaigns from the Run TTAM Ads tab. Every action needs a confirmation and is logged.",
+  "Tab Kempen GMV Max — jeda/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.": "GMV Max Campaigns tab — pause/enable, budget & ROI, auto budget, Promotion days, boost, name, delete.",
+  "Tab Kempen TTAM — jeda/aktifkan, bajet, nama.": "TTAM Campaigns tab — pause/enable, budget, name.",
+  "Anda boleh jeda / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Kempen GMV Max. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change budget & ROI target, auto budget, Promotion days, boost, rename and delete GMV Max campaigns from the GMV Max Campaigns tab. Every action needs a confirmation and is logged.",
+  "Anda boleh jeda / aktifkan, ubah bajet dan tukar nama kempen dari tab Kempen TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change the budget and rename campaigns from the TTAM Campaigns tab. Every action needs a confirmation and is logged.",
   "Hidupkan {n}?": "Turn on {n}?",
   "Tidak dapat memuatkan tetapan kawalan iklan.": "Can't load the ads control settings.",
   "Gagal menyimpan. Cuba lagi.": "Couldn't save. Try again.",

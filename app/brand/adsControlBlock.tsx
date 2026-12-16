@@ -7,7 +7,7 @@ import { confirmDialog } from "@/lib/swal";
 
 /**
  * Sambungan → inside the "Akaun Iklan TikTok (GMV Max)" card: the brand's two ads-control switches.
- *   "Kawalan iklan GMV Max" → tab Run Iklan GMV;  "Kawalan iklan TTAM" → tab Run Iklan TTAM.
+ *   "Kawalan iklan GMV Max" → tab Kempen GMV Max;  "Kawalan iklan TTAM" → tab Kempen TTAM.
  * Both default OFF. Brand logins and admins only (the API answers 403 to anyone else → hidden).
  * A token without the platform's scope can't switch it on ("Sambung semula dahulu"); switching OFF
  * always works. Every flip is audited server-side. Writes still need a confirm click each.
@@ -21,13 +21,13 @@ type Ctl = {
 const ROWS: { p: Platform; name: string; desc: string; confirm: string }[] = [
   {
     p: "gmv_max", name: "Kawalan iklan GMV Max",
-    desc: "Tab Run Iklan GMV — jeda/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.",
-    confirm: "Anda boleh jeda / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Run Iklan GMV. Setiap tindakan perlu disahkan dan direkod dalam log.",
+    desc: "Tab Kempen GMV Max — jeda/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.",
+    confirm: "Anda boleh jeda / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Kempen GMV Max. Setiap tindakan perlu disahkan dan direkod dalam log.",
   },
   {
     p: "smart_plus", name: "Kawalan iklan TTAM",
-    desc: "Tab Run Iklan TTAM — jeda/aktifkan, bajet, nama.",
-    confirm: "Anda boleh jeda / aktifkan, ubah bajet dan tukar nama kempen dari tab Run Iklan TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.",
+    desc: "Tab Kempen TTAM — jeda/aktifkan, bajet, nama.",
+    confirm: "Anda boleh jeda / aktifkan, ubah bajet dan tukar nama kempen dari tab Kempen TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.",
   },
 ];
 

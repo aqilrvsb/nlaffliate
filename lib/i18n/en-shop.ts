@@ -487,8 +487,8 @@ export const EN_SHOP: Record<string, string> = {
   "Baru dipos": "Newly posted",
   "Ada jualan": "With sales",
   "Dipos dalam julat": "Posted in range",
-  "Jumlah di atas sama dengan SALES BEG KUNING, TOTAL ORDER dan BIL CONTENT akaun ini dalam tab Affiliate (julat tarikh yang sama).":
-    "The totals above match this account's SALES BEG KUNING, TOTAL ORDER and BIL CONTENT in the Affiliate tab (same date range).",
+  "Jumlah di atas sama dengan SALES BEG KUNING, TOTAL ORDER dan BIL CONTENT akaun ini dalam tab Laporan Affiliate (julat tarikh yang sama).":
+    "The totals above match this account's SALES BEG KUNING, TOTAL ORDER and BIL CONTENT in the Affiliate Report tab (same date range).",
   "{n} daripada {m} video boleh dimainkan terus di kad (post GMV Max, dengan gambar depan). Video lain tiada pratonton rasmi dari TikTok — butang Main di TikTok membukanya di TikTok.":
     "{n} of {m} videos play right in the card (GMV Max posts, with a cover image). Other videos have no official TikTok preview — the Play on TikTok button opens them on TikTok.",
   "Data video TikTok Shop T+1 — sehingga {d}.": "TikTok Shop video data is T+1 — up to {d}.",

@@ -68,48 +68,73 @@ type TabDef = { key: string; label: string; icon: any; dated?: boolean };
 
 /* ── Navigation (same shape as the Marketer sidebar) ───────────── */
 
-const TOP: TabDef[] = [
-  { key: "live", label: "LIVE Sekarang", icon: Radio },
-];
-const GROUPS: { key: string; label: string; icon: any; children: TabDef[] }[] = [
+type NavGroup = { key: string; label: string; icon: any; children: TabDef[] };
+type NavEntry = TabDef | NavGroup;
+const isGroup = (e: NavEntry): e is NavGroup => "children" in e;
+/**
+ * Sidebar: small uppercase section headers + collapsible groups (like AdRate). Tab keys and ?tab=
+ * URLs never change here — labels only. "Profil" (a link to /profile) is added under TETAPAN.
+ */
+const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
   {
-    key: "g-live", label: "LIVE", icon: Radio, children: [
-      { key: "report", label: "Report LIVE", icon: FileText, dated: true },
-      { key: "live-organik", label: "LIVE Organik & Iklan", icon: ShoppingBag, dated: true },
-      { key: "reporting-sheet", label: "Reporting Sheet", icon: FileSpreadsheet, dated: true },
-      { key: "ranking", label: "Ranking Akaun LIVE", icon: Trophy, dated: true },
-      { key: "masa-terbaik", label: "Masa Terbaik LIVE", icon: CalendarClock, dated: true },
+    key: "s-main", label: null, items: [
+      { key: "live", label: "LIVE Sekarang", icon: Radio },
+      { key: "overall", label: "Overall", icon: Layers, dated: true },
     ],
   },
   {
-    key: "g-sales", label: "Sales", icon: BarChart3, children: [
-      { key: "sales-live", label: "Live", icon: Radio, dated: true },
-      { key: "sales-live-campaign", label: "Live · Campaign", icon: List, dated: true },
-      { key: "sales-product", label: "Product", icon: PackageSearch, dated: true },
-      { key: "sales-product-campaign", label: "Product · Campaign", icon: List, dated: true },
-      { key: "product-card", label: "Product Card", icon: CreditCard, dated: true },
+    key: "s-laporan", label: "Laporan", items: [
+      {
+        key: "g-live", label: "LIVE", icon: Radio, children: [
+          { key: "report", label: "Report LIVE", icon: FileText, dated: true },
+          { key: "ringkasan", label: "Ringkasan LIVE", icon: Gauge, dated: true },
+          { key: "live-organik", label: "LIVE Organik & Iklan", icon: ShoppingBag, dated: true },
+          { key: "reporting-sheet", label: "Reporting Sheet", icon: FileSpreadsheet, dated: true },
+          { key: "ranking", label: "Ranking Akaun LIVE", icon: Trophy, dated: true },
+          { key: "masa-terbaik", label: "Masa Terbaik LIVE", icon: CalendarClock, dated: true },
+        ],
+      },
+      {
+        key: "g-sales", label: "Sales", icon: BarChart3, children: [
+          { key: "sales-live", label: "Live", icon: Radio, dated: true },
+          { key: "sales-live-campaign", label: "Live · Campaign", icon: List, dated: true },
+          { key: "sales-product", label: "Product", icon: PackageSearch, dated: true },
+          { key: "sales-product-campaign", label: "Product · Campaign", icon: List, dated: true },
+          { key: "product-card", label: "Product Card", icon: CreditCard, dated: true },
+        ],
+      },
+      {
+        key: "g-produk", label: "Produk & Kreatif", icon: Star, children: [
+          { key: "produk-video", label: "Produk & Video Terbaik", icon: Star, dated: true },
+          { key: "kedai-produk", label: "Produk Kedai", icon: Store, dated: true },
+          { key: "kedai-video", label: "Video Kedai", icon: Video, dated: true },
+          { key: "creator", label: "Creator Quantity", icon: Users, dated: true },
+          { key: "data-quality", label: "Data Quality", icon: ListChecks, dated: true },
+        ],
+      },
+      {
+        key: "g-affiliate", label: "Affiliate", icon: ClipboardList, children: [
+          { key: "affiliate-report", label: "Laporan Affiliate", icon: ClipboardList, dated: true },
+        ],
+      },
     ],
   },
   {
-    key: "g-produk", label: "Produk & Kreatif", icon: Star, children: [
-      { key: "produk-video", label: "Produk & Video Terbaik", icon: Star, dated: true },
-      { key: "data-quality", label: "Data Quality", icon: ListChecks, dated: true },
-      { key: "creator", label: "Creator Quantity", icon: Users, dated: true },
-      { key: "kedai-produk", label: "Produk Kedai", icon: Store, dated: true },
-      { key: "kedai-video", label: "Video Kedai", icon: Video, dated: true },
+    key: "s-iklan", label: "Iklan", items: [
+      { key: "g-gmv", label: "GMV Max", icon: Rocket, children: [{ key: "run-gmv", label: "Kempen GMV Max", icon: Rocket }] },
+      {
+        key: "g-ttam", label: "TTAM", icon: Megaphone, children: [
+          { key: "ttam", label: "Laporan TTAM", icon: Megaphone, dated: true },
+          { key: "run-smart", label: "Kempen TTAM", icon: Sparkles },
+        ],
+      },
     ],
   },
+  { key: "s-tetapan", label: "Tetapan", items: [{ key: "sambungan", label: "Sambungan", icon: Plug }] },
 ];
-const BOTTOM: TabDef[] = [
-  { key: "overall", label: "Overall", icon: Layers, dated: true },
-  { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
-  { key: "ringkasan", label: "Ringkasan", icon: Gauge, dated: true },
-  { key: "run-gmv", label: "Run Iklan GMV", icon: Rocket },
-  { key: "run-smart", label: "Run Iklan TTAM", icon: Sparkles },
-  { key: "sambungan", label: "Sambungan", icon: Plug },
-  { key: "affiliate-report", label: "Affiliate", icon: ClipboardList, dated: true },
-];
-const ALL_TABS: TabDef[] = [...TOP, ...GROUPS.flatMap((g) => g.children), ...BOTTOM];
+const GROUPS: NavGroup[] = SECTIONS.flatMap((s) => s.items.filter(isGroup));
+const ALL_TABS: TabDef[] = SECTIONS.flatMap((s) => s.items.flatMap((e) => (isGroup(e) ? e.children : [e])));
+const groupOf = (k: string) => GROUPS.find((g) => g.children.some((c) => c.key === k))?.key;
 /** The only tabs a granted marketer opens (their APIs accept a marketer; nothing else does). */
 const MARKETER_TABS = new Set(["run-gmv", "run-smart"]);
 /** Tabs that follow the time-of-day window (?wf=&wt=): per-LIVE-session tables + LIVE sales. */
@@ -192,9 +217,29 @@ export default function BrandShell({
   // "Brand" column of the marketer tables: the catalogue brand(s), else the login's own name.
   const brandLabel = (catalogue.filter((c) => !c.own).map((c) => c.name).join(" / ") || catalogue[0]?.name || "").toUpperCase();
   const { from, to, setRange } = useRange();
-  const [open, setOpen] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(GROUPS.map((g) => [g.key, g.children.some((c) => c.key === key) || g.key === "g-live"]))
-  );
+  // Open/closed groups, remembered per brand login (localStorage); the group of the active tab always opens.
+  const navStore = `nl.brandNav.${ctx.brandUserId}${mk ? ".mk" : ""}`;
+  const [open, setOpen] = useState<Record<string, boolean>>(() => {
+    const g = groupOf(active.key);
+    return g ? { [g]: true } : {};
+  });
+  const navReady = useRef(false);
+  useEffect(() => {
+    let saved: Record<string, boolean> = {};
+    try { saved = JSON.parse(localStorage.getItem(navStore) || "{}") || {}; } catch { /* private mode */ }
+    const g = groupOf(active.key);
+    setOpen((o) => ({ ...o, ...saved, ...(g ? { [g]: true } : {}) }));
+    navReady.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navStore]);
+  useEffect(() => {
+    const g = groupOf(active.key);
+    if (g) setOpen((o) => (o[g] ? o : { ...o, [g]: true }));
+  }, [active.key]);
+  useEffect(() => {
+    if (!navReady.current) return;
+    try { localStorage.setItem(navStore, JSON.stringify(open)); } catch { /* private mode */ }
+  }, [open, navStore]);
 
   /** Switch tab, keeping the selected date range (?from=&to=) and time window (?wf=&wt=&ws=). */
   function goTab(k: string) {
@@ -234,6 +279,26 @@ export default function BrandShell({
       </button>
     );
   };
+  const group = (g: NavGroup) => {
+    const kids = g.children.filter(shown);
+    const inGroup = kids.some((c) => c.key === active.key);
+    const isOpen = !!open[g.key];
+    return (
+      <div key={g.key} className="flex flex-col gap-1">
+        <button type="button" onClick={() => setOpen((o) => ({ ...o, [g.key]: !o[g.key] }))} aria-expanded={isOpen}
+          className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${inGroup ? "text-primary" : "text-ink hover:bg-primary/10"}`}>
+          <g.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="flex-1 text-left">{t(g.label)}</span>
+          <ChevronDown className={`h-4 w-4 shrink-0 transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} aria-hidden="true" />
+        </button>
+        {isOpen && (
+          <div className="ml-4 flex flex-col gap-1 border-l border-line pl-3">
+            {kids.map((c) => item(c, true))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="touch-40 flex min-h-screen">
@@ -255,29 +320,23 @@ export default function BrandShell({
           </div>
 
           <nav className="order-5 -mx-1 flex flex-col gap-1 px-1 pb-2 md:flex-1 md:overflow-y-auto">
-            {mk ? BOTTOM.filter(shown).map((tab) => item(tab)) : <>
-            {TOP.map((tab) => item(tab))}
-            {GROUPS.map((g) => {
-              const inGroup = g.children.some((c) => c.key === active.key);
-              const isOpen = open[g.key];
+            {SECTIONS.map((s) => {
+              const items = s.items.filter((e) => (isGroup(e) ? e.children.some(shown) : shown(e)));
+              // Profil under TETAPAN for the brand itself (not an admin managing it, not a marketer).
+              const profile = s.key === "s-tetapan" && !mk && !ctx.viaAdmin;
+              if (!items.length && !profile) return null;
               return (
-                <div key={g.key} className="flex flex-col gap-1">
-                  <button onClick={() => setOpen((o) => ({ ...o, [g.key]: !o[g.key] }))} aria-expanded={isOpen}
-                    className={`mt-1 flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${inGroup ? "text-primary" : "text-ink hover:bg-primary/10"}`}>
-                    <g.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span className="flex-1 text-left">{t(g.label)}</span>
-                    <ChevronDown className={`h-4 w-4 shrink-0 transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} aria-hidden="true" />
-                  </button>
-                  {isOpen && (
-                    <div className="ml-4 flex flex-col gap-1 border-l border-line pl-3">
-                      {g.children.map((c) => item(c, true))}
-                    </div>
+                <div key={s.key} className="flex flex-col gap-1">
+                  {s.label && <p className="px-3 pb-0.5 pt-3 text-[11px] font-bold uppercase tracking-[0.14em] text-muted-fg">{t(s.label)}</p>}
+                  {items.map((e) => (isGroup(e) ? group(e) : item(e)))}
+                  {profile && (
+                    <Link href="/profile" className="flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink transition-colors duration-200 hover:bg-primary/10">
+                      <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />{t("Profil")}
+                    </Link>
                   )}
                 </div>
               );
             })}
-            <div className="mt-1 flex flex-col gap-1">{BOTTOM.filter(shown).map((tab) => item(tab))}</div>
-            </>}
           </nav>
 
           <div className="order-4 border-line max-md:mb-3 max-md:border-b max-md:pb-3 md:order-6 md:border-t md:pt-3">

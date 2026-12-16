@@ -212,7 +212,7 @@ export default function AccVideos({ acc: acc0, from: from0, to: to0 }: { acc: st
           </VideoModal>
 
           <div className="space-y-1">
-            <Note>{t("Jumlah di atas sama dengan SALES BEG KUNING, TOTAL ORDER dan BIL CONTENT akaun ini dalam tab Affiliate (julat tarikh yang sama).")}</Note>
+            <Note>{t("Jumlah di atas sama dengan SALES BEG KUNING, TOTAL ORDER dan BIL CONTENT akaun ini dalam tab Laporan Affiliate (julat tarikh yang sama).")}</Note>
             <Note>{t("{n} daripada {m} video boleh dimainkan terus di kad (post GMV Max, dengan gambar depan). Video lain tiada pratonton rasmi dari TikTok — butang Main di TikTok membukanya di TikTok.", { n: playableN, m: all.length })}</Note>
             {late && <Note>{t("Data video TikTok Shop T+1 — sehingga {d}.", { d: fmtDate(d.data_to) })}</Note>}
           </div>

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { getBrandContext } from "@/lib/brand";
+import { MARKETER_ADS_ACCESS, getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
@@ -44,6 +44,8 @@ export async function GET(req: Request) {
   const t = serverT();
   const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
+  // Marketer access off (lib/brand.ts): no proposals panel at all.
+  if (!MARKETER_ADS_ACCESS) return NextResponse.json({ role: "brand", proposals: [] });
   const bid = ctx.brandUserId;
   const platform = new URL(req.url).searchParams.get("platform");
   await expire(bid);

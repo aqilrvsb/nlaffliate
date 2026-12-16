@@ -12,8 +12,6 @@ import { CommissionButton, CommissionSummary } from "@/components/BrandCommissio
 import LiveWaCard from "./LiveWaCard";
 import MarginCard from "./MarginCard";
 import BeginnerCard from "./BeginnerCard";
-import AdsControlCard from "./AdsControlCard";
-import AdsAccessCard from "./AdsAccessCard";
 
 type ProfileBrand = {
   id: number; name: string; wa_group_url: string | null;
@@ -76,8 +74,12 @@ export default function ProfileSettings({ role }: { role: string }) {
       {(role === "brand" || role === "admin") && <MarginCard />}
       {(role === "brand" || role === "admin") && <BeginnerCard />}
       {(role === "brand" || role === "admin") && <LiveWaCard />}
-      {(role === "brand" || role === "admin") && <AdsControlCard />}
-      {(role === "brand" || role === "admin") && <AdsAccessCard />}
+      {(role === "brand" || role === "admin") && (
+        <p className="card text-sm text-muted-fg">
+          Kawalan iklan kini di tab Sambungan{" "}
+          <Link href="/brand?tab=sambungan" className="font-semibold text-primary hover:underline">Buka Sambungan →</Link>
+        </p>
+      )}
     </div>
   );
 }

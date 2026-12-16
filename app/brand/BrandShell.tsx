@@ -27,6 +27,7 @@ import {
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
 import { AdsBalanceChips, ReconnectAdsButton, RunGmvTab } from "./tabsAds";
+import { AdsControlBlock } from "./adsControlBlock";
 import { RunSmartTab } from "./tabsSmart";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
@@ -1553,6 +1554,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 <div><dt className="text-xs text-muted-fg">{t("Dikemas kini pada")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
+              <AdsControlBlock />
               {!conn.demo && conn.upgrade?.needed && configured && (
                 <div id="ads-upgrade" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
                   <p className="flex items-start gap-2 font-extrabold">

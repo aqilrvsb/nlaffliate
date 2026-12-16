@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { getBrandContext } from "@/lib/brand";
+import { MARKETER_ADS_ACCESS, getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
 import { adsWriteMode, brandAdsControl } from "@/lib/adsWrite";
@@ -23,7 +23,7 @@ async function state(bid: number) {
     grants: await listGrants(bid),
     guardrails: { max_daily_budget: c.max_daily_budget, max_raise_pct: c.max_raise_pct, max_cut_pct: c.max_cut_pct,
       roi_floor: c.roi_floor, max_actions_day: c.max_actions_day },
-    enabled: c.enabled,
+    gmv_enabled: c.gmv_enabled, smart_enabled: c.smart_enabled,
   };
 }
 
@@ -54,6 +54,7 @@ export async function POST(req: Request) {
         (after as any)?.name ?? (before as any)?.name ?? null, action, JSON.stringify(before ?? null), JSON.stringify(after ?? null), adsWriteMode());
 
   if (op === "grant") {
+    if (!MARKETER_ADS_ACCESS) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 403 });
     const r = await grantByStaffId(bid, String(b?.staff_id ?? ""), { id: me.id, name: me.name });
     if ("error" in r) return NextResponse.json({ error: t(r.error) }, { status: 400 });
     await log("marketer_grant", null, { user_id: String(r.user.id), name: `${r.user.name} (${r.user.staff_id})` });

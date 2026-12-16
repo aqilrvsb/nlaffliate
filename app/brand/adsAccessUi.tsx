@@ -27,7 +27,7 @@ export function useGateText() {
   const tx = useText();
   return (key: string | null | undefined, reason: string | null | undefined) => {
     if (role === "marketer") {
-      if (key === "toggle") return t("Brand belum menghidupkan \"Benarkan kawalan iklan\" di Profil brand.");
+      if (key === "toggle") return t("Brand belum menghidupkan kawalan iklan untuk tab ini (tab Sambungan brand).");
       if (key === "scope") return t("Akaun iklan TikTok brand perlu disambung semula oleh brand.");
       if (key === "no_conn") return t("Brand belum menyambung akaun iklan TikTok.");
     }

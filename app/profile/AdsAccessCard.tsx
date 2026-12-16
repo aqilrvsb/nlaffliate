@@ -12,7 +12,7 @@ import { confirmDialog, toast } from "@/lib/swal";
  */
 type Grant = { marketer_user_id: number; staff_id: string | null; name: string; role: string; granted_at: string; granted_name: string | null };
 type Rails = { max_daily_budget: number | null; max_raise_pct: number; max_cut_pct: number; roi_floor: number | null; max_actions_day: number | null };
-type Resp = { grants: Grant[]; guardrails: Rails; enabled: boolean };
+type Resp = { grants: Grant[]; guardrails: Rails; gmv_enabled: boolean; smart_enabled: boolean };
 type Form = Record<keyof Rails, string>;
 
 const toForm = (g: Rails): Form => ({
@@ -41,6 +41,7 @@ const MATRIX: [string, "yes" | "ask" | "no"][] = [
   ["Padam kempen", "no"],
 ];
 
+/** Not rendered while lib/brand.ts MARKETER_ADS_ACCESS is off (owner decision, 17 Dec 2026). Kept for its return. */
 export default function AdsAccessCard() {
   const [d, setD] = useState<Resp | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -144,9 +145,14 @@ export default function AdsAccessCard() {
           </p>
         </div>
       </div>
-      {!d.enabled && (
+      {(!d.gmv_enabled || !d.smart_enabled) && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          &quot;Benarkan kawalan iklan&quot; masih MATI — marketer boleh melihat kempen, tetapi semua butang tindakan dikunci sehingga anda menghidupkannya.
+          {!d.gmv_enabled && !d.smart_enabled
+            ? <>&quot;Kawalan iklan GMV Max&quot; dan &quot;Kawalan iklan TTAM&quot; di tab Sambungan masih MATI — marketer boleh melihat kempen, tetapi semua butang tindakan dikunci sehingga anda menghidupkannya.</>
+            : !d.gmv_enabled
+              ? <>&quot;Kawalan iklan GMV Max&quot; di tab Sambungan masih MATI — butang tindakan tab Run Iklan GMV dikunci sehingga anda menghidupkannya.</>
+              : <>&quot;Kawalan iklan TTAM&quot; di tab Sambungan masih MATI — butang tindakan tab Run Iklan TTAM dikunci sehingga anda menghidupkannya.</>}{" "}
+          <a href="/brand?tab=sambungan" className="font-semibold underline">Buka Sambungan</a>
         </p>
       )}
 

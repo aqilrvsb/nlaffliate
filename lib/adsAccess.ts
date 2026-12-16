@@ -38,7 +38,7 @@ export async function listGrants(bid: number): Promise<Grant[]> {
     .prepare(
       `SELECT g.marketer_user_id, u.staff_id, u.name, u.role, g.granted_at::text AS granted_at, g.granted_name
          FROM brand_ads_marketers g JOIN users u ON u.id = g.marketer_user_id
-        WHERE g.brand_user_id = ? ORDER BY u.name`
+        WHERE g.brand_user_id = ? AND g.revoked_at IS NULL ORDER BY u.name`
     )
     .all<Grant>(bid);
   return rows.map((r) => ({ ...r, marketer_user_id: Number(r.marketer_user_id) }));
@@ -50,7 +50,7 @@ export async function marketerBrands(uid: number): Promise<{ id: number; name: s
     .prepare(
       `SELECT u.id, u.name, u.staff_id FROM brand_ads_marketers g
          JOIN users u ON u.id = g.brand_user_id AND u.role = 'brand' AND u.activated
-        WHERE g.marketer_user_id = ? ORDER BY u.name`
+        WHERE g.marketer_user_id = ? AND g.revoked_at IS NULL ORDER BY u.name`
     )
     .all<{ id: number; name: string; staff_id: string | null }>(uid);
   return rows.map((r) => ({ ...r, id: Number(r.id) }));
@@ -62,7 +62,7 @@ export async function hasGrant(bid: number, uid: number): Promise<boolean> {
       `SELECT 1 AS ok FROM brand_ads_marketers g
          JOIN users b ON b.id = g.brand_user_id AND b.role = 'brand' AND b.activated
          JOIN users m ON m.id = g.marketer_user_id AND m.role IN ('marketer','leader') AND m.activated
-        WHERE g.brand_user_id = ? AND g.marketer_user_id = ?`
+        WHERE g.brand_user_id = ? AND g.marketer_user_id = ? AND g.revoked_at IS NULL`
     )
     .get<{ ok: number }>(bid, uid);
   return !!r;
@@ -79,12 +79,14 @@ export async function grantByStaffId(bid: number, staffId: string, by: { id: num
   if (!u) return { error: "ID staf tidak dijumpai." };
   if (u.role !== "marketer" && u.role !== "leader") return { error: "Hanya marketer atau leader boleh diberi akses iklan." };
   if (!u.activated) return { error: "Akaun marketer ini tidak aktif." };
-  const n = await db.prepare("SELECT COUNT(*)::int AS n FROM brand_ads_marketers WHERE brand_user_id = ?").get<{ n: number }>(bid);
+  const n = await db.prepare("SELECT COUNT(*)::int AS n FROM brand_ads_marketers WHERE brand_user_id = ? AND revoked_at IS NULL").get<{ n: number }>(bid);
   if ((n?.n ?? 0) >= 20) return { error: "Maksimum 20 marketer bagi setiap brand." };
   await db
     .prepare(
       `INSERT INTO brand_ads_marketers (brand_user_id, marketer_user_id, granted_by, granted_name)
-       VALUES (?, ?, ?, ?) ON CONFLICT (brand_user_id, marketer_user_id) DO NOTHING`
+       VALUES (?, ?, ?, ?) ON CONFLICT (brand_user_id, marketer_user_id) DO UPDATE
+         SET revoked_at = NULL, revoked_reason = NULL, granted_by = EXCLUDED.granted_by, granted_name = EXCLUDED.granted_name, granted_at = now()
+         WHERE brand_ads_marketers.revoked_at IS NOT NULL`
     )
     .run(bid, u.id, by.id, by.name);
   return { user: { id: Number(u.id), name: u.name, staff_id: u.staff_id } };
@@ -103,7 +105,7 @@ export async function revokeGrant(bid: number, uid: number): Promise<boolean> {
   return !!r;
 }
 
-export type Guardrails = Omit<AdsControl, "enabled">;
+export type Guardrails = Omit<AdsControl, "gmv_enabled" | "smart_enabled">;
 
 /** Validate + save the brand's guardrails. Returns an error text (BM) or the saved values. */
 export async function saveGuardrails(bid: number, v: any, by: number): Promise<{ error: string } | { saved: Guardrails }> {
@@ -124,8 +126,8 @@ export async function saveGuardrails(bid: number, v: any, by: number): Promise<{
   };
   await db
     .prepare(
-      `INSERT INTO brand_ads_control (brand_user_id, enabled, max_daily_budget, max_raise_pct, max_cut_pct, roi_floor, max_actions_day, updated_at, updated_by)
-       VALUES (?, false, ?, ?, ?, ?, ?, now(), ?)
+      `INSERT INTO brand_ads_control (brand_user_id, max_daily_budget, max_raise_pct, max_cut_pct, roi_floor, max_actions_day, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, now(), ?)
        ON CONFLICT (brand_user_id) DO UPDATE SET max_daily_budget = EXCLUDED.max_daily_budget, max_raise_pct = EXCLUDED.max_raise_pct,
          max_cut_pct = EXCLUDED.max_cut_pct, roi_floor = EXCLUDED.roi_floor, max_actions_day = EXCLUDED.max_actions_day,
          updated_at = now(), updated_by = EXCLUDED.updated_by`

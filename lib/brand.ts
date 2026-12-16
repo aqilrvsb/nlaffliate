@@ -37,11 +37,20 @@ export type BrandContext = {
  * page and the /api/brand/ads/** + video-preview routes pass it — every other brand API stays
  * brand / admin only, so a granted marketer sees the brand's ads tabs and nothing else.
  */
+/**
+ * "Akses Iklan Marketer" (a brand granting a marketer its ads tabs). Turned OFF by the owner on
+ * 17 Dec 2026 — the brand runs its own ads. Kept behind this flag so it can return: set env
+ * MARKETER_ADS_ACCESS=true. While off, getBrandContext({ marketer: true }) never lets a marketer /
+ * leader in (every ads route answers 403), the marketer's "Iklan Brand" entry is hidden and
+ * grants can't be made. Tables, grants (revoked) and audit history are kept.
+ */
+export const MARKETER_ADS_ACCESS = process.env.MARKETER_ADS_ACCESS === "true";
+
 export async function getBrandContext(opts?: { marketer?: boolean }): Promise<BrandContext | null> {
   const real = await getRealSession();
   if (!real) return null;
 
-  if (opts?.marketer && (real.role === "marketer" || real.role === "leader")) {
+  if (opts?.marketer && MARKETER_ADS_ACCESS && (real.role === "marketer" || real.role === "leader")) {
     const raw = cookies().get(ACT_AS_BRAND)?.value;
     if (!raw || !/^\d+$/.test(raw)) return null;
     // Re-checked every request: revoking the grant (or deactivating either login) ends access at once.
@@ -50,7 +59,7 @@ export async function getBrandContext(opts?: { marketer?: boolean }): Promise<Br
         `SELECT b.id, b.name, b.staff_id FROM brand_ads_marketers g
            JOIN users b ON b.id = g.brand_user_id AND b.role = 'brand' AND b.activated
            JOIN users m ON m.id = g.marketer_user_id AND m.activated
-          WHERE g.brand_user_id = ? AND g.marketer_user_id = ?`
+          WHERE g.brand_user_id = ? AND g.marketer_user_id = ? AND g.revoked_at IS NULL`
       )
       .get<{ id: number; name: string; staff_id: string | null }>(Number(raw), real.id);
     if (!b) return null;

@@ -6,12 +6,15 @@ import { confirmDialog } from "@/lib/swal";
 
 /**
  * Admin → Kawalan Iklan: server write mode (ADS_WRITE_MODE), the kill switch that stops every
- * ads write for all brands at once, each brand's own "Benarkan kawalan iklan" switch and scope,
+ * ads write for all brands at once, each brand's own switches (Sambungan: GMV Max / TTAM) and scope,
  * and the audit log of every brand (newest 300).
  */
 
+const onOff = (on: boolean) =>
+  on ? <span className="chip bg-emerald-100 text-emerald-700">HIDUP</span> : <span className="chip bg-slate-100 text-slate-700">MATI</span>;
+
 type Brand = {
-  brand_user_id: number; name: string; staff_id: string | null; enabled: boolean; updated_at: string | null;
+  brand_user_id: number; name: string; staff_id: string | null; gmv_enabled: boolean; smart_enabled: boolean; updated_at: string | null;
   gmv_scope_ok: boolean | null; smart_scope_ok: boolean | null;
 };
 type Audit = {
@@ -124,10 +127,10 @@ export default function AdsControlTab() {
 
       <section className="card overflow-x-auto">
         <h3 className="mb-2 font-bold text-ink">Brand ({d.brands.length})</h3>
-        <table className="w-full min-w-[560px] text-sm">
+        <table className="w-full min-w-[680px] text-sm">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wide text-muted-fg">
-              <th className="py-1.5 pr-3">Brand</th><th className="py-1.5 pr-3">Benarkan kawalan iklan</th>
+              <th className="py-1.5 pr-3">Brand</th><th className="py-1.5 pr-3">Kawalan GMV Max</th><th className="py-1.5 pr-3">Kawalan TTAM</th>
               <th className="py-1.5 pr-3">Skop GMV Max</th><th className="py-1.5 pr-3">Skop Smart+</th><th className="py-1.5">Dikemas kini</th>
             </tr>
           </thead>
@@ -135,7 +138,8 @@ export default function AdsControlTab() {
             {d.brands.map((b) => (
               <tr key={b.brand_user_id} className="border-t border-line">
                 <td className="py-1.5 pr-3 font-semibold text-ink">{b.name}{b.staff_id ? <span className="font-normal text-muted-fg"> · {b.staff_id}</span> : null}</td>
-                <td className="py-1.5 pr-3">{b.enabled ? <span className="chip bg-emerald-100 text-emerald-700">HIDUP</span> : <span className="chip bg-slate-100 text-slate-700">MATI</span>}</td>
+                <td className="py-1.5 pr-3">{onOff(b.gmv_enabled)}</td>
+                <td className="py-1.5 pr-3">{onOff(b.smart_enabled)}</td>
                 <td className="py-1.5 pr-3">{scopeCell(b.gmv_scope_ok)}</td>
                 <td className="py-1.5 pr-3">{scopeCell(b.smart_scope_ok)}</td>
                 <td className="py-1.5 text-muted-fg">{b.updated_at ?? "—"}</td>
@@ -143,7 +147,7 @@ export default function AdsControlTab() {
             ))}
           </tbody>
         </table>
-        <p className="mt-2 text-xs text-muted-fg">Suis brand ditukar di Profil brand itu (admin boleh buka profil sebagai brand).</p>
+        <p className="mt-2 text-xs text-muted-fg">Suis brand ditukar di tab Sambungan brand itu (admin boleh buka dashboard sebagai brand).</p>
       </section>
 
       <section className="card overflow-x-auto">

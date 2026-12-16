@@ -12,7 +12,8 @@ import { withTtContext } from "@/lib/ttLimit";
  *      dry_run  the whole flow runs (checks, confirm, the exact request) and is written to the audit
  *               log as "dry_run" — no call to TikTok;
  *      live     the request is sent, the answer audited, then the object re-read to confirm.
- *  - Gates, all must pass: admin kill switch off; the brand's "Benarkan kawalan iklan" on; the
+ *  - Gates, all must pass: admin kill switch off; the brand's switch for that platform on (tab
+ *    Sambungan: "Kawalan iklan GMV Max" / "Kawalan iklan TTAM"); the
  *    token can reach the endpoint family (scope check); and — called from a route — a human click.
  *    There is no cron / automation path into this module.
  *  - Limits: writes use the ads:write limiter group (≤30/min, top priority) and run one at a time
@@ -32,7 +33,8 @@ export async function killSwitchOn(): Promise<boolean> {
 }
 
 export type AdsControl = {
-  enabled: boolean;
+  /** Sambungan → "Kawalan iklan GMV Max" (Run Iklan GMV) and "Kawalan iklan TTAM" (Run Iklan TTAM). Default off. */
+  gmv_enabled: boolean; smart_enabled: boolean;
   max_daily_budget: number | null; max_raise_pct: number; max_cut_pct: number;
   roi_floor: number | null; max_actions_day: number | null;
 };
@@ -40,15 +42,20 @@ export type AdsControl = {
 export async function brandAdsControl(bid: number): Promise<AdsControl> {
   const r = await db
     .prepare(
-      `SELECT enabled, max_daily_budget::float8 AS max_daily_budget, max_raise_pct, max_cut_pct,
+      `SELECT gmv_enabled, smart_enabled, max_daily_budget::float8 AS max_daily_budget, max_raise_pct, max_cut_pct,
               roi_floor::float8 AS roi_floor, max_actions_day
          FROM brand_ads_control WHERE brand_user_id = ?`
     )
     .get<AdsControl>(bid)
     .catch(() => null);
-  return r ? { ...r, enabled: !!r.enabled }
-    : { enabled: false, max_daily_budget: null, max_raise_pct: 100, max_cut_pct: 50, roi_floor: null, max_actions_day: null };
+  return r ? { ...r, gmv_enabled: !!r.gmv_enabled, smart_enabled: !!r.smart_enabled }
+    : { gmv_enabled: false, smart_enabled: false, max_daily_budget: null, max_raise_pct: 100, max_cut_pct: 50, roi_floor: null, max_actions_day: null };
 }
+
+/** The brand's switch for one platform. */
+export const controlOn = (c: AdsControl, platform: "gmv_max" | "smart_plus") => (platform === "gmv_max" ? c.gmv_enabled : c.smart_enabled);
+/** The switch names (BM), as shown in Sambungan. */
+export const CONTROL_NAME = { gmv_max: "Kawalan iklan GMV Max", smart_plus: "Kawalan iklan TTAM" } as const;
 
 /** Scope families: one read endpoint stands for what the token may do in that family. */
 export const SCOPE_PROBE = {
@@ -109,7 +116,7 @@ export async function scopeOk(bid: number, platform: Platform, force = false): P
 
 export type Gate = {
   allowed: boolean; mode: WriteMode; demo: boolean; reason: string | null; reasonKey: string | null;
-  /** Everything still in the way (e.g. reconnect AND the Profile switch), first = reason. */
+  /** Everything still in the way (e.g. reconnect AND the Sambungan switch), first = reason. */
   blockers: { key: string; reason: string }[];
 };
 
@@ -128,8 +135,13 @@ export async function writeGate(bid: number, platform: Platform): Promise<Gate> 
   const blockers: Gate["blockers"] = [];
   if (!demo && !(await scopeOk(bid, platform)).ok)
     blockers.push({ key: "scope", reason: "Token TikTok ini belum ada kebenaran kawalan iklan — sila sambung semula akaun iklan TikTok." });
-  if (!(await brandAdsControl(bid)).enabled)
-    blockers.push({ key: "toggle", reason: "Hidupkan \"Benarkan kawalan iklan\" di Profil dahulu." });
+  if (!controlOn(await brandAdsControl(bid), platform))
+    blockers.push({
+      key: "toggle",
+      reason: platform === "gmv_max"
+        ? "Hidupkan \"Kawalan iklan GMV Max\" di tab Sambungan dahulu."
+        : "Hidupkan \"Kawalan iklan TTAM\" di tab Sambungan dahulu.",
+    });
   if (blockers.length) return { allowed: false, mode, demo, reason: blockers[0].reason, reasonKey: blockers[0].key, blockers };
   return { allowed: true, mode, demo, reason: null, reasonKey: null, blockers: [] };
 }

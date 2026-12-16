@@ -178,9 +178,9 @@ export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => vo
               </button>
             )}
             {!marketer && s.key === "toggle" && (
-              <Link className="btn touch-link !py-1.5 text-xs" href="/profile">
-                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />{t("Buka Profil")}
-              </Link>
+              <button type="button" className="btn !py-1.5 text-xs" onClick={() => goTab("sambungan")}>
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}
+              </button>
             )}
           </li>
         ))}

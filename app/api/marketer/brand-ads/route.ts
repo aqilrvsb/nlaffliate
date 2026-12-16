@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getRealSession } from "@/lib/session";
-import { ACT_AS_BRAND } from "@/lib/brand";
+import { ACT_AS_BRAND, MARKETER_ADS_ACCESS } from "@/lib/brand";
 import { hasGrant, marketerBrands } from "@/lib/adsAccess";
 
 export const runtime = "nodejs";
@@ -20,12 +20,15 @@ const isMarketer = (role: string) => role === "marketer" || role === "leader";
 export async function GET() {
   const real = await getRealSession();
   if (!real || !isMarketer(real.role)) return NextResponse.json({ error: "Marketer sahaja." }, { status: 403 });
+  // Feature off (lib/brand.ts MARKETER_ADS_ACCESS): no brands → the "Iklan Brand" entry stays hidden.
+  if (!MARKETER_ADS_ACCESS) return NextResponse.json({ brands: [] });
   return NextResponse.json({ brands: await marketerBrands(real.id) });
 }
 
 export async function POST(req: Request) {
   const real = await getRealSession();
   if (!real || !isMarketer(real.role)) return NextResponse.json({ error: "Marketer sahaja." }, { status: 403 });
+  if (!MARKETER_ADS_ACCESS) return NextResponse.json({ error: "Ciri ini dimatikan." }, { status: 403 });
   const b = await req.json().catch(() => ({}));
   const id = Number(b?.brand_user_id);
   if (!Number.isInteger(id) || !(await hasGrant(id, real.id)))

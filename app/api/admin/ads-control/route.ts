@@ -18,12 +18,13 @@ async function admin() {
   return u && u.role === "admin" ? u : null;
 }
 
-/** Admin → Kawalan Iklan: server mode, the kill switch, each brand's switch, and every brand's audit log. */
+/** Admin → Kawalan Iklan: server mode, the kill switch, each brand's two switches, and every brand's audit log. */
 export async function GET() {
   if (!(await admin())) return NextResponse.json({ error: "Admin only." }, { status: 403 });
   const brands = await db
     .prepare(
-      `SELECT u.id AS brand_user_id, u.name, u.staff_id, COALESCE(c.enabled, false) AS enabled,
+      `SELECT u.id AS brand_user_id, u.name, u.staff_id,
+              COALESCE(c.gmv_enabled, false) AS gmv_enabled, COALESCE(c.smart_enabled, false) AS smart_enabled,
               to_char(c.updated_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS updated_at,
               (SELECT ok FROM ads_scope_checks s WHERE s.brand_user_id = u.id AND s.endpoint = '/gmv_max/campaign/get/') AS gmv_scope_ok,
               (SELECT ok FROM ads_scope_checks s WHERE s.brand_user_id = u.id AND s.endpoint = '/smart_plus/campaign/get/') AS smart_scope_ok

@@ -37,7 +37,7 @@ export function initials(u?: string | null): string {
   return (w.slice(0, 2) || "?").toUpperCase();
 }
 
-const SIZES = { sm: "h-6 w-6 text-[10px]", md: "h-8 w-8 text-xs", lg: "h-9 w-9 text-xs" } as const;
+const SIZES = { sm: "h-6 w-6 text-[11px]", md: "h-8 w-8 text-xs", lg: "h-9 w-9 text-xs" } as const;
 
 export function CreatorAvatar({ username, size = "sm", className = "" }: {
   username?: string | null; size?: keyof typeof SIZES; className?: string;

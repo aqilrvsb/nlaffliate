@@ -48,4 +48,31 @@ export const EN_SALES: Record<string, string> = {
   "Overall — ikut hari": "Overall — by day",
   "Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) + TTAM (laporan BASIC) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.":
     "Overall ads = LIVE GMV Max + Product GMV Max (campaigns, per day) + TTAM (BASIC report) from the TikTok Marketing API. Whole-shop GMV (incl. organic) above comes from TikTok Shop Analytics once the shop is connected.",
+  // M5 GMV Max vs kedai
+  "GMV Max vs kedai — ikut produk": "GMV Max vs shop — by product",
+  "Dua sumber, dua cara kira. Baca sebelah-menyebelah — jangan dicampur.":
+    "Two sources, two ways of counting. Read them side by side — never add them up.",
+  "GMV Max (atribusi iklan)": "GMV Max (ad attribution)",
+  "{n} produk · kempen Product": "{n} products · Product campaigns",
+  "GMV kedai (Shop Analytics)": "Shop GMV (Shop Analytics)",
+  "Produk yang sama · semua saluran": "Same products · all channels",
+  "Kedai belum disambung": "Shop not connected",
+  "ROI luar biasa — mungkin termasuk jualan organik/affiliate (atribusi 1 hari)":
+    "Unusual ROI — may include organic/affiliate sales (1-day attribution)",
+  "{n} kempen dengan ROI lebih 120% daripada sasaran (spend sekurang-kurangnya RM{m}). Semak GMV kedai sebelum naikkan bajet.":
+    "{n} campaigns with ROI above 120% of target (spend at least RM{m}). Check shop GMV before raising the budget.",
+  "sasaran {x} · {p}% daripada sasaran": "target {x} · {p}% of target",
+  "Ikut produk — GMV Max dan GMV kedai": "By product — GMV Max and shop GMV",
+  "GMV Max (iklan)": "GMV Max (ads)",
+  "Jualan yang TikTok kaitkan dengan iklan Product GMV Max (gross revenue, atribusi).":
+    "Sales TikTok credits to Product GMV Max ads (gross revenue, attribution).",
+  "Semua jualan produk ini dalam Seller Center — iklan, LIVE, organik dan affiliate.":
+    "Every sale of this product in Seller Center — ads, LIVE, organic and affiliate.",
+  "Pesanan iklan": "Ad orders",
+  "GMV Max lebih tinggi daripada GMV kedai — atribusi iklan mengira jualan secara berbeza.":
+    "GMV Max is higher than shop GMV — ad attribution counts sales differently.",
+  "GMV Max = jualan yang TikTok kaitkan dengan iklan Product GMV Max (atribusi, ikut harga sebelum diskaun). GMV kedai = semua jualan produk itu dalam Seller Center (iklan, LIVE, organik dan affiliate). Cara kira berbeza, jadi dua angka ini tidak boleh dicampur. Kempen LIVE tidak dipecahkan ikut produk.":
+    "GMV Max = sales TikTok credits to Product GMV Max ads (attribution, at the pre-discount price). Shop GMV = every sale of that product in Seller Center (ads, LIVE, organic and affiliate). They are counted differently, so the two numbers must never be added together. LIVE campaigns are not split by product.",
+  "Angka GMV Max berwarna jingga dengan ▲ = lebih tinggi daripada GMV kedai.": "An orange GMV Max figure with ▲ = higher than shop GMV.",
+  "Data produk kedai sehingga {d} (TikTok kemas kini T+1).": "Shop product data up to {d} (TikTok updates T+1).",
 };

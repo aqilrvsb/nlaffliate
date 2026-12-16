@@ -1,12 +1,12 @@
 "use client";
 
 import { useContext, useState } from "react";
-import { Wallet, TrendingUp, Gauge, ShoppingBag, Eye, Layers, Search } from "lucide-react";
-import { fmtNum } from "@/lib/format";
+import { Wallet, TrendingUp, Gauge, ShoppingBag, Eye, Layers, Search, Megaphone, Store, PackageSearch, AlertTriangle } from "lucide-react";
+import { fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import {
-  type Base, type Col, type Prev, type TimeWin, DataTable, Frame, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
-  TtamOn, hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
+  type Base, type Col, type Prev, type TimeWin, DataTable, Frame, Kpi, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
+  TtamOn, fmtRoas, hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
 } from "./kit";
 import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
 
@@ -369,10 +369,120 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
                 ? t("Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) + TTAM (laporan BASIC) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.")
                 : t("Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.")}
             </Note>
+            <GmvVsShopPanel from={from} to={to} />
           </>
         );
       }}
     </Frame>
+  );
+}
+
+type GsProduct = {
+  product_id: string; name: string | null; image_url: string | null; spend: number; gmv_max: number; max_orders: number;
+  shop_gmv: number | null; shop_orders: number | null;
+};
+type GsFlag = {
+  campaign_id: string; campaign_name: string | null; tt_account_name: string | null; type: string;
+  spend: number; gmv: number; roi: number; target: number;
+};
+type GsPayload = Base & {
+  products?: GsProduct[]; flags?: GsFlag[]; shop_linked?: boolean; shop_to?: string | null; flag_min_spend?: number;
+};
+
+/**
+ * M5 — GMV Max (sales TikTok credits to the ads) next to Shop Analytics GMV (every sale) per product.
+ * They count a sale differently, so they sit side by side and are NEVER added together. Campaigns whose
+ * ROI runs > 120% of target are flagged: the 1-day attribution has likely caught organic/affiliate sales.
+ */
+function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
+  const t = useT();
+  const { data } = useJson<GsPayload>(`/api/brand/stats?view=gmvshop&from=${from}&to=${to}`);
+  const [moreFlags, setMoreFlags] = useState(false);
+  const products = data?.products ?? [];
+  const flags = data?.flags ?? [];
+  if (!data || (!products.length && !flags.length)) return null;
+  const linked = !!data.shop_linked;
+  const lag = linked && data.shop_to && data.shop_to < to ? data.shop_to : null;
+  const over = (r: GsProduct) => linked && r.shop_gmv != null && r.gmv_max > r.shop_gmv + 0.005;
+  const overText = t("GMV Max lebih tinggi daripada GMV kedai — atribusi iklan mengira jualan secara berbeza.");
+  const cols: Col<GsProduct>[] = [
+    { key: "name", label: t("Produk"), get: (r) => r.name ?? r.product_id, render: (r) => (
+      <span className="flex min-w-0 max-w-[260px] items-center gap-2">
+        {r.image_url
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={r.image_url} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" />
+          : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted"><PackageSearch className="h-4 w-4 text-muted-fg" aria-hidden="true" /></span>}
+        <span className="min-w-0">
+          <span className="pv block truncate font-semibold text-ink" title={r.name ?? ""}>{r.name || r.product_id}</span>
+          <span className="block font-mono text-xs text-muted-fg">{r.product_id}</span>
+        </span>
+      </span>
+    ) },
+    { key: "max", label: t("GMV Max (iklan)"), get: (r) => r.gmv_max, fmt: "rm", right: true, total: true, className: "font-semibold",
+      hint: t("Jualan yang TikTok kaitkan dengan iklan Product GMV Max (gross revenue, atribusi)."),
+      render: (r) => over(r)
+        ? <span className="text-amber-700" title={overText}>{fmtRM(r.gmv_max)} <span aria-hidden="true">▲</span><span className="sr-only">{overText}</span></span>
+        : fmtRM(r.gmv_max) },
+    ...(linked ? [{ key: "shop", label: t("GMV kedai"), get: (r: GsProduct) => r.shop_gmv, fmt: "rm" as const, right: true, total: true,
+      className: "font-semibold", hint: t("Semua jualan produk ini dalam Seller Center — iklan, LIVE, organik dan affiliate.") }] : []),
+    { key: "mo", label: t("Pesanan iklan"), get: (r) => r.max_orders, fmt: "num", right: true, total: true },
+    ...(linked ? [{ key: "so", label: t("Pesanan kedai"), get: (r: GsProduct) => r.shop_orders, fmt: "num" as const, right: true, total: true }] : []),
+    { key: "spend", label: "Spend", get: (r) => r.spend, fmt: "rm", right: true, total: true },
+    { key: "roas", label: t("ROAS iklan"), get: (r) => roas(r.gmv_max, r.spend), fmt: "roas", right: true,
+      total: (rows) => fmtRoas(roas(sum(rows, (r) => r.gmv_max), sum(rows, (r) => r.spend))) },
+  ];
+  const shown = moreFlags ? flags : flags.slice(0, 3);
+  return (
+    <section className="space-y-3" aria-label={t("GMV Max vs kedai — ikut produk")}>
+      <div>
+        <h2 className="pt-1 text-sm font-extrabold text-ink">{t("GMV Max vs kedai — ikut produk")}</h2>
+        <p className="text-xs text-muted-fg">{t("Dua sumber, dua cara kira. Baca sebelah-menyebelah — jangan dicampur.")}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Kpi Icon={Megaphone} label={t("GMV Max (atribusi iklan)")} value={fmtRM(sum(products, (r) => r.gmv_max))}
+          sub={t("{n} produk · kempen Product", { n: products.length })} />
+        <Kpi Icon={Store} label={t("GMV kedai (Shop Analytics)")} value={linked ? fmtRM(sum(products, (r) => r.shop_gmv)) : "—"}
+          sub={linked ? t("Produk yang sama · semua saluran") : t("Kedai belum disambung")} />
+      </div>
+      {flags.length > 0 && (
+        <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950" role="note">
+          <p className="flex items-start gap-2 font-semibold">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
+            <span>{t("ROI luar biasa — mungkin termasuk jualan organik/affiliate (atribusi 1 hari)")}</span>
+          </p>
+          <p className="text-xs">
+            {t("{n} kempen dengan ROI lebih 120% daripada sasaran (spend sekurang-kurangnya RM{m}). Semak GMV kedai sebelum naikkan bajet.",
+              { n: flags.length, m: data.flag_min_spend ?? 20 })}
+          </p>
+          <ul className="space-y-2">
+            {shown.map((f) => (
+              <li key={f.campaign_id} className="rounded-xl border border-amber-200 bg-white/70 px-3 py-2 text-sm">
+                <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <b className="tabular-nums text-amber-800">ROI {f.roi.toFixed(2)}</b>
+                  <span className="tabular-nums text-ink">{t("sasaran {x} · {p}% daripada sasaran", { x: f.target.toFixed(2), p: Math.round((f.roi / f.target) * 100) })}</span>
+                </p>
+                <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
+                  <span className="pv break-words font-semibold text-ink">{f.campaign_name || f.campaign_id}</span>
+                  <span className="text-xs text-muted-fg">{f.type === "PRODUCT" ? "Product" : "LIVE"} · Spend {fmtRM(f.spend)} · GMV {fmtRM(f.gmv)}</span>
+                </p>
+              </li>
+            ))}
+          </ul>
+          {!moreFlags && flags.length > 3 && (
+            <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setMoreFlags(true)}>{t("Tunjuk {n} lagi", { n: flags.length - 3 })}</button>
+          )}
+        </div>
+      )}
+      {products.length > 0 && (
+        <DataTable title={t("Ikut produk — GMV Max dan GMV kedai")} rows={products} cols={cols} csvName={`gmvmax-vs-kedai-${from}_${to}.csv`}
+          minWidth={linked ? 900 : 700} rowKey={(r) => r.product_id} />
+      )}
+      <Note>
+        {t("GMV Max = jualan yang TikTok kaitkan dengan iklan Product GMV Max (atribusi, ikut harga sebelum diskaun). GMV kedai = semua jualan produk itu dalam Seller Center (iklan, LIVE, organik dan affiliate). Cara kira berbeza, jadi dua angka ini tidak boleh dicampur. Kempen LIVE tidak dipecahkan ikut produk.")}
+        {" "}{t("Angka GMV Max berwarna jingga dengan ▲ = lebih tinggi daripada GMV kedai.")}
+        {lag && <>{" "}{t("Data produk kedai sehingga {d} (TikTok kemas kini T+1).", { d: dayLabel(lag) })}</>}
+      </Note>
+    </section>
   );
 }
 

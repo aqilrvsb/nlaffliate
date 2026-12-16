@@ -22,6 +22,8 @@ export const maxDuration = 30;
  *   card                            product card (creative item_id = -1) per day
  *   ttam                            BASIC report (non-GMV-Max) per ad account per day
  *   overall                         per day: LIVE + Product + TTAM
+ *   gmvshop                         GMV Max vs Shop Analytics GMV per product (side by side, never summed)
+ *                                   + campaigns whose ROI runs > 120% of their target
  *   hourly                          LIVE campaign per hour (heatmap, reporting sheet)
  *   products                        products + creatives ranked over the range
  *   quality                         creative delivery-status snapshot
@@ -41,6 +43,8 @@ const PN = `pn AS (
 const ADV = `adv AS (
   SELECT DISTINCT ON (advertiser_id) advertiser_id, advertiser_name
     FROM tiktok_ads_links WHERE brand_user_id = ? ORDER BY advertiser_id, selected DESC)`;
+/** M5: a campaign needs at least this much spend in the range before its ROI is flagged. */
+const FLAG_MIN_SPEND = 20;
 const BUDGET = `GREATEST(COALESCE(target_roi_budget, 0), COALESCE(max_delivery_budget, 0))`;
 
 type Totals = { spend: number; gmv: number; orders: number };
@@ -209,6 +213,62 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
         rows,
         prev: { spend: l.spend + p.spend + t.spend, gmv: l.gmv + p.gmv + t.gmv, orders: l.orders + p.orders + t.orders },
       });
+    }
+
+    case "gmvshop": {
+      // GMV Max (attributed to ads) and Shop Analytics (every sale) count a sale differently, so the
+      // two are shown side by side and NEVER added together. The product report only covers Product
+      // GMV Max campaigns (LIVE campaigns are not split per product).
+      const products = await db
+        .prepare(
+          `WITH ${PN},
+           g AS (
+             SELECT item_group_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv, SUM(orders) AS orders
+               FROM tiktok_gmv_product_daily
+              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY item_group_id),
+           shop AS (SELECT shop_id FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1),
+           s AS (
+             SELECT product_id, SUM(gmv) AS gmv, SUM(orders) AS orders,
+                    (array_agg(title ORDER BY stat_date DESC))[1] AS title,
+                    (array_agg(image_url ORDER BY stat_date DESC))[1] AS image_url
+               FROM tiktok_shop_product_daily
+              WHERE brand_user_id = ? AND shop_id = (SELECT shop_id FROM shop)
+                AND stat_date BETWEEN ?::date AND ?::date GROUP BY product_id)
+           SELECT g.item_group_id AS product_id, COALESCE(pn.product_name, s.title) AS name,
+                  COALESCE(pn.product_image_url, s.image_url) AS image_url,
+                  g.cost::float8 AS spend, g.gmv::float8 AS gmv_max, g.orders::int AS max_orders,
+                  s.gmv::float8 AS shop_gmv, s.orders::int AS shop_orders
+             FROM g LEFT JOIN pn USING (item_group_id) LEFT JOIN s ON s.product_id = g.item_group_id
+            WHERE g.cost > 0 OR g.gmv > 0
+            ORDER BY g.gmv DESC, g.cost DESC LIMIT 200`
+        )
+        .all(bid, bid, from, to, bid, bid, from, to);
+      const shop = await db
+        .prepare(
+          `SELECT s.shop_id IS NOT NULL AS linked,
+                  (SELECT to_char(MAX(stat_date), 'YYYY-MM-DD') FROM tiktok_shop_product_daily d
+                    WHERE d.brand_user_id = ? AND d.shop_id = s.shop_id AND d.stat_date BETWEEN ?::date AND ?::date) AS data_to
+             FROM (SELECT (SELECT shop_id FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1) AS shop_id) s`
+        )
+        .get<{ linked: boolean; data_to: string | null }>(bid, from, to, bid);
+      // ROI well above target usually means the 1-day attribution also caught organic / affiliate
+      // sales. Small spend is left out (one order on RM5 gives a meaningless ROI).
+      const flags = await db
+        .prepare(
+          `WITH ${CN},
+           c AS (
+             SELECT campaign_id, MAX(promotion_type) AS type, SUM(cost) AS cost, SUM(gross_revenue) AS gmv
+               FROM tiktok_gmv_campaign_daily
+              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY campaign_id)
+           SELECT c.campaign_id, cn.campaign_name, cn.tt_account_name, c.type,
+                  c.cost::float8 AS spend, c.gmv::float8 AS gmv, (c.gmv / c.cost)::float8 AS roi,
+                  cn.roas_bid::float8 AS target
+             FROM c JOIN cn USING (campaign_id)
+            WHERE c.cost >= ? AND cn.roas_bid > 0 AND c.gmv / c.cost > cn.roas_bid * 1.2
+            ORDER BY c.gmv / c.cost / cn.roas_bid DESC LIMIT 20`
+        )
+        .all(bid, bid, from, to, FLAG_MIN_SPEND);
+      return out({ products, flags, shop_linked: !!shop?.linked, shop_to: shop?.data_to ?? null, flag_min_spend: FLAG_MIN_SPEND });
     }
 
     case "hourly": {

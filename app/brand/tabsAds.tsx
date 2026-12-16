@@ -1140,6 +1140,7 @@ function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
   const t = useT();
   const [items, setItems] = useState<SelfChange[] | null>(null);
   const [seen, setSeen] = useState<string[]>([]);
+  const [more, setMore] = useState(false);
   useEffect(() => { setSeen(readSeen()); }, []);
   useEffect(() => {
     let alive = true;
@@ -1167,7 +1168,7 @@ function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
         <span>{t("{n} perubahan dibuat di luar app ini (24 jam lepas)", { n: fresh.length })}</span>
       </p>
       <ul className="space-y-2">
-        {fresh.map((i) => (
+        {(more ? fresh : fresh.slice(0, 2)).map((i) => (
           <li key={i.key} className="rounded-xl border border-amber-200 bg-white/70 px-3 py-2 text-sm">
             <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <b className={i.kind === "budget_up" ? "text-amber-800" : "text-red-700"}>{head(i)}</b>
@@ -1180,7 +1181,12 @@ function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
           </li>
         ))}
       </ul>
-      <button type="button" className="btn-ghost !py-1 text-xs" onClick={hide}>{t("Faham, sembunyikan")}</button>
+      <div className="flex flex-wrap gap-2">
+        {!more && fresh.length > 2 && (
+          <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setMore(true)}>{t("Tunjuk {n} lagi", { n: fresh.length - 2 })}</button>
+        )}
+        <button type="button" className="btn-ghost !py-1 text-xs" onClick={hide}>{t("Faham, sembunyikan")}</button>
+      </div>
     </section>
   );
 }

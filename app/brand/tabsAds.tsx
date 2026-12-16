@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowRight, CheckCircle2, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug,
+  AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
 } from "lucide-react";
 import Link from "next/link";
@@ -12,6 +12,7 @@ import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsControl";
 import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { alertDialog } from "@/lib/swal";
+import { CampaignDetail, roasTone } from "./gmvDetail";
 
 /**
  * "Run Iklan GMV": GMV Max campaigns of the brand's ad accounts, with human-click actions
@@ -20,7 +21,8 @@ import { alertDialog } from "@/lib/swal";
  * lib/adsWrite.ts, which in dry_run only writes the audit log. No automation here.
  */
 
-type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget";
+type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "creative";
+type CreativePick = { item_id: string; title: string | null; op: "REMOVE" | "ADD" };
 type Gate = GmvPayload["gate"];
 
 export const money = (n: number | null | undefined, cur: string) =>
@@ -200,12 +202,18 @@ function MetricCell({ label, m }: { label: string; m: Metric }) {
 export function actionLabel(a: string, t: TFn) {
   return a === "status" ? t("Status") : a === "delete" ? t("Padam") : a === "budget_roi" ? t("Bajet & ROI")
     : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "control_toggle" ? t("Suis kawalan iklan")
-    : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan") : a;
+    : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan")
+    : a === "creative" ? t("Video kempen") : a;
 }
 
-function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAction: (c: GmvCampaign, a: Action) => void }) {
+function CampaignRow({ c, account, can, reloadKey, onAction, onCreative }: {
+  c: GmvCampaign; account: GmvAccount | undefined; can: boolean; reloadKey: number;
+  onAction: (c: GmvCampaign, a: Action) => void; onCreative: (c: GmvCampaign, item: CreativePick) => void;
+}) {
   const t = useT();
+  const [open, setOpen] = useState(false);
   const live = c.status === "ENABLE";
+  const target = c.bid_type === "NO_BID" ? null : c.roas_bid;
   const btn = "btn-ghost !px-2.5 !py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
   const off = !can || c.status === "DELETE";
   return (
@@ -220,6 +228,13 @@ function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAct
             )}
             <span>ID {c.campaign_id}</span>
             {c.tt_account_name && <span className="pv">· @{c.tt_account_name}</span>}
+          </p>
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm tabular-nums">
+            <span><b className="text-ink">{fmtRM(c.today.spend)}</b> <span className="text-xs text-muted-fg">{t("belanja hari ini")}</span></span>
+            <span>
+              <span className="text-xs text-muted-fg">{t("ROAS 7 hari")}</span> <b className={roasTone(c.d7.roas, target)}>{fmtRoas(c.d7.roas)}</b>
+              {target != null && <span className="text-xs text-muted-fg"> / {t("target")} {roi1(target)}</span>}
+            </span>
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -238,6 +253,10 @@ function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAct
           </button>
           <button type="button" className={`${btn} !text-red-700`} disabled={off} onClick={() => onAction(c, "delete")}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
+          </button>
+          <button type="button" className="btn !px-2.5 !py-1.5 text-xs" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+            {c.type === "PRODUCT" ? t("Butiran & video") : t("Butiran & LIVE")}
           </button>
         </div>
       </div>
@@ -267,6 +286,7 @@ function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAct
           ) : <p className="text-muted-fg">—</p>}
         </div>
       </div>
+      {open && <CampaignDetail c={c} account={account} can={can} reloadKey={reloadKey} onCreative={(item) => onCreative(c, item)} />}
     </div>
   );
 }
@@ -276,6 +296,14 @@ function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAct
 const FIELD: Record<string, string> = {
   operation_status: "Status", budget: "Bajet harian", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet",
   adgroup_name: "Nama ad group", creative: "Kreatif", appeal_reason: "Sebab rayuan", review: "Semakan",
+  creative_status: "Status video",
+};
+/** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
+const HIDE = new Set(["item_id", "creative_op", "video"]);
+const CREATIVE_STATUS: Record<string, string> = {
+  DELIVERING: "Sedang berjalan", LEARNING: "Sedang belajar", IN_QUEUE: "Dalam giliran", NOT_DELIVERYING: "Tidak ditayang",
+  NOT_ACTIVE: "Tidak aktif", AUTHORIZATION_NEEDED: "Perlu kebenaran", EXCLUDED: "Dibuang", UNAVAILABLE: "Tidak tersedia",
+  REJECTED: "Ditolak", RESTORED: "Dipulihkan (menunggu TikTok)",
 };
 const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative"]);
 function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
@@ -284,6 +312,7 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "budget") return money(Number(v), cur);
   if (k === "roas_bid") return roi1(Number(v));
   if (k === "review") return v === "rejected" ? t("Ditolak") : String(v);
+  if (k === "creative_status") return CREATIVE_STATUS[String(v)] ? t(CREATIVE_STATUS[String(v)]) : String(v);
   if (k === "auto_budget" && typeof v === "object") {
     const a = v as { auto_budget_enabled?: boolean; budget_increase_percentage?: number; increase_limit?: number };
     return a.auto_budget_enabled
@@ -294,7 +323,7 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
 }
 export function BeforeAfter({ before, after, cur }: { before: Record<string, unknown>; after: Record<string, unknown>; cur: string }) {
   const t = useT();
-  const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((k) => k in after);
+  const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((k) => k in after && !HIDE.has(k));
   return (
     <div className="space-y-1.5">
       {keys.map((k) => (
@@ -334,7 +363,9 @@ async function postAction(body: Record<string, unknown>) {
   return { ok: r.ok, d };
 }
 
-function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: Action; onClose: () => void; onDone: () => void }) {
+function ActionModal({ c, action, creative, onClose, onDone }: {
+  c: GmvCampaign; action: Action; creative?: CreativePick; onClose: () => void; onDone: () => void;
+}) {
   const t = useT();
   const tx = useText();
   const [phase, setPhase] = useState<"form" | "review" | "done">("form");
@@ -370,6 +401,7 @@ function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: A
 
   useEffect(() => {
     if (action === "status") { preview({ operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" }); return; }
+    if (action === "creative" && creative) { preview({ item_id: creative.item_id, op: creative.op }); return; }
     if (action !== "budget_roi" && action !== "auto_budget") return;
     let gone = false;
     (async () => {
@@ -422,8 +454,11 @@ function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: A
   };
 
   const cur = rec?.state.currency ?? pv?.currency ?? c.currency;
-  const danger = action === "delete" || (action === "status" && c.status === "ENABLE");
-  const title = action === "status" ? (c.status === "ENABLE" ? t("Jeda kempen") : t("Aktifkan kempen")) : actionLabel(action, t);
+  const danger = action === "delete" || (action === "status" && c.status === "ENABLE") || (action === "creative" && creative?.op === "REMOVE");
+  const noForm = action === "status" || action === "creative";
+  const title = action === "status" ? (c.status === "ENABLE" ? t("Jeda kempen") : t("Aktifkan kempen"))
+    : action === "creative" ? (creative?.op === "REMOVE" ? t("Buang video dari kempen") : t("Pulihkan video ke kempen"))
+    : actionLabel(action, t);
   const recommend = rec?.recommend ?? null;
   const maxCuts = c.type === "PRODUCT" ? 1 : 2;
 
@@ -436,6 +471,7 @@ function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: A
           <div className="min-w-0">
             <p className="font-extrabold text-ink">{title}</p>
             <p className="pv break-words text-xs text-muted-fg">{c.name}</p>
+            {creative && <p className="pv mt-0.5 line-clamp-2 break-words text-xs text-ink">{t("Video")}: {creative.title || creative.item_id}</p>}
           </div>
           <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} disabled={busy} aria-label={t("Tutup")}>
             <X className="h-4 w-4" aria-hidden="true" />
@@ -541,7 +577,7 @@ function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: A
             </>
           )}
 
-          {phase === "form" && action === "status" && busy && (
+          {phase === "form" && noForm && busy && (
             <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Membaca kempen…")}</p>
           )}
 
@@ -630,8 +666,8 @@ function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: A
             <button type="button" className="btn" onClick={onClose}>{t("Tutup")}</button>
           ) : phase === "review" ? (
             <>
-              {action !== "status" && <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setPhase("form"); setErr(""); }}>{t("Kembali")}</button>}
-              {action === "status" && <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>}
+              {!noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setPhase("form"); setErr(""); }}>{t("Kembali")}</button>}
+              {noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>}
               <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed} onClick={commit}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {action === "delete" ? t("Sahkan padam") : t("Sahkan")}
@@ -640,7 +676,7 @@ function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: A
           ) : (
             <>
               <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
-              {action !== "status" && (
+              {!noForm && (
                 <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget") && !rec)} onClick={submitForm}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Semak perubahan")}
                 </button>
@@ -672,9 +708,11 @@ function AuditStatus({ s }: { s: string }) {
 function summarize(r: AuditRow, t: TFn) {
   if (r.action === "control_toggle") return r.after?.enabled ? t("Dihidupkan") : t("Dimatikan");
   const after = r.after && typeof r.after === "object" ? r.after : {};
-  return Object.keys(after)
-    .map((k) => `${t(FIELD[k] ?? k)}: ${fmtField(k, r.before?.[k], "", t) === "—" ? "" : `${fmtField(k, r.before?.[k], "", t)} → `}${fmtField(k, after[k], "", t)}`)
-    .join(" · ");
+  const parts = Object.keys(after)
+    .filter((k) => !HIDE.has(k))
+    .map((k) => `${t(FIELD[k] ?? k)}: ${fmtField(k, r.before?.[k], "", t) === "—" ? "" : `${fmtField(k, r.before?.[k], "", t)} → `}${fmtField(k, after[k], "", t)}`);
+  if (typeof after.video === "string") parts.unshift(`${t("Video")}: ${after.video}`);
+  return parts.join(" · ");
 }
 
 export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey: number; platform?: "gmv_max" | "smart_plus" }) {
@@ -725,7 +763,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const [type, setType] = useState<"ALL" | "LIVE" | "PRODUCT">("ALL");
   const [q, setQ] = useState("");
   const [showAll, setShowAll] = useState(false);
-  const [modal, setModal] = useState<{ c: GmvCampaign; a: Action } | null>(null);
+  const [modal, setModal] = useState<{ c: GmvCampaign; a: Action; creative?: CreativePick } | null>(null);
   const [histKey, setHistKey] = useState(0);
 
   // Default: campaigns that are on or spent in the last 7 days (old paused ones behind "Tunjuk semua").
@@ -795,7 +833,11 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
                 <AccountHeader a={a} count={list.length} />
                 {list.length ? (
                   <div className="space-y-2">
-                    {list.map((c) => <CampaignRow key={c.campaign_id} c={c} can={can} onAction={(c, a) => setModal({ c, a })} />)}
+                    {list.map((c) => (
+                      <CampaignRow key={c.campaign_id} c={c} account={a} can={can} reloadKey={histKey}
+                        onAction={(c, act) => setModal({ c, a: act })}
+                        onCreative={(c, item) => setModal({ c, a: "creative", creative: item })} />
+                    ))}
                   </div>
                 ) : (
                   <p className="text-sm text-muted-fg">{t("Tiada kempen GMV Max dalam 30 hari lalu untuk akaun ini.")}</p>
@@ -810,7 +852,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
       <HistorySection reloadKey={histKey} />
 
       {modal && (
-        <ActionModal c={modal.c} action={modal.a} onClose={() => setModal(null)}
+        <ActionModal c={modal.c} action={modal.a} creative={modal.creative} onClose={() => setModal(null)}
           onDone={() => { reload(); setHistKey((k) => k + 1); }} />
       )}
     </div>

@@ -1890,11 +1890,14 @@ export function ShopConnectCard() {
                   : t("Data dan sejarah kedai dikekalkan — hanya token ditukar.")}
               </p>
               <p className="mt-1.5 text-xs">
-                <b>{t("Belum diberi:")}</b>{" "}
-                {conn.missing_scopes.map((s, i) => (
-                  <span key={s}>{i ? ", " : ""}{t(SHOP_SCOPE_NAME[s] ?? s)} <span className="text-[10px] text-muted-fg">({s})</span></span>
-                ))}
+                <b>{t("Belum diberi:")}</b> {conn.missing_scopes.map((s) => t(SHOP_SCOPE_NAME[s] ?? s)).join(", ")}
               </p>
+              <details className="mt-1 text-xs">
+                <summary className="cursor-pointer text-muted-fg">{t("Lihat {n} ID kebenaran TikTok", { n: conn.missing_scopes.length })}</summary>
+                <ul className="mt-1 space-y-0.5 break-all text-[11px] text-muted-fg">
+                  {conn.missing_scopes.map((s) => <li key={s}>{t(SHOP_SCOPE_NAME[s] ?? s)} — {s}</li>)}
+                </ul>
+              </details>
               <button className="btn mt-2 !py-2" onClick={connect} disabled={!!busy}>
                 {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}{t("Sambung semula")}
               </button>

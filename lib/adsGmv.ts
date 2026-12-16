@@ -13,12 +13,16 @@ import { roiChangesToday } from "@/lib/adsControl";
  *   budget_roi  POST /campaign/gmv_max/update/  budget (account currency) and/or roas_bid (1 decimal)
  *   rename      POST /campaign/gmv_max/update/  campaign_name
  *   auto_budget POST /campaign/gmv_max/update/  auto_budget { enabled, 50–300 %, 1–10 times }
+ *   creative    POST /campaign/gmv_max/creative/update/  REMOVE / ADD one video (status shows after ~20 min)
  *
  * TikTok moves GMV Max on/off to a dedicated endpoint by 28 Feb 2027: statusRequest() is the one
  * place to switch.
  */
-export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget";
-export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget"];
+export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "creative";
+export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget", "creative"];
+
+/** Creative statuses that count as "running" (spending or about to). */
+const RUNNING = new Set(["DELIVERING", "LEARNING", "IN_QUEUE"]);
 
 export type CampaignState = {
   campaign_id: string; advertiser_id: string; store_id: string | null;
@@ -200,11 +204,75 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
     if (!("budget" in after) && !("roas_bid" in after)) throw new Error("Tiada perubahan.");
     return { before, after, warnings, path: "/campaign/gmv_max/update/", body, objectName: s.name, state: s, roiChangesToday: roiToday };
   }
+  if (action === "creative") {
+    const item = String(value?.item_id ?? "");
+    const op = String(value?.op ?? "");
+    if (!/^(\d{5,25}|DEMO-VID-\d+)$/.test(item) || (op !== "REMOVE" && op !== "ADD")) throw new Error("Permintaan tidak sah.");
+    if (s.status !== "ENABLE") throw new Error("Kempen mesti aktif untuk buang atau pulihkan video.");
+    const rows = await db
+      .prepare(
+        `SELECT item_id, item_group_id, title, delivery_status FROM tiktok_gmv_creatives
+          WHERE brand_user_id = ? AND advertiser_id = ? AND campaign_id = ?`
+      )
+      .all<{ item_id: string; item_group_id: string | null; title: string | null; delivery_status: string | null }>(bid, adv, cid);
+    const mine = rows.filter((r) => r.item_id === item);
+    if (!mine.length) throw new Error("Video ini tiada dalam kempen ini.");
+    const status = mine.find((r) => r.delivery_status)?.delivery_status ?? null;
+    const spus = [...new Set(mine.map((r) => r.item_group_id).filter((x): x is string => !!x && x !== "-1"))];
+    if (s.type === "PRODUCT" && !spus.length) throw new Error("Produk bagi video ini belum diketahui — cuba selepas kemas kini seterusnya.");
+    // A change sent in the last 30 min counts as the current status (TikTok shows it after ~20 min).
+    const pend = await db
+      .prepare(
+        `SELECT after->>'creative_op' AS op FROM ads_write_audit
+          WHERE brand_user_id = ? AND platform = 'gmv_max' AND action = 'creative' AND object_id = ?
+            AND after->>'item_id' = ? AND status IN ('ok', 'dry_run') AND at > now() - interval '30 minutes'
+          ORDER BY at DESC LIMIT 1`
+      )
+      .get<{ op: string }>(bid, cid, item);
+    const removed = pend ? pend.op === "REMOVE" : status === "EXCLUDED";
+    if (op === "REMOVE" && removed) throw new Error("Video ini sudah dibuang dari kempen.");
+    if (op === "ADD" && !removed) throw new Error("Hanya video yang dibuang boleh dipulihkan.");
+    if (op === "REMOVE" && (status === "REJECTED" || status === "UNAVAILABLE"))
+      warnings.push("Video ini memang tidak berjalan (ditolak / tidak tersedia) — membuangnya hanya mengemaskan senarai.");
+
+    if (op === "REMOVE") {
+      const perf = await db
+        .prepare(
+          `SELECT item_id, SUM(cost)::float8 AS cost, SUM(gross_revenue)::float8 AS gmv FROM tiktok_gmv_creative_daily
+            WHERE brand_user_id = ? AND advertiser_id = ? AND campaign_id = ? AND item_id NOT IN ('', '-1')
+              AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 6
+            GROUP BY item_id`
+        )
+        .all<{ item_id: string; cost: number; gmv: number }>(bid, adv, cid);
+      const me = perf.find((p) => p.item_id === item);
+      const top = [...perf].sort((a, b) => b.cost - a.cost)[0];
+      if (me && top && top.item_id === item && me.cost > 0)
+        warnings.push("Ini video paling banyak berbelanja dalam 7 hari — membuangnya boleh menurunkan jualan kempen buat sementara.");
+      if (me && me.cost > 0 && s.roas_bid && me.gmv / me.cost >= s.roas_bid)
+        warnings.push("ROAS 7 hari video ini melepasi ROI target — video yang untung biasanya lebih baik dikekalkan.");
+      const othersRunning = new Set(rows.filter((r) => r.item_id !== item && RUNNING.has(String(r.delivery_status))).map((r) => r.item_id));
+      if (status && RUNNING.has(status) && othersRunning.size === 0)
+        warnings.push("Ini satu-satunya video yang sedang berjalan — kempen mungkin berhenti berbelanja sehingga ada video lain.");
+    }
+    warnings.push("TikTok ambil kira-kira 20 minit sebelum status video dikemas kini.");
+    if (s.type === "PRODUCT")
+      warnings.push("Hanya kempen Product yang memilih video secara automatik boleh buang / pulihkan video — jika tidak, TikTok akan menolak.");
+    const title = mine.find((r) => r.title)?.title ?? item;
+    return {
+      before: { creative_status: status ?? "—" },
+      after: { creative_status: op === "REMOVE" ? "EXCLUDED" : "RESTORED", video: title, item_id: item, creative_op: op },
+      warnings, path: "/campaign/gmv_max/creative/update/",
+      body: { ...base, action: op, item_list: [{ item_id: item, ...(s.type === "PRODUCT" ? { spu_id_list: spus } : {}) }] },
+      objectName: s.name, state: s, roiChangesToday: roiToday,
+    };
+  }
   throw new Error("Tindakan tidak dikenali.");
 }
 
 /** Live only: re-read what the write changed. */
 export async function verifyCampaign(token: string, adv: string, cid: string, action: GmvAction): Promise<unknown> {
+  // TikTok updates a creative's status ~20 min later: the detail panel shows it as pending until then.
+  if (action === "creative") return { note: "creative status updates in ~20 min" };
   if (action === "status" || action === "delete") {
     const d = await ttFetch("/gmv_max/campaign/get/", {
       token, bigIntSafe: true,

@@ -203,7 +203,10 @@ function OfficialPreview({ adv, adId }: { adv: string; adId: string }) {
 /** The ids one creative can appear under in TikTok's creative report. */
 const idsOf = (cr: SpCreative) => [cr.material_id, cr.video_id, cr.tiktok_item_id, ...(cr.images ?? [])].filter(Boolean) as string[];
 
-function MetricList({ m, cur }: { m: SpCrMetric | undefined; cur: string }) {
+const pct1 = (v: number | null) => (v == null || !Number.isFinite(v) ? "—" : `${fmtNum(v * 100, 1)}%`);
+
+/** In a card: one "label … value" row each on phones, a 2-column grid from sm up. In the player: VideoStats. */
+function MetricList({ m, cur, card }: { m: SpCrMetric | undefined; cur: string; card?: boolean }) {
   const t = useT();
   if (!m) return <p className="text-xs text-muted-fg">{t("Tiada data 7 hari.")}</p>;
   const items: [string, string][] = [
@@ -215,10 +218,20 @@ function MetricList({ m, cur }: { m: SpCrMetric | undefined; cur: string }) {
     [t("Kos/penukaran"), m.cpa == null ? "—" : money(m.cpa, cur)],
   ];
   if (m.plays) {
-    items.push([t("Tonton 2s / 6s"), `${pct(ratio(m.v2s, m.plays))} / ${pct(ratio(m.v6s, m.plays))}`]);
-    items.push([t("Tonton habis"), pct(ratio(m.p100, m.plays))]);
+    items.push([t("Tonton 2s / 6s"), `${pct1(ratio(m.v2s, m.plays))} / ${pct1(ratio(m.v6s, m.plays))}`]);
+    items.push([t("Tonton habis"), pct1(ratio(m.p100, m.plays))]);
   }
-  return <VideoStats items={items} />;
+  if (!card) return <VideoStats items={items} />;
+  return (
+    <dl className="grid grid-cols-1 gap-y-0.5 text-xs sm:grid-cols-2 sm:gap-x-3 sm:gap-y-1.5">
+      {items.map(([k, v]) => (
+        <div key={k} className="flex min-w-0 items-baseline justify-between gap-2 sm:block">
+          <dt className="truncate text-muted-fg sm:text-[10px] sm:uppercase">{k}</dt>
+          <dd className="shrink-0 font-semibold tabular-nums text-ink sm:truncate">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 type Opened = { v: PlayableVideo; m: SpCrMetric | undefined; note: string } | { images: string[]; title: string; m: SpCrMetric | undefined } | null;
@@ -305,7 +318,7 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
             {t("Kreatif ({on}/{n} hidup)", { on: enabled, n: a.creatives.length })}
             {extra && <span className="font-normal normal-case"> · {t("metrik 7 hari ({from}–{to})", { from: dm(extra.from), to: dm(extra.to) })}</span>}
           </p>
-          <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+          <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3 xl:grid-cols-4">
             {cards.map(({ cr, m }) => {
               const on = cr.status === "ENABLE";
               const last = on && enabled <= 1;
@@ -315,9 +328,9 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
               const kind = cr.tiktok_item_id ? t("Post TikTok") : cr.video_id ? t("Video") : (cr.images?.length ?? 0) > 1 ? t("Karusel") : t("Gambar");
               const openIt = () => (play ? setOpen({ v: play.v, m, note: play.note }) : imgs.length ? setOpen({ images: imgs, title: cr.label, m }) : null);
               return (
-                <div key={cr.material_id || cr.label} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-white">
+                <div key={cr.material_id || cr.label} className="flex min-w-0 flex-row overflow-hidden rounded-lg border border-line bg-white sm:flex-col">
                   <button type="button" onClick={openIt} disabled={!play && !imgs.length}
-                    className="group relative flex aspect-[9/16] max-h-64 w-full items-center justify-center overflow-hidden bg-gradient-to-b from-slate-700 to-slate-900 text-white disabled:cursor-default">
+                    className="group relative flex aspect-[9/16] w-28 shrink-0 items-center justify-center self-start overflow-hidden bg-gradient-to-b from-slate-700 to-slate-900 text-white disabled:cursor-default sm:max-h-64 sm:w-full sm:self-auto">
                     {cover && <img src={cover} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />}
                     {!cover && extra?.demo && (
                       <span aria-hidden="true" className="absolute inset-0 flex items-end bg-gradient-to-br from-primary/80 via-fuchsia-600/70 to-slate-900 p-2">
@@ -339,7 +352,7 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2">
                     <p className="pv line-clamp-2 break-words text-xs font-semibold text-ink" title={cr.label}>{cr.label}</p>
                     <p className="text-[11px] text-muted-fg">{kind}</p>
-                    {extra ? <MetricList m={m} cur={cur} /> : extraLoading ? <p className="text-xs text-muted-fg">{t("Memuatkan metrik…")}</p> : null}
+                    {extra ? <MetricList m={m} cur={cur} card /> : extraLoading ? <p className="text-xs text-muted-fg">{t("Memuatkan metrik…")}</p> : null}
                     <button type="button" className="btn-ghost mt-auto !px-2 !py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100"
                       disabled={!can || !cr.material_id || last} onClick={() => onToggle(cr, on)}>
                       {on ? t("Matikan") : t("Hidupkan")}

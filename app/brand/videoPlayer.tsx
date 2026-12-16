@@ -293,7 +293,7 @@ export function VideoModal({ v, onClose, children, note }: {
         <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="pv text-sm font-extrabold text-ink">@{v.creator || "—"}</p>
+              {v.creator && <p className="pv text-sm font-extrabold text-ink">@{v.creator}</p>}
               <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-fg">{v.title || v.id}</p>
             </div>
             <button ref={closeRef} type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} aria-label={t("Tutup")}>

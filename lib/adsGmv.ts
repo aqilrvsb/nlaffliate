@@ -8,15 +8,15 @@ import { roiChangesToday } from "@/lib/adsControl";
  * GMV Max campaign actions for "Run Iklan GMV": the fresh "before" state of a campaign, validation,
  * ROI-protection warnings and the exact TikTok request. lib/adsWrite.ts runs (or rehearses) it.
  *
- *   status      POST /campaign/status/update/   operation_status ENABLE / DISABLE
- *   delete      POST /campaign/status/update/   operation_status DELETE (typed name required)
+ *   status      POST /campaign/gmv_max/status/update/   operation_status ENABLE / DISABLE
+ *   delete      POST /campaign/gmv_max/status/update/   operation_status DELETE (typed name required)
  *   budget_roi  POST /campaign/gmv_max/update/  budget (account currency) and/or roas_bid (1 decimal)
  *   rename      POST /campaign/gmv_max/update/  campaign_name
  *   auto_budget POST /campaign/gmv_max/update/  auto_budget { enabled, 50–300 %, 1–10 times }
  *   creative    POST /campaign/gmv_max/creative/update/  REMOVE / ADD one video (status shows after ~20 min)
  *
- * TikTok moves GMV Max on/off to a dedicated endpoint by 28 Feb 2027: statusRequest() is the one
- * place to switch.
+ * statusRequest() is the one place that builds on/off/delete. We never send campaign-level
+ * custom_anchor_video_list (sunset 15 Jan 2027) — creatives go through creative/update only.
  */
 export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "creative";
 export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget", "creative"];
@@ -113,9 +113,13 @@ export async function bidRecommend(bid: number, s: CampaignState, identityId?: s
   }
 }
 
-/** Status changes go through here (TikTok's dedicated GMV Max status endpoint replaces this by 28 Feb 2027). */
+/**
+ * Status changes (on / off / delete) use TikTok's dedicated GMV Max endpoint. The legacy
+ * /campaign/status/update/ stops accepting GMV Max campaigns on 28 Feb 2027 (v1.3 deprecation
+ * timeline). Request shape per the v1.3 doc: one campaign_id (string, not an array).
+ */
 export function statusRequest(adv: string, cid: string, op: "ENABLE" | "DISABLE" | "DELETE") {
-  return { path: "/campaign/status/update/", body: { advertiser_id: adv, campaign_ids: [cid], operation_status: op } };
+  return { path: "/campaign/gmv_max/status/update/", body: { advertiser_id: adv, campaign_id: cid, operation_status: op } };
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;

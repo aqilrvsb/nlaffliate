@@ -314,15 +314,18 @@ async function freshToken(bid: number, st: ShopState): Promise<string> {
     }
     throw e;
   }
+  // granted_scopes too (same space-separated format as at connect): if TikTok widens a token's
+  // scopes without a new authorisation, the "Sambung semula" scope check sees it. An empty /
+  // missing list keeps the stored one.
   await db
     .prepare(
       `UPDATE tiktok_shop_connections
           SET access_token_enc = ?, refresh_token_enc = ?, access_expires_at = ?, refresh_expires_at = ?,
-              last_token_refresh_at = now()
+              granted_scopes = COALESCE(?, granted_scopes), last_token_refresh_at = now()
         WHERE brand_user_id = ?`
     )
     .run(encryptToken(t.access_token), encryptToken(t.refresh_token), t.access_expires_at.toISOString(),
-      t.refresh_expires_at.toISOString(), bid);
+      t.refresh_expires_at.toISOString(), t.granted_scopes.length ? t.granted_scopes.join(" ") : null, bid);
   return t.access_token;
 }
 

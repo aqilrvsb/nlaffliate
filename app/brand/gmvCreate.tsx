@@ -59,7 +59,11 @@ function Avatar({ src, name }: { src: string | null; name: string }) {
   );
 }
 
-export function CreateWizard({ accounts, onClose, onDone }: { accounts: GmvAccount[]; onClose: () => void; onDone: () => void }) {
+export function CreateWizard({ accounts, onClose, onDone, initialType }: {
+  accounts: GmvAccount[]; onClose: () => void; onDone: () => void;
+  /** Pre-picked campaign type (the beginner checklist's "Kempen baharu" → PRODUCT). */
+  initialType?: CreateType;
+}) {
   const t = useT();
   const tx = useText();
   const gateText = useGateText();
@@ -67,7 +71,7 @@ export function CreateWizard({ accounts, onClose, onDone }: { accounts: GmvAccou
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   // Step 1
-  const [type, setType] = useState<CreateType>("LIVE");
+  const [type, setType] = useState<CreateType>(initialType ?? "LIVE");
   const [adv, setAdv] = useState(accounts[0]?.advertiser_id ?? "");
   const [stores, setStores] = useState<StoresPayload | null>(null);
   const [storeId, setStoreId] = useState("");

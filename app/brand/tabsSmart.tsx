@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Info, Loader2, Lock, Pause, Pencil, Play, Plug,
   RefreshCw, Search, Send, SlidersHorizontal, X, XCircle, Zap,
@@ -10,7 +10,7 @@ import { useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { SpAccount, SpAd, SpAdgroup, SpCampaign, SpChange, SpDetail, SpMetric, SpPayload, SpReview } from "@/lib/adsSmart";
 import type { SpCreativeExtra } from "@/lib/adsSmartCreative";
-import { ErrorBox, Loading, Note, useJson } from "./kit";
+import { Beginner, ErrorBox, Loading, Note, useJson } from "./kit";
 import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, actionLabel, money } from "./tabsAds";
 import { AdCreatives, TtamLink } from "./smartCreatives";
 import { AccessNote, ProposedNote, ProposalsPanel, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
@@ -110,8 +110,15 @@ function CampaignCard({ c, acc, can, reloadKey, onAct, onReview }: {
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const { beginner } = useContext(Beginner);
+  const [adv, setAdv] = useState(false);
   const per = acc?.per_myr ?? null;
   const base = { adv: c.advertiser_id, currency: c.currency };
+  const rename = (
+    <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "campaign", id: c.campaign_id, name: c.name, action: "rename", current: { name: c.name } })}>
+      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
+    </button>
+  );
   return (
     <div className="rounded-xl border border-line bg-white/60 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -130,11 +137,14 @@ function CampaignCard({ c, acc, can, reloadKey, onAct, onReview }: {
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}
             </button>
           )}
-          <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "campaign", id: c.campaign_id, name: c.name, action: "rename", current: { name: c.name } })}>
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
-          </button>
+          {beginner ? (
+            <button type="button" className={BTN} aria-expanded={adv} onClick={() => setAdv((v) => !v)}>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${adv ? "rotate-180" : ""}`} aria-hidden="true" />{t("Tetapan lanjutan")}
+            </button>
+          ) : rename}
         </div>
       </div>
+      {beginner && adv && <div className="mt-2 flex flex-wrap justify-end gap-1.5 border-t border-line/60 pt-2">{rename}</div>}
       <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Bajet")}</p>

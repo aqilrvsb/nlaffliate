@@ -6,6 +6,7 @@ import { tiktokConfigured } from "@/lib/tiktokAds";
 import { serverLang } from "@/lib/i18nServer";
 import { LangProvider } from "@/lib/lang";
 import BrandShell from "./BrandShell";
+import { getPrefs } from "@/lib/brandPrefs";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -56,9 +57,11 @@ export default async function BrandPage({ searchParams }: { searchParams: Record
          FROM users u WHERE u.id = ?`
     )
     .get<{ ttam: boolean }>(ctx.brandUserId);
+  // Beginner mode is the brand's setting; a granted marketer sees it but cannot change it.
+  const prefs = { ...(await getPrefs(ctx.brandUserId)), can_edit: !ctx.viaMarketer };
   return (
     <LangProvider lang={serverLang(searchParams?.lang)}>
-      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} shopLive={shopLive} ttam={!!tt?.ttam} />
+      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} shopLive={shopLive} ttam={!!tt?.ttam} prefs={prefs} />
     </LangProvider>
   );
 }

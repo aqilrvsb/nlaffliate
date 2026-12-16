@@ -128,6 +128,9 @@ export async function campaignState(bid: number, adv: string, cid: string): Prom
   }
 }
 
+/** TikTok's bid recommendation is cached per campaign (+ LIVE identity) for 6 hours (ads_account_cache). */
+const BIDREC_TTL_MIN = 360;
+
 /** Recommended ROI target + daily budget (TikTok), or a demo suggestion. Null when unavailable. */
 export async function bidRecommend(bid: number, s: CampaignState, identityId?: string | null): Promise<{ roas_bid: number | null; budget: number | null } | null> {
   if (s.source === "demo")
@@ -138,6 +141,17 @@ export async function bidRecommend(bid: number, s: CampaignState, identityId?: s
     .prepare("SELECT access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ? AND NOT demo")
     .get<{ access_token_enc: string | null }>(bid);
   if (!conn?.access_token_enc) return null;
+  const key = `${s.advertiser_id}:bidrec:${s.campaign_id}:${s.type === "LIVE" ? identityId ?? "" : ""}`;
+  const hit = await db
+    .prepare(
+      `SELECT data FROM ads_account_cache
+        WHERE brand_user_id = ? AND advertiser_id = ? AND fetched_at > now() - make_interval(mins => ?)`
+    )
+    .get<{ data: any }>(bid, key, BIDREC_TTL_MIN);
+  if (hit?.data) {
+    const v = typeof hit.data === "string" ? JSON.parse(hit.data) : hit.data;
+    return { roas_bid: v.roas_bid ?? null, budget: v.budget ?? null };
+  }
   try {
     const d = await withTtContext(bid, "ui", 15_000, () =>
       ttFetch("/gmv_max/bid/recommend/", {
@@ -145,7 +159,16 @@ export async function bidRecommend(bid: number, s: CampaignState, identityId?: s
         query: { advertiser_id: s.advertiser_id, store_id: s.store_id, shopping_ads_type: s.type, optimization_goal: "VALUE",
           identity_id: s.type === "LIVE" ? identityId : undefined },
       }));
-    return { roas_bid: d.roas_bid == null ? null : Number(d.roas_bid), budget: d.budget == null ? null : Number(d.budget) };
+    const out = { roas_bid: d.roas_bid == null ? null : Number(d.roas_bid), budget: d.budget == null ? null : Number(d.budget) };
+    // Only a real answer is cached; an error is retried on the next (human) open.
+    await db
+      .prepare(
+        `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
+         ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
+      )
+      .run(bid, key, JSON.stringify(out))
+      .catch(() => null);
+    return out;
   } catch {
     return null;
   }

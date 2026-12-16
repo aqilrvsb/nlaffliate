@@ -41,6 +41,11 @@ export type GmvCampaign = {
   orders_today: number;
   /** SKU orders over the 7-day window (d7) — average order value for the margin layer. */
   orders_d7: number;
+  /**
+   * Learning phase: created, or ROI / budget changed, in the last 72 h → "avoid changes until" this
+   * time (ISO, UTC). From TikTok's change log + our own live writes (demo: rehearsals too). Null = none.
+   */
+  learn_until?: string | null;
   /** TikTok ROI protection today, from our audit log (see lib/roiProtectionRules.ts). */
   protection: ProtStatus | null;
 };
@@ -51,6 +56,8 @@ export type GmvPayload = {
   today: string;
   /** The brand's margin (Profile) → break-even ROI / estimated profit. Null when unset or for a marketer. */
   margin?: Margin | null;
+  /** Currencies of ad accounts with no exchange rate (not counted) — the beginner checklist. */
+  no_rate?: string[];
 };
 
 const mytToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -346,12 +353,45 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     };
   }
 
+  // Learning phase (72 h after a create / ROI / budget change). TikTok's automatic promotion-day
+  // budget raise is not an edit, so it does not start one.
+  const learn = await db
+    .prepare(
+      `SELECT cid, to_char((MAX(at) + interval '72 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS until
+         FROM (
+           SELECT COALESCE(campaign_id, object_id) AS cid, at FROM ads_tt_changelog
+            WHERE brand_user_id = ? AND at > now() - interval '72 hours' AND kind IN ('create', 'roi', 'budget')
+              AND COALESCE(source, '') NOT ILIKE 'promotion day%'
+           UNION ALL
+           SELECT object_id, at FROM ads_write_audit
+            WHERE brand_user_id = ? AND platform = 'gmv_max' AND at > now() - interval '72 hours'
+              AND action IN ('create', 'budget_roi')
+              AND ((status = 'ok' AND mode = 'live') OR (? AND status = 'dry_run'))
+         ) x
+        WHERE cid IS NOT NULL GROUP BY cid`
+    )
+    .all<{ cid: string; until: string }>(bid, bid, demo)
+    .catch(() => [] as { cid: string; until: string }[]);
+  for (const l of learn) {
+    const c = byCamp.get(l.cid);
+    if (c) c.learn_until = l.until;
+  }
+  const noRate = await db
+    .prepare(
+      `SELECT DISTINCT currency FROM tiktok_ads_links
+        WHERE brand_user_id = ? AND link_status = 'no_rate' AND currency IS NOT NULL ORDER BY currency`
+    )
+    .all<{ currency: string }>(bid);
+
   const accounts = await buildAccounts(bid, conn, links, spend7ByAdv);
 
   const order = (c: GmvCampaign) => (c.status === "ENABLE" ? 0 : 1);
   const campaigns = [...byCamp.values()]
     .filter((c) => links.some((l) => l.advertiser_id === c.advertiser_id))
     .sort((a, b) => b.d7.spend - a.d7.spend || order(a) - order(b) || a.name.localeCompare(b.name));
-  return { demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
+  return {
+    demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today,
+    no_rate: demo ? [] : noRate.map((r) => r.currency),
+  };
 }
 

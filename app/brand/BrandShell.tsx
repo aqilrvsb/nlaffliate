@@ -16,7 +16,7 @@ import { LangToggle, useLang, useT, useText } from "@/lib/lang";
 import { PrivacyToggle } from "@/lib/privacy";
 import type { TFn } from "@/lib/i18n";
 import {
-  type AdsLink, type Base, type Col, type Prev, AdsHint, adsLink, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
+  type AdsLink, type Base, type BrandPrefsCtx, type Col, type Prev, AdsHint, Beginner, adsLink, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
   BrandName, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
   useJson, useRange, useWindow, winLabel, type TimeWin,
 } from "./kit";
@@ -166,8 +166,8 @@ function inline(text: string, el: ReactNode) {
 /* ── Shell ──────────────────────────────────────────────────────── */
 
 export default function BrandShell({
-  ctx, catalogue, configured, initialDemo, shopLive = false, ttam = true,
-}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean; ttam?: boolean }) {
+  ctx, catalogue, configured, initialDemo, shopLive = false, ttam = true, prefs,
+}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean; ttam?: boolean; prefs?: BrandPrefsCtx }) {
   const t = useT();
   const router = useRouter();
   const params = useSearchParams();
@@ -390,6 +390,7 @@ export default function BrandShell({
           {WIN_TABS.has(active.key) && <WindowBar />}
 
           <AdsRoleCtx.Provider value={mk ? "marketer" : "brand"}>
+          <Beginner.Provider value={prefs ?? { beginner: true, checklist_hidden: false, can_edit: !mk }}>
           <TtamOn.Provider value={ttam}>
           <BrandName.Provider value={brandLabel}>
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
@@ -417,6 +418,7 @@ export default function BrandShell({
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
           </TtamOn.Provider>
+          </Beginner.Provider>
           </AdsRoleCtx.Provider>
         </div>
         </SyncProgressProvider>

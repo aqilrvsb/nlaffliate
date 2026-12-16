@@ -1,9 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
+  Circle, EyeOff, Hourglass, Lightbulb, Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 import { fmtRM, fmtNum } from "@/lib/format";
@@ -12,7 +13,9 @@ import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsControl";
 import { MY_FEES, aovOf, breakEvenRoi, estProfit, type Margin } from "@/lib/margin";
 import type { SelfChange } from "@/lib/adsSelfChange";
-import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
+import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
+import { Help } from "./help";
+import { advise, fmtMyt, isLearning, safeRoi, type Advice } from "./beginner";
 import { alertDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
 import { CreateWizard } from "./gmvCreate";
@@ -274,9 +277,36 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
   const live = c.status === "ENABLE";
   const target = c.bid_type === "NO_BID" ? null : c.roas_bid;
   const margin = useContext(MarginCtx);
+  const { beginner } = useContext(Beginner);
+  const [adv, setAdv] = useState(false);
+  const [tips, setTips] = useState(false);
   const mg = margin ? campMargin(margin, c) : null;
   const btn = "btn-ghost !px-2.5 !py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
   const off = !can || c.status === "DELETE";
+  const learning = isLearning(c, Date.now());
+  // Everything past on/off + budget & ROI: inline in the expert layout, behind "Tetapan lanjutan" in beginner mode.
+  const advanced = (
+    <>
+      <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "auto_budget")}>
+        <Zap className="h-3.5 w-3.5" aria-hidden="true" />{t("Auto bajet")}
+      </button>
+      {c.bid_type !== "NO_BID" && (
+        <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "promotion_days")}>
+          <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />{t("Hari promosi")}
+        </button>
+      )}
+      <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}>
+        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
+      </button>
+      <button type="button" className={`${btn} !text-red-700`} disabled={off} onClick={() => onAction(c, "delete")}>
+        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
+      </button>
+      <button type="button" className="btn !px-2.5 !py-1.5 text-xs" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        {c.type === "PRODUCT" ? t("Butiran & video") : t("Butiran & LIVE")}
+      </button>
+    </>
+  );
   return (
     <div className="rounded-xl border border-line bg-white/60 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -285,6 +315,14 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
             <TypeChip type={c.type} /><StatusChip s={c.status} />
             <ProtectionChip p={c.protection} />
+            {c.protection && c.protection.state !== "paused" && <Help k="roi_protection" />}
+            {learning && (
+              <span className="chip inline-flex items-center gap-1 bg-sky-100 text-sky-900">
+                <Hourglass className="h-3 w-3" aria-hidden="true" />
+                {t("Fasa belajar — elak ubah sehingga {d} MYT", { d: fmtMyt(c.learn_until!) })}
+                <Help k="learning" />
+              </span>
+            )}
             {c.roi_changes_today > 0 && (
               <span className="chip bg-amber-100 text-amber-900">{t("ROI diubah {n}× hari ini", { n: c.roi_changes_today })}</span>
             )}
@@ -294,7 +332,7 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
           <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm tabular-nums">
             <span><b className="text-ink">{fmtRM(c.today.spend)}</b> <span className="text-xs text-muted-fg">{t("belanja hari ini")}</span></span>
             <span>
-              <span className="text-xs text-muted-fg">{t("ROAS 7 hari")}</span> <b className={roasTone(c.d7.roas, target)}>{fmtRoas(c.d7.roas)}</b>
+              <span className="text-xs text-muted-fg">{t("ROAS 7 hari")}</span> <Help k="roas" /> <b className={roasTone(c.d7.roas, target)}>{fmtRoas(c.d7.roas)}</b>
               {target != null && <span className="text-xs text-muted-fg"> / {t("target")} {roi1(target)}</span>}
             </span>
             {mg?.profit != null && (
@@ -313,26 +351,21 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
           <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "budget_roi")}>
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROI")}
           </button>
-          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "auto_budget")}>
-            <Zap className="h-3.5 w-3.5" aria-hidden="true" />{t("Auto bajet")}
-          </button>
-          {c.bid_type !== "NO_BID" && (
-            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "promotion_days")}>
-              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />{t("Hari promosi")}
-            </button>
-          )}
-          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}>
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
-          </button>
-          <button type="button" className={`${btn} !text-red-700`} disabled={off} onClick={() => onAction(c, "delete")}>
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
-          </button>
-          <button type="button" className="btn !px-2.5 !py-1.5 text-xs" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-            {c.type === "PRODUCT" ? t("Butiran & video") : t("Butiran & LIVE")}
-          </button>
+          {beginner ? (
+            <>
+              <button type="button" className={`${btn} ${tips ? "!border-primary !text-primary" : ""}`} aria-expanded={tips}
+                onClick={() => setTips((v) => !v)} disabled={c.status === "DELETE"}>
+                <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />{t("Apa patut saya buat?")}
+              </button>
+              <button type="button" className={btn} aria-expanded={adv} onClick={() => setAdv((v) => !v)}>
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${adv ? "rotate-180" : ""}`} aria-hidden="true" />{t("Tetapan lanjutan")}
+              </button>
+            </>
+          ) : advanced}
         </div>
       </div>
+      {beginner && adv && <div className="mt-2 flex flex-wrap justify-end gap-1.5 border-t border-line/60 pt-2">{advanced}</div>}
+      {beginner && tips && <AdviceBox c={c} margin={margin} off={off} onAct={(a) => onAction(c, a)} />}
       <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Bajet harian")}</p>
@@ -340,11 +373,13 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
           {c.currency !== "MYR" && c.budget_rm != null && <p className="tabular-nums text-muted-fg">≈ {fmtRM(c.budget_rm)}</p>}
         </div>
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("ROI target")}</p>
-          <p className="tabular-nums text-ink">{c.bid_type === "NO_BID" ? t("Max Delivery") : roi1(c.roas_bid)}</p>
+          <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("ROI target")}<Help k="roi_target" /></p>
+          <p className="flex items-center gap-1 tabular-nums text-ink">
+            {c.bid_type === "NO_BID" ? <>{t("Max Delivery")}<Help k="max_delivery" /></> : roi1(c.roas_bid)}
+          </p>
           {mg && (
-            <p className={`tabular-nums ${mg.under ? "font-semibold text-red-700" : "text-muted-fg"}`}>
-              {mg.be == null ? t("Tiada ROI pulang modal") : t("Pulang modal ≈ {v}", { v: roi1(mg.be) })}
+            <p className={`flex items-center gap-1 tabular-nums ${mg.under ? "font-semibold text-red-700" : "text-muted-fg"}`}>
+              {mg.be == null ? t("Tiada ROI pulang modal") : t("Pulang modal ≈ {v}", { v: roi1(mg.be) })}<Help k="break_even" />
             </p>
           )}
           {mg?.under && mg.be != null && <p className="text-red-700">{t("Target bawah pulang modal")}</p>}
@@ -444,6 +479,104 @@ export function BeforeAfter({ before, after, cur }: { before: Record<string, unk
   );
 }
 
+/* ── Beginner mode: "Apa patut saya buat?" + "Langkah seterusnya" ── */
+
+const ADVICE_TONE: Record<Advice["tone"], string> = {
+  ok: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  info: "border-sky-200 bg-sky-50 text-sky-900",
+  warn: "border-amber-200 bg-amber-50 text-amber-900",
+  bad: "border-red-200 bg-red-50 text-red-900",
+};
+
+/** Rule-based advice for one campaign (app/brand/beginner.ts). Its button only opens the normal confirm flow. */
+function AdviceBox({ c, margin, off, onAct }: { c: GmvCampaign; margin: Margin | null; off: boolean; onAct: (a: "budget_roi" | "status") => void }) {
+  const t = useT();
+  const list = advise(c, margin, Date.now(), { money: (n) => money(n, c.currency), rm: fmtRM });
+  return (
+    <div className="mt-2 space-y-1.5" aria-live="polite">
+      {list.map((a, i) => (
+        <div key={i} className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs ${ADVICE_TONE[a.tone]}`}>
+          <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 basis-48">{t(a.text, a.vars)}</span>
+          {a.act && (
+            <button type="button" className="btn-ghost !bg-white !px-2.5 !py-1 text-xs" disabled={off} onClick={() => onAct(a.act!)}>
+              {a.act === "status" ? t("Aktifkan") : t("Buka Bajet & ROI")}
+            </button>
+          )}
+        </div>
+      ))}
+      <p className="text-[11px] text-muted-fg">{t("Cadangan dari peraturan tetap atas angka kempen ini (bukan AI). Setiap perubahan tetap perlu disahkan.")}</p>
+    </div>
+  );
+}
+
+const STEPS_KEY = "nl-gmv-steps-hidden";
+
+/** Beginner checklist at the top of Run Iklan GMV, from real state. Hidden when all done or "Sembunyi". */
+function NextSteps({ data, margin, can, goTab, onCreate }: {
+  data: GmvPayload; margin: Margin | null; can: boolean; goTab: (k: string) => void; onCreate: (type: "PRODUCT") => void;
+}) {
+  const t = useT();
+  const prefs = useContext(Beginner);
+  const role = useAdsRole();
+  const [hidden, setHidden] = useState(() => {
+    if (prefs.checklist_hidden) return true;
+    try { return !prefs.can_edit && localStorage.getItem(STEPS_KEY) === "1"; } catch { return false; }
+  });
+  if (!prefs.beginner || hidden) return null;
+  const now = Date.now();
+  const until = data.campaigns.filter((c) => isLearning(c, now)).map((c) => c.learn_until!).sort().pop();
+  const small = "btn-ghost !px-2.5 !py-1 text-xs";
+  type Step = { key: string; done: boolean; wait?: boolean; text: string; action?: ReactNode };
+  const steps: Step[] = [
+    { key: "connect", done: data.accounts.length > 0, text: t("Sambung GMV Max + kedai"),
+      action: <button type="button" className={small} onClick={() => goTab("sambungan")}><Plug className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambungan")}</button> },
+    ...(data.no_rate?.length ? [{ key: "fx", done: false, text: t("Tetapkan kadar tukaran untuk akaun {c}", { c: data.no_rate.join(", ") }),
+      action: <a href="/profile#currency" className={small}>{t("Profil")}</a> }] : []),
+    ...(role === "brand" ? [{ key: "margin", done: !!margin, text: t("Isi margin kasar (untuk ROI pulang modal)"),
+      action: <a href="/profile#margin" className={small}>{t("Profil")}</a> }] : []),
+    { key: "product", done: data.campaigns.some((c) => c.type === "PRODUCT" && c.status === "ENABLE"),
+      text: t("Ada sekurang-kurangnya 1 kempen Product GMV Max aktif"),
+      action: <button type="button" className={small} disabled={!can} onClick={() => onCreate("PRODUCT")}><Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Kempen baharu")}</button> },
+    until
+      ? { key: "learn", done: false, wait: true, text: t("Kempen baharu / diubah < 72 jam: biarkan dulu sehingga {d} MYT — fasa belajar", { d: fmtMyt(until) }) }
+      : { key: "learn", done: true, text: t("Tiada kempen dalam fasa belajar") },
+  ];
+  if (steps.every((s) => s.done)) return null;
+  const left = steps.filter((s) => !s.done).length;
+  const hide = () => {
+    setHidden(true);
+    if (prefs.can_edit) {
+      fetch("/api/brand/prefs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ checklist_hidden: true }) }).catch(() => null);
+    } else {
+      try { localStorage.setItem(STEPS_KEY, "1"); } catch { /* private mode */ }
+    }
+  };
+  return (
+    <section className="glass space-y-2 rounded-2xl p-4" aria-label={t("Langkah seterusnya")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-extrabold text-ink">{t("Langkah seterusnya")} <span className="font-normal text-muted-fg">· {t("{n} lagi", { n: left })}</span></h2>
+        <button type="button" className="btn-ghost !px-2.5 !py-1 text-xs" onClick={hide}>
+          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />{t("Sembunyi")}
+        </button>
+      </div>
+      <ol className="space-y-1.5">
+        {steps.map((s, i) => (
+          <li key={s.key} className="flex flex-wrap items-center gap-2 text-sm">
+            {s.done ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-label={t("Selesai")} />
+              : s.wait ? <Hourglass className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+              : <Circle className="h-4 w-4 shrink-0 text-muted-fg" aria-hidden="true" />}
+            <span className={`min-w-0 flex-1 basis-48 ${s.done ? "text-muted-fg line-through decoration-muted-fg/40" : "text-ink"}`}>
+              {i + 1}. {s.text}{s.key === "learn" && s.wait && <> <Help k="learning" /></>}
+            </span>
+            {!s.done && s.action}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /* ── Action modal: form → review → done ─────────────────────────── */
 
 type Rec = {
@@ -476,6 +609,8 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
   const t = useT();
   const tx = useText();
   const gateText = useGateText();
+  const margin = useContext(MarginCtx);
+  const { beginner } = useContext(Beginner);
   const [phase, setPhase] = useState<"form" | "review" | "done">("form");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -500,6 +635,22 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
   const [pdRanges, setPdRanges] = useState<{ start: string; end: string }[]>([]);
   // "Saya faham" tick when this change ends today's ROI protection (a warning, never a block).
   const [ack, setAck] = useState(false);
+  // Beginner mode: the same tick for an ROI target below break-even (margin set).
+  const [ackBe, setAckBe] = useState(false);
+  // TikTok's recommended ROI was raised to break-even + 10 % (margin set) — say why.
+  const [bumped, setBumped] = useState<{ r: number; b: number; v: number } | null>(null);
+  const beNow = margin ? breakEvenRoi(margin, aovOf(c.d7.gmv, c.orders_d7)) : null;
+  /** TikTok's ROI, raised to max(recommended, break-even × 1.1) when it would lose money. */
+  const safeRec = (r: number) => (margin && beNow != null && r < beNow ? Math.max(r, safeRoi(beNow)) : r);
+  /** Fill the Bajet & ROI fields from TikTok's recommendation (only values that differ from now). */
+  const applyRec = (rc: NonNullable<Rec["recommend"]>, st: Rec["state"]) => {
+    if (rc.budget != null && rc.budget !== st.budget) setBudget(String(rc.budget));
+    if (st.bid_type !== "NO_BID" && rc.roas_bid != null) {
+      const v = safeRec(rc.roas_bid);
+      setBumped(v !== rc.roas_bid && beNow != null ? { r: rc.roas_bid, b: beNow, v } : null);
+      if (st.roas_bid == null || Math.round(v * 10) !== Math.round(st.roas_bid * 10)) setRoiT(String(v));
+    }
+  };
   // Boost session form.
   const [spu, setSpu] = useState(session?.products[0]?.spu ?? "");
   const [sBudget, setSBudget] = useState("");
@@ -512,7 +663,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
     try {
       const { ok, d } = await postAction({ ...ids, step: "preview", value: v });
       if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menyemak perubahan."));
-      setValue(v); setPv(d); setAck(false); setPhase("review");
+      setValue(v); setPv(d); setAck(false); setAckBe(false); setPhase("review");
     } catch (e: any) {
       setErr(e?.message || t("Gagal menyemak perubahan."));
     } finally {
@@ -534,6 +685,8 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
         if (gone) return;
         if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal memuatkan data."));
         setRec(d);
+        // Beginner mode: start from TikTok's recommendation (raised to break-even + 10 % if it would lose money).
+        if (beginner && action === "budget_roi" && (d as Rec).recommend) applyRec((d as Rec).recommend!, (d as Rec).state);
         const pd = (d as Rec).state.promotion_days;
         if (pd) {
           setPdOn(pd.is_enabled || !pd.custom.length);
@@ -595,7 +748,9 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
   };
 
   const cur = rec?.state.currency ?? pv?.currency ?? c.currency;
-  const margin = useContext(MarginCtx);
+  // The reviewed ROI target is below break-even (margin set) → beginner mode asks for "Saya faham".
+  const afterRoi = pv && "roas_bid" in pv.after ? Number(pv.after.roas_bid) : NaN;
+  const beUnderPv = !!margin && afterRoi > 0 && (beNow == null || afterRoi < beNow);
   const danger = action === "delete" || (action === "status" && c.status === "ENABLE") || (action === "creative" && creative?.op === "REMOVE")
     || action === "session_delete";
   const noForm = action === "status" || action === "creative" || action === "session_delete";
@@ -639,7 +794,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
           <div className="min-w-0">
-            <p className="font-extrabold text-ink">{title}</p>
+            <p className="flex items-center gap-1 font-extrabold text-ink">{title}{action === "promotion_days" && <Help k="promotion_days" />}</p>
             <p className="pv break-words text-xs text-muted-fg">{c.name}</p>
             {creative && <p className="pv mt-0.5 line-clamp-2 break-words text-xs text-ink">{t("Video")}: {creative.title || creative.item_id}</p>}
             {session?.title && <p className="pv mt-0.5 line-clamp-2 break-words text-xs text-ink">{session.kind === "creative_boost" ? t("Video") : t("Produk")}: {session.title}</p>}
@@ -663,15 +818,30 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                       <p className="font-bold tabular-nums text-ink">{money(rec.state.budget, cur)}</p>
                     </div>
                     <div className="rounded-lg bg-slate-50 px-3 py-2">
-                      <p className="text-xs text-muted-fg">{t("ROI target sekarang")}</p>
+                      <p className="flex items-center gap-1 text-xs text-muted-fg">{t("ROI target sekarang")}<Help k="roi_target" /></p>
                       <p className="font-bold tabular-nums text-ink">{rec.state.bid_type === "NO_BID" ? t("Max Delivery") : roi1(rec.state.roas_bid)}</p>
                       {margin && (
-                        <p className="text-xs tabular-nums text-muted-fg">
-                          {(() => { const be = breakEvenRoi(margin, aovOf(c.d7.gmv, c.orders_d7)); return be == null ? t("Tiada ROI pulang modal") : t("Pulang modal ≈ {v}", { v: roi1(be) }); })()}
+                        <p className="flex items-center gap-1 text-xs tabular-nums text-muted-fg">
+                          {beNow == null ? t("Tiada ROI pulang modal") : t("Pulang modal ≈ {v}", { v: roi1(beNow) })}<Help k="break_even" />
                         </p>
                       )}
                     </div>
                   </div>
+                  {recommend && (recommend.budget != null || (rec.state.bid_type !== "NO_BID" && recommend.roas_bid != null)) && (
+                    <button type="button" className="btn-ghost w-full justify-center !py-2 text-xs" onClick={() => applyRec(recommend, rec.state)}>
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      {rec.state.bid_type === "NO_BID" || recommend.roas_bid == null
+                        ? t("Guna cadangan TikTok (bajet {b})", { b: money(recommend.budget, cur) })
+                        : recommend.budget == null
+                          ? t("Guna cadangan TikTok (ROI {r})", { r: roi1(safeRec(recommend.roas_bid)) })
+                          : t("Guna cadangan TikTok (ROI {r}, bajet {b})", { r: roi1(safeRec(recommend.roas_bid)), b: money(recommend.budget, cur) })}
+                    </button>
+                  )}
+                  {bumped && (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      {t("Cadangan TikTok ROI {r} bawah pulang modal ≈ {b} — diisi {v} (pulang modal + 10%).", { r: roi1(bumped.r), b: roi1(bumped.b), v: roi1(bumped.v) })}
+                    </p>
+                  )}
                   <label className="block">
                     <span className="label">{t("Bajet harian baharu ({c})", { c: cur })}</span>
                     <input className="input" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)}
@@ -681,11 +851,16 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                         {t("Disyorkan TikTok: {v} — guna", { v: money(recommend.budget, cur) })}
                       </button>
                     )}
+                    {rec.state.budget != null && rec.state.budget > 0 && budget.trim() !== "" && Number(budget) > rec.state.budget * 1.5 && (
+                      <span className="mt-1.5 block rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        {t("Naik sedikit demi sedikit (≤30% sehari) supaya TikTok tak ulang fasa belajar.")}
+                      </span>
+                    )}
                   </label>
                   {rec.state.bid_type !== "NO_BID" && (
                     <label className="block">
                       <span className="label">{t("ROI target baharu (1 titik perpuluhan)")}</span>
-                      <input className="input" inputMode="decimal" value={roiT} onChange={(e) => setRoiT(e.target.value)}
+                      <input className="input" inputMode="decimal" value={roiT} onChange={(e) => { setRoiT(e.target.value); setBumped(null); }}
                         placeholder={rec.state.roas_bid != null ? roi1(rec.state.roas_bid) : ""} />
                       {recommend?.roas_bid != null && (
                         <button type="button" className="mt-1 text-xs font-semibold text-primary underline" onClick={() => setRoiT(String(recommend.roas_bid))}>
@@ -702,7 +877,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                     <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">{t("Max Delivery tidak dilindungi ROI protection.")}</p>
                   ) : (
                     <div className={`space-y-0.5 rounded-lg px-3 py-2 text-xs ${typed?.loses ? "border-2 border-red-300 bg-red-50 text-red-900" : "bg-amber-50 text-amber-900"}`}>
-                      <p className="font-semibold">{t("Perlindungan ROI")} · {t("Perubahan ROI hari ini: {n}", { n: rec.roi_changes_today })}</p>
+                      <p className="flex flex-wrap items-center gap-1 font-semibold">{t("Perlindungan ROI")}<Help k="roi_protection" /> · {t("Perubahan ROI hari ini: {n}", { n: rec.roi_changes_today })}</p>
                       {typed?.loses ? (
                         <>
                           <p className="font-bold">{t("Perubahan ini akan menggugurkan ROI protection hari ini")}</p>
@@ -919,6 +1094,12 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
               {margin && "roas_bid" in pv.after && Number(pv.after.roas_bid) > 0 && (
                 <BelowBreakEven m={margin} c={c} roi={Number(pv.after.roas_bid)} />
               )}
+              {beginner && beUnderPv && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-red-900">
+                  <input type="checkbox" className="h-4 w-4" checked={ackBe} onChange={(e) => setAckBe(e.target.checked)} />
+                  {t("Saya faham — kempen ini dijangka rugi pada ROI target ini")}
+                </label>
+              )}
               {pv.recommend && ("roas_bid" in pv.after || "budget" in pv.after) && (
                 <p className="text-xs text-muted-fg">
                   {t("Cadangan TikTok")}: ROI {roi1(pv.recommend.roas_bid)} · {t("Bajet harian")} {money(pv.recommend.budget, cur)}
@@ -1015,7 +1196,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
             <>
               {!noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setPhase("form"); setErr(""); }}>{t("Kembali")}</button>}
               {noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>}
-              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed || pv?.access?.decision === "deny" || (!!pv?.protection?.loses && !ack)} onClick={commit}>
+              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed || pv?.access?.decision === "deny" || (!!pv?.protection?.loses && !ack) || (beginner && beUnderPv && !ackBe)} onClick={commit}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {commitText(pv?.access, action === "delete" ? t("Sahkan padam") : action === "session_delete" ? t("Sahkan tamat") : t("Sahkan"), t)}
               </button>
@@ -1258,6 +1439,8 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const [modal, setModal] = useState<{ c: GmvCampaign; a: Action; creative?: CreativePick; session?: SessionPick } | null>(null);
   const [histKey, setHistKey] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [createType, setCreateType] = useState<"LIVE" | "PRODUCT" | undefined>(undefined);
+  const prefs = useContext(Beginner);
   const clog = useChangelogSync(() => { reload(); setHistKey((k) => k + 1); });
 
   // Default: campaigns that are on or spent in the last 7 days (old paused ones behind "Tunjuk semua").
@@ -1279,6 +1462,10 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
     <MarginCtx.Provider value={margin}>
     <div className="space-y-4">
       <ModeBanner mode={data.mode} demo={data.demo} />
+      {role === "marketer" && (
+        <p className="text-xs text-muted-fg">{prefs.beginner ? t("Mod pemula: hidup (tetapan brand)") : t("Mod pemula: mati (tetapan brand)")}</p>
+      )}
+      <NextSteps data={data} margin={margin} can={can} goTab={goTab} onCreate={(ty) => { setCreateType(ty); setCreating(true); }} />
       <GateCard gate={data.gate} goTab={goTab} />
       <SelfChangeBanner reloadKey={histKey} />
       <ProposalsPanel platform="gmv_max" onChanged={() => { reload(); setHistKey((k) => k + 1); }} />
@@ -1309,7 +1496,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
             <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={reload} disabled={loading}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
             </button>
-            <button type="button" className="btn !px-3 !py-1.5 text-xs" onClick={() => setCreating(true)} disabled={!can}
+            <button type="button" className="btn !px-3 !py-1.5 text-xs" onClick={() => { setCreateType(undefined); setCreating(true); }} disabled={!can}
               title={!can ? t("Kawalan iklan dikunci") : t("Cipta kempen GMV Max baharu")}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Kempen baharu")}
             </button>
@@ -1375,7 +1562,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
       <HistorySection reloadKey={histKey} />
 
       {creating && (
-        <CreateWizard accounts={data.accounts} onClose={() => setCreating(false)}
+        <CreateWizard accounts={data.accounts} initialType={createType} onClose={() => setCreating(false)}
           onDone={() => { reload(); setHistKey((k) => k + 1); }} />
       )}
       {modal && (

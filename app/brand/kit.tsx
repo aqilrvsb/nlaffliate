@@ -51,6 +51,13 @@ export const adsLink = (d: Base | null | undefined): AdsLink =>
   ({ linked: !!d?.connection, picked: !!d?.ads_picked, no_rate: d?.ads_no_rate ?? [] });
 /** The brand has TTAM (non-GMV-Max) spend in the last 90 days, or is a demo login; else TTAM is hidden. */
 export const TtamOn = createContext(true);
+/**
+ * "Mod pemula" (Profile; ON by default): simpler action rows, bigger (?) help, the "Langkah seterusnya"
+ * checklist and extra confirmations. can_edit = the brand itself (a granted marketer only sees it).
+ * No provider = expert layout.
+ */
+export type BrandPrefsCtx = { beginner: boolean; checklist_hidden: boolean; can_edit: boolean };
+export const Beginner = createContext<BrandPrefsCtx>({ beginner: false, checklist_hidden: true, can_edit: false });
 /** The brand's catalogue name(s) — the marketer tables' "Brand" column. */
 export const BrandName = createContext("");
 export const useBrandName = () => useContext(BrandName);

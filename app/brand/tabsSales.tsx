@@ -3,6 +3,7 @@
 import { useContext, useState, type ReactNode } from "react";
 import { Wallet, TrendingUp, Gauge, ShoppingBag, Eye, Layers, Search, Megaphone, Store, PackageSearch, AlertTriangle } from "lucide-react";
 import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
+import { Help, type HelpKey } from "./help";
 import type { GrowthRadar } from "@/lib/growthRadar";
 import { useT } from "@/lib/lang";
 import {
@@ -492,14 +493,15 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
 }
 
 /** One radar number: value, whether it meets TikTok's condition (red) or not (green), and the limit. */
-function RadarTile({ Icon, label, term, value, bad, state, sub }: {
-  Icon: any; label: string; term?: string; value: string; bad: boolean | null; state: string | null; sub: ReactNode;
+function RadarTile({ Icon, label, term, value, bad, state, sub, help }: {
+  Icon: any; label: string; term?: string; value: string; bad: boolean | null; state: string | null; sub: ReactNode; help?: HelpKey;
 }) {
   return (
     <div className="glass min-w-0 rounded-2xl p-4">
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span>{label}</span>
         {term && <span className="font-normal normal-case tracking-normal">({term})</span>}
+        {help && <Help k={help} />}
       </p>
       <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl">{value}</p>
       {state && <p className={`text-xs font-semibold ${bad == null ? "text-amber-800" : bad ? "text-red-700" : "text-emerald-700"}`}>{state}</p>}
@@ -540,7 +542,7 @@ function GrowthRadarCard() {
           bad={r.gmv_over} state={r.gmv_over == null ? null : r.gmv_over ? t("Melebihi had") : t("Bawah had")}
           sub={!r.shop_linked ? t("Kedai belum disambung")
             : <>{limit}{r.shop_days < 30 ? <> · {t("{n} hari data", { n: r.shop_days })}</> : null}</>} />
-        <RadarTile Icon={Gauge} label={t("Kadar iklan")} term="take rate" value={r.take_rate != null ? pct(r.take_rate) : "—"}
+        <RadarTile Icon={Gauge} label={t("Kadar iklan")} term="take rate" help="take_rate" value={r.take_rate != null ? pct(r.take_rate) : "—"}
           bad={r.take_under}
           state={r.take_under != null ? (r.take_under ? t("Bawah 5%") : t("5% atau lebih"))
             : r.take_rate != null && r.uncounted.length

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { fmtRM } from "@/lib/format";
 import SyncHealthSection, { type AlertLog, type HealthRow } from "./SyncHealth";
+import ApiUsageCard, { LimitAlertList } from "./ApiUsage";
+import type { LimitAlert } from "@/lib/apiUsage";
 
 type Row = {
   brand_user_id: number; brand: string; staff_id: string | null; advertiser_id: string; advertiser_name: string | null;
@@ -45,6 +47,7 @@ export default function DataCheckTab() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [health, setHealth] = useState<HealthRow[]>([]);
   const [alertLog, setAlertLog] = useState<AlertLog[]>([]);
+  const [apiAlerts, setApiAlerts] = useState<LimitAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [brand, setBrand] = useState("all");
@@ -63,6 +66,7 @@ export default function DataCheckTab() {
       setRuns(d.runs ?? []);
       setHealth(d.health ?? []);
       setAlertLog(d.alertLog ?? []);
+      setApiAlerts(d.apiAlerts ?? []);
     } catch (e: any) {
       setError(String(e?.message || e));
     } finally {
@@ -89,7 +93,12 @@ export default function DataCheckTab() {
 
   return (
     <section className="space-y-4">
+      <LimitAlertList alerts={apiAlerts} />
       <SyncHealthSection health={health} alertLog={alertLog} loading={loading} />
+
+      <div className="border-t border-line pt-4">
+        <ApiUsageCard />
+      </div>
 
       <div className="flex flex-wrap items-start justify-between gap-2 border-t border-line pt-4">
         <div className="min-w-0">

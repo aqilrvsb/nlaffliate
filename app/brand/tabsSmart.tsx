@@ -13,7 +13,7 @@ import { ErrorBox, Loading, Note, useJson } from "./kit";
 import { BeforeAfter, GateCard, HistorySection, ModeBanner, StatusChip, actionLabel, money } from "./tabsAds";
 
 /**
- * "Run Iklan Smart+": Upgraded Smart+ campaigns (Leads, Traffic, community interaction, video
+ * "Run Iklan TTAM" (tab key run-smart): Upgraded Smart+ campaigns (Leads, Traffic, community interaction, video
  * views, reach) of the brand's ad accounts. Campaign → ad group → ad → creative, each with
  * human-click actions: pause / enable, budget, rename, creative on/off, appeal a rejected ad.
  * Every action is preview → confirm → commit through lib/adsWrite.ts (dry_run = log only).
@@ -68,7 +68,7 @@ function MetricBlock({ label, m, cur, per }: { label: string; m: SpMetric; cur: 
       <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{label}</p>
       <p className="tabular-nums text-ink">Spend {money(m.spend, cur)}{rm != null && <span className="text-muted-fg"> ≈ {fmtRM(rm)}</span>}</p>
       <p className="tabular-nums text-ink">{t("Hasil")} {fmtNum(m.results)} · {t("Kos/hasil")} {m.cpr == null ? "—" : money(m.cpr, cur)}</p>
-      <p className="tabular-nums text-muted-fg">{t("Tera")} {fmtNum(m.impressions)} · {t("Klik")} {fmtNum(m.clicks)} · CTR {pct(m.ctr)}</p>
+      <p className="tabular-nums text-muted-fg">{t("Paparan")} {fmtNum(m.impressions)} · {t("Klik")} {fmtNum(m.clicks)} · CTR {pct(m.ctr)}</p>
     </div>
   );
 }
@@ -587,10 +587,11 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
   const locked = !data.demo && !data.scope.ok;
   return (
     <div className="space-y-4">
+      <p className="text-sm font-semibold text-muted-fg">{t("Iklan TikTok Ads Manager (Smart+) — Leads, Traffic, Interaksi, Tontonan video, Capaian")}</p>
       <ModeBanner mode={data.mode} demo={data.demo} />
       <div className="flex items-start gap-2 rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
         <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <p>{t("Smart+ di sini untuk iklan bukan-Shop: Leads, Traffic, Interaksi komuniti, Tontonan video dan Capaian. Smart+ tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Run Iklan GMV.")}</p>
+        <p>{t("Iklan TTAM di sini ialah kempen Smart+ bukan-Shop. Ia tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Run Iklan GMV.")}</p>
       </div>
       <GateCard gate={data.gate} goTab={goTab} />
 
@@ -604,8 +605,8 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
       ) : locked ? (
         <div className="glass rounded-2xl p-6 text-center">
           <Lock className="mx-auto mb-3 h-8 w-8 text-amber-600" aria-hidden="true" />
-          <p className="font-semibold text-ink">{t("Kempen Smart+ belum boleh dibaca")}</p>
-          <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Token TikTok akaun iklan ini dibuat sebelum kebenaran Smart+ diluluskan. Sambung semula akaun iklan TikTok untuk melihat dan mengurus kempen Smart+.")}</p>
+          <p className="font-semibold text-ink">{t("Kempen TTAM belum boleh dibaca")}</p>
+          <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Token TikTok akaun iklan ini dibuat sebelum kebenaran Smart+ diluluskan. Sambung semula akaun iklan TikTok untuk melihat dan mengurus kempen TTAM.")}</p>
           <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Sambung semula")}</button>
         </div>
       ) : (
@@ -633,7 +634,7 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
 
           {(hidden > 0 || showAll) && (
             <div className="flex flex-wrap items-center gap-2 text-sm text-muted-fg">
-              <span>{showAll ? t("Semua kempen Smart+ ditunjukkan.") : t("Ditunjukkan: kempen aktif atau berbelanja dalam 7 hari. {n} kempen lain disembunyikan.", { n: hidden })}</span>
+              <span>{showAll ? t("Semua kempen TTAM ditunjukkan.") : t("Ditunjukkan: kempen aktif atau berbelanja dalam 7 hari. {n} kempen lain disembunyikan.", { n: hidden })}</span>
               <button type="button" className="btn-ghost !px-3 !py-1 text-xs" onClick={() => setShowAll((v) => !v)}>
                 {showAll ? t("Aktif / 7 hari sahaja") : t("Tunjuk {n} kempen lain", { n: hidden })}
               </button>
@@ -648,7 +649,7 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
               <section key={a.advertiser_id} className="glass space-y-3 rounded-2xl p-4">
                 <div>
                   <p className="pv break-words text-base font-extrabold text-ink">{a.advertiser_name}</p>
-                  <p className="text-xs text-muted-fg">ID {a.advertiser_id} · {a.currency} · {t("{n} kempen Smart+", { n: total })}</p>
+                  <p className="text-xs text-muted-fg">ID {a.advertiser_id} · {a.currency} · {t("{n} kempen TTAM", { n: total })}</p>
                 </div>
                 {a.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{t("Tidak dapat membaca akaun ini")}: {tx(a.error)}</p>}
                 {list.length > 0 && (
@@ -664,7 +665,7 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
             );
           })}
           {!data.campaigns.length && !data.accounts.some((a) => a.error) && (
-            <div className="glass rounded-2xl p-6 text-center text-sm text-muted-fg">{t("Tiada kempen Smart+ dalam akaun iklan yang dipilih.")}</div>
+            <div className="glass rounded-2xl p-6 text-center text-sm text-muted-fg">{t("Tiada kempen TTAM dalam akaun iklan yang dipilih.")}</div>
           )}
           <Note>{t("Spend, hasil, tera dan klik dari laporan TikTok Ads (BASIC). Hasil ikut objektif kempen (contoh: leads, klik, tontonan). Data dibaca terus dari TikTok dan disimpan sementara 3 minit.")}</Note>
         </>

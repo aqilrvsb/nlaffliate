@@ -101,7 +101,7 @@ const BOTTOM: TabDef[] = [
   { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
   { key: "ringkasan", label: "Ringkasan", icon: Gauge, dated: true },
   { key: "run-gmv", label: "Run Iklan GMV", icon: Rocket },
-  { key: "run-smart", label: "Run Iklan Smart+", icon: Sparkles },
+  { key: "run-smart", label: "Run Iklan TTAM", icon: Sparkles },
   { key: "sambungan", label: "Sambungan", icon: Plug },
   { key: "affiliate-report", label: "Affiliate", icon: ClipboardList, dated: true },
 ];

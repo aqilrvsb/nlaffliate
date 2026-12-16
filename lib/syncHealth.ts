@@ -226,10 +226,10 @@ export async function pruneHealth(): Promise<void> {
     .catch(() => null);
 }
 
-/** Open alerts (admin badge). */
+/** Open alerts (admin badge): sync alerts + TikTok API limit alerts (lib/apiUsage.ts). */
 export async function openAlertCount(): Promise<number> {
   const r = await db
-    .prepare("SELECT COUNT(*)::int AS n FROM sync_alerts WHERE resolved_at IS NULL")
+    .prepare("SELECT ((SELECT COUNT(*) FROM sync_alerts WHERE resolved_at IS NULL) + (SELECT COUNT(*) FROM tt_limit_alerts WHERE resolved_at IS NULL))::int AS n")
     .get<{ n: number }>()
     .catch(() => null);
   return r?.n ?? 0;

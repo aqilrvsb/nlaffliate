@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import db from "@/lib/db";
+import { getSetting, setSetting } from "@/lib/settings";
 
 /**
  * TikTok rate limits, shared by the Marketing API (ads) and Shop API clients.
@@ -45,25 +46,106 @@ export function withTtContext<T>(bid: number, lane: TtLane, budgetMs: number, fn
 }
 const currentCtx = (): TtCtx => ctxStore.getStore() ?? { bid: 0, lane: "ui", deadline: Date.now() + 15_000 };
 
-/* ── Shared budget per endpoint group (tt_rate_acquire in Postgres) ──
- * ads:report — TikTok caps /gmv_max/report/get/ per app (all brands together) at 240/min and
- * 8/s on the Basic tier; we stay under it. tierCaps[t]: tier t may start a call only while the
- * group's last-60 s count is below it (so live always has the top 30 of the minute);
- * ownCaps[t]: tier t's own last-60 s count (repair at most 60/min).
- * shop:analytics — our own cap, above today's peak; TikTok has not limited it so far. */
+/* ── Safety fuses (tt_rate_acquire in Postgres) ──
+ * Real work runs as fast as it needs. Each TikTok limit has ONE fuse at 95% of the official
+ * figure, because a refusal (40100) suspends that endpoint for ~5 minutes for every brand.
+ * Tier order (live > ui > sync > history > repair) only matters once a fuse is reached: waiting
+ * calls are then granted lowest tier first. Marketing API, Advanced tier (approved 17 Dec 2026):
+ * 20 QPS / 1,200 QPM / 1,728,000 QPD per app. /gmv_max/report/get/ has its own endpoint cap,
+ * last measured at 240/min / 8/s (Basic) — treated as the limit until real demand proves more.
+ * The three Marketing API groups share the app fuse: report + write + other ≤ 1,140/min, 19/s.
+ * shop:analytics — no documented TikTok limit; our cap stays at 600/min, 10/s.
+ * A refusal on ads:report lowers that fuse by 10% (settings "tt_fuse", read every 30 s); the
+ * admin "Penggunaan API" card shows and resets it. */
 type Group = { perMin: number; perSec: number; tierCaps: number[]; ownCaps: number[] };
+export const TT_LIMITS = {
+  app: { perMin: 1200, perSec: 20, perDay: 1_728_000 },
+  report: { perMin: 240, perSec: 8 },
+} as const;
+const FUSE = 0.95;
+const fuse = (n: number) => Math.floor(n * FUSE);
+const flat = (n: number) => [n, n, n, n];
+const fused = (perMin: number, perSec: number): Group => ({ perMin, perSec, tierCaps: flat(perMin), ownCaps: flat(perMin) });
+const APP_MIN = fuse(TT_LIMITS.app.perMin);          // 1,140
+const APP_SEC = fuse(TT_LIMITS.app.perSec);          // 19
+const REPORT_MIN = fuse(TT_LIMITS.report.perMin);    // 228
+const REPORT_SEC = fuse(TT_LIMITS.report.perSec);    // 7
+const WRITE_MIN = 30, WRITE_SEC = 2;
+export const QPD_FUSE = fuse(TT_LIMITS.app.perDay);  // 1,641,600
 export const GROUPS: Record<string, Group> = {
-  "ads:report": { perMin: 200, perSec: 6, tierCaps: [200, 170, 120, 120], ownCaps: [200, 200, 200, 60] },
-  "shop:analytics": { perMin: 600, perSec: 10, tierCaps: [600, 540, 400, 400], ownCaps: [600, 600, 600, 120] },
-  // Ads WRITES (lib/adsWrite.ts): only human clicks, top priority, at most 30 a minute app-wide.
-  "ads:write": { perMin: 30, perSec: 2, tierCaps: [30, 30, 30, 30], ownCaps: [30, 30, 30, 30] },
+  "ads:report": fused(REPORT_MIN, REPORT_SEC),
+  // Ads WRITES (lib/adsWrite.ts): only human clicks, at most 30 a minute app-wide.
+  "ads:write": fused(WRITE_MIN, WRITE_SEC),
+  // Every other Marketing API call: what is left of the app fuse.
+  "ads:other": fused(APP_MIN - REPORT_MIN - WRITE_MIN, APP_SEC - REPORT_SEC - WRITE_SEC),
+  "shop:analytics": fused(600, 10),
 };
 /** Marketing API write endpoints (…/create/, …/update/, …/status/update/, …/delete/, …/appeal/). */
 const ADS_WRITE_RX = /\/(create|update|delete|appeal)\/$/;
 const groupOf = (api: TtApi, endpoint: string): string | null =>
   api === "ads" && endpoint === "/gmv_max/report/get/" ? "ads:report"
     : api === "ads" && ADS_WRITE_RX.test(endpoint) ? "ads:write"
+    : api === "ads" ? "ads:other"
     : api === "shop" && endpoint.startsWith("/analytics/") ? "shop:analytics" : null;
+
+/* Fuse overrides (settings "tt_fuse" = {"ads:report": {"perMin": …, "perSec": …, "at": ISO, "why": …}}). */
+type FuseOverride = { perMin: number; perSec: number; at: string; why: string };
+let overrides: Record<string, FuseOverride> = {};
+let overridesRead = 0;
+async function readOverrides(force = false): Promise<Record<string, FuseOverride>> {
+  if (force || Date.now() - overridesRead > 30_000) {
+    overridesRead = Date.now();
+    try {
+      const v = await getSetting("tt_fuse");
+      overrides = v ? JSON.parse(v) : {};
+    } catch {
+      /* keep the last known */
+    }
+  }
+  return overrides;
+}
+/** The group's fuse now (base, or the override). */
+export async function groupConfig(grp: string): Promise<Group> {
+  const o = (await readOverrides())[grp];
+  return o && o.perMin > 0 && o.perSec > 0 ? fused(o.perMin, o.perSec) : GROUPS[grp];
+}
+export async function fuseOverrides() {
+  return readOverrides(true);
+}
+/** TikTok refused a fused report call: lower that fuse by 10% (at most every 10 min, never under 100/min). */
+async function lowerFuse(grp: string) {
+  if (grp !== "ads:report") return;
+  const cur = await readOverrides(true);
+  const o = cur[grp];
+  if (o && Date.now() - Date.parse(o.at) < 10 * 60_000) return;
+  const g = await groupConfig(grp);
+  const next = { ...cur, [grp]: { perMin: Math.max(100, Math.floor(g.perMin * 0.9)), perSec: Math.max(2, Math.floor(g.perSec * 0.9)),
+    at: new Date().toISOString(), why: "40100" } };
+  await setSetting("tt_fuse", JSON.stringify(next)).catch(() => null);
+  overrides = next;
+}
+export async function resetFuse(grp: string) {
+  const cur = { ...(await readOverrides(true)) };
+  delete cur[grp];
+  await setSetting("tt_fuse", JSON.stringify(cur));
+  overrides = cur;
+}
+
+/* QPD guard: today's Marketing API calls (UTC day), read at most once a minute per instance. At
+ * 95% of the daily quota only live / brand-page calls go on. */
+let dayCalls = { at: 0, n: 0 };
+async function overDailyQuota(api: TtApi, tier: number): Promise<boolean> {
+  if (api !== "ads" || tier === 0) return false;
+  if (Date.now() - dayCalls.at > 60_000) {
+    dayCalls.at = Date.now();
+    const r = await db
+      .prepare("SELECT COALESCE(SUM(n), 0)::int AS n FROM tiktok_api_calls WHERE api = 'ads' AND minute >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'")
+      .get<{ n: number }>()
+      .catch(() => null);
+    if (r) dayCalls.n = Number(r.n) || 0;
+  }
+  return dayCalls.n >= QPD_FUSE;
+}
 /** Longest a call waits for its turn (the caller's own deadline may cut it shorter). */
 const MAX_QUEUE_WAIT: Record<number, number> = { 0: 25_000, 1: 30_000, 2: 40_000, 3: 40_000 };
 
@@ -261,7 +343,8 @@ export async function ttLimited<T>(
     const until = await cooledUntil(api, scope);
     if (until > Date.now()) throw new RateLimited();
     // Every attempt (retries too) takes its turn in the shared budget.
-    if (grp) await acquire(grp, GROUPS[grp], currentCtx());
+    if (await overDailyQuota(api, TIER[currentCtx().lane])) throw new RateLimited();
+    if (grp) await acquire(grp, await groupConfig(grp), currentCtx());
     await pace(`${api}:app`, APP_GAP);
     if (scope) await pace(`${api}:${scope}`, SCOPE_GAP);
     let r: Awaited<ReturnType<typeof call>>;
@@ -276,6 +359,7 @@ export async function ttLimited<T>(
     await maybeFlush();
     if (!r.limited) return r.value;
     await countHit(api);
+    if (grp) await lowerFuse(grp);
     if (attempt >= MAX_RETRIES) {
       await cool(api, scope, r.retryAfter ?? DEFAULT_COOL_S);
       throw new RateLimited();

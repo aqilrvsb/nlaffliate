@@ -8,6 +8,7 @@ import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
 import { evaluateAlerts, pruneHealth, recordSync } from "@/lib/syncHealth";
+import { evaluateApiLimits, rollupUsage } from "@/lib/apiUsage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -409,6 +410,8 @@ async function handle(req: Request) {
   if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   // Sync health: stale / token alerts (admin → Semakan Data → Kesihatan Sync).
   if (!isWorker && kind === "full") await evaluateAlerts("full");
+  // TikTok API limits: owner alert + daily usage summary (admin → Penggunaan API).
+  if (!isWorker && kind === "full") { await flushApiCalls(); await evaluateApiLimits(); await rollupUsage().catch(() => null); }
   if (!isWorker && kind === "live") await evaluateAlerts("live", await brandsOnAir().catch(() => []));
   const others = await Promise.all(spawned);
   await flushApiCalls();

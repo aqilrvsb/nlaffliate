@@ -26,6 +26,6 @@ export async function GET(req: Request) {
     }
     return NextResponse.json(await loadSmartControl(ctx.brandUserId), { headers: { "Cache-Control": "no-store" } });
   } catch {
-    return NextResponse.json({ error: t("Tidak dapat membaca kempen Smart+.") }, { status: 500 });
+    return NextResponse.json({ error: t("Tidak dapat membaca kempen TTAM.") }, { status: 500 });
   }
 }

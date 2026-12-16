@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { openAlertCount } from "@/lib/syncHealth";
+import { limitAlerts } from "@/lib/apiUsage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,5 +84,6 @@ export async function GET(req: Request) {
          FROM tiktok_recon_runs r JOIN users u ON u.id = r.brand_user_id ORDER BY u.name`
     )
     .all();
-  return NextResponse.json({ count, alerts: alertsOpen, spend: badSpend?.n ?? 0, rows, runs, health, alertLog });
+  const apiAlerts = await limitAlerts();
+  return NextResponse.json({ count, alerts: alertsOpen, spend: badSpend?.n ?? 0, rows, runs, health, alertLog, apiAlerts });
 }

@@ -8,6 +8,7 @@ import { serverLang, serverT } from "@/lib/i18nServer";
 import { aggUsable, brandCached, memoBrand } from "@/lib/brandCache";
 import { liveTargets, pairRooms, pairSpend } from "@/lib/brandAgg";
 import type { TFn } from "@/lib/i18n";
+import { livePacing } from "@/lib/livePacing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -112,7 +113,9 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                 ) AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at`
       )
       .get<{ at: string | null }>(bid, bid, bid);
-    extra = { pulled_at: p?.at ?? null };
+    // M8 pacing chips (budget / RM0 / ROI / asset / Max Delivery end): synced data; never blocks the wall.
+    const pacing = await livePacing(bid).catch(() => []);
+    extra = { pulled_at: p?.at ?? null, pacing };
   } else if (view === "report") {
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");

@@ -32,6 +32,8 @@ import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import { AdsRoleCtx } from "./adsAccessUi";
+import { type PaceChip, paceChips, paceIndex } from "./livePace";
+import type { Pacing } from "@/lib/livePacing";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -480,7 +482,7 @@ function useTick(ms: number) {
 function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
   const t = useT();
   const today = todayMY();
-  const ads = useJson<RoomsResp & { pulled_at?: string | null }>("/api/brand/data?view=live");
+  const ads = useJson<RoomsResp & { pulled_at?: string | null; pacing?: Pacing[] }>("/api/brand/data?view=live");
   const shopRes = useShop<LivesResp>("lives", today, today);
   const acts = useJson<Base & { rows: Action[] }>(`/api/brand/stats?view=actions&from=${today}&to=${today}`);
   const reloadAds = ads.reload, reloadShop = shopRes.reload, reloadActs = acts.reload;
@@ -540,6 +542,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
   const shop = shopRes.data?.shop?.shop_id ? shopRes.data : null;
   const lives = useMemo(() => shop?.rows ?? [], [shop]);
   const rooms = useMemo(() => data?.rooms ?? [], [data]);
+  const pace = useMemo(() => paceIndex(data?.pacing), [data]);
   const now = nowWall();
 
   // Merge GMV Max rooms (ONGOING) with the shop's on-air LIVEs: one card per LIVE. A LIVE leaves the
@@ -670,12 +673,14 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-          {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} acts={cardActs(c)} />)}
+          {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} acts={cardActs(c)}
+            pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)} />)}
         </div>
       )}
 
       <div className="space-y-1">
-        {withAds && <Note>{t("Spend, GMV & ROAS terus dari GMV Max (masa hampir nyata); LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
+        {withAds && <Note>{t("Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
+        {withAds && <Note>{t("Cip amaran pada kad hanya memberitahu (tiada perubahan dibuat): bajet lebih 80%, RM0 iklan 20+ min, ROI bawah 90% sasaran, iklan tak sampai LIVE, Max Delivery tanpa masa tamat. Tekan cip untuk sebab.")}</Note>}
         <Note>{t("Halaman ini bertanya TikTok setiap 60 saat semasa dibuka (sekali seminit setiap brand); semasa ada LIVE, data juga ditarik setiap 2 minit di latar.")}</Note>
         <Note>{t("LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.")}</Note>
       </div>
@@ -702,7 +707,9 @@ function Flash({ value, children }: { value: number | null | undefined; children
 const AD_IDLE_MS = 10 * 60_000;
 
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[] }) {
+function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
+  c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
+}) {
   const t = useT();
   const [tip, setTip] = useState<string | null>(null);
   const secs = (wallMs(nowWall()) - wallMs(c.started)) / 1000;
@@ -747,8 +754,15 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
           : <span className="chip bg-yellow-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-yellow-800">{t("Tiada iklan")}</span>)}
         {c.demo && <span className="chip bg-amber-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-amber-800">{t("DEMO")}</span>}
       </div>
-      {(acts.length > 0 || ad) && (
+      {(acts.length > 0 || ad || pace.length > 0) && (
         <div className="mt-1 flex flex-wrap gap-1">
+          {pace.map((p) => (
+            <button key={p.key} type="button" onClick={() => setTip((v) => (v === `p-${p.key}` ? null : `p-${p.key}`))} title={p.tip}
+              aria-expanded={tip === `p-${p.key}`}
+              className={`chip cursor-pointer !px-1.5 !py-0 text-xs lg:text-[10px] font-semibold ${p.red ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>
+              <AlertTriangle className="mr-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{p.label}
+            </button>
+          ))}
           {ad && (
             <button type="button" onClick={() => setTip((v) => (v === "ad" ? null : "ad"))} title={ad.tip} aria-expanded={tip === "ad"}
               className={`chip cursor-pointer !px-1.5 !py-0 text-xs lg:text-[10px] font-semibold ${ad.cls}`}>
@@ -765,7 +779,11 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
         </div>
       )}
       {tip === "ad" && ad && <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink">{ad.tip}</p>}
-      {tip && tip !== "ad" && (() => {
+      {tip?.startsWith("p-") && (() => {
+        const p = pace.find((x) => `p-${x.key}` === tip);
+        return p ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink">{p.tip}</p> : null;
+      })()}
+      {tip && tip !== "ad" && !tip.startsWith("p-") && (() => {
         const a = acts.find((x) => x.badge === tip);
         return a ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink"><b>{a.kind}</b> — {a.action}</p> : null;
       })()}
@@ -781,6 +799,7 @@ function WallTile({ c, withAds, loading, acts = [] }: { c: WallCard & { leaving?
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
         {withAds && cell("ROAS", r ? fmtRoas(r.roi) : "—", r?.roi)}
       </dl>
+      {withAds && r && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       <div className="mt-auto flex items-center justify-between gap-1 pt-1">
         <p className="text-xs lg:text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>

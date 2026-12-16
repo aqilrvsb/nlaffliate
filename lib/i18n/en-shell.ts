@@ -187,7 +187,27 @@ export const EN_SHELL: Record<string, string> = {
   "Memuat…": "Loading…",
   "LIVE beriklan GMV Max muncul serta-merta; LIVE tanpa iklan muncul dalam ~5 minit dari TikTok Shop (GMV-nya keluar selepas LIVE tamat).": "LIVEs with GMV Max ads show up right away; LIVEs without ads show up from TikTok Shop within ~5 minutes (their GMV arrives after the LIVE ends).",
   "LIVE muncul dalam ~5 minit dari TikTok Shop (GMV-nya keluar selepas LIVE tamat).": "LIVEs show up from TikTok Shop within ~5 minutes (their GMV arrives after the LIVE ends).",
-  "Spend, GMV & ROAS terus dari GMV Max (masa hampir nyata); LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.": "Spend, GMV & ROAS come straight from GMV Max (near real time); LIVEs without ads come from TikTok Shop — their GMV updates after the LIVE ends.",
+  // M8 LIVE pacing
+  "Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.":
+    "Ad Spend & ROAS come from TikTok's GMV Max report (lag ~30 min); GMV comes from Seller Center. LIVEs without ads come from TikTok Shop — their GMV updates after the LIVE ends.",
+  "Cip amaran pada kad hanya memberitahu (tiada perubahan dibuat): bajet lebih 80%, RM0 iklan 20+ min, ROI bawah 90% sasaran, iklan tak sampai LIVE, Max Delivery tanpa masa tamat. Tekan cip untuk sebab.":
+    "Warning chips on the cards only notify (nothing is changed): budget over 80%, RM0 ad spend for 20+ min, ROI below 90% of target, ads not reaching the LIVE, Max Delivery with no end time. Tap a chip for the reason.",
+  "iklan: lag ~30 min": "ads: ~30 min lag",
+  "RM0 iklan {n} min": "RM0 ads {n} min",
+  "LIVE sudah {n} minit tetapi spend iklan masih RM0. Semak bajet, baki akaun iklan dan status kempen \"{c}\".":
+    "The LIVE has run {n} minutes but ad spend is still RM0. Check the budget, the ad account balance and the status of campaign \"{c}\".",
+  "Bajet habis": "Budget used up",
+  "Kempen \"{c}\" sudah guna {s} daripada bajet harian {b} ({p}%). Iklan berhenti bila bajet habis.":
+    "Campaign \"{c}\" has used {s} of its {b} daily budget ({p}%). Ads stop when the budget runs out.",
+  "Bajet {p}%": "Budget {p}%",
+  "ROI {x} < sasaran {y}": "ROI {x} < target {y}",
+  "ROI LIVE ini {x}, bawah 90% daripada sasaran {y} (spend {s}).": "This LIVE's ROI is {x}, below 90% of the {y} target (spend {s}).",
+  "Max Delivery tanpa masa tamat": "Max Delivery, no end time",
+  "Kempen \"{c}\" guna Max Delivery tanpa masa tamat: ia terus belanja sehingga bajet habis. Tetapkan masa tamat di TikTok Ads Manager.":
+    "Campaign \"{c}\" uses Max Delivery with no end time: it keeps spending until the budget runs out. Set an end time in TikTok Ads Manager.",
+  "Iklan tak sampai LIVE": "Ads not reaching LIVE",
+  "Kempen LIVE GMV Max \"{c}\" ON, tetapi TikTok belum kaitkan iklan dengan LIVE ini (Ads Manager: \"Asset is not available\"). Pastikan host LIVE pada akaun TikTok kempen itu.":
+    "LIVE GMV Max campaign \"{c}\" is ON, but TikTok has not linked its ads to this LIVE (Ads Manager: \"Asset is not available\"). Make sure the host is LIVE on that campaign's TikTok account.",
   "Halaman ini bertanya TikTok setiap 60 saat semasa dibuka (sekali seminit setiap brand); semasa ada LIVE, data juga ditarik setiap 2 minit di latar.": "While open, this page asks TikTok every 60 seconds (once a minute per brand); while a LIVE is on air, data is also pulled every 2 minutes in the background.",
   "LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.": "Ended LIVEs: see LIVE Report or Organic & Ad LIVEs.",
   "Buka LIVE di TikTok": "Open the LIVE on TikTok",

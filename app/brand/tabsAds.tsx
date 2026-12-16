@@ -79,24 +79,32 @@ function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => void }) {
   const t = useT();
   const tx = useText();
   if (gate.allowed) return null;
-  const scope = gate.reasonKey === "scope";
+  const steps = gate.blockers?.length ? gate.blockers : [{ key: gate.reasonKey ?? "", reason: gate.reason ?? "" }];
+  const many = steps.length > 1;
   return (
-    <div className="glass flex flex-wrap items-center gap-3 rounded-2xl p-4">
-      <Lock className={`h-5 w-5 shrink-0 ${gate.reasonKey === "kill" ? "text-red-600" : "text-amber-600"}`} aria-hidden="true" />
-      <div className="min-w-0 flex-1">
-        <p className="font-semibold text-ink">{scope ? t("Kawalan iklan dikunci") : t("Kawalan iklan belum boleh digunakan")}</p>
-        <p className="text-sm text-muted-fg">{tx(gate.reason)}</p>
-      </div>
-      {(scope || gate.reasonKey === "no_conn") && (
-        <button type="button" className="btn" onClick={() => goTab("sambungan")}>
-          <Plug className="h-4 w-4" aria-hidden="true" />{scope ? t("Sambung semula") : t("Buka Sambungan")}
-        </button>
-      )}
-      {gate.reasonKey === "toggle" && (
-        <Link className="btn touch-link" href="/profile">
-          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />{t("Buka Profil")}
-        </Link>
-      )}
+    <div className="glass space-y-3 rounded-2xl p-4">
+      <p className="flex items-center gap-2 font-semibold text-ink">
+        <Lock className={`h-5 w-5 shrink-0 ${gate.reasonKey === "kill" ? "text-red-600" : "text-amber-600"}`} aria-hidden="true" />
+        {gate.reasonKey === "scope" ? t("Kawalan iklan dikunci") : t("Kawalan iklan belum boleh digunakan")}
+      </p>
+      {many && <p className="text-sm text-muted-fg">{t("Selesaikan {n} langkah ini:", { n: steps.length })}</p>}
+      <ol className="space-y-2">
+        {steps.map((s, i) => (
+          <li key={s.key} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white/60 px-3 py-2">
+            <span className="min-w-0 flex-1 text-sm text-ink">{many && <b>{i + 1}. </b>}{tx(s.reason)}</span>
+            {(s.key === "scope" || s.key === "no_conn") && (
+              <button type="button" className="btn !py-1.5 text-xs" onClick={() => goTab("sambungan")}>
+                <Plug className="h-4 w-4" aria-hidden="true" />{s.key === "scope" ? t("Sambung semula") : t("Buka Sambungan")}
+              </button>
+            )}
+            {s.key === "toggle" && (
+              <Link className="btn touch-link !py-1.5 text-xs" href="/profile">
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />{t("Buka Profil")}
+              </Link>
+            )}
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -133,7 +141,13 @@ function AccountHeader({ a, count }: { a: GmvAccount; count: number }) {
         </p>
         <p className="text-lg font-extrabold tabular-nums text-ink" title={a.info_error ?? undefined}>{money(a.balance, a.currency)}</p>
         {a.currency !== "MYR" && a.balance_rm != null && <p className="text-xs text-muted-fg">≈ {fmtRM(a.balance_rm)}</p>}
-        <span className={`chip mt-1 ${daysTone(a.days_left)}`}>{daysText(a.days_left, t)}</span>
+        {a.balance == null ? (
+          <p className="mt-1 max-w-xs text-xs text-muted-fg">{t("Baki tidak dapat dibaca — sambung semula akaun iklan untuk melihatnya.")}</p>
+        ) : a.balance_note === "zero_spending" ? (
+          <p className="mt-1 max-w-xs text-xs text-muted-fg">{t("TikTok laporkan baki 0 tetapi akaun ini masih berbelanja — dana mungkin dari kredit atau Business Center. Semak baki di TikTok Ads Manager.")}</p>
+        ) : (
+          <span className={`chip mt-1 ${daysTone(a.days_left)}`}>{daysText(a.days_left, t)}</span>
+        )}
         <p className="mt-0.5 text-xs text-muted-fg">{t("purata belanja 7 hari {v}/hari", { v: fmtRM(a.avg7_rm) })}</p>
       </div>
     </div>
@@ -518,7 +532,7 @@ function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: A
               )}
               {pv.source !== "tiktok" && (
                 <p className="text-xs text-muted-fg">
-                  {pv.source === "demo" ? t("Nilai \"sebelum\" ialah data demo.") : t("Nilai \"sebelum\" dari data segerak terakhir (bukan bacaan terus TikTok).")}
+                  {pv.source === "demo" ? t("Nilai \"sebelum\" ialah data demo.") : t("Nilai \"sebelum\" dari data kemas kini terakhir (bukan bacaan terus TikTok).")}
                 </p>
               )}
               <details className="rounded-lg border border-line px-3 py-2 text-xs">
@@ -731,13 +745,13 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
             <div className="flex flex-wrap items-center gap-2 text-sm text-muted-fg">
               <span>{showAll ? t("Semua kempen 30 hari ditunjukkan.") : t("Ditunjukkan: kempen aktif atau berbelanja dalam 7 hari. {n} kempen lain disembunyikan.", { n: hidden })}</span>
               <button type="button" className="btn-ghost !px-3 !py-1 text-xs" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? t("Aktif / 7 hari sahaja") : t("Tunjuk semua kempen")}
+                {showAll ? t("Aktif / 7 hari sahaja") : t("Tunjuk {n} kempen lain", { n: hidden })}
               </button>
             </div>
           )}
 
           {!data.demo && !data.scope.ok && (
-            <Note>{t("Senarai kempen dari data segerak terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.")}</Note>
+            <Note>{t("Senarai kempen dari data kemas kini terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.")}</Note>
           )}
 
           {data.accounts.map((a) => {
@@ -755,7 +769,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
               </section>
             );
           })}
-          <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Hari ini dikemas kini setiap kali segerak.")}</Note>
+          <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap ~10 minit.")}</Note>
         </>
       )}
 
@@ -778,19 +792,36 @@ export function AdsBalanceChips({ goTab }: { goTab: (k: string) => void }) {
     const id = setInterval(reload, 5 * 60_000);
     return () => clearInterval(id);
   }, [reload]);
-  const list = (data?.accounts ?? []).filter((a) => a.balance != null);
+  // Accounts that spend (all of them when none spent in 7 days).
+  const all = data?.accounts ?? [];
+  const list = all.some((a) => a.avg7_rm > 0) ? all.filter((a) => a.avg7_rm > 0) : all;
   if (!list.length) return null;
+  const muted = "chip !py-1 bg-slate-100 text-slate-700";
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {list.map((a) => (
-        <button key={a.advertiser_id} type="button" onClick={() => goTab("run-gmv")}
-          className={`chip !py-1 ${daysTone(a.days_left)}`} title={t("Baki akaun iklan · purata belanja 7 hari {v}/hari", { v: fmtRM(a.avg7_rm) })}>
-          <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
-          <span className="tabular-nums">{money(a.balance, a.currency)}</span>
-          <span>· {daysText(a.days_left, t)}</span>
-        </button>
-      ))}
+      {list.map((a) =>
+        a.balance == null ? (
+          <button key={a.advertiser_id} type="button" onClick={() => goTab("sambungan")} className={muted}>
+            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
+            <span>· {t("Baki: sambung semula untuk lihat")}</span>
+          </button>
+        ) : a.balance_note === "zero_spending" ? (
+          <button key={a.advertiser_id} type="button" onClick={() => goTab("run-gmv")} className={muted}
+            title={t("TikTok laporkan baki 0 tetapi akaun ini masih berbelanja — dana mungkin dari kredit atau Business Center. Semak baki di TikTok Ads Manager.")}>
+            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
+            <span>· {t("Baki: semak di TikTok Ads Manager")}</span>
+          </button>
+        ) : (
+          <button key={a.advertiser_id} type="button" onClick={() => goTab("run-gmv")}
+            className={`chip !py-1 ${daysTone(a.days_left)}`} title={t("Baki akaun iklan · purata belanja 7 hari {v}/hari", { v: fmtRM(a.avg7_rm) })}>
+            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
+            <span className="tabular-nums">{money(a.balance, a.currency)}</span>
+            <span>· {daysText(a.days_left, t)}</span>
+          </button>
+        ))}
     </div>
   );
 }

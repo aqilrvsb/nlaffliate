@@ -6,7 +6,7 @@ export const EN_SERVER: Record<string, string> = {
   "Brand ini tiada dalam kumpulan anda.": "This brand is not in your group.",
   "Tarikh tidak sah.": "Invalid date.",
   "View tidak sah.": "Invalid view.",
-  "Segerak gagal.": "Sync failed.",
+  "Kemas kini gagal.": "Sync failed.",
 
   // ── Run Iklan GMV / ads control (lib/adsGmv.ts, lib/adsWrite.ts) ──
   "Tidak dapat membaca kempen GMV Max.": "Could not read GMV Max campaigns.",
@@ -109,14 +109,14 @@ export const EN_SERVER: Record<string, string> = {
   "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.":
     "Waiting for TikTok app approval — connecting opens as soon as it is approved.",
   "Akaun iklan tidak sah.": "Invalid ad account.",
-  "Segerak sedang berjalan atau belum bersambung.": "A sync is already running, or nothing is connected yet.",
+  "Kemas kini sedang berjalan atau belum bersambung.": "A sync is already running, or nothing is connected yet.",
 
   // ── /api/tiktok-shop/* ──
   "Menunggu konfigurasi app TikTok Shop — sambungan akan dibuka sebaik siap.":
     "Waiting for the TikTok Shop app setup — connecting opens as soon as it is ready.",
   "Kedai tidak sah.": "Invalid shop.",
   "TikTok Shop belum disambung.": "TikTok Shop not connected yet.",
-  "Segerak sedang berjalan — cuba sebentar lagi.": "Sync in progress — try again shortly.",
+  "Kemas kini sedang berjalan — cuba sebentar lagi.": "Sync in progress — try again shortly.",
   "1 hari": "1 day",
   "{n} hari": "{n} days",
   "1 LIVE": "1 LIVE",
@@ -152,7 +152,7 @@ export const EN_SERVER: Record<string, string> = {
   "masa tamat": "timed out",
   "Brand ini bukan akaun DEMO.": "This brand is not a SAMPLE DATA account.",
   "Kedai tidak layak GMV Max (store/list)": "Shop not eligible for GMV Max (store/list)",
-  "Aplikasi TikTok Shop NL Affiliate Army telah dikemas kini — sila sambung semula TikTok Shop supaya segerak diteruskan.":
+  "Aplikasi TikTok Shop NL Affiliate Army telah dikemas kini — sila sambung semula TikTok Shop supaya kemas kini diteruskan.":
     "The NL Affiliate Army TikTok Shop app has been updated — please reconnect TikTok Shop so syncing can continue.",
   "Tiada token TikTok Shop — sila sambung semula.": "No TikTok Shop token — please reconnect.",
   "Kebenaran TikTok Shop tamat — sila sambung semula di tab Sambungan.":

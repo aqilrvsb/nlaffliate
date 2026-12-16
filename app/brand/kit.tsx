@@ -379,7 +379,7 @@ export function AdsHint({ goTab, linked: linkedProp }: { goTab?: (k: string) => 
     <p className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line bg-white/60 px-4 py-2 text-sm text-muted-fg">
       <Info className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
       {linked
-        ? t("GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan disegerak.")
+        ? t("GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan dikemas kini.")
         : t("Spend & ROAS keluar selepas GMV Max disambung.")}
       {goTab && (
         <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
@@ -396,7 +396,7 @@ export function AdsOnly({ goTab, linked }: { goTab: (k: string) => void; linked?
   return (
     <div className="glass rounded-2xl p-8 text-center">
       <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-      <p className="font-semibold text-ink">{linked ? t("Tersedia selepas akaun iklan GMV Max dipilih & disegerak") : t("Tersedia selepas GMV Max disambung")}</p>
+      <p className="font-semibold text-ink">{linked ? t("Tersedia selepas akaun iklan GMV Max dipilih & dikemas kini") : t("Tersedia selepas GMV Max disambung")}</p>
       <p className="mb-4 text-sm text-muted-fg">
         {t("Tab ini ialah data iklan GMV Max (kempen, spend, ROAS). Data TikTok Shop anda ada di tab LIVE, Sales, Produk & Kreatif dan Overall.")}
       </p>
@@ -415,7 +415,7 @@ export function SyncStamp({ c }: { c: Connection | null }) {
     <span className="inline-flex items-center gap-1 text-xs text-muted-fg">
       <Clock className="h-3.5 w-3.5" aria-hidden="true" />
       {t("Data TikTok dikemas kini {at}", { at: at ? `${at.slice(11, 16)} (${fmtDate(at.slice(0, 10))})` : "—" })}
-      {c.last_sync_ok === false && <span className="ml-1 text-danger">{t("· segerak terakhir ada ralat")}</span>}
+      {c.last_sync_ok === false && <span className="ml-1 text-danger">{t("· kemas kini terakhir ada ralat")}</span>}
     </span>
   );
 }

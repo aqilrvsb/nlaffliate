@@ -11,7 +11,7 @@ import {
 
 /** Shown on Sambungan when a connection's tokens belong to another (older) TikTok Shop app. */
 export const SHOP_APP_CHANGED =
-  "Aplikasi TikTok Shop NL Affiliate Army telah dikemas kini — sila sambung semula TikTok Shop supaya segerak diteruskan.";
+  "Aplikasi TikTok Shop NL Affiliate Army telah dikemas kini — sila sambung semula TikTok Shop supaya kemas kini diteruskan.";
 
 /**
  * Phase 2 sync: TikTok Shop analytics → tiktok_shop_* tables.

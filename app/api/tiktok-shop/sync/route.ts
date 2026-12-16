@@ -32,7 +32,7 @@ async function summary(bid: number, t0: string): Promise<Summary> {
   return r ?? { days: 0, daily: 0, lives: 0, hours: 0, products: 0, videos: 0 };
 }
 
-/** "Segerak sekarang" for the TikTok Shop card — answers with what was updated. */
+/** "Kemas kini sekarang" for the TikTok Shop card — answers with what was updated. */
 export async function POST() {
   const t = serverT();
   const ctx = await getBrandContext();
@@ -48,8 +48,8 @@ export async function POST() {
   const t0 = (await db.prepare("SELECT now()::text AS t").get<{ t: string }>())?.t ?? new Date().toISOString();
   const r = await syncShop(ctx.brandUserId, 45_000);
   await flushApiCalls();
-  if (r.skipped) return NextResponse.json({ ok: true, busy: true, note: t("Segerak sedang berjalan — cuba sebentar lagi.") });
-  if (!r.ok) return NextResponse.json({ error: serverText(r.error) || t("Segerak gagal.") }, { status: 502 });
+  if (r.skipped) return NextResponse.json({ ok: true, busy: true, note: t("Kemas kini sedang berjalan — cuba sebentar lagi.") });
+  if (!r.ok) return NextResponse.json({ error: serverText(r.error) || t("Kemas kini gagal.") }, { status: 502 });
   const s = await summary(ctx.brandUserId, t0);
   const records = s.daily + s.lives + s.hours + s.products + s.videos;
   // "1 …" keys only so English reads "1 day" / "1 LIVE" (BM text is identical either way).

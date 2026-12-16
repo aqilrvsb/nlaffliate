@@ -107,7 +107,11 @@ export async function scopeOk(bid: number, platform: Platform, force = false): P
   return { ok, code, message, checked_at: new Date().toISOString() };
 }
 
-export type Gate = { allowed: boolean; mode: WriteMode; demo: boolean; reason: string | null; reasonKey: string | null };
+export type Gate = {
+  allowed: boolean; mode: WriteMode; demo: boolean; reason: string | null; reasonKey: string | null;
+  /** Everything still in the way (e.g. reconnect AND the Profile switch), first = reason. */
+  blockers: { key: string; reason: string }[];
+};
 
 /** Everything that must be true before a write (shown in the UI as the lock reason). */
 export async function writeGate(bid: number, platform: Platform): Promise<Gate> {
@@ -116,15 +120,18 @@ export async function writeGate(bid: number, platform: Platform): Promise<Gate> 
     .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean }>(bid);
   const demo = !!conn?.demo;
-  const no = (reasonKey: string, reason: string): Gate => ({ allowed: false, mode, demo, reason, reasonKey });
+  const no = (reasonKey: string, reason: string): Gate => ({ allowed: false, mode, demo, reason, reasonKey, blockers: [{ key: reasonKey, reason }] });
   if (!conn) return no("no_conn", "Sambung akaun iklan TikTok dahulu di tab Sambungan.");
   if (mode === "off") return no("mode_off", "Kawalan iklan dimatikan di pelayan.");
   if (await killSwitchOn()) return no("kill", "Admin telah menghentikan semua kawalan iklan buat sementara.");
-  // A token without the scope can't be helped by the switch: ask for the reconnect first.
+  // Brand-side steps: list both, reconnect first (the switch alone can't help a token without the scope).
+  const blockers: Gate["blockers"] = [];
   if (!demo && !(await scopeOk(bid, platform)).ok)
-    return no("scope", "Token TikTok ini belum ada kebenaran kawalan iklan — sila sambung semula akaun iklan TikTok.");
-  if (!(await brandAdsControl(bid)).enabled) return no("toggle", "Hidupkan \"Benarkan kawalan iklan\" di Profil dahulu.");
-  return { allowed: true, mode, demo, reason: null, reasonKey: null };
+    blockers.push({ key: "scope", reason: "Token TikTok ini belum ada kebenaran kawalan iklan — sila sambung semula akaun iklan TikTok." });
+  if (!(await brandAdsControl(bid)).enabled)
+    blockers.push({ key: "toggle", reason: "Hidupkan \"Benarkan kawalan iklan\" di Profil dahulu." });
+  if (blockers.length) return { allowed: false, mode, demo, reason: blockers[0].reason, reasonKey: blockers[0].key, blockers };
+  return { allowed: true, mode, demo, reason: null, reasonKey: null, blockers: [] };
 }
 
 export type Actor = { id: number; name: string; role: string };

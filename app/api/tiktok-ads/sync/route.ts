@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** "Segerak sekarang" — sync every ticked ad account of this brand now (idle ones too). */
+/** "Kemas kini sekarang" — sync every ticked ad account of this brand now (idle ones too). */
 export async function POST() {
   const t = serverT();
   const ctx = await getBrandContext();
@@ -16,7 +16,7 @@ export async function POST() {
   const r = await syncBrand(ctx.brandUserId, 45_000, "full", { force: true });
   await flushApiCalls();
   if (r.skipped)
-    return NextResponse.json({ ok: true, note: t("Segerak sedang berjalan atau belum bersambung.") });
-  if (!r.ok) return NextResponse.json({ error: serverText(r.error) || t("Segerak gagal.") }, { status: 502 });
+    return NextResponse.json({ ok: true, note: t("Kemas kini sedang berjalan atau belum bersambung.") });
+  if (!r.ok) return NextResponse.json({ error: serverText(r.error) || t("Kemas kini gagal.") }, { status: 502 });
   return NextResponse.json({ ok: true, rooms: r.rooms });
 }

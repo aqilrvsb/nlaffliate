@@ -248,17 +248,17 @@ function ShopStamp({ shop, to, uses, dataTo }: { shop: ShopConn; to?: string; us
         {shop.demo && <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}</span>}
         <span>· {t("data sehingga")} <b className="text-ink">{latest ? fmtDate(latest) : "—"}</b> (TikTok T+1)</span>
         {shop.last_sync_at && <span>· {t("dikemas kini")} {shop.last_sync_at.slice(11, 16)}</span>}
-        {shop.last_sync_ok === false && <span className="text-danger">· {t("segerak terakhir ada ralat")}</span>}
+        {shop.last_sync_ok === false && <span className="text-danger">· {t("kemas kini terakhir ada ralat")}</span>}
         {failed.length > 0 && (
           <span className="text-amber-700" title={tx(shop.last_error)}>
-            · {t("data {list} gagal disegerak (lihat Sambungan)", { list: failed.map((l) => (LABEL_MS[l] ? t(LABEL_MS[l]) : l)).join(", ") })}
+            · {t("data {list} gagal dikemas kini (lihat Sambungan)", { list: failed.map((l) => (LABEL_MS[l] ? t(LABEL_MS[l]) : l)).join(", ") })}
           </span>
         )}
       </p>
       {shop.needs_reauth && (
         <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span><b>{t("Sila sambung semula TikTok Shop")}</b> — {t(REAUTH_SHORT[shop.reauth ?? "expired"])} {t("Data di bawah ialah data terakhir yang disegerak; sambung semula di tab Sambungan.")}</span>
+          <span><b>{t("Sila sambung semula TikTok Shop")}</b> — {t(REAUTH_SHORT[shop.reauth ?? "expired"])} {t("Data di bawah ialah data terakhir yang dikemas kini; sambung semula di tab Sambungan.")}</span>
         </p>
       )}
       {!shop.demo && shop.history_status !== "done" && !syncKnown && (
@@ -283,7 +283,7 @@ function ShopSection<T extends ShopBase>({
   from: string; live?: boolean;
   /** Section reads real-time data (shop per hour) — never swapped for the T+1 hint. */
   realtime?: boolean;
-  /** Sync step labels this section reads (scopes the "gagal disegerak" note). */
+  /** Sync step labels this section reads (scopes the "gagal dikemas kini" note). */
   uses?: string[];
   /** Today's ad spend, for the real-time blended ROAS on a "today" range. */
   spend?: (d: T) => number | undefined;
@@ -1075,7 +1075,7 @@ export function ShopSheetSection({ goTab }: { goTab: (k: string) => void }) {
                 {lives.length === 0
                   ? t("Tiada LIVE akaun rasmi / marketing pada {d}.", { d: fmtDate(d.date) })
                   : pending
-                    ? t("{n} LIVE pada {d} belum ada data seminit — TikTok hanya beri selepas LIVE tamat; disegerak dalam ~10 minit.", { n: pending, d: fmtDate(d.date) })
+                    ? t("{n} LIVE pada {d} belum ada data seminit — TikTok hanya beri selepas LIVE tamat; dikemas kini dalam ~10 minit.", { n: pending, d: fmtDate(d.date) })
                     : t("TikTok tiada data seminit untuk LIVE pada {d}.", { d: fmtDate(d.date) })}
               </p>
             )}
@@ -1655,9 +1655,9 @@ const REAUTH_SHORT: Record<string, string> = {
 };
 const REAUTH_FULL: Record<string, string> = {
   app: "Sambungan TikTok Shop kini menggunakan aplikasi rasmi baharu \"NL Affiliate Army\" (TikTok Shop Partner Center, kategori Marketing › Analytics & Reporting). Kebenaran lama diberi kepada aplikasi sebelum ini dan tidak boleh digunakan lagi — klik Sambung semula dan luluskan kebenaran sekali lagi di Seller Center. Kebenaran yang diminta sama: maklumat kedai + TikTok Shop Analytics sahaja.",
-  token: "TikTok menolak token sambungan ini semasa cuba membaharuinya, jadi segerak dihentikan. Sambung semula dan luluskan kebenaran sekali lagi di Seller Center.",
-  revoked: "Penjual telah menarik balik kebenaran aplikasi di Seller Center. Sambung semula untuk meneruskan segerak.",
-  expired: "Tempoh kebenaran TikTok Shop telah tamat. Sambung semula untuk meneruskan segerak.",
+  token: "TikTok menolak token sambungan ini semasa cuba membaharuinya, jadi kemas kini dihentikan. Sambung semula dan luluskan kebenaran sekali lagi di Seller Center.",
+  revoked: "Penjual telah menarik balik kebenaran aplikasi di Seller Center. Sambung semula untuk meneruskan kemas kini.",
+  expired: "Tempoh kebenaran TikTok Shop telah tamat. Sambung semula untuk meneruskan kemas kini.",
 };
 
 const SHOP_ERR: Record<string, string> = {
@@ -1687,7 +1687,7 @@ export function ShopConnectCard() {
   // Some endpoints failed but others landed data (sync stays ok): amber, not red.
   const partial = !!conn && conn.last_sync_ok !== false && !!conn.last_error && !conn.needs_reauth;
 
-  // Visible progress while "Segerak sekarang" runs (it can take up to ~45 s).
+  // Visible progress while "Kemas kini sekarang" runs (it can take up to ~45 s).
   useEffect(() => {
     if (busy !== "sync") return;
     setElapsed(0);
@@ -1735,20 +1735,20 @@ export function ShopConnectCard() {
     setResult(null);
     try {
       const j = await call("sync", "/api/tiktok-shop/sync");
-      const text = tx(j.note) || t("Segerak selesai");
+      const text = tx(j.note) || t("Kemas kini selesai");
       setResult({ ok: !j.partial && !j.busy, text, at: clock() });
       toast(text);
       res.reload();
     } catch (e: any) {
-      setResult({ ok: false, text: e?.message || t("Segerak gagal."), at: clock() });
+      setResult({ ok: false, text: e?.message || t("Kemas kini gagal."), at: clock() });
       res.reload();
-      await alertDialog({ title: t("Segerak gagal"), text: e?.message || t("Ralat."), variant: "warning" });
+      await alertDialog({ title: t("Kemas kini gagal"), text: e?.message || t("Ralat."), variant: "warning" });
     }
   }
   async function disconnect() {
     const ok = await confirmDialog({
       title: t("Putuskan TikTok Shop?"),
-      text: t("Token akan dipadam dan SEMUA data TikTok Shop yang disegerak untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan."),
+      text: t("Token akan dipadam dan SEMUA data TikTok Shop yang disimpan untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan."),
       confirmText: t("Putuskan & padam"), danger: true,
     });
     if (!ok) return;
@@ -1832,13 +1832,13 @@ export function ShopConnectCard() {
               : conn.needs_reauth
                 ? <span className="chip bg-amber-100 text-amber-900"><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Perlu sambung semula")}</span>
                 : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Bersambung")}</span>}
-            {conn.last_sync_ok === false && !conn.needs_reauth && <span className="chip bg-danger/10 text-danger">{t("Segerak ada ralat")}</span>}
+            {conn.last_sync_ok === false && !conn.needs_reauth && <span className="chip bg-danger/10 text-danger">{t("Kemas kini ada ralat")}</span>}
             {partial && <span className="chip bg-amber-100 text-amber-800"><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Sebahagian data gagal")}</span>}
           </div>
           <dl className="mb-3 grid grid-cols-2 gap-2 text-sm [&_dd]:break-words">
             <div><dt className="text-xs text-muted-fg">{t("Kedai")}</dt><dd className="font-semibold"><span className="pv">{conn.shop_name || "—"}</span>{conn.shop_region ? ` (${conn.shop_region})` : ""}</dd></div>
             <div><dt className="text-xs text-muted-fg">{t("Penjual")}</dt><dd className="pv font-semibold">{conn.seller_name || "—"}</dd></div>
-            <div><dt className="text-xs text-muted-fg">{t("Segerak terakhir")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${conn.last_sync_at.slice(11, 16)}` : "—"}</dd></div>
+            <div><dt className="text-xs text-muted-fg">{t("Dikemas kini pada")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${conn.last_sync_at.slice(11, 16)}` : "—"}</dd></div>
             <div><dt className="text-xs text-muted-fg">{t("Data sehingga (T+1)")}</dt><dd className="font-semibold">{conn.latest_available_date ? fmtDate(conn.latest_available_date) : "—"}</dd></div>
             <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{conn.data_from ? fmtDate(conn.data_from) : "—"}</dd></div>
             {conn.expiring && <div><dt className="text-xs text-muted-fg">{t("Kebenaran tamat")}</dt><dd className="font-semibold text-amber-700">{fmtDate(conn.expiring)}</dd></div>}
@@ -1859,12 +1859,12 @@ export function ShopConnectCard() {
           )}
           {conn.last_error && !conn.needs_reauth && (
             <p className={`mb-3 break-words rounded-lg px-3 py-2 text-xs ${partial ? "border border-amber-300 bg-amber-50 text-amber-900" : "bg-danger/10 text-danger"}`}>
-              {partial && <b>{t("Data lain berjaya disegerak; yang gagal:")} </b>}{tx(conn.last_error)}
+              {partial && <b>{t("Data lain berjaya dikemas kini; yang gagal:")} </b>}{tx(conn.last_error)}
             </p>
           )}
           {!conn.shop_id && (
             <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              {t("Pilih kedai yang mahu dipaparkan di bawah untuk mula segerak.")}
+              {t("Pilih kedai yang mahu dipaparkan di bawah untuk mula kemas kini.")}
             </p>
           )}
           {many && (
@@ -1884,7 +1884,7 @@ export function ShopConnectCard() {
             <p className="mb-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900" role="status" aria-live="polite">
               <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
               <span>
-                <b>{t("Sedang segerak dengan TikTok Shop… {n}s", { n: elapsed })}</b>
+                <b>{t("Sedang mengemas kini data TikTok Shop… {n}s", { n: elapsed })}</b>
                 <span className="block text-xs">
                   {elapsed < 4 ? t("Menyemak kebenaran & token…") : elapsed < 12 ? t("Menarik LIVE hari ini & GMV kedai ikut jam…") : t("Menarik senarai harian LIVE, produk & video (T+1)…")}
                   {" "}{t("Boleh ambil masa sehingga 45 saat.")}
@@ -1912,7 +1912,7 @@ export function ShopConnectCard() {
             </button>
           </div>
           <p className="mt-2 text-xs text-muted-fg">
-            {t("Segerak automatik setiap ~10 minit: jumlah LIVE hari ini (masa nyata) setiap kali; senarai harian (T+1) setiap 3 jam; sambungan pertama menarik sejarah 90 hari (ikut jam & seminit: 7 hari terakhir — had TikTok; selepas itu disimpan setiap hari). Token dibaharu automatik sebelum tamat (7 hari).")}
+            {t("Kemas kini automatik setiap ~10 minit: jumlah LIVE hari ini (masa nyata) setiap kali; senarai harian (T+1) setiap 3 jam; sambungan pertama menarik sejarah 90 hari (ikut jam & seminit: 7 hari terakhir — had TikTok; selepas itu disimpan setiap hari). Token dibaharu automatik sebelum tamat (7 hari).")}
           </p>
         </>
       )}

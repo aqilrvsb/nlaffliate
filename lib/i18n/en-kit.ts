@@ -23,7 +23,7 @@ export const EN_KIT: Record<string, string> = {
 
   // Sync stamp
   "Data TikTok dikemas kini {at}": "TikTok data updated {at}",
-  "· segerak terakhir ada ralat": "· last sync had an error",
+  "· kemas kini terakhir ada ralat": "· last sync had an error",
 
   // Range notes
   "Akaun TikTok yang disambung tiada akaun iklan GMV Max — tiada data untuk ditarik. Semak tab Sambungan.":

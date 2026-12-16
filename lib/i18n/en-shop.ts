@@ -103,10 +103,10 @@ export const EN_SHOP: Record<string, string> = {
   "Video Kedai": "Shop Videos",
 
   // ── Shop stamp (header strip)
-  "segerak terakhir ada ralat": "last sync had errors",
-  "data {list} gagal disegerak (lihat Sambungan)": "{list} data failed to sync (see Connections)",
+  "kemas kini terakhir ada ralat": "last sync had errors",
+  "data {list} gagal dikemas kini (lihat Sambungan)": "{list} data failed to sync (see Connections)",
   "Sila sambung semula TikTok Shop": "Please reconnect TikTok Shop",
-  "Data di bawah ialah data terakhir yang disegerak; sambung semula di tab Sambungan.": "The data below is the last data synced; reconnect on the Connections tab.",
+  "Data di bawah ialah data terakhir yang dikemas kini; sambung semula di tab Sambungan.": "The data below is the last data synced; reconnect on the Connections tab.",
   "Sedang tarik sejarah data kedai… (90 hari terakhir, 7 hari setiap ~10 minit)": "Pulling shop data history… (last 90 days, 7 days every ~10 min)",
   "Analitik kedai TikTok ialah T+1 — hari selepas {d} belum tersedia.": "TikTok shop analytics are T+1 — days after {d} aren't available yet.",
 
@@ -127,10 +127,10 @@ export const EN_SHOP: Record<string, string> = {
   "kebenaran telah tamat.": "the authorization has expired.",
   "Sambungan TikTok Shop kini menggunakan aplikasi rasmi baharu \"NL Affiliate Army\" (TikTok Shop Partner Center, kategori Marketing › Analytics & Reporting). Kebenaran lama diberi kepada aplikasi sebelum ini dan tidak boleh digunakan lagi — klik Sambung semula dan luluskan kebenaran sekali lagi di Seller Center. Kebenaran yang diminta sama: maklumat kedai + TikTok Shop Analytics sahaja.":
     "The TikTok Shop connection now uses the new official \"NL Affiliate Army\" app (TikTok Shop Partner Center, category Marketing › Analytics & Reporting). The old authorization was granted to the previous app and can no longer be used — click Reconnect and approve the authorization again in Seller Center. The permissions requested are the same: shop information + TikTok Shop Analytics only.",
-  "TikTok menolak token sambungan ini semasa cuba membaharuinya, jadi segerak dihentikan. Sambung semula dan luluskan kebenaran sekali lagi di Seller Center.":
+  "TikTok menolak token sambungan ini semasa cuba membaharuinya, jadi kemas kini dihentikan. Sambung semula dan luluskan kebenaran sekali lagi di Seller Center.":
     "TikTok rejected this connection's token while trying to renew it, so syncing has stopped. Reconnect and approve the authorization again in Seller Center.",
-  "Penjual telah menarik balik kebenaran aplikasi di Seller Center. Sambung semula untuk meneruskan segerak.": "The seller revoked the app's authorization in Seller Center. Reconnect to resume syncing.",
-  "Tempoh kebenaran TikTok Shop telah tamat. Sambung semula untuk meneruskan segerak.": "The TikTok Shop authorization has expired. Reconnect to resume syncing.",
+  "Penjual telah menarik balik kebenaran aplikasi di Seller Center. Sambung semula untuk meneruskan kemas kini.": "The seller revoked the app's authorization in Seller Center. Reconnect to resume syncing.",
+  "Tempoh kebenaran TikTok Shop telah tamat. Sambung semula untuk meneruskan kemas kini.": "The TikTok Shop authorization has expired. Reconnect to resume syncing.",
 
   // ── Connect errors (SHOP_ERR, ?shop_err=)
   "Kebenaran TikTok Shop dibatalkan. Jika app masih menunggu kelulusan TikTok, kedai sebenar belum boleh disambung.": "TikTok Shop authorization was cancelled. If the app is still awaiting TikTok approval, real shops can't be connected yet.",
@@ -160,23 +160,23 @@ export const EN_SHOP: Record<string, string> = {
   "Kebenaran yang diminta: maklumat kedai yang dibenarkan + TikTok Shop Analytics sahaja.": "Permissions requested: authorized shop information + TikTok Shop Analytics only.",
   "Perlu sambung semula": "Needs reconnecting",
   "Bersambung": "Connected",
-  "Segerak ada ralat": "Sync has errors",
+  "Kemas kini ada ralat": "Sync has errors",
   "Sebahagian data gagal": "Some data failed",
   "Sedang tarik sejarah…": "Pulling history…",
   "Kedai": "Shop",
   "Penjual": "Seller",
-  "Segerak terakhir": "Last sync",
+  "Dikemas kini pada": "Last updated",
   "Data sehingga (T+1)": "Data up to (T+1)",
   "Data bermula": "Data starts",
   "Kebenaran tamat": "Authorization expires",
   "Jawapan TikTok:": "TikTok's response:",
   "Selepas disambung semula, sejarah 90 hari ditarik semula secara automatik.": "After reconnecting, the 90-day history is pulled again automatically.",
   "Sambung semula TikTok Shop": "Reconnect TikTok Shop",
-  "Data lain berjaya disegerak; yang gagal:": "Other data synced successfully; failed:",
-  "Pilih kedai yang mahu dipaparkan di bawah untuk mula segerak.": "Select the shop to show below to start syncing.",
+  "Data lain berjaya dikemas kini; yang gagal:": "Other data synced successfully; failed:",
+  "Pilih kedai yang mahu dipaparkan di bawah untuk mula kemas kini.": "Select the shop to show below to start syncing.",
   "Kedai dibenarkan ({n}) — pilih satu:": "Authorized shops ({n}) — select one:",
   "Memuatkan kedai…": "Loading shops…",
-  "Sedang segerak dengan TikTok Shop… {n}s": "Syncing with TikTok Shop… {n}s",
+  "Sedang mengemas kini data TikTok Shop… {n}s": "Syncing with TikTok Shop… {n}s",
   "Menyemak kebenaran & token…": "Checking authorization & token…",
   "Menarik LIVE hari ini & GMV kedai ikut jam…": "Pulling today's LIVEs & hourly shop GMV…",
   "Menarik senarai harian LIVE, produk & video (T+1)…": "Pulling the daily LIVE, product & video lists (T+1)…",
@@ -185,7 +185,7 @@ export const EN_SHOP: Record<string, string> = {
   "Sambung kedai sebenar": "Connect real shop",
   "Sambung semula": "Reconnect",
   "Putuskan": "Disconnect",
-  "Segerak automatik setiap ~10 minit: jumlah LIVE hari ini (masa nyata) setiap kali; senarai harian (T+1) setiap 3 jam; sambungan pertama menarik sejarah 90 hari (ikut jam & seminit: 7 hari terakhir — had TikTok; selepas itu disimpan setiap hari). Token dibaharu automatik sebelum tamat (7 hari).":
+  "Kemas kini automatik setiap ~10 minit: jumlah LIVE hari ini (masa nyata) setiap kali; senarai harian (T+1) setiap 3 jam; sambungan pertama menarik sejarah 90 hari (ikut jam & seminit: 7 hari terakhir — had TikTok; selepas itu disimpan setiap hari). Token dibaharu automatik sebelum tamat (7 hari).":
     "Automatic sync every ~10 min: today's LIVE total (real time) every time; daily lists (T+1) every 3 hours; the first connection pulls 90 days of history (hourly & per-minute: last 7 days — TikTok's limit; stored every day after that). The token renews automatically before it expires (7 days).",
   "Data dari TikTok Shop Analytics —": "Data from TikTok Shop Analytics —",
   "GMV, LIVE, video, produk;": "GMV, LIVE, videos, products;",
@@ -195,11 +195,11 @@ export const EN_SHOP: Record<string, string> = {
   "Ralat.": "Error.",
   "Tidak berjaya": "Not successful",
   "Kedai DEMO disambung": "Sample-data shop connected",
-  "Segerak selesai": "Sync complete",
-  "Segerak gagal.": "Sync failed.",
-  "Segerak gagal": "Sync failed",
+  "Kemas kini selesai": "Sync complete",
+  "Kemas kini gagal.": "Sync failed.",
+  "Kemas kini gagal": "Sync failed",
   "Putuskan TikTok Shop?": "Disconnect TikTok Shop?",
-  "Token akan dipadam dan SEMUA data TikTok Shop yang disegerak untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan.": "The token will be deleted and ALL TikTok Shop data synced for this brand will be deleted. This action can't be undone.",
+  "Token akan dipadam dan SEMUA data TikTok Shop yang disimpan untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan.": "The token will be deleted and ALL TikTok Shop data synced for this brand will be deleted. This action can't be undone.",
   "Putuskan & padam": "Disconnect & delete",
   "TikTok Shop diputuskan, data dipadam": "TikTok Shop disconnected, data deleted",
   "Kedai dipilih — sejarah 90 hari ditarik semula": "Shop selected — pulling the 90-day history again",
@@ -285,7 +285,7 @@ export const EN_SHOP: Record<string, string> = {
   "Puncak penonton": "Peak viewers",
   "{h}j {m}m": "{h}h {m}m",
   "Tiada LIVE akaun rasmi / marketing pada {d}.": "No official / marketing account LIVEs on {d}.",
-  "{n} LIVE pada {d} belum ada data seminit — TikTok hanya beri selepas LIVE tamat; disegerak dalam ~10 minit.": "{n} LIVE(s) on {d} have no per-minute data yet — TikTok only provides it after the LIVE ends; it syncs within ~10 min.",
+  "{n} LIVE pada {d} belum ada data seminit — TikTok hanya beri selepas LIVE tamat; dikemas kini dalam ~10 minit.": "{n} LIVE(s) on {d} have no per-minute data yet — TikTok only provides it after the LIVE ends; it syncs within ~10 min.",
   "TikTok tiada data seminit untuk LIVE pada {d}.": "TikTok has no per-minute data for LIVEs on {d}.",
   "Reporting Sheet {d} — slot 20 minit": "Reporting Sheet {d} — 20-minute slots",
   "Sesi": "Session",
@@ -464,9 +464,9 @@ export const EN_SHOP: Record<string, string> = {
   "{n} video · klik ▶ untuk main": "{n} videos · click ▶ to play",
   "tekan ▶ pada kad untuk main di sini": "press ▶ on a card to play it here",
   "Tunjuk lagi ({n} lagi)": "Show more ({n} more)",
-  "GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan disegerak.":
+  "GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan dikemas kini.":
     "GMV Max is linked — pick your ad account & shop in the Connections tab; spend & ROAS appear once the ad data has synced.",
-  "Tersedia selepas akaun iklan GMV Max dipilih & disegerak": "Available once a GMV Max ad account is picked & synced",
+  "Tersedia selepas akaun iklan GMV Max dipilih & dikemas kini": "Available once a GMV Max ad account is picked & synced",
   "Pilih akaun iklan": "Pick ad account",
   // Beg Kuning video gallery (/brand/videos)
   "Buka galeri video Beg Kuning akaun ini": "Open this account's Yellow Basket video gallery",

@@ -75,7 +75,7 @@ export const EN_ADS: Record<string, string> = {
   "Semak perubahan sebelum sahkan": "Review the change before confirming",
   "Cadangan TikTok": "TikTok recommends",
   "Nilai \"sebelum\" ialah data demo.": "The \"before\" values are demo data.",
-  "Nilai \"sebelum\" dari data segerak terakhir (bukan bacaan terus TikTok).": "The \"before\" values come from the last sync (not a live TikTok read).",
+  "Nilai \"sebelum\" dari data kemas kini terakhir (bukan bacaan terus TikTok).": "The \"before\" values come from the last sync (not a live TikTok read).",
   "Permintaan tepat ke TikTok": "Exact request to TikTok",
   "Mod ujian — tiada perubahan dihantar ke TikTok. Tindakan ini hanya direkod dalam log.": "Test mode — no changes are sent to TikTok. This action is only recorded in the log.",
   "Selepas disahkan, perubahan ini dihantar terus ke TikTok.": "Once confirmed, this change is sent straight to TikTok.",
@@ -90,7 +90,6 @@ export const EN_ADS: Record<string, string> = {
   "Semua kempen 30 hari ditunjukkan.": "Showing every campaign of the last 30 days.",
   "Ditunjukkan: kempen aktif atau berbelanja dalam 7 hari. {n} kempen lain disembunyikan.": "Showing campaigns that are on or spent in the last 7 days. {n} other campaigns hidden.",
   "Aktif / 7 hari sahaja": "On / last 7 days only",
-  "Tunjuk semua kempen": "Show all campaigns",
   // History
   "Ujian": "Test",
   "Berjaya": "Success",
@@ -102,9 +101,16 @@ export const EN_ADS: Record<string, string> = {
   // Empty / notes
   "Tiada akaun iklan GMV Max dipilih": "No GMV Max ad account selected",
   "Sambung dan pilih akaun iklan TikTok yang dipautkan ke kedai di tab Sambungan.": "Connect and select the TikTok ad accounts linked to the shop in the Connections tab.",
-  "Senarai kempen dari data segerak terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.":
+  "Senarai kempen dari data kemas kini terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.":
     "Campaign list from the last sync — this TikTok token can't read GMV Max campaigns directly yet.",
   "Tiada kempen GMV Max dalam 30 hari lalu untuk akaun ini.": "No GMV Max campaigns in the last 30 days for this account.",
-  "Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Hari ini dikemas kini setiap kali segerak.":
-    "Spend, GMV and ROAS from GMV Max campaigns (same as TikTok Ads Manager). Today updates on every sync.",
+  "Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap ~10 minit.":
+    "Spend, GMV and ROAS from GMV Max campaigns (same as TikTok Ads Manager). Today's figures update every ~10 minutes.",
+  "Selesaikan {n} langkah ini:": "Complete these {n} steps:",
+  "Baki tidak dapat dibaca — sambung semula akaun iklan untuk melihatnya.": "Balance can't be read — reconnect the ad account to see it.",
+  "TikTok laporkan baki 0 tetapi akaun ini masih berbelanja — dana mungkin dari kredit atau Business Center. Semak baki di TikTok Ads Manager.":
+    "TikTok reports a balance of 0 but this account is still spending — funds may come from credit or a Business Center. Check the balance in TikTok Ads Manager.",
+  "Baki: sambung semula untuk lihat": "Balance: reconnect to see it",
+  "Baki: semak di TikTok Ads Manager": "Balance: check in TikTok Ads Manager",
+  "Tunjuk {n} kempen lain": "Show {n} more campaigns",
 };

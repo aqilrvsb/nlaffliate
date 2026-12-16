@@ -840,7 +840,7 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
               <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
                 {cov?.since
                   ? t("Tiada snapshot status harian dalam julat ini — snapshot bermula {d}.", { d: fmtDate(cov.since) })
-                  : t("Tiada snapshot status harian dalam julat ini — snapshot pertama diambil pada segerak seterusnya.")}
+                  : t("Tiada snapshot status harian dalam julat ini — snapshot pertama diambil pada kemas kini seterusnya.")}
               </p>
             )}
             <DataTable title={t("Butiran kreatif")} rows={rows} cols={dCols} csvName={`data-quality-butiran-${from}_${to}.csv`}
@@ -899,7 +899,7 @@ function BegKuning({ days, creators, snap }: { days: PostDay[]; creators: PostCr
         <p className="rounded-xl border border-line bg-white/70 px-4 py-2 text-sm text-ink">
           {snap?.last
             ? t("Tiada snapshot Beg Kuning dalam julat ini — snapshot terkini {d}.", { d: fmtDate(snap.last) })
-            : t("Belum ada snapshot Beg Kuning — diambil sekali sehari semasa segerak untuk setiap akaun iklan × kedai yang dipilih.")}
+            : t("Belum ada snapshot Beg Kuning — diambil sekali sehari semasa kemas kini untuk setiap akaun iklan × kedai yang dipilih.")}
         </p>
       </section>
     );

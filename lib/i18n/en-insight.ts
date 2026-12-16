@@ -86,7 +86,7 @@ export const EN_INSIGHT: Record<string, string> = {
   "Status kreatif ikut produk": "Creative status by product",
   "Status kreatif ikut hari × produk (snapshot harian)": "Creative status by day × product (daily snapshot)",
   "Tiada snapshot status harian dalam julat ini — snapshot bermula {d}.": "No daily status snapshots in this range — snapshots start {d}.",
-  "Tiada snapshot status harian dalam julat ini — snapshot pertama diambil pada segerak seterusnya.":
+  "Tiada snapshot status harian dalam julat ini — snapshot pertama diambil pada kemas kini seterusnya.":
     "No daily status snapshots in this range — the first snapshot is taken at the next sync.",
   "Butiran kreatif": "Creative details",
   "Sumber: TikTok GMV Max peringkat kreatif — creative_delivery_status (label rasmi TikTok). API hanya beri status semasa, jadi kami rekod snapshot setiap hari (semakan terakhir {last}).":
@@ -100,7 +100,7 @@ export const EN_INSIGHT: Record<string, string> = {
   "Beg Kuning": "Yellow Basket",
   "Beg Kuning — post dibenarkan GMV Max (Post & Creator)": "Yellow Basket — GMV Max authorized posts (Post & Creator)",
   "Tiada snapshot Beg Kuning dalam julat ini — snapshot terkini {d}.": "No Yellow Basket snapshot in this range — latest snapshot {d}.",
-  "Belum ada snapshot Beg Kuning — diambil sekali sehari semasa segerak untuk setiap akaun iklan × kedai yang dipilih.":
+  "Belum ada snapshot Beg Kuning — diambil sekali sehari semasa kemas kini untuk setiap akaun iklan × kedai yang dipilih.":
     "No Yellow Basket snapshot yet — taken once a day during sync for each selected ad account × shop.",
   "Gagal": "Failed",
   "Separa": "Partial",

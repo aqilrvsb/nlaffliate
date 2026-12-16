@@ -1375,7 +1375,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   async function disconnect() {
     const ok = await confirmDialog({
       title: t("Putuskan sambungan TikTok?"),
-      text: t("Token akan dibatalkan dan SEMUA data TikTok yang disegerak untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan."),
+      text: t("Token akan dibatalkan dan SEMUA data TikTok yang disimpan untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan."),
       confirmText: t("Putuskan & padam"),
       danger: true,
     });
@@ -1398,11 +1398,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
     try {
       const res = await fetch("/api/tiktok-ads/sync", { method: "POST" });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || t("Segerak gagal."));
-      toast(tx(d.note) || t("Segerak selesai · {n} LIVE", { n: d.rooms ?? 0 }));
+      if (!res.ok) throw new Error(d.error || t("Kemas kini gagal."));
+      toast(tx(d.note) || t("Kemas kini selesai · {n} LIVE", { n: d.rooms ?? 0 }));
       await reload();
     } catch (e: any) {
-      await alertDialog({ title: t("Segerak gagal"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
+      await alertDialog({ title: t("Kemas kini gagal"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
     } finally {
       setBusy(null);
     }
@@ -1487,11 +1487,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 {conn.demo
                   ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}</span>
                   : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Bersambung")}</span>}
-                {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">{t("Segerak ada ralat")}</span>}
+                {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">{t("Kemas kini ada ralat")}</span>}
               </div>
               <dl className="mb-4 grid grid-cols-2 gap-2 text-sm">
                 <div><dt className="text-xs text-muted-fg">{t("Disambung")}</dt><dd className="font-semibold">{conn.connected_at ? `${fmtDate(conn.connected_at.slice(0, 10))} ${hm(conn.connected_at)}` : "—"}</dd></div>
-                <div><dt className="text-xs text-muted-fg">{t("Segerak terakhir")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
+                <div><dt className="text-xs text-muted-fg">{t("Dikemas kini pada")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
               {!conn.demo && <SyncBars sources={["ads", "creatives"]} />}
@@ -1549,7 +1549,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 </button>
               </div>
               <p className="mt-2 text-xs text-muted-fg">
-                {t("Segerak automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
+                {t("Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
               </p>
             </>
           )}
@@ -1584,7 +1584,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 <th className="px-4 py-2 font-semibold">{t("Status")}</th>
                 <th className="px-4 py-2 text-right font-semibold">{t("Spend 30 hari")}</th>
                 <th className="px-4 py-2 text-right font-semibold">{t("Spend terakhir")}</th>
-                <th className="px-4 py-2 text-right font-semibold">{t("LIVE disegerak")}</th>
+                <th className="px-4 py-2 text-right font-semibold">{t("LIVE dikemas kini")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1611,7 +1611,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                     <th className="px-4 py-2 font-semibold">{t("Status")}</th>
                     <th className="px-4 py-2 text-right font-semibold">{t("Spend 30 hari")}</th>
                     <th className="px-4 py-2 text-right font-semibold">{t("Spend terakhir")}</th>
-                    <th className="px-4 py-2 text-right font-semibold">{t("LIVE disegerak")}</th>
+                    <th className="px-4 py-2 text-right font-semibold">{t("LIVE dikemas kini")}</th>
                   </tr>
                 </thead>
                 <tbody>

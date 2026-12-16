@@ -17,6 +17,8 @@ export type GmvAccount = {
   advertiser_id: string; advertiser_name: string; store_id: string; store_name: string;
   currency: string; per_myr: number | null;
   balance: number | null; balance_rm: number | null; avg7_rm: number; days_left: number | null;
+  /** "zero_spending": TikTok reports 0 but the account still spends (credit / Business Center funds). */
+  balance_note: "zero_spending" | null;
   exclusive: { advertiser_id: string; advertiser_name: string; status: string } | null;
   exclusive_self: boolean | null;
   info_error: string | null; fetched_at: string | null;
@@ -193,10 +195,12 @@ async function buildAccounts(bid: number, conn: Conn, links: Link[], spend7ByAdv
     const balance = demo ? demoBalance(l.advertiser_id, avg7) : i?.balance ?? null;
     const balanceRm = balance == null ? null : per ? balance / per : null;
     const exclusive = demo ? { advertiser_id: l.advertiser_id, advertiser_name: l.advertiser_name, status: "STATUS_ENABLE" } : i?.exclusive ?? null;
+    const zeroSpending = !demo && balance === 0 && avg7 > 0;
     return {
       advertiser_id: l.advertiser_id, advertiser_name: l.advertiser_name, store_id: l.store_id, store_name: l.store_name,
       currency: l.currency, per_myr: per, balance, balance_rm: balanceRm, avg7_rm: avg7,
-      days_left: balanceRm != null && avg7 > 0 ? balanceRm / avg7 : null,
+      days_left: balanceRm != null && avg7 > 0 && !zeroSpending ? balanceRm / avg7 : null,
+      balance_note: zeroSpending ? "zero_spending" : null,
       exclusive, exclusive_self: exclusive ? exclusive.advertiser_id === l.advertiser_id : null,
       info_error: demo ? null : i?.error ?? null, fetched_at: demo ? null : i?.fetched_at ?? null,
     };
@@ -322,7 +326,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
   const order = (c: GmvCampaign) => (c.status === "ENABLE" ? 0 : 1);
   const campaigns = [...byCamp.values()]
     .filter((c) => links.some((l) => l.advertiser_id === c.advertiser_id))
-    .sort((a, b) => order(a) - order(b) || b.d7.spend - a.d7.spend || a.name.localeCompare(b.name));
+    .sort((a, b) => b.d7.spend - a.d7.spend || order(a) - order(b) || a.name.localeCompare(b.name));
   return { demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
 }
 

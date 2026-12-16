@@ -620,17 +620,19 @@ function DiagnosePanel({ c, off, onFix, onClose }: {
               // {w} is a BM phrase of its own (who paused) — translated too.
               const vars = r.vars?.w ? { ...r.vars, w: t(String(r.vars.w)) } : r.vars;
               return (
-                <li key={r.key} className="flex flex-wrap items-start gap-2 py-2 text-xs">
+                <li key={r.key} className="flex items-start gap-2 py-2 text-xs">
                   <I.icon className={`mt-0.5 h-4 w-4 shrink-0 ${I.cls}`} aria-label={r.state === "ok" ? "✓" : r.state === "bad" ? "✗" : r.state === "info" ? "i" : "?"} />
-                  <div className="min-w-0 flex-1 basis-56">
-                    <p className="font-semibold text-ink">
-                      {t(DIAG_TITLE[r.key])}
-                      {r.state === "unknown" && <span className="chip ml-1.5 bg-slate-100 font-normal text-slate-700">{t("tak dapat semak")}</span>}
-                    </p>
-                    <p className={r.state === "bad" ? "text-red-800" : "text-muted-fg"}><span className="pv">{t(r.text, vars)}</span></p>
-                    {r.note && <p className="text-amber-800">{t(r.note, vars)}</p>}
+                  <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 basis-48">
+                      <p className="font-semibold text-ink">
+                        {t(DIAG_TITLE[r.key])}
+                        {r.state === "unknown" && <span className="chip ml-1.5 bg-slate-100 font-normal text-slate-700">{t("tak dapat semak")}</span>}
+                      </p>
+                      <p className={r.state === "bad" ? "text-red-800" : "text-muted-fg"}><span className="pv">{t(r.text, vars)}</span></p>
+                      {r.note && <p className="text-amber-800">{t(r.note, vars)}</p>}
+                    </div>
+                    {fix(r)}
                   </div>
-                  {fix(r)}
                 </li>
               );
             })}

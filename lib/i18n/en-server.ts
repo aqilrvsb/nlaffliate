@@ -8,6 +8,40 @@ export const EN_SERVER: Record<string, string> = {
   "View tidak sah.": "Invalid view.",
   "Segerak gagal.": "Sync failed.",
 
+  // ── Run Iklan GMV / ads control (lib/adsGmv.ts, lib/adsWrite.ts) ──
+  "Tidak dapat membaca kempen GMV Max.": "Could not read GMV Max campaigns.",
+  "Permintaan tidak sah.": "Invalid request.",
+  "Kempen tidak dijumpai dalam akaun iklan brand ini.": "Campaign not found in this brand's ad accounts.",
+  "Kempen ini sudah dipadam.": "This campaign is already deleted.",
+  "Status tidak sah.": "Invalid status.",
+  "Kempen sudah aktif.": "The campaign is already on.",
+  "Kempen sudah dijeda.": "The campaign is already paused.",
+  "Iklan akan mula berbelanja serta-merta selepas diaktifkan.": "Ads start spending immediately once switched on.",
+  "Taip nama kempen dengan tepat untuk mengesahkan padam.": "Type the campaign name exactly to confirm the delete.",
+  "Kempen yang dipadam tidak boleh dipulihkan atau diubah lagi.": "A deleted campaign cannot be restored or changed again.",
+  "Nama kempen tidak boleh kosong.": "The campaign name cannot be empty.",
+  "Nama kempen terlalu panjang (maksimum 512 aksara).": "The campaign name is too long (512 characters max).",
+  "Nama sama seperti sekarang.": "Same name as now.",
+  "Peratus kenaikan bajet mesti 50–300%.": "The budget increase must be 50–300%.",
+  "Had kenaikan mesti 1–10 kali sehari.": "The increase limit must be 1–10 times a day.",
+  "Bajet harian mesti lebih daripada 0.": "The daily budget must be more than 0.",
+  "Bajet sama seperti sekarang.": "Same budget as now.",
+  "Bajet dinaikkan lebih daripada 2× — pastikan baki akaun mencukupi.": "Budget raised more than 2× — make sure the account balance is enough.",
+  "Kempen Max Delivery tiada ROI target.": "Max Delivery campaigns have no ROI target.",
+  "ROI target mesti lebih daripada 0.": "The ROI target must be more than 0.",
+  "ROI target sama seperti sekarang.": "Same ROI target as now.",
+  "Menaikkan ROI target menghilangkan perlindungan ROI (ROI protection) kempen ini untuk hari ini.": "Raising the ROI target removes this campaign's ROI protection for today.",
+  "Disyorkan kekalkan ROI target sekurang-kurangnya 3 hari selepas perubahan supaya sistem TikTok sempat belajar.": "Keep the ROI target for at least 3 days after a change so TikTok's system can learn.",
+  "Tiada perubahan.": "No change.",
+  "Tindakan tidak dikenali.": "Unknown action.",
+  "Sambung akaun iklan TikTok dahulu di tab Sambungan.": "Connect a TikTok ad account in the Connections tab first.",
+  "Kawalan iklan dimatikan di pelayan.": "Ads control is switched off on the server.",
+  "Admin telah menghentikan semua kawalan iklan buat sementara.": "An admin has paused all ads control for now.",
+  "Hidupkan \"Benarkan kawalan iklan\" di Profil dahulu.": "Turn on \"Allow ads control\" in Profile first.",
+  "Token TikTok ini belum ada kebenaran kawalan iklan — sila sambung semula akaun iklan TikTok.": "This TikTok token has no ads-control permission yet — please reconnect the TikTok ad account.",
+  "Perubahan lain pada akaun ini sedang dihantar — cuba lagi sebentar.": "Another change to this account is being sent — try again in a moment.",
+  "Tiada token": "No token",
+
   // ── Tindakan Hari Ini (stats ?view=actions) ──
   "Bakar duit (LIVE)": "Burning money (LIVE)",
   "Bakar duit (Product)": "Burning money (Product)",
@@ -210,6 +244,7 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  [/^Menurunkan ROI lebih daripada (\d+) kali sehari \((Product|LIVE)\) menghilangkan perlindungan ROI untuk hari ini\.$/, "Lowering the ROI more than $1 time(s) a day ($2) removes ROI protection for today."],
   // TikTok Shop refresh-token refusal (reauth_reason)
   [/^Token TikTok Shop ditolak semasa dibaharu: (.*) \(kod (-?\d+)\)$/, "TikTok Shop refused the token while refreshing it: $1 (code $2)"],
   [/^Token TikTok Shop ditolak semasa dibaharu: /, "TikTok Shop refused the token while refreshing it: "],

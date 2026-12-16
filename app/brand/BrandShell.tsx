@@ -7,7 +7,7 @@ import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
   Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
-  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Rocket,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
@@ -26,6 +26,7 @@ import {
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
+import { AdsBalanceChips, RunGmvTab } from "./tabsAds";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
@@ -98,6 +99,7 @@ const BOTTOM: TabDef[] = [
   { key: "overall", label: "Overall", icon: Layers, dated: true },
   { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
   { key: "ringkasan", label: "Ringkasan", icon: Gauge, dated: true },
+  { key: "run-gmv", label: "Run Iklan GMV", icon: Rocket },
   { key: "sambungan", label: "Sambungan", icon: Plug },
   { key: "affiliate-report", label: "Affiliate", icon: ClipboardList, dated: true },
 ];
@@ -353,7 +355,11 @@ export default function BrandShell({
 
           {active.key !== "sambungan" && <SyncBanner goTab={goTab} />}
           {active.dated && <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />} />}
-          {active.key === "live" && <div className="relative z-10 flex justify-end"><FreshnessTag live goTab={goTab} /></div>}
+          {active.key === "live" && (
+            <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">
+              <AdsBalanceChips goTab={goTab} /><FreshnessTag live goTab={goTab} />
+            </div>
+          )}
           {WIN_TABS.has(active.key) && <WindowBar />}
 
           <TtamOn.Provider value={ttam}>
@@ -378,6 +384,7 @@ export default function BrandShell({
           {active.key === "overall" && <OverallTab goTab={goTab} />}
           {active.key === "ttam" && <TtamTab goTab={goTab} />}
           {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
+          {active.key === "run-gmv" && <RunGmvTab goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
           </TtamOn.Provider>

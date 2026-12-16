@@ -1,0 +1,784 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle, ArrowRight, CheckCircle2, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug,
+  RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
+} from "lucide-react";
+import Link from "next/link";
+import { fmtRM, fmtNum } from "@/lib/format";
+import { useT, useText } from "@/lib/lang";
+import type { TFn } from "@/lib/i18n";
+import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsControl";
+import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
+
+/**
+ * "Run Iklan GMV": GMV Max campaigns of the brand's ad accounts, with human-click actions
+ * (pause / enable, budget & ROI target, auto budget, rename, delete). Every action is
+ * preview → confirm (before → after, warnings, the exact TikTok request) → commit through
+ * lib/adsWrite.ts, which in dry_run only writes the audit log. No automation here.
+ */
+
+type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget";
+type Gate = GmvPayload["gate"];
+
+const money = (n: number | null | undefined, cur: string) =>
+  n == null ? "—" : cur === "MYR" ? fmtRM(n) : cur ? `${cur} ${fmtNum(n, 2)}` : fmtNum(n, 2);
+const roi1 = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(Number(n) * 100) / 100));
+
+function statusLabel(s: string, t: TFn) {
+  if (s === "ENABLE") return t("Aktif");
+  if (s === "DISABLE") return t("Dijeda");
+  if (s === "DELETE") return t("Dipadam");
+  return s || "—";
+}
+function StatusChip({ s }: { s: string }) {
+  const t = useT();
+  const tone = s === "ENABLE" ? "bg-emerald-100 text-emerald-800" : s === "DELETE" ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700";
+  return <span className={`chip ${tone}`}>{statusLabel(s, t)}</span>;
+}
+function TypeChip({ type }: { type: "LIVE" | "PRODUCT" }) {
+  return <span className={`chip ${type === "LIVE" ? "bg-rose-100 text-rose-800" : "bg-sky-100 text-sky-800"}`}>{type === "LIVE" ? "LIVE" : "Product"}</span>;
+}
+
+/** Days of spend the balance still covers: red < 1, amber < 3. */
+function daysTone(d: number | null) {
+  if (d == null) return "bg-slate-100 text-slate-700";
+  if (d < 1) return "bg-red-100 text-red-800";
+  if (d < 3) return "bg-amber-100 text-amber-900";
+  return "bg-emerald-100 text-emerald-800";
+}
+const daysText = (d: number | null, t: TFn) =>
+  d == null ? t("Baki ≈ — hari") : d < 1 ? t("Baki < 1 hari") : t("Baki ≈ {n} hari", { n: d < 10 ? d.toFixed(1) : Math.round(d) });
+
+/* ── Banners ────────────────────────────────────────────────────── */
+
+function ModeBanner({ mode, demo }: { mode: string; demo: boolean }) {
+  const t = useT();
+  if (mode === "live" && !demo)
+    return (
+      <div className="flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900">
+        <Zap className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <p><b>{t("Mod sebenar")}</b> — {t("setiap tindakan yang disahkan dihantar terus ke TikTok.")}</p>
+      </div>
+    );
+  return (
+    <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <p>
+        <b>{t("Mod ujian — tiada perubahan dihantar ke TikTok")}</b>.{" "}
+        {demo
+          ? t("Brand demo: tindakan hanya direkod dalam log.")
+          : t("Tindakan disemak dan direkod dalam log seperti sebenar, tetapi tidak dihantar.")}
+      </p>
+    </div>
+  );
+}
+
+function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => void }) {
+  const t = useT();
+  const tx = useText();
+  if (gate.allowed) return null;
+  const scope = gate.reasonKey === "scope";
+  return (
+    <div className="glass flex flex-wrap items-center gap-3 rounded-2xl p-4">
+      <Lock className={`h-5 w-5 shrink-0 ${gate.reasonKey === "kill" ? "text-red-600" : "text-amber-600"}`} aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold text-ink">{scope ? t("Kawalan iklan dikunci") : t("Kawalan iklan belum boleh digunakan")}</p>
+        <p className="text-sm text-muted-fg">{tx(gate.reason)}</p>
+      </div>
+      {(scope || gate.reasonKey === "no_conn") && (
+        <button type="button" className="btn" onClick={() => goTab("sambungan")}>
+          <Plug className="h-4 w-4" aria-hidden="true" />{scope ? t("Sambung semula") : t("Buka Sambungan")}
+        </button>
+      )}
+      {gate.reasonKey === "toggle" && (
+        <Link className="btn touch-link" href="/profile">
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />{t("Buka Profil")}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/* ── Account header ─────────────────────────────────────────────── */
+
+function AccountHeader({ a, count }: { a: GmvAccount; count: number }) {
+  const t = useT();
+  return (
+    <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+      <div className="min-w-0 flex-1 basis-60">
+        <p className="pv break-words text-base font-extrabold text-ink">{a.advertiser_name}</p>
+        <p className="text-xs text-muted-fg">
+          <span className="pv">{a.store_name}</span> · ID {a.advertiser_id} · {t("{n} kempen", { n: count })}
+        </p>
+        <p className="mt-1.5 flex items-start gap-1.5 text-xs">
+          {a.exclusive_self ? (
+            <><ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+              <span className="text-emerald-800">{t("Kebenaran eksklusif GMV Max kedai ini: akaun ini")}</span></>
+          ) : a.exclusive ? (
+            <><ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+              <span className="text-amber-900">
+                {t("Kebenaran eksklusif GMV Max kedai ini dipegang oleh")} <b className="pv">{a.exclusive.advertiser_name || a.exclusive.advertiser_id}</b>
+              </span></>
+          ) : (
+            <><ShieldAlert className="h-3.5 w-3.5 shrink-0 text-muted-fg" aria-hidden="true" />
+              <span className="text-muted-fg">{t("Status kebenaran eksklusif belum diketahui")}</span></>
+          )}
+        </p>
+      </div>
+      <div className="text-right">
+        <p className="flex items-center justify-end gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
+          <Wallet className="h-3.5 w-3.5" aria-hidden="true" />{t("Baki akaun")}
+        </p>
+        <p className="text-lg font-extrabold tabular-nums text-ink" title={a.info_error ?? undefined}>{money(a.balance, a.currency)}</p>
+        {a.currency !== "MYR" && a.balance_rm != null && <p className="text-xs text-muted-fg">≈ {fmtRM(a.balance_rm)}</p>}
+        <span className={`chip mt-1 ${daysTone(a.days_left)}`}>{daysText(a.days_left, t)}</span>
+        <p className="mt-0.5 text-xs text-muted-fg">{t("purata belanja 7 hari {v}/hari", { v: fmtRM(a.avg7_rm) })}</p>
+      </div>
+    </div>
+  );
+}
+
+/* ── Campaign row ───────────────────────────────────────────────── */
+
+function MetricCell({ label, m }: { label: string; m: Metric }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{label}</p>
+      <p className="tabular-nums text-ink">Spend {fmtRM(m.spend)}</p>
+      <p className="tabular-nums text-ink">GMV {fmtRM(m.gmv)}</p>
+      <p className="tabular-nums text-muted-fg">ROAS {fmtRoas(m.roas)}</p>
+    </div>
+  );
+}
+
+function actionLabel(a: string, t: TFn) {
+  return a === "status" ? t("Status") : a === "delete" ? t("Padam") : a === "budget_roi" ? t("Bajet & ROI")
+    : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "control_toggle" ? t("Suis kawalan iklan") : a;
+}
+
+function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAction: (c: GmvCampaign, a: Action) => void }) {
+  const t = useT();
+  const live = c.status === "ENABLE";
+  const btn = "btn-ghost !px-2.5 !py-1.5 text-xs";
+  const off = !can || c.status === "DELETE";
+  return (
+    <div className="rounded-xl border border-line bg-white/60 p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-64">
+          <p className="pv break-words font-semibold text-ink">{c.name}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
+            <TypeChip type={c.type} /><StatusChip s={c.status} />
+            {c.roi_changes_today > 0 && (
+              <span className="chip bg-amber-100 text-amber-900">{t("ROI diubah {n}× hari ini", { n: c.roi_changes_today })}</span>
+            )}
+            <span>ID {c.campaign_id}</span>
+            {c.tt_account_name && <span className="pv">· @{c.tt_account_name}</span>}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "status")}>
+            {live ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
+            {live ? t("Jeda") : t("Aktifkan")}
+          </button>
+          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "budget_roi")}>
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROI")}
+          </button>
+          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "auto_budget")}>
+            <Zap className="h-3.5 w-3.5" aria-hidden="true" />{t("Auto bajet")}
+          </button>
+          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
+          </button>
+          <button type="button" className={`${btn} !text-red-700`} disabled={off} onClick={() => onAction(c, "delete")}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
+          </button>
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Bajet harian")}</p>
+          <p className="tabular-nums text-ink">{money(c.budget, c.currency)}</p>
+          {c.currency !== "MYR" && c.budget_rm != null && <p className="tabular-nums text-muted-fg">≈ {fmtRM(c.budget_rm)}</p>}
+        </div>
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("ROI target")}</p>
+          <p className="tabular-nums text-ink">{c.bid_type === "NO_BID" ? t("Max Delivery") : roi1(c.roas_bid)}</p>
+        </div>
+        <MetricCell label={t("Hari ini")} m={c.today} />
+        <MetricCell label={t("Semalam")} m={c.yesterday} />
+        <MetricCell label={t("7 hari")} m={c.d7} />
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Perubahan terakhir")}</p>
+          {c.last_change ? (
+            <>
+              <p className="text-ink">{actionLabel(c.last_change.action, t)}{c.last_change.mode !== "live" && <span className="text-amber-700"> ({t("ujian")})</span>}</p>
+              <p className="text-muted-fg">{c.last_change.at}</p>
+              <p className="pv truncate text-muted-fg">{c.last_change.who}</p>
+            </>
+          ) : c.modify_time ? (
+            <p className="text-muted-fg">{t("TikTok: {d}", { d: c.modify_time })}</p>
+          ) : <p className="text-muted-fg">—</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Before → after ─────────────────────────────────────────────── */
+
+const FIELD: Record<string, string> = {
+  operation_status: "Status", budget: "Bajet harian", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet",
+};
+function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
+  if (v == null || v === "—") return "—";
+  if (k === "operation_status") return statusLabel(String(v), t);
+  if (k === "budget") return money(Number(v), cur);
+  if (k === "roas_bid") return roi1(Number(v));
+  if (k === "auto_budget" && typeof v === "object") {
+    const a = v as { auto_budget_enabled?: boolean; budget_increase_percentage?: number; increase_limit?: number };
+    return a.auto_budget_enabled
+      ? t("Hidup · naik {p}% · maksimum {n}×/hari", { p: a.budget_increase_percentage ?? "—", n: a.increase_limit ?? "—" })
+      : t("Mati");
+  }
+  return String(v);
+}
+function BeforeAfter({ before, after, cur }: { before: Record<string, unknown>; after: Record<string, unknown>; cur: string }) {
+  const t = useT();
+  const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((k) => k in after);
+  return (
+    <div className="space-y-1.5">
+      {keys.map((k) => (
+        <div key={k} className="rounded-lg bg-slate-50 px-3 py-2 text-sm">
+          <p className="text-xs font-semibold text-muted-fg">{t(FIELD[k] ?? k)}</p>
+          <p className="flex flex-wrap items-center gap-2 tabular-nums">
+            <span className={`text-muted-fg line-through ${k === "campaign_name" ? "pv" : ""}`}>{fmtField(k, before[k], cur, t)}</span>
+            <ArrowRight className="h-3.5 w-3.5 text-muted-fg" aria-hidden="true" />
+            <b className={`text-ink ${k === "campaign_name" ? "pv" : ""}`}>{fmtField(k, after[k], cur, t)}</b>
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── Action modal: form → review → done ─────────────────────────── */
+
+type Rec = {
+  state: { name: string; type: "LIVE" | "PRODUCT"; status: string; budget: number | null; roas_bid: number | null; bid_type: string | null;
+    currency: string; auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
+    source: string };
+  recommend: { roas_bid: number | null; budget: number | null } | null; roi_changes_today: number;
+};
+type Preview = {
+  before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
+  request: { path: string; body: unknown }; gate: Gate; roi_changes_today: number; currency: string; source: string;
+  recommend: { roas_bid: number | null; budget: number | null } | null;
+};
+type Result = { status: "dry_run" | "ok" | "error" | "blocked"; mode: string; code: number | null; message: string | null; requestId: string | null; verified: unknown; auditId: number };
+
+async function postAction(body: Record<string, unknown>) {
+  const r = await fetch("/api/brand/ads/gmv/action", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok, d };
+}
+
+function ActionModal({ c, action, onClose, onDone }: { c: GmvCampaign; action: Action; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const tx = useText();
+  const [phase, setPhase] = useState<"form" | "review" | "done">("form");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [rec, setRec] = useState<Rec | null>(null);
+  const [pv, setPv] = useState<Preview | null>(null);
+  const [res, setRes] = useState<Result | null>(null);
+  const [value, setValue] = useState<Record<string, unknown>>({});
+  // Form fields.
+  const [budget, setBudget] = useState("");
+  const [roiT, setRoiT] = useState("");
+  const [name, setName] = useState(c.name);
+  const [confirmName, setConfirmName] = useState("");
+  const [abOn, setAbOn] = useState(true);
+  const [abPct, setAbPct] = useState("100");
+  const [abLim, setAbLim] = useState("3");
+  const ids = { advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, action };
+
+  const preview = useCallback(async (v: Record<string, unknown>) => {
+    setBusy(true); setErr("");
+    try {
+      const { ok, d } = await postAction({ ...ids, step: "preview", value: v });
+      if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menyemak perubahan."));
+      setValue(v); setPv(d); setPhase("review");
+    } catch (e: any) {
+      setErr(e?.message || t("Gagal menyemak perubahan."));
+    } finally {
+      setBusy(false);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.advertiser_id, c.campaign_id, action, t, tx]);
+
+  useEffect(() => {
+    if (action === "status") { preview({ operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" }); return; }
+    if (action !== "budget_roi" && action !== "auto_budget") return;
+    let gone = false;
+    (async () => {
+      setBusy(true);
+      try {
+        const { ok, d } = await postAction({ ...ids, step: "recommend" });
+        if (gone) return;
+        if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal memuatkan data."));
+        setRec(d);
+        const ab = (d as Rec).state.auto_budget;
+        if (ab) {
+          setAbOn(ab.auto_budget_enabled);
+          if (ab.budget_increase_percentage) setAbPct(String(ab.budget_increase_percentage));
+          if (ab.increase_limit) setAbLim(String(ab.increase_limit));
+        }
+      } catch (e: any) {
+        if (!gone) setErr(e?.message || t("Gagal memuatkan data."));
+      } finally {
+        if (!gone) setBusy(false);
+      }
+    })();
+    return () => { gone = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  const commit = async () => {
+    setBusy(true); setErr("");
+    try {
+      const { d } = await postAction({ ...ids, step: "commit", value });
+      if (!d.result) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menghantar perubahan."));
+      setRes(d.result); setPhase("done"); onDone();
+    } catch (e: any) {
+      setErr(e?.message || t("Gagal menghantar perubahan."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitForm = () => {
+    if (action === "budget_roi") preview({ budget: budget.trim() === "" ? null : Number(budget), roas_bid: roiT.trim() === "" ? null : Number(roiT) });
+    else if (action === "rename") preview({ campaign_name: name });
+    else if (action === "delete") preview({ confirm_name: confirmName });
+    else if (action === "auto_budget") preview({ auto_budget_enabled: abOn, budget_increase_percentage: Number(abPct), increase_limit: Number(abLim) });
+  };
+
+  const cur = rec?.state.currency ?? pv?.currency ?? c.currency;
+  const danger = action === "delete" || (action === "status" && c.status === "ENABLE");
+  const title = action === "status" ? (c.status === "ENABLE" ? t("Jeda kempen") : t("Aktifkan kempen")) : actionLabel(action, t);
+  const recommend = rec?.recommend ?? null;
+  const maxCuts = c.type === "PRODUCT" ? 1 : 2;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-3" onClick={() => !busy && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title}
+        className="flex max-h-[94vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
+          <div className="min-w-0">
+            <p className="font-extrabold text-ink">{title}</p>
+            <p className="pv break-words text-xs text-muted-fg">{c.name}</p>
+          </div>
+          <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} disabled={busy} aria-label={t("Tutup")}>
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 text-sm">
+          {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-red-800">{err}</p>}
+
+          {phase === "form" && action === "budget_roi" && (
+            <>
+              {busy && !rec && <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Membaca kempen…")}</p>}
+              {rec && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <p className="text-xs text-muted-fg">{t("Bajet harian sekarang")}</p>
+                      <p className="font-bold tabular-nums text-ink">{money(rec.state.budget, cur)}</p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <p className="text-xs text-muted-fg">{t("ROI target sekarang")}</p>
+                      <p className="font-bold tabular-nums text-ink">{rec.state.bid_type === "NO_BID" ? t("Max Delivery") : roi1(rec.state.roas_bid)}</p>
+                    </div>
+                  </div>
+                  <label className="block">
+                    <span className="label">{t("Bajet harian baharu ({c})", { c: cur })}</span>
+                    <input className="input" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)}
+                      placeholder={rec.state.budget != null ? String(rec.state.budget) : ""} />
+                    {recommend?.budget != null && (
+                      <button type="button" className="mt-1 text-xs font-semibold text-primary underline" onClick={() => setBudget(String(recommend.budget))}>
+                        {t("Disyorkan TikTok: {v} — guna", { v: money(recommend.budget, cur) })}
+                      </button>
+                    )}
+                  </label>
+                  {rec.state.bid_type !== "NO_BID" && (
+                    <label className="block">
+                      <span className="label">{t("ROI target baharu (1 titik perpuluhan)")}</span>
+                      <input className="input" inputMode="decimal" value={roiT} onChange={(e) => setRoiT(e.target.value)}
+                        placeholder={rec.state.roas_bid != null ? roi1(rec.state.roas_bid) : ""} />
+                      {recommend?.roas_bid != null && (
+                        <button type="button" className="mt-1 text-xs font-semibold text-primary underline" onClick={() => setRoiT(String(recommend.roas_bid))}>
+                          {t("Disyorkan TikTok: ROI {v} — guna", { v: roi1(recommend.roas_bid) })}
+                        </button>
+                      )}
+                    </label>
+                  )}
+                  {!recommend && <p className="text-xs text-muted-fg">{t("Cadangan TikTok tidak tersedia untuk kempen ini sekarang.")}</p>}
+                  <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <p className="font-semibold">{t("Perubahan ROI hari ini: {n}", { n: rec.roi_changes_today })}</p>
+                    <p>{t("Naikkan ROI target = perlindungan ROI hilang untuk hari ini. Turunkan lebih daripada {n} kali sehari pun sama. Kekalkan ROI baharu sekurang-kurangnya 3 hari.", { n: maxCuts })}</p>
+                  </div>
+                  <p className="text-xs text-muted-fg">{t("Kosongkan medan yang tidak mahu diubah.")}</p>
+                </>
+              )}
+            </>
+          )}
+
+          {phase === "form" && action === "auto_budget" && (
+            <>
+              {busy && !rec && <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Membaca kempen…")}</p>}
+              {rec && (
+                <>
+                  <p className="text-muted-fg">{t("Sekarang")}: <b className="text-ink">{fmtField("auto_budget", rec.state.auto_budget, cur, t)}</b></p>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" className="h-4 w-4" checked={abOn} onChange={(e) => setAbOn(e.target.checked)} />
+                    <span className="font-semibold text-ink">{t("Hidupkan auto bajet")}</span>
+                  </label>
+                  {abOn && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="label">{t("Naik setiap kali (%)")}</span>
+                        <input className="input" inputMode="numeric" value={abPct} onChange={(e) => setAbPct(e.target.value)} />
+                        <span className="text-xs text-muted-fg">50–300</span>
+                      </label>
+                      <label className="block">
+                        <span className="label">{t("Maksimum kali sehari")}</span>
+                        <input className="input" inputMode="numeric" value={abLim} onChange={(e) => setAbLim(e.target.value)} />
+                        <span className="text-xs text-muted-fg">1–10</span>
+                      </label>
+                    </div>
+                  )}
+                  <p className="text-xs text-muted-fg">{t("Auto bajet menaikkan bajet harian sendiri bila kempen perform; baki akaun mesti mencukupi.")}</p>
+                </>
+              )}
+            </>
+          )}
+
+          {phase === "form" && action === "rename" && (
+            <label className="block">
+              <span className="label">{t("Nama kempen baharu")}</span>
+              <input className="input pv" value={name} maxLength={512} onChange={(e) => setName(e.target.value)} />
+            </label>
+          )}
+
+          {phase === "form" && action === "delete" && (
+            <>
+              <div className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-red-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p>{t("Kempen yang dipadam tidak boleh dipulihkan. Taip nama kempen di bawah dengan tepat untuk teruskan.")}</p>
+              </div>
+              <p className="pv break-words rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs text-ink">{c.name}</p>
+              <input className="input" value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder={t("Taip nama kempen")} />
+            </>
+          )}
+
+          {phase === "form" && action === "status" && busy && (
+            <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Membaca kempen…")}</p>
+          )}
+
+          {phase === "review" && pv && (
+            <>
+              <p className="font-semibold text-ink">{t("Semak perubahan sebelum sahkan")}</p>
+              <BeforeAfter before={pv.before} after={pv.after} cur={cur} />
+              {"roas_bid" in pv.after && (
+                <p className="text-xs text-muted-fg">{t("Perubahan ROI hari ini: {n}", { n: pv.roi_changes_today })}</p>
+              )}
+              {pv.recommend && ("roas_bid" in pv.after || "budget" in pv.after) && (
+                <p className="text-xs text-muted-fg">
+                  {t("Cadangan TikTok")}: ROI {roi1(pv.recommend.roas_bid)} · {t("Bajet harian")} {money(pv.recommend.budget, cur)}
+                </p>
+              )}
+              {pv.warnings.length > 0 && (
+                <ul className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                  {pv.warnings.map((w) => (
+                    <li key={w} className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{w}</li>
+                  ))}
+                </ul>
+              )}
+              {pv.source !== "tiktok" && (
+                <p className="text-xs text-muted-fg">
+                  {pv.source === "demo" ? t("Nilai \"sebelum\" ialah data demo.") : t("Nilai \"sebelum\" dari data segerak terakhir (bukan bacaan terus TikTok).")}
+                </p>
+              )}
+              <details className="rounded-lg border border-line px-3 py-2 text-xs">
+                <summary className="cursor-pointer font-semibold text-muted-fg">{t("Permintaan tepat ke TikTok")}</summary>
+                <p className="mt-2 font-mono text-ink">POST {pv.request.path}</p>
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2 font-mono text-[11px] text-ink">{JSON.stringify(pv.request.body, null, 2)}</pre>
+              </details>
+              {!pv.gate.allowed ? (
+                <p className="rounded-lg bg-slate-100 px-3 py-2 text-slate-800">{tx(pv.gate.reason)}</p>
+              ) : pv.gate.mode !== "live" || pv.gate.demo ? (
+                <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                  <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {t("Mod ujian — tiada perubahan dihantar ke TikTok. Tindakan ini hanya direkod dalam log.")}
+                </p>
+              ) : (
+                <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-red-900">
+                  <Zap className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {t("Selepas disahkan, perubahan ini dihantar terus ke TikTok.")}
+                </p>
+              )}
+            </>
+          )}
+
+          {phase === "done" && res && (
+            <div className="space-y-2">
+              {res.status === "dry_run" && (
+                <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                  <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {t("Direkod dalam log (mod ujian). Tiada perubahan dihantar ke TikTok.")}
+                </p>
+              )}
+              {res.status === "ok" && (
+                <p className="flex items-start gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-emerald-900">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t("Berjaya dihantar ke TikTok.")}
+                </p>
+              )}
+              {res.status === "error" && (
+                <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-red-900">
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{t("TikTok menolak perubahan ini.")} {res.code != null && `(${res.code}) `}{res.message}</span>
+                </p>
+              )}
+              {res.status === "blocked" && (
+                <p className="flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-slate-800">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{tx(res.message)}
+                </p>
+              )}
+              {res.requestId && <p className="text-xs text-muted-fg">request_id: <span className="font-mono">{res.requestId}</span></p>}
+              {res.verified != null && (
+                <details className="rounded-lg border border-line px-3 py-2 text-xs">
+                  <summary className="cursor-pointer font-semibold text-muted-fg">{t("Bacaan semula dari TikTok")}</summary>
+                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] text-ink">{JSON.stringify(res.verified, null, 2)}</pre>
+                </details>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3">
+          {phase === "done" ? (
+            <button type="button" className="btn" onClick={onClose}>{t("Tutup")}</button>
+          ) : phase === "review" ? (
+            <>
+              {action !== "status" && <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setPhase("form"); setErr(""); }}>{t("Kembali")}</button>}
+              {action === "status" && <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>}
+              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed} onClick={commit}>
+                {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                {action === "delete" ? t("Sahkan padam") : t("Sahkan")}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
+              {action !== "status" && (
+                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget") && !rec)} onClick={submitForm}>
+                  {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Semak perubahan")}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── History (our audit log) ────────────────────────────────────── */
+
+type AuditRow = {
+  id: number; at: string; actor_name: string; actor_role: string; object_name: string | null; object_id: string | null;
+  action: string; before: any; after: any; mode: string; status: string; response_code: number | null;
+  response_message: string | null; request_id: string | null;
+};
+function AuditStatus({ s }: { s: string }) {
+  const t = useT();
+  const m: Record<string, [string, string]> = {
+    dry_run: [t("Ujian"), "bg-amber-100 text-amber-900"], ok: [t("Berjaya"), "bg-emerald-100 text-emerald-800"],
+    error: [t("Gagal"), "bg-red-100 text-red-800"], blocked: [t("Disekat"), "bg-slate-100 text-slate-700"],
+  };
+  const [label, tone] = m[s] ?? [s, "bg-slate-100 text-slate-700"];
+  return <span className={`chip ${tone}`}>{label}</span>;
+}
+function summarize(r: AuditRow, t: TFn) {
+  if (r.action === "control_toggle") return r.after?.enabled ? t("Dihidupkan") : t("Dimatikan");
+  const after = r.after && typeof r.after === "object" ? r.after : {};
+  return Object.keys(after)
+    .map((k) => `${t(FIELD[k] ?? k)}: ${fmtField(k, r.before?.[k], "", t) === "—" ? "" : `${fmtField(k, r.before?.[k], "", t)} → `}${fmtField(k, after[k], "", t)}`)
+    .join(" · ");
+}
+
+function HistorySection({ reloadKey }: { reloadKey: number }) {
+  const t = useT();
+  const tx = useText();
+  const [open, setOpen] = useState(false);
+  const { data, loading, error, reload } = useJson<{ rows: AuditRow[] }>(open ? `/api/brand/ads/audit?platform=gmv_max&k=${reloadKey}` : null);
+  return (
+    <details className="glass rounded-2xl p-4" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="flex cursor-pointer items-center gap-2 font-bold text-ink">
+        <History className="h-4 w-4" aria-hidden="true" />{t("Sejarah perubahan")}
+      </summary>
+      <div className="mt-3">
+        {open && loading && !data && <Loading />}
+        {open && error && <ErrorBox text={error} retry={reload} />}
+        {data && !data.rows.length && <p className="text-sm text-muted-fg">{t("Belum ada perubahan.")}</p>}
+        {data && data.rows.length > 0 && (
+          <div className="space-y-2">
+            {data.rows.slice(0, 100).map((r) => (
+              <div key={r.id} className="rounded-lg border border-line bg-white/60 px-3 py-2 text-xs">
+                <p className="flex flex-wrap items-center gap-1.5">
+                  <AuditStatus s={r.status} />
+                  <b className="text-ink">{actionLabel(r.action, t)}</b>
+                  {r.object_name && <span className="pv text-ink">· {r.object_name}</span>}
+                </p>
+                <p className="mt-0.5 break-words text-ink">{summarize(r, t)}</p>
+                <p className="mt-0.5 text-muted-fg">
+                  {r.at} · <span className="pv">{r.actor_name}</span> ({r.actor_role})
+                  {r.request_id && <> · request_id <span className="font-mono">{r.request_id}</span></>}
+                </p>
+                {(r.status === "error" || r.status === "blocked") && r.response_message && (
+                  <p className="mt-0.5 text-red-700">{r.response_code != null && `(${r.response_code}) `}{tx(r.response_message)}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/* ── The tab ────────────────────────────────────────────────────── */
+
+export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
+  const t = useT();
+  const { data, loading, error, reload } = useJson<GmvPayload>("/api/brand/ads/gmv");
+  const [type, setType] = useState<"ALL" | "LIVE" | "PRODUCT">("ALL");
+  const [q, setQ] = useState("");
+  const [modal, setModal] = useState<{ c: GmvCampaign; a: Action } | null>(null);
+  const [histKey, setHistKey] = useState(0);
+
+  const campaigns = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return (data?.campaigns ?? []).filter((c) => (type === "ALL" || c.type === type)
+      && (!s || c.name.toLowerCase().includes(s) || c.campaign_id.includes(s) || (c.tt_account_name ?? "").toLowerCase().includes(s)));
+  }, [data, type, q]);
+
+  if (loading && !data) return <Loading />;
+  if (error && !data) return <ErrorBox text={error} retry={reload} />;
+  if (!data) return null;
+
+  const can = data.gate.allowed;
+  return (
+    <div className="space-y-4">
+      <ModeBanner mode={data.mode} demo={data.demo} />
+      <GateCard gate={data.gate} goTab={goTab} />
+
+      {!data.accounts.length ? (
+        <div className="glass rounded-2xl p-8 text-center">
+          <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
+          <p className="font-semibold text-ink">{t("Tiada akaun iklan GMV Max dipilih")}</p>
+          <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Sambung dan pilih akaun iklan TikTok yang dipautkan ke kedai di tab Sambungan.")}</p>
+          <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}</button>
+        </div>
+      ) : (
+        <>
+          <div className="glass flex flex-wrap items-center gap-2 rounded-2xl p-3">
+            <div className="flex rounded-xl border border-line bg-white/70 p-0.5" role="group" aria-label={t("Jenis kempen")}>
+              {(["ALL", "LIVE", "PRODUCT"] as const).map((k) => (
+                <button key={k} type="button" aria-pressed={type === k}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${type === k ? "bg-primary text-primary-fg" : "text-ink"}`}
+                  onClick={() => setType(k)}>
+                  {k === "ALL" ? t("Semua") : k === "LIVE" ? "LIVE" : "Product"}
+                </button>
+              ))}
+            </div>
+            <label className="relative min-w-0 flex-1 basis-48">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
+              <input className="input !py-1.5 !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Cari kempen, ID atau @akaun")} aria-label={t("Cari kempen, ID atau @akaun")} />
+            </label>
+            <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={reload} disabled={loading}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
+            </button>
+          </div>
+
+          {!data.demo && !data.scope.ok && (
+            <Note>{t("Senarai kempen dari data segerak terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.")}</Note>
+          )}
+
+          {data.accounts.map((a) => {
+            const list = campaigns.filter((c) => c.advertiser_id === a.advertiser_id);
+            return (
+              <section key={a.advertiser_id} className="glass space-y-3 rounded-2xl p-4">
+                <AccountHeader a={a} count={list.length} />
+                {list.length ? (
+                  <div className="space-y-2">
+                    {list.map((c) => <CampaignRow key={c.campaign_id} c={c} can={can} onAction={(c, a) => setModal({ c, a })} />)}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-fg">{t("Tiada kempen GMV Max dalam 30 hari lalu untuk akaun ini.")}</p>
+                )}
+              </section>
+            );
+          })}
+          <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Hari ini dikemas kini setiap kali segerak.")}</Note>
+        </>
+      )}
+
+      <HistorySection reloadKey={histKey} />
+
+      {modal && (
+        <ActionModal c={modal.c} action={modal.a} onClose={() => setModal(null)}
+          onDone={() => { reload(); setHistKey((k) => k + 1); }} />
+      )}
+    </div>
+  );
+}
+
+/* ── Balance chips on LIVE Sekarang ─────────────────────────────── */
+
+export function AdsBalanceChips({ goTab }: { goTab: (k: string) => void }) {
+  const t = useT();
+  const { data, reload } = useJson<{ demo: boolean; accounts: GmvAccount[] }>("/api/brand/ads/gmv?accounts=1");
+  useEffect(() => {
+    const id = setInterval(reload, 5 * 60_000);
+    return () => clearInterval(id);
+  }, [reload]);
+  const list = (data?.accounts ?? []).filter((a) => a.balance != null);
+  if (!list.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {list.map((a) => (
+        <button key={a.advertiser_id} type="button" onClick={() => goTab("run-gmv")}
+          className={`chip !py-1 ${daysTone(a.days_left)}`} title={t("Baki akaun iklan · purata belanja 7 hari {v}/hari", { v: fmtRM(a.avg7_rm) })}>
+          <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
+          <span className="tabular-nums">{money(a.balance, a.currency)}</span>
+          <span>· {daysText(a.days_left, t)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+

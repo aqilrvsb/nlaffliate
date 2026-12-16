@@ -1,0 +1,218 @@
+import db from "@/lib/db";
+import { decryptToken, ttFetch } from "@/lib/tiktokAds";
+import { withTtContext } from "@/lib/ttLimit";
+import { scopeOk } from "@/lib/adsWrite";
+import { roiChangesToday } from "@/lib/adsControl";
+
+/**
+ * GMV Max campaign actions for "Run Iklan GMV": the fresh "before" state of a campaign, validation,
+ * ROI-protection warnings and the exact TikTok request. lib/adsWrite.ts runs (or rehearses) it.
+ *
+ *   status      POST /campaign/status/update/   operation_status ENABLE / DISABLE
+ *   delete      POST /campaign/status/update/   operation_status DELETE (typed name required)
+ *   budget_roi  POST /campaign/gmv_max/update/  budget (account currency) and/or roas_bid (1 decimal)
+ *   rename      POST /campaign/gmv_max/update/  campaign_name
+ *   auto_budget POST /campaign/gmv_max/update/  auto_budget { enabled, 50–300 %, 1–10 times }
+ *
+ * TikTok moves GMV Max on/off to a dedicated endpoint by 28 Feb 2027: statusRequest() is the one
+ * place to switch.
+ */
+export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget";
+export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget"];
+
+export type CampaignState = {
+  campaign_id: string; advertiser_id: string; store_id: string | null;
+  name: string; status: string; type: "LIVE" | "PRODUCT"; currency: string;
+  budget: number | null; roas_bid: number | null; bid_type: string | null;
+  auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
+  source: "tiktok" | "synced" | "demo";
+};
+
+/** The campaign as TikTok has it now (scope allowing), else our latest synced row. */
+export async function campaignState(bid: number, adv: string, cid: string): Promise<CampaignState | null> {
+  const conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!conn) return null;
+  const row = await db
+    .prepare(
+      `SELECT campaign_name, operation_status, promotion_type, bid_type, roas_bid::float8 AS roas_bid, store_id,
+              COALESCE(currency, 'MYR') AS currency,
+              COALESCE((raw->>'target_roi_budget')::float8, target_roi_budget::float8) AS trb,
+              COALESCE((raw->>'max_delivery_budget')::float8, max_delivery_budget::float8) AS mdb
+         FROM tiktok_gmv_campaign_daily
+        WHERE brand_user_id = ? AND advertiser_id = ? AND campaign_id = ? AND demo = ?
+        ORDER BY stat_date DESC LIMIT 1`
+    )
+    .get<any>(bid, adv, cid, !!conn.demo);
+  // A campaign must belong to one of the brand's ticked accounts.
+  const owned = conn.demo
+    ? !!row
+    : !!(await db
+        .prepare("SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND selected")
+        .get(bid, adv));
+  if (!owned) return null;
+  const synced: CampaignState | null = row
+    ? {
+        campaign_id: cid, advertiser_id: adv, store_id: row.store_id, name: row.campaign_name ?? cid,
+        status: row.operation_status ?? "UNKNOWN", type: row.promotion_type === "PRODUCT" ? "PRODUCT" : "LIVE",
+        currency: row.currency, budget: row.bid_type === "NO_BID" ? row.mdb : row.trb, roas_bid: row.roas_bid,
+        bid_type: row.bid_type, auto_budget: null, source: conn.demo ? "demo" : "synced",
+      }
+    : null;
+  if (conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return synced;
+  try {
+    const token = decryptToken(conn.access_token_enc);
+    const d = await withTtContext(bid, "ui", 15_000, () =>
+      ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } }));
+    const ab = d.auto_budget ?? null;
+    return {
+      campaign_id: cid, advertiser_id: adv, store_id: d.store_id ? String(d.store_id) : synced?.store_id ?? null,
+      name: String(d.campaign_name ?? synced?.name ?? cid), status: String(d.operation_status ?? synced?.status ?? "UNKNOWN"),
+      type: String(d.shopping_ads_type ?? "").toUpperCase() === "PRODUCT" ? "PRODUCT" : String(d.shopping_ads_type ?? "").toUpperCase() === "LIVE" ? "LIVE" : synced?.type ?? "LIVE",
+      currency: synced?.currency ?? "MYR",
+      budget: d.budget == null ? synced?.budget ?? null : Number(d.budget),
+      roas_bid: d.roas_bid == null ? synced?.roas_bid ?? null : Number(d.roas_bid),
+      bid_type: d.deep_bid_type ? String(d.deep_bid_type) : synced?.bid_type ?? null,
+      auto_budget: ab ? {
+        auto_budget_enabled: !!ab.auto_budget_enabled,
+        budget_increase_percentage: ab.budget_increase_percentage == null ? null : Number(ab.budget_increase_percentage),
+        increase_limit: ab.increase_limit == null ? null : Number(ab.increase_limit),
+      } : null,
+      source: "tiktok",
+    };
+  } catch {
+    return synced;
+  }
+}
+
+/** Recommended ROI target + daily budget (TikTok), or a demo suggestion. Null when unavailable. */
+export async function bidRecommend(bid: number, s: CampaignState, identityId?: string | null): Promise<{ roas_bid: number | null; budget: number | null } | null> {
+  if (s.source === "demo")
+    return { roas_bid: s.roas_bid ? Math.round(s.roas_bid * 0.9 * 10) / 10 : 3, budget: s.budget ? Math.round(s.budget * 1.2) : 100 };
+  if (s.source !== "tiktok" || !s.store_id) return null;
+  if (s.type === "LIVE" && !identityId) return null;
+  const conn = await db
+    .prepare("SELECT access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ? AND NOT demo")
+    .get<{ access_token_enc: string | null }>(bid);
+  if (!conn?.access_token_enc) return null;
+  try {
+    const d = await withTtContext(bid, "ui", 15_000, () =>
+      ttFetch("/gmv_max/bid/recommend/", {
+        token: decryptToken(conn.access_token_enc!),
+        query: { advertiser_id: s.advertiser_id, store_id: s.store_id, shopping_ads_type: s.type, optimization_goal: "VALUE",
+          identity_id: s.type === "LIVE" ? identityId : undefined },
+      }));
+    return { roas_bid: d.roas_bid == null ? null : Number(d.roas_bid), budget: d.budget == null ? null : Number(d.budget) };
+  } catch {
+    return null;
+  }
+}
+
+/** Status changes go through here (TikTok's dedicated GMV Max status endpoint replaces this by 28 Feb 2027). */
+export function statusRequest(adv: string, cid: string, op: "ENABLE" | "DISABLE" | "DELETE") {
+  return { path: "/campaign/status/update/", body: { advertiser_id: adv, campaign_ids: [cid], operation_status: op } };
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+export type Plan = {
+  before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
+  path: string; body: Record<string, unknown>; objectName: string; state: CampaignState;
+  roiChangesToday: number;
+};
+
+/** Validate one action and build its request. Throws Error(message) on invalid input (shown to the user). */
+export async function planGmvAction(bid: number, adv: string, cid: string, action: GmvAction, value: any): Promise<Plan> {
+  const s = await campaignState(bid, adv, cid);
+  if (!s) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
+  if (s.status === "DELETE") throw new Error("Kempen ini sudah dipadam.");
+  const roiToday = (await roiChangesToday(bid, cid)).get(cid) ?? 0;
+  const warnings: string[] = [];
+  const base = { advertiser_id: adv, campaign_id: cid };
+
+  if (action === "status") {
+    const op = String(value?.operation_status ?? "");
+    if (op !== "ENABLE" && op !== "DISABLE") throw new Error("Status tidak sah.");
+    if (op === s.status) throw new Error(op === "ENABLE" ? "Kempen sudah aktif." : "Kempen sudah dijeda.");
+    if (op === "ENABLE") warnings.push("Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
+    const r = statusRequest(adv, cid, op);
+    return { before: { operation_status: s.status }, after: { operation_status: op }, warnings, ...r, objectName: s.name, state: s, roiChangesToday: roiToday };
+  }
+
+  if (action === "delete") {
+    if (String(value?.confirm_name ?? "").trim() !== s.name.trim())
+      throw new Error("Taip nama kempen dengan tepat untuk mengesahkan padam.");
+    warnings.push("Kempen yang dipadam tidak boleh dipulihkan atau diubah lagi.");
+    const r = statusRequest(adv, cid, "DELETE");
+    return { before: { operation_status: s.status, campaign_name: s.name }, after: { operation_status: "DELETE" }, warnings, ...r, objectName: s.name, state: s, roiChangesToday: roiToday };
+  }
+
+  if (action === "rename") {
+    const name = String(value?.campaign_name ?? "").trim();
+    if (!name) throw new Error("Nama kempen tidak boleh kosong.");
+    if (name.length > 512) throw new Error("Nama kempen terlalu panjang (maksimum 512 aksara).");
+    if (name === s.name) throw new Error("Nama sama seperti sekarang.");
+    return { before: { campaign_name: s.name }, after: { campaign_name: name }, warnings, path: "/campaign/gmv_max/update/",
+      body: { ...base, campaign_name: name }, objectName: s.name, state: s, roiChangesToday: roiToday };
+  }
+
+  if (action === "auto_budget") {
+    const on = !!value?.auto_budget_enabled;
+    const pct = Number(value?.budget_increase_percentage);
+    const lim = Number(value?.increase_limit);
+    const ab: Record<string, unknown> = { auto_budget_enabled: on };
+    if (on) {
+      if (!Number.isInteger(pct) || pct < 50 || pct > 300) throw new Error("Peratus kenaikan bajet mesti 50–300%.");
+      if (!Number.isInteger(lim) || lim < 1 || lim > 10) throw new Error("Had kenaikan mesti 1–10 kali sehari.");
+      ab.budget_increase_percentage = pct;
+      ab.increase_limit = lim;
+    }
+    return { before: { auto_budget: s.auto_budget ?? "—" }, after: { auto_budget: ab }, warnings, path: "/campaign/gmv_max/update/",
+      body: { ...base, auto_budget: ab }, objectName: s.name, state: s, roiChangesToday: roiToday };
+  }
+
+  if (action === "budget_roi") {
+    const body: Record<string, unknown> = { ...base };
+    const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
+    if (value?.budget !== undefined && value?.budget !== null && value?.budget !== "") {
+      const b = Number(value.budget);
+      if (!(b > 0)) throw new Error("Bajet harian mesti lebih daripada 0.");
+      if (s.budget != null && Math.abs(b - s.budget) < 0.005) throw new Error("Bajet sama seperti sekarang.");
+      body.budget = Math.round(b * 100) / 100;
+      before.budget = s.budget; after.budget = body.budget;
+      if (s.budget && b > s.budget * 2) warnings.push("Bajet dinaikkan lebih daripada 2× — pastikan baki akaun mencukupi.");
+    }
+    if (value?.roas_bid !== undefined && value?.roas_bid !== null && value?.roas_bid !== "") {
+      if (s.bid_type === "NO_BID") throw new Error("Kempen Max Delivery tiada ROI target.");
+      const r = round1(Number(value.roas_bid));
+      if (!(r > 0)) throw new Error("ROI target mesti lebih daripada 0.");
+      if (s.roas_bid != null && r === round1(s.roas_bid)) throw new Error("ROI target sama seperti sekarang.");
+      body.roas_bid = r;
+      before.roas_bid = s.roas_bid; after.roas_bid = r;
+      const cuts = s.type === "PRODUCT" ? 1 : 2;
+      if (s.roas_bid != null && r > s.roas_bid)
+        warnings.push("Menaikkan ROI target menghilangkan perlindungan ROI (ROI protection) kempen ini untuk hari ini.");
+      else if (roiToday >= cuts)
+        warnings.push(`Menurunkan ROI lebih daripada ${cuts} kali sehari (${s.type === "PRODUCT" ? "Product" : "LIVE"}) menghilangkan perlindungan ROI untuk hari ini.`);
+      warnings.push("Disyorkan kekalkan ROI target sekurang-kurangnya 3 hari selepas perubahan supaya sistem TikTok sempat belajar.");
+    }
+    if (!("budget" in after) && !("roas_bid" in after)) throw new Error("Tiada perubahan.");
+    return { before, after, warnings, path: "/campaign/gmv_max/update/", body, objectName: s.name, state: s, roiChangesToday: roiToday };
+  }
+  throw new Error("Tindakan tidak dikenali.");
+}
+
+/** Live only: re-read what the write changed. */
+export async function verifyCampaign(token: string, adv: string, cid: string, action: GmvAction): Promise<unknown> {
+  if (action === "status" || action === "delete") {
+    const d = await ttFetch("/gmv_max/campaign/get/", {
+      token, bigIntSafe: true,
+      query: { advertiser_id: adv, filtering: { gmv_max_promotion_types: ["LIVE_GMV_MAX", "PRODUCT_GMV_MAX"], campaign_ids: [cid] }, page_size: 1 },
+    });
+    const c = d.list?.[0];
+    return c ? { operation_status: c.operation_status, secondary_status: c.secondary_status ?? null } : { operation_status: "DELETE?" };
+  }
+  const d = await ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } });
+  return { campaign_name: d.campaign_name, budget: d.budget, roas_bid: d.roas_bid, auto_budget: d.auto_budget ?? null };
+}

@@ -55,9 +55,14 @@ type Group = { perMin: number; perSec: number; tierCaps: number[]; ownCaps: numb
 export const GROUPS: Record<string, Group> = {
   "ads:report": { perMin: 200, perSec: 6, tierCaps: [200, 170, 120, 120], ownCaps: [200, 200, 200, 60] },
   "shop:analytics": { perMin: 600, perSec: 10, tierCaps: [600, 540, 400, 400], ownCaps: [600, 600, 600, 120] },
+  // Ads WRITES (lib/adsWrite.ts): only human clicks, top priority, at most 30 a minute app-wide.
+  "ads:write": { perMin: 30, perSec: 2, tierCaps: [30, 30, 30, 30], ownCaps: [30, 30, 30, 30] },
 };
+/** Marketing API write endpoints (…/create/, …/update/, …/status/update/, …/delete/, …/appeal/). */
+const ADS_WRITE_RX = /\/(create|update|delete|appeal)\/$/;
 const groupOf = (api: TtApi, endpoint: string): string | null =>
   api === "ads" && endpoint === "/gmv_max/report/get/" ? "ads:report"
+    : api === "ads" && ADS_WRITE_RX.test(endpoint) ? "ads:write"
     : api === "shop" && endpoint.startsWith("/analytics/") ? "shop:analytics" : null;
 /** Longest a call waits for its turn (the caller's own deadline may cut it shorter). */
 const MAX_QUEUE_WAIT: Record<number, number> = { 0: 25_000, 1: 30_000, 2: 40_000, 3: 40_000 };

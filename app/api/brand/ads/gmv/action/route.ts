@@ -1,0 +1,76 @@
+import { NextResponse } from "next/server";
+import { getBrandContext } from "@/lib/brand";
+import { getRealSession } from "@/lib/session";
+import { serverT } from "@/lib/i18nServer";
+import { runWrite, writeGate } from "@/lib/adsWrite";
+import { GMV_ACTIONS, bidRecommend, campaignState, planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
+import { dropCampaignCache, roiChangesToday } from "@/lib/adsControl";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/**
+ * One GMV Max campaign action, in two steps (a human click each):
+ *   step "preview" — validate, read the campaign fresh, return before → after, warnings, the exact
+ *                    request and (budget/ROI) TikTok's recommendation. Nothing is written.
+ *   step "commit"  — the same plan, run through lib/adsWrite.ts (dry_run = audited only).
+ * Body: { step, advertiser_id, campaign_id, action, value }.
+ */
+export async function POST(req: Request) {
+  const t = serverT();
+  const ctx = await getBrandContext();
+  const me = await getRealSession();
+  if (!ctx || !me) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
+  const b = await req.json().catch(() => null);
+  const adv = String(b?.advertiser_id ?? "");
+  const cid = String(b?.campaign_id ?? "");
+  const action = String(b?.action ?? "") as GmvAction;
+  if (!adv || !cid || !GMV_ACTIONS.includes(action)) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
+  const bid = ctx.brandUserId;
+
+  // Opening the budget / ROI form: current values, TikTok's recommendation, ROI changes today. Read only.
+  if (b?.step === "recommend") {
+    const s = await campaignState(bid, adv, cid);
+    if (!s) return NextResponse.json({ error: t("Kempen tidak dijumpai dalam akaun iklan brand ini.") }, { status: 400 });
+    const [rec, roi] = await Promise.all([
+      action === "budget_roi" ? bidRecommend(bid, s, b?.identity_id ?? null) : Promise.resolve(null),
+      roiChangesToday(bid, cid),
+    ]);
+    return NextResponse.json({
+      state: { name: s.name, type: s.type, status: s.status, budget: s.budget, roas_bid: s.roas_bid, bid_type: s.bid_type,
+        currency: s.currency, auto_budget: s.auto_budget, source: s.source },
+      recommend: rec, roi_changes_today: roi.get(cid) ?? 0, gate: await writeGate(bid, "gmv_max"),
+    });
+  }
+
+  let plan;
+  try {
+    plan = await planGmvAction(bid, adv, cid, action, b?.value ?? {});
+  } catch (e: any) {
+    return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
+  }
+  const gate = await writeGate(bid, "gmv_max");
+
+  if (b?.step !== "commit") {
+    const rec = action === "budget_roi" ? await bidRecommend(bid, plan.state, b?.identity_id ?? null) : null;
+    return NextResponse.json({
+      before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)),
+      request: { path: plan.path, body: plan.body }, gate, recommend: rec,
+      roi_changes_today: plan.roiChangesToday, source: plan.state.source, currency: plan.state.currency,
+      campaign: { name: plan.state.name, type: plan.state.type, status: plan.state.status },
+    });
+  }
+
+  const result = await runWrite({
+    bid, platform: "gmv_max",
+    actor: { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role },
+    advertiserId: adv, objectType: "campaign", objectId: cid, objectName: plan.objectName,
+    action, before: plan.before, after: plan.after, warnings: plan.warnings,
+    path: plan.path, body: plan.body,
+    verify: (token) => verifyCampaign(token, adv, cid, action),
+  });
+  if (result.status === "ok") await dropCampaignCache(bid, adv);
+  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)) },
+    { status: result.status === "error" ? 502 : 200 });
+}

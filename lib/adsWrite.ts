@@ -1,0 +1,240 @@
+import db from "@/lib/db";
+import { getSetting } from "@/lib/settings";
+import { TikTokError, decryptToken, ttFetchMeta } from "@/lib/tiktokAds";
+import { withTtContext } from "@/lib/ttLimit";
+
+/**
+ * THE one place an ads WRITE can happen (Run Iklan GMV / Run Iklan Smart+).
+ *
+ *  - Mode: env ADS_WRITE_MODE = off | dry_run | live. Unset or unknown = dry_run, so nothing reaches
+ *    TikTok until someone deliberately sets "live" on the server.
+ *      off      every write is refused (audited as "blocked");
+ *      dry_run  the whole flow runs (checks, confirm, the exact request) and is written to the audit
+ *               log as "dry_run" — no call to TikTok;
+ *      live     the request is sent, the answer audited, then the object re-read to confirm.
+ *  - Gates, all must pass: admin kill switch off; the brand's "Benarkan kawalan iklan" on; the
+ *    token can reach the endpoint family (scope check); and — called from a route — a human click.
+ *    There is no cron / automation path into this module.
+ *  - Limits: writes use the ads:write limiter group (≤30/min, top priority) and run one at a time
+ *    per ad account (ads_write_locks).
+ *  - Audit (ads_write_audit): who, when, brand, account, object, action, before → after, warnings,
+ *    request path + body (never a token), TikTok code / message / request_id, mode, re-read result.
+ */
+export type WriteMode = "off" | "dry_run" | "live";
+
+export function adsWriteMode(): WriteMode {
+  const v = String(process.env.ADS_WRITE_MODE ?? "").trim().toLowerCase();
+  return v === "live" ? "live" : v === "off" ? "off" : "dry_run";
+}
+
+export async function killSwitchOn(): Promise<boolean> {
+  return (await getSetting("ads_kill_switch").catch(() => null)) === "on";
+}
+
+export type AdsControl = {
+  enabled: boolean;
+  max_daily_budget: number | null; max_raise_pct: number; max_cut_pct: number;
+  roi_floor: number | null; max_actions_day: number | null;
+};
+
+export async function brandAdsControl(bid: number): Promise<AdsControl> {
+  const r = await db
+    .prepare(
+      `SELECT enabled, max_daily_budget::float8 AS max_daily_budget, max_raise_pct, max_cut_pct,
+              roi_floor::float8 AS roi_floor, max_actions_day
+         FROM brand_ads_control WHERE brand_user_id = ?`
+    )
+    .get<AdsControl>(bid)
+    .catch(() => null);
+  return r ? { ...r, enabled: !!r.enabled }
+    : { enabled: false, max_daily_budget: null, max_raise_pct: 100, max_cut_pct: 50, roi_floor: null, max_actions_day: null };
+}
+
+/** Scope families: one read endpoint stands for what the token may do in that family. */
+export const SCOPE_PROBE = {
+  gmv_max: "/gmv_max/campaign/get/",
+  smart_plus: "/smart_plus/campaign/get/",
+} as const;
+export type Platform = keyof typeof SCOPE_PROBE;
+
+const SCOPE_TTL_MIN = 30;
+
+/**
+ * Can this brand's ads token use the platform's endpoints? Asks TikTok with one cheap read at most
+ * every 30 min (a fresh "no permission" answer, code 40001, means the token predates the approved
+ * scopes → "Sambung semula"). Demo brands: always yes (nothing goes to TikTok).
+ */
+export async function scopeOk(bid: number, platform: Platform, force = false): Promise<{ ok: boolean; code: number | null; message: string | null; checked_at: string | null }> {
+  const conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!conn) return { ok: false, code: null, message: "Tiada sambungan GMV Max", checked_at: null };
+  if (conn.demo) return { ok: true, code: null, message: null, checked_at: null };
+  if (!conn.access_token_enc) return { ok: false, code: null, message: "Tiada token", checked_at: null };
+  const endpoint = SCOPE_PROBE[platform];
+  const cached = await db
+    .prepare(
+      `SELECT ok, code, message, checked_at::text AS checked_at FROM ads_scope_checks
+        WHERE brand_user_id = ? AND endpoint = ? AND checked_at > now() - make_interval(mins => ?)`
+    )
+    .get<{ ok: boolean; code: number | null; message: string | null; checked_at: string }>(bid, endpoint, SCOPE_TTL_MIN);
+  if (cached && !force) return cached;
+  const adv = await db
+    .prepare("SELECT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND selected ORDER BY advertiser_id LIMIT 1")
+    .get<{ advertiser_id: string }>(bid);
+  if (!adv) return { ok: false, code: null, message: "Tiada akaun iklan dipilih", checked_at: null };
+  const token = decryptToken(conn.access_token_enc);
+  const query: Record<string, unknown> = platform === "gmv_max"
+    ? { advertiser_id: adv.advertiser_id, filtering: { gmv_max_promotion_types: ["LIVE_GMV_MAX"] }, page_size: 1 }
+    : { advertiser_id: adv.advertiser_id, page_size: 1 };
+  let ok = true, code: number | null = null, message: string | null = null;
+  try {
+    await withTtContext(bid, "ui", 15_000, () => ttFetchMeta(endpoint, { token, query, timeoutMs: 10_000 }));
+  } catch (e: any) {
+    code = e instanceof TikTokError ? e.code : null;
+    message = String(e?.message || e).slice(0, 200);
+    // Only a permission answer locks the feature; a rate / network hiccup keeps the last verdict.
+    if (code === 40001 || /permission/i.test(message)) ok = false;
+    else return cached ?? { ok: true, code, message, checked_at: null };
+  }
+  await db
+    .prepare(
+      `INSERT INTO ads_scope_checks (brand_user_id, endpoint, ok, code, message, checked_at) VALUES (?, ?, ?, ?, ?, now())
+       ON CONFLICT (brand_user_id, endpoint) DO UPDATE SET ok = EXCLUDED.ok, code = EXCLUDED.code,
+         message = EXCLUDED.message, checked_at = now()`
+    )
+    .run(bid, endpoint, ok, code, message);
+  return { ok, code, message, checked_at: new Date().toISOString() };
+}
+
+export type Gate = { allowed: boolean; mode: WriteMode; demo: boolean; reason: string | null; reasonKey: string | null };
+
+/** Everything that must be true before a write (shown in the UI as the lock reason). */
+export async function writeGate(bid: number, platform: Platform): Promise<Gate> {
+  const mode = adsWriteMode();
+  const conn = await db
+    .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean }>(bid);
+  const demo = !!conn?.demo;
+  const no = (reasonKey: string, reason: string): Gate => ({ allowed: false, mode, demo, reason, reasonKey });
+  if (!conn) return no("no_conn", "Sambung akaun iklan TikTok dahulu di tab Sambungan.");
+  if (mode === "off") return no("mode_off", "Kawalan iklan dimatikan di pelayan.");
+  if (await killSwitchOn()) return no("kill", "Admin telah menghentikan semua kawalan iklan buat sementara.");
+  if (!(await brandAdsControl(bid)).enabled) return no("toggle", "Hidupkan \"Benarkan kawalan iklan\" di Profil dahulu.");
+  if (!demo && !(await scopeOk(bid, platform)).ok)
+    return no("scope", "Token TikTok ini belum ada kebenaran kawalan iklan — sila sambung semula akaun iklan TikTok.");
+  return { allowed: true, mode, demo, reason: null, reasonKey: null };
+}
+
+export type Actor = { id: number; name: string; role: string };
+
+export type WriteInput = {
+  bid: number; actor: Actor; platform: Platform;
+  advertiserId: string; objectType: string; objectId: string | null; objectName: string | null;
+  action: string; before: unknown; after: unknown; warnings?: string[];
+  /** The exact TikTok request (POST). */
+  path: string; body: Record<string, unknown>;
+  /** Live only: re-read the object after the write; its result is stored on the audit row. */
+  verify?: (token: string) => Promise<unknown>;
+};
+export type WriteResult = {
+  auditId: number; mode: WriteMode; status: "dry_run" | "ok" | "error" | "blocked";
+  code: number | null; message: string | null; requestId: string | null; verified: unknown; request: { path: string; body: unknown };
+};
+
+/** Keys that must never be stored or echoed. */
+const SECRET_KEY = /token|secret|password|auth_code|sign/i;
+const clean = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(clean);
+  if (v && typeof v === "object")
+    return Object.fromEntries(Object.entries(v).filter(([k]) => !SECRET_KEY.test(k)).map(([k, x]) => [k, clean(x)]));
+  return v;
+};
+
+async function audit(w: WriteInput, mode: WriteMode, status: WriteResult["status"], resp: { code?: number | null; message?: string | null; requestId?: string | null } = {}) {
+  const r = await db
+    .prepare(
+      `INSERT INTO ads_write_audit (brand_user_id, actor_user_id, actor_name, actor_role, platform, advertiser_id, object_type,
+          object_id, object_name, action, before, after, warnings, request_path, request_body, mode, status,
+          response_code, response_message, request_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?::jsonb, ?, ?, ?, ?, ?)
+       RETURNING id`
+    )
+    .get<{ id: number }>(
+      w.bid, w.actor.id, w.actor.name, w.actor.role, w.platform, w.advertiserId, w.objectType, w.objectId, w.objectName,
+      w.action, JSON.stringify(w.before ?? null), JSON.stringify(w.after ?? null), JSON.stringify(w.warnings ?? []),
+      w.path, JSON.stringify(clean(w.body)), mode, status, resp.code ?? null, resp.message?.slice(0, 500) ?? null, resp.requestId ?? null
+    );
+  return Number(r?.id);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** One live write per ad account at a time (waits up to ~12 s for the previous one). */
+async function lockAdvertiser(adv: string): Promise<boolean> {
+  for (let i = 0; i < 24; i++) {
+    const got = await db
+      .prepare(
+        `INSERT INTO ads_write_locks (advertiser_id, until) VALUES (?, now() + interval '40 seconds')
+         ON CONFLICT (advertiser_id) DO UPDATE SET until = EXCLUDED.until WHERE ads_write_locks.until < now()
+         RETURNING advertiser_id`
+      )
+      .get(adv);
+    if (got) return true;
+    await sleep(500);
+  }
+  return false;
+}
+const unlockAdvertiser = (adv: string) =>
+  db.prepare("DELETE FROM ads_write_locks WHERE advertiser_id = ?").run(adv).catch(() => null);
+
+/** Run (or, in dry_run, rehearse) one write. The caller has already validated the change. */
+export async function runWrite(w: WriteInput): Promise<WriteResult> {
+  const request = { path: w.path, body: clean(w.body) };
+  const gate = await writeGate(w.bid, w.platform);
+  if (!gate.allowed) {
+    const id = await audit(w, gate.mode, "blocked", { message: gate.reason });
+    return { auditId: id, mode: gate.mode, status: "blocked", code: null, message: gate.reason, requestId: null, verified: null, request };
+  }
+  // Demo brands never reach TikTok, whatever the server mode.
+  if (gate.mode === "dry_run" || gate.demo) {
+    const id = await audit(w, "dry_run", "dry_run");
+    return { auditId: id, mode: "dry_run", status: "dry_run", code: null, message: null, requestId: null, verified: null, request };
+  }
+
+  const conn = await db
+    .prepare("SELECT access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ? AND NOT demo")
+    .get<{ access_token_enc: string | null }>(w.bid);
+  if (!conn?.access_token_enc) {
+    const id = await audit(w, "live", "blocked", { message: "Tiada token" });
+    return { auditId: id, mode: "live", status: "blocked", code: null, message: "Tiada token", requestId: null, verified: null, request };
+  }
+  const token = decryptToken(conn.access_token_enc);
+  if (!(await lockAdvertiser(w.advertiserId))) {
+    const msg = "Perubahan lain pada akaun ini sedang dihantar — cuba lagi sebentar.";
+    const id = await audit(w, "live", "blocked", { message: msg });
+    return { auditId: id, mode: "live", status: "blocked", code: null, message: msg, requestId: null, verified: null, request };
+  }
+  let status: WriteResult["status"] = "ok";
+  let code: number | null = 0, message: string | null = "OK", requestId: string | null = null;
+  try {
+    const r = await withTtContext(w.bid, "ui", 25_000, () =>
+      ttFetchMeta(w.path, { token, method: "POST", body: w.body, timeoutMs: 20_000, bigIntSafe: true }));
+    requestId = r.requestId;
+  } catch (e: any) {
+    status = "error";
+    code = e instanceof TikTokError ? e.code : null;
+    message = String(e?.message || e).slice(0, 500);
+    requestId = e instanceof TikTokError ? e.requestId : null;
+  } finally {
+    await unlockAdvertiser(w.advertiserId);
+  }
+  const id = await audit(w, "live", status, { code, message, requestId });
+  let verified: unknown = null;
+  if (status === "ok" && w.verify) {
+    await sleep(1500);
+    verified = await withTtContext(w.bid, "ui", 15_000, () => w.verify!(token)).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }));
+    await db.prepare("UPDATE ads_write_audit SET verified = ?::jsonb WHERE id = ?").run(JSON.stringify(verified ?? null), id).catch(() => null);
+  }
+  return { auditId: id, mode: "live", status, code, message, requestId, verified, request };
+}

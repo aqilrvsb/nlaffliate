@@ -1,0 +1,341 @@
+import db from "@/lib/db";
+import { HOME_CURRENCY, rateMap } from "@/lib/fx";
+import { TikTokError, decryptToken, ttFetch } from "@/lib/tiktokAds";
+import { withTtContext } from "@/lib/ttLimit";
+import { adsWriteMode, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
+
+/**
+ * Read side of "Run Iklan GMV": the brand's ad accounts (balance, days of spend left, exclusive
+ * GMV Max authorisation for the shop) and its GMV Max campaigns with today / yesterday / 7-day
+ * spend, GMV and ROAS from our synced data. When the token has the GMV Max scopes the campaign
+ * list is refreshed from TikTok (status, name, last change); otherwise it is our latest synced
+ * row of each campaign. Money: RM for display; budgets also in the account's own currency,
+ * because that is what TikTok takes.
+ */
+
+export type GmvAccount = {
+  advertiser_id: string; advertiser_name: string; store_id: string; store_name: string;
+  currency: string; per_myr: number | null;
+  balance: number | null; balance_rm: number | null; avg7_rm: number; days_left: number | null;
+  exclusive: { advertiser_id: string; advertiser_name: string; status: string } | null;
+  exclusive_self: boolean | null;
+  info_error: string | null; fetched_at: string | null;
+};
+export type Metric = { spend: number; gmv: number; roas: number | null };
+export type GmvCampaign = {
+  advertiser_id: string; store_id: string; campaign_id: string; name: string;
+  type: "LIVE" | "PRODUCT"; status: string; secondary_status: string | null;
+  bid_type: string | null; roas_bid: number | null;
+  budget: number | null; budget_rm: number | null; currency: string;
+  tt_account_name: string | null; last_seen: string;
+  today: Metric; yesterday: Metric; d7: Metric;
+  last_change: { at: string; action: string; who: string; mode: string } | null;
+  modify_time: string | null; roi_changes_today: number;
+  from_tiktok: boolean;
+};
+export type GmvPayload = {
+  demo: boolean; mode: ReturnType<typeof adsWriteMode>; gate: Gate;
+  scope: { ok: boolean; code: number | null; message: string | null };
+  accounts: GmvAccount[]; campaigns: GmvCampaign[];
+  today: string;
+};
+
+const mytToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+const addDays = (d: string, n: number) => {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+};
+const metric = (spend: number, gmv: number): Metric => ({ spend, gmv, roas: spend > 0 ? gmv / spend : null });
+
+const ACCOUNT_TTL_MIN = 5;
+const CAMPAIGN_TTL_MIN = 2;
+
+/** advertiser/info (balance) + store/list (exclusive authorisation), cached 5 min per account. */
+async function accountInfo(bid: number, token: string, links: { advertiser_id: string; store_id: string }[]) {
+  const out = new Map<string, { balance: number | null; exclusive: GmvAccount["exclusive"]; error: string | null; fetched_at: string }>();
+  const cached = await db
+    .prepare(
+      `SELECT advertiser_id, data, fetched_at::text AS fetched_at FROM ads_account_cache
+        WHERE brand_user_id = ? AND advertiser_id NOT LIKE '%:%' AND fetched_at > now() - make_interval(mins => ?)`
+    )
+    .all<{ advertiser_id: string; data: any; fetched_at: string }>(bid, ACCOUNT_TTL_MIN);
+  for (const c of cached) out.set(c.advertiser_id, { ...c.data, fetched_at: c.fetched_at });
+  const need = links.filter((l) => !out.has(l.advertiser_id));
+  if (!need.length) return out;
+  await withTtContext(bid, "ui", 25_000, async () => {
+    const balances = new Map<string, number | null>();
+    let infoErr: string | null = null;
+    try {
+      const d = await ttFetch("/advertiser/info/", {
+        token, query: { advertiser_ids: need.map((l) => l.advertiser_id), fields: ["advertiser_id", "balance", "currency", "status"] },
+      });
+      for (const a of d.list ?? []) balances.set(String(a.advertiser_id), a.balance == null ? null : Number(a.balance));
+    } catch (e: any) {
+      infoErr = String(e?.message || e).slice(0, 160);
+    }
+    for (const l of need) {
+      let exclusive: GmvAccount["exclusive"] = null;
+      let error = infoErr;
+      try {
+        const d = await ttFetch("/gmv_max/store/list/", { token, query: { advertiser_id: l.advertiser_id } });
+        const s = (d.store_list ?? []).find((x: any) => String(x.store_id) === l.store_id);
+        const ex = s?.exclusive_authorized_advertiser_info;
+        if (ex?.advertiser_id)
+          exclusive = { advertiser_id: String(ex.advertiser_id), advertiser_name: String(ex.advertiser_name ?? ""), status: String(ex.advertiser_status ?? "") };
+      } catch (e: any) {
+        error = error ?? String(e?.message || e).slice(0, 160);
+      }
+      const data = { balance: balances.get(l.advertiser_id) ?? null, exclusive, error };
+      await db
+        .prepare(
+          `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::jsonb, now())
+           ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
+        )
+        .run(bid, l.advertiser_id, JSON.stringify(data));
+      out.set(l.advertiser_id, { ...data, fetched_at: new Date().toISOString() });
+    }
+  }).catch(() => null);
+  return out;
+}
+
+type TtCampaign = { campaign_id: string; campaign_name: string; operation_status: string; secondary_status: string | null; modify_time: string | null; type: "LIVE" | "PRODUCT" };
+
+/** gmv_max/campaign/get for one account (LIVE + PRODUCT, up to 200 each), cached 2 min. */
+async function tiktokCampaigns(bid: number, token: string, adv: string): Promise<TtCampaign[] | null> {
+  const key = `${adv}:campaigns`;
+  const c = await db
+    .prepare(
+      `SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ?
+          AND fetched_at > now() - make_interval(mins => ?)`
+    )
+    .get<{ data: TtCampaign[] }>(bid, key, CAMPAIGN_TTL_MIN);
+  if (c) return c.data;
+  const list: TtCampaign[] = [];
+  try {
+    await withTtContext(bid, "ui", 20_000, async () => {
+      for (const [ptype, type] of [["LIVE_GMV_MAX", "LIVE"], ["PRODUCT_GMV_MAX", "PRODUCT"]] as const) {
+        for (let page = 1; page <= 2; page++) {
+          const d = await ttFetch("/gmv_max/campaign/get/", {
+            token, bigIntSafe: true,
+            query: { advertiser_id: adv, filtering: { gmv_max_promotion_types: [ptype] }, page, page_size: 100 },
+          });
+          for (const x of d.list ?? [])
+            list.push({
+              campaign_id: String(x.campaign_id), campaign_name: String(x.campaign_name ?? ""),
+              operation_status: String(x.operation_status ?? ""), secondary_status: x.secondary_status ? String(x.secondary_status) : null,
+              modify_time: x.modify_time ? String(x.modify_time) : null, type,
+            });
+          if (Number(d.page_info?.total_page ?? 1) <= page) break;
+        }
+      }
+    });
+  } catch (e) {
+    if (e instanceof TikTokError) return null;
+    return null;
+  }
+  await db
+    .prepare(
+      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::jsonb, now())
+       ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
+    )
+    .run(bid, key, JSON.stringify(list));
+  return list;
+}
+
+/** Drop the cached TikTok campaign list of an account (after a write). */
+export async function dropCampaignCache(bid: number, adv: string) {
+  await db.prepare("DELETE FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ?").run(bid, `${adv}:campaigns`).catch(() => null);
+}
+
+/** Demo balance: about 2–6 days of the account's own spend (BRD-REVIEW / demo brands only). */
+const demoBalance = (adv: string, avg7: number) => {
+  let h = 0;
+  for (const ch of adv) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return Math.round(avg7 * (0.6 + (h % 55) / 10) * 100) / 100;
+};
+
+type Link = { advertiser_id: string; advertiser_name: string; store_id: string; store_name: string; currency: string };
+type Conn = { demo: boolean; access_token_enc: string | null } | undefined;
+
+/** Accounts: the ticked links (real), or the accounts of the demo rows. */
+async function brandLinks(bid: number, demo: boolean): Promise<Link[]> {
+  return demo
+    ? db
+        .prepare(
+          `SELECT DISTINCT advertiser_id, 'Akaun Demo ' || right(advertiser_id, 3) AS advertiser_name, store_id,
+                  'Kedai Demo' AS store_name, 'MYR' AS currency
+             FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND demo`
+        )
+        .all<Link>(bid)
+    : db
+        .prepare(
+          `SELECT advertiser_id, COALESCE(advertiser_name, advertiser_id) AS advertiser_name, store_id,
+                  COALESCE(store_name, store_id) AS store_name, COALESCE(currency, 'MYR') AS currency
+             FROM tiktok_ads_links WHERE brand_user_id = ? AND selected AND store_id <> '' ORDER BY advertiser_name`
+        )
+        .all<Link>(bid);
+}
+
+/** Balance, days of spend left and exclusive authorisation per account. */
+async function buildAccounts(bid: number, conn: Conn, links: Link[], spend7ByAdv: Map<string, number>): Promise<GmvAccount[]> {
+  const demo = !!conn?.demo;
+  const rates = await rateMap(bid);
+  const info = !demo && conn?.access_token_enc
+    ? await accountInfo(bid, decryptToken(conn.access_token_enc), links)
+    : new Map<string, { balance: number | null; exclusive: GmvAccount["exclusive"]; error: string | null; fetched_at: string }>();
+  return links.map((l) => {
+    const per = l.currency === HOME_CURRENCY ? 1 : rates.get(l.currency) ?? null;
+    const avg7 = (spend7ByAdv.get(l.advertiser_id) ?? 0) / 7;
+    const i = info.get(l.advertiser_id);
+    const balance = demo ? demoBalance(l.advertiser_id, avg7) : i?.balance ?? null;
+    const balanceRm = balance == null ? null : per ? balance / per : null;
+    const exclusive = demo ? { advertiser_id: l.advertiser_id, advertiser_name: l.advertiser_name, status: "STATUS_ENABLE" } : i?.exclusive ?? null;
+    return {
+      advertiser_id: l.advertiser_id, advertiser_name: l.advertiser_name, store_id: l.store_id, store_name: l.store_name,
+      currency: l.currency, per_myr: per, balance, balance_rm: balanceRm, avg7_rm: avg7,
+      days_left: balanceRm != null && avg7 > 0 ? balanceRm / avg7 : null,
+      exclusive, exclusive_self: exclusive ? exclusive.advertiser_id === l.advertiser_id : null,
+      info_error: demo ? null : i?.error ?? null, fetched_at: demo ? null : i?.fetched_at ?? null,
+    };
+  });
+}
+
+/** Accounts only (balance chip on LIVE Sekarang): no campaign list, no TikTok campaign reads. */
+export async function loadGmvAccounts(bid: number): Promise<{ demo: boolean; accounts: GmvAccount[] }> {
+  const today = mytToday();
+  const conn: Conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!conn) return { demo: false, accounts: [] };
+  const links = await brandLinks(bid, !!conn.demo);
+  if (!links.length) return { demo: !!conn.demo, accounts: [] };
+  const spend = await db
+    .prepare(
+      `SELECT advertiser_id, SUM(cost)::float8 AS cost FROM tiktok_gmv_campaign_daily
+        WHERE brand_user_id = ? AND demo = ? AND stat_date >= ?::date - 7 AND stat_date < ?::date GROUP BY 1`
+    )
+    .all<{ advertiser_id: string; cost: number }>(bid, !!conn.demo, today, today);
+  const spend7 = new Map(spend.map((s) => [s.advertiser_id, Number(s.cost) || 0]));
+  return { demo: !!conn.demo, accounts: await buildAccounts(bid, conn, links, spend7) };
+}
+
+export async function loadGmvControl(bid: number): Promise<GmvPayload> {
+  const today = mytToday();
+  const yday = addDays(today, -1);
+  const from7 = addDays(today, -6);
+  const conn: Conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  const demo = !!conn?.demo;
+  const gate = await writeGate(bid, "gmv_max");
+  const scope = demo ? { ok: true, code: null, message: null } : conn?.access_token_enc ? await scopeOk(bid, "gmv_max") : { ok: false, code: null, message: null };
+  const links = await brandLinks(bid, demo);
+
+  // Campaign rows (RM) of the last 30 days: latest settings + per-day metrics.
+  const rows = await db
+    .prepare(
+      `SELECT advertiser_id, store_id, campaign_id, campaign_name, promotion_type, operation_status, bid_type,
+              roas_bid::float8 AS roas_bid, target_roi_budget::float8 AS trb, max_delivery_budget::float8 AS mdb,
+              (raw->>'target_roi_budget')::float8 AS trb_raw, (raw->>'max_delivery_budget')::float8 AS mdb_raw,
+              tt_account_name, COALESCE(currency, 'MYR') AS currency, to_char(stat_date, 'YYYY-MM-DD') AS d,
+              cost::float8 AS cost, gross_revenue::float8 AS gmv
+         FROM tiktok_gmv_campaign_daily
+        WHERE brand_user_id = ? AND demo = ? AND stat_date >= ?::date - 23
+        ORDER BY campaign_id, stat_date DESC`
+    )
+    .all<any>(bid, demo, from7);
+
+  const byCamp = new Map<string, GmvCampaign>();
+  const spend7ByAdv = new Map<string, number>();
+  for (const r of rows) {
+    let c = byCamp.get(r.campaign_id);
+    if (!c) {
+      const noBid = r.bid_type === "NO_BID";
+      const budgetRm = noBid ? r.mdb : r.trb;
+      const raw = noBid ? r.mdb_raw : r.trb_raw;
+      c = {
+        advertiser_id: r.advertiser_id, store_id: r.store_id, campaign_id: r.campaign_id, name: r.campaign_name ?? r.campaign_id,
+        type: r.promotion_type === "PRODUCT" ? "PRODUCT" : "LIVE", status: r.operation_status ?? "UNKNOWN", secondary_status: null,
+        bid_type: r.bid_type, roas_bid: r.roas_bid, budget: raw ?? budgetRm ?? null, budget_rm: budgetRm ?? null, currency: r.currency,
+        tt_account_name: r.tt_account_name, last_seen: r.d,
+        today: metric(0, 0), yesterday: metric(0, 0), d7: metric(0, 0),
+        last_change: null, modify_time: null, roi_changes_today: 0, from_tiktok: false,
+      };
+      byCamp.set(r.campaign_id, c);
+    }
+    const cost = Number(r.cost) || 0, gmv = Number(r.gmv) || 0;
+    if (r.d === today) c.today = metric(c.today.spend + cost, c.today.gmv + gmv);
+    if (r.d === yday) c.yesterday = metric(c.yesterday.spend + cost, c.yesterday.gmv + gmv);
+    if (r.d >= from7) {
+      c.d7 = metric(c.d7.spend + cost, c.d7.gmv + gmv);
+      // Days of spend left: the 7 whole days before today.
+    }
+    if (r.d < today && r.d >= addDays(today, -7)) spend7ByAdv.set(r.advertiser_id, (spend7ByAdv.get(r.advertiser_id) ?? 0) + cost);
+  }
+
+  // Fresh status / names from TikTok when the token may read GMV Max campaigns.
+  const token = !demo && conn?.access_token_enc && scope.ok ? decryptToken(conn.access_token_enc) : null;
+  if (token) {
+    for (const l of links) {
+      const list = await tiktokCampaigns(bid, token, l.advertiser_id);
+      if (!list) continue;
+      for (const t of list) {
+        if (t.operation_status === "DELETE") { byCamp.delete(t.campaign_id); continue; }
+        const c = byCamp.get(t.campaign_id);
+        if (c) {
+          c.status = t.operation_status || c.status; c.name = t.campaign_name || c.name;
+          c.secondary_status = t.secondary_status; c.modify_time = t.modify_time; c.from_tiktok = true;
+        } else {
+          byCamp.set(t.campaign_id, {
+            advertiser_id: l.advertiser_id, store_id: l.store_id, campaign_id: t.campaign_id, name: t.campaign_name, type: t.type,
+            status: t.operation_status, secondary_status: t.secondary_status, bid_type: null, roas_bid: null, budget: null,
+            budget_rm: null, currency: l.currency, tt_account_name: null, last_seen: today,
+            today: metric(0, 0), yesterday: metric(0, 0), d7: metric(0, 0), last_change: null, modify_time: t.modify_time,
+            roi_changes_today: 0, from_tiktok: true,
+          });
+        }
+      }
+    }
+  }
+
+  // Our own last change per campaign + ROI changes today (this mode).
+  const audits = await db
+    .prepare(
+      `SELECT DISTINCT ON (object_id) object_id, action, actor_name, mode,
+              to_char(at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at
+         FROM ads_write_audit WHERE brand_user_id = ? AND platform = 'gmv_max' AND status IN ('ok', 'dry_run')
+        ORDER BY object_id, at DESC`
+    )
+    .all<{ object_id: string; action: string; actor_name: string; mode: string; at: string }>(bid);
+  for (const a of audits) {
+    const c = byCamp.get(a.object_id);
+    if (c) c.last_change = { at: a.at, action: a.action, who: a.actor_name, mode: a.mode };
+  }
+  const roiToday = await roiChangesToday(bid, null);
+  for (const [id, n] of roiToday) { const c = byCamp.get(id); if (c) c.roi_changes_today = n; }
+
+  const accounts = await buildAccounts(bid, conn, links, spend7ByAdv);
+
+  const order = (c: GmvCampaign) => (c.status === "ENABLE" ? 0 : 1);
+  const campaigns = [...byCamp.values()]
+    .filter((c) => links.some((l) => l.advertiser_id === c.advertiser_id))
+    .sort((a, b) => order(a) - order(b) || b.d7.spend - a.d7.spend || a.name.localeCompare(b.name));
+  return { demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
+}
+
+/** ROI target changes made today (MYT) per campaign, from our audit (live writes, or rehearsals in dry_run). */
+export async function roiChangesToday(bid: number, campaignId: string | null): Promise<Map<string, number>> {
+  const mode = adsWriteMode();
+  const rows = await db
+    .prepare(
+      `SELECT object_id, COUNT(*)::int AS n FROM ads_write_audit
+        WHERE brand_user_id = ? AND platform = 'gmv_max' AND action = 'budget_roi'
+          AND (after->>'roas_bid') IS NOT NULL AND (after->>'roas_bid') IS DISTINCT FROM (before->>'roas_bid')
+          AND status = ? AND (at AT TIME ZONE 'Asia/Kuala_Lumpur')::date = (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
+          AND (?::text IS NULL OR object_id = ?::text)
+        GROUP BY object_id`
+    )
+    .all<{ object_id: string; n: number }>(bid, mode === "live" ? "ok" : "dry_run", campaignId, campaignId);
+  return new Map(rows.map((r) => [r.object_id, Number(r.n)]));
+}

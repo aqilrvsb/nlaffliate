@@ -19,6 +19,7 @@ import { EN_KIT } from "@/lib/i18n/en-kit";
 import { EN_SALES } from "@/lib/i18n/en-sales";
 import { EN_INSIGHT } from "@/lib/i18n/en-insight";
 import { EN_SHOP } from "@/lib/i18n/en-shop";
+import { EN_ADS } from "@/lib/i18n/en-ads";
 import { EN_SERVER, EN_SERVER_PATTERNS } from "@/lib/i18n/en-server";
 
 export type Lang = "bm" | "en";
@@ -28,7 +29,7 @@ export const parseLang = (v: unknown): Lang | null => (v === "en" ? "en" : v ===
 export type Vars = Record<string, string | number | null | undefined>;
 export type TFn = (bm: string, vars?: Vars) => string;
 
-const EN: Record<string, string> = { ...EN_SHELL, ...EN_KIT, ...EN_SALES, ...EN_INSIGHT, ...EN_SHOP, ...EN_SERVER };
+const EN: Record<string, string> = { ...EN_SHELL, ...EN_KIT, ...EN_SALES, ...EN_INSIGHT, ...EN_SHOP, ...EN_ADS, ...EN_SERVER };
 
 const fill = (s: string, vars?: Vars) =>
   vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k] ?? "") : m)) : s;

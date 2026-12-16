@@ -1,0 +1,49 @@
+import { NextResponse } from "next/server";
+import db from "@/lib/db";
+import { getRealSession } from "@/lib/session";
+import { setSetting } from "@/lib/settings";
+import { adsWriteMode, killSwitchOn } from "@/lib/adsWrite";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+async function admin() {
+  const u = await getRealSession();
+  return u && u.role === "admin" ? u : null;
+}
+
+/** Admin → Kawalan Iklan: server mode, the kill switch, each brand's switch, and every brand's audit log. */
+export async function GET() {
+  if (!(await admin())) return NextResponse.json({ error: "Admin only." }, { status: 403 });
+  const brands = await db
+    .prepare(
+      `SELECT u.id AS brand_user_id, u.name, u.staff_id, COALESCE(c.enabled, false) AS enabled,
+              to_char(c.updated_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS updated_at,
+              (SELECT ok FROM ads_scope_checks s WHERE s.brand_user_id = u.id AND s.endpoint = '/gmv_max/campaign/get/') AS gmv_scope_ok,
+              (SELECT ok FROM ads_scope_checks s WHERE s.brand_user_id = u.id AND s.endpoint = '/smart_plus/campaign/get/') AS smart_scope_ok
+         FROM users u
+         JOIN tiktok_ads_connections a ON a.brand_user_id = u.id
+         LEFT JOIN brand_ads_control c ON c.brand_user_id = u.id
+        WHERE u.role = 'brand' ORDER BY u.name`
+    )
+    .all();
+  const audit = await db
+    .prepare(
+      `SELECT a.id, to_char(a.at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at, u.name AS brand,
+              a.actor_name, a.actor_role, a.platform, a.advertiser_id, a.object_id, a.object_name, a.action, a.before, a.after,
+              a.mode, a.status, a.response_code, a.response_message, a.request_id
+         FROM ads_write_audit a JOIN users u ON u.id = a.brand_user_id
+        ORDER BY a.at DESC LIMIT 300`
+    )
+    .all();
+  return NextResponse.json({ mode: adsWriteMode(), kill: await killSwitchOn(), brands, audit });
+}
+
+export async function POST(req: Request) {
+  const me = await admin();
+  if (!me) return NextResponse.json({ error: "Admin only." }, { status: 403 });
+  const b = await req.json().catch(() => null);
+  if (typeof b?.kill !== "boolean") return NextResponse.json({ error: "Bad request." }, { status: 400 });
+  await setSetting("ads_kill_switch", b.kill ? "on" : "off");
+  return NextResponse.json({ mode: adsWriteMode(), kill: await killSwitchOn() });
+}

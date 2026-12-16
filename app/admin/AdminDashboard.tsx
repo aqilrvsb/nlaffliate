@@ -6,7 +6,7 @@ import {
   TrendingUp, Users, ShoppingBag, UserRound, Bot, Check, ExternalLink,
   Loader2, KeyRound, Clock, AlertTriangle, CalendarDays, Timer,
   LayoutDashboard, Package, Boxes, Link2, Trash2, Plus, AlertCircle, BarChart3, MessageCircle,
-  Tag, Search, UserCheck, UserX, Menu, LogOut, Settings, X, Radio, Crown, Pencil, Phone, Send, Building2, ShieldCheck,
+  Tag, Search, UserCheck, UserX, Menu, LogOut, Settings, X, Radio, Crown, Pencil, Phone, Send, Building2, ShieldCheck, Rocket,
 } from "lucide-react";
 import Link from "next/link";
 import type { SessionUser } from "@/lib/session";
@@ -23,6 +23,7 @@ import AdminBrandsTab from "./BrandsTab";
 import BrandUsersTab from "./BrandUsersTab";
 import SamplesTab from "./SamplesTab";
 import DataCheckTab from "./DataCheckTab";
+import AdsControlTab from "./AdsControlTab";
 import AdminReportingTab, { type AdminLive, type AdminLink } from "./ReportingTab";
 import DateRangeFilter from "@/components/DateRangeFilter";
 import Pagination from "@/components/Pagination";
@@ -68,6 +69,7 @@ const ADMIN_TABS = [
   { key: "reporting", label: "Reporting Affiliate", icon: BarChart3 },
   { key: "sample",    label: "Sample",             icon: Boxes },
   { key: "datacheck", label: "Semakan Data",       icon: ShieldCheck },
+  { key: "adsctl",    label: "Kawalan Iklan",      icon: Rocket },
 ] as const;
 
 export default function AdminDashboard({
@@ -336,6 +338,7 @@ export default function AdminDashboard({
       {tab === "product" && <ProductsTab />}
       {tab === "sample" && <SamplesTab />}
       {tab === "datacheck" && <DataCheckTab />}
+      {tab === "adsctl" && <AdsControlTab />}
       {tab === "reporting" && (
         <AdminReportingTab affiliates={affiliates}
           rows={rows as unknown as AdminLive[]} links={links} />

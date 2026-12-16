@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { withTtContext } from "@/lib/ttLimit";
 import { recordSyncSample } from "@/lib/syncProgress";
 import { SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
@@ -454,7 +455,8 @@ export async function syncShop(
           .run(bid);
         throw new Error(SHOP_APP_CHANGED);
       }
-      const r = await syncShopReal(bid, st, budgetMs, mode);
+      // Every Shop API call below is counted for this brand + lane and queued in the shared budget.
+      const r = await withTtContext(bid, mode === "live" ? "live" : "sync", budgetMs, () => syncShopReal(bid, st, budgetMs, mode));
       if (r.errors.length) {
         error = [...new Set(r.errors)].join(" · ").slice(0, 300);
         ok = r.ok > 0;

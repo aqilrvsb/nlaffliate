@@ -8,12 +8,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** "Segerak sekarang" — sync this brand's ticked ad accounts now. */
+/** "Segerak sekarang" — sync every ticked ad account of this brand now (idle ones too). */
 export async function POST() {
   const t = serverT();
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
-  const r = await syncBrand(ctx.brandUserId);
+  const r = await syncBrand(ctx.brandUserId, 45_000, "full", { force: true });
   await flushApiCalls();
   if (r.skipped)
     return NextResponse.json({ ok: true, note: t("Segerak sedang berjalan atau belum bersambung.") });

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { flushApiCalls } from "@/lib/ttLimit";
+import { flushApiCalls, pruneRateTables } from "@/lib/ttLimit";
 import { getSetting } from "@/lib/settings";
-import { syncBrand } from "@/lib/tiktokSync";
+import { repairDue, syncBrand } from "@/lib/tiktokSync";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
@@ -15,7 +15,8 @@ export const maxDuration = 60;
  * Supabase pg_cron + pg_net call this URL:
  *   (none)      every 10 min — full sync of every connected brand (GMV Max ads + TikTok Shop)
  *   ?live=1     every 2 min  — brands with a LIVE on air: today's LIVEs (LIVE Sekarang)
- *   ?history=1  every 10 min — creative checks + the 90-day back-fill of new connections
+ *   ?history=1  every 10 min — creative checks + the 90-day back-fill of new connections; between
+ *               01:00 and 07:00 MYT the dispatcher also runs one week of each open repair job
  *
  * Scale-out: the call that pg_cron makes is the dispatcher. It counts the due work and starts
  * up to MAX_WORKERS-1 extra workers (the same URL with &worker=N, same secret), each its own
@@ -189,6 +190,37 @@ async function workHistory(worker: number, t0: number): Promise<JobResult[]> {
   return out;
 }
 
+/**
+ * Repair jobs (tiktok_repair_jobs): 01:00–07:00 MYT only, dispatcher only, lowest priority in the
+ * shared budget. Skipped this slot when report/get already ran over 120 calls/min in the last
+ * 5 minutes (the night's other slots, or the next night, pick it up).
+ */
+async function workRepair(t0: number): Promise<JobResult[]> {
+  const out: JobResult[] = [];
+  const hour = (new Date().getUTCHours() + 8) % 24;
+  if (hour < 1 || hour >= 7) return out;
+  const busy = await db
+    .prepare(
+      `SELECT COUNT(*)::int AS n FROM tt_rate_tickets
+        WHERE grp = 'ads:report' AND granted_at > now() - interval '5 minutes'`
+    )
+    .get<{ n: number }>()
+    .catch(() => null);
+  if ((busy?.n ?? 0) > 600) return out;
+  for (const bid of await repairDue().catch(() => [] as number[])) {
+    const remaining = 50_000 - (Date.now() - t0);
+    if (remaining < 15_000) break;
+    const s = Date.now();
+    const r: { ok: boolean; skipped?: boolean; error?: string } = await syncBrand(bid, Math.min(40_000, remaining - 4_000), "repair")
+      .catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    if (r.skipped) continue;
+    const ms = Date.now() - s;
+    await logRun(bid, "repair", 0, null, ms, r.ok, r.error);
+    out.push({ brand: bid, source: "repair", ok: r.ok, ms, error: r.error });
+  }
+  return out;
+}
+
 async function handle(req: Request) {
   const auth = req.headers.get("authorization") || "";
   const given = auth.replace(/^Bearer\s+/i, "").trim();
@@ -221,11 +253,15 @@ async function handle(req: Request) {
           .catch((e) => ({ worker: k, error: String(e?.message || e).slice(0, 120) }))
       );
     }
-    if (kind === "full")
+    if (kind === "full") {
       await db.prepare("DELETE FROM brand_sync_runs WHERE started_at < now() - interval '3 days'").run().catch(() => null);
+      await pruneRateTables();
+    }
   }
 
-  const results = kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0);
+  // Night repair goes first in the dispatcher's history slot: the history pass fills whatever time it gets.
+  const results = kind === "history" && !isWorker ? await workRepair(t0) : [];
+  results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0)));
   if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   const others = await Promise.all(spawned);
   await flushApiCalls();

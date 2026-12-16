@@ -281,14 +281,20 @@ export async function revokeToken(token: string): Promise<void> {
   });
 }
 
-/** Every page of a GMV Max report (capped, so a runaway never hangs a sync). */
-export async function reportAll(token: string, query: Record<string, unknown>): Promise<any[]> {
+/**
+ * Every page of a GMV Max report (capped, so a runaway never hangs a sync). `enough(page)`, if
+ * given, ends the paging early once a page shows the rest is not needed.
+ */
+export async function reportAll(
+  token: string, query: Record<string, unknown>, enough?: (page: any[]) => boolean
+): Promise<any[]> {
   const out: any[] = [];
   for (let page = 1; page <= 20; page++) {
     const d = await ttFetch("/gmv_max/report/get/", { token, query: { ...query, page, page_size: 1000 } });
-    out.push(...(d.list ?? []));
+    const list: any[] = d.list ?? [];
+    out.push(...list);
     const total = Number(d.page_info?.total_page ?? 1);
-    if (page >= total) break;
+    if (page >= total || enough?.(list)) break;
   }
   return out;
 }

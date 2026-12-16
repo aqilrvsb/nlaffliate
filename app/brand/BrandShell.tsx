@@ -461,7 +461,10 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     setPulling(true);
     const t0 = Date.now();
     try {
-      const res = await fetch("/api/brand/live-refresh", { method: "POST", signal: AbortSignal.timeout(28_000) });
+      const res = await fetch("/api/brand/live-refresh", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ manual }),
+        signal: AbortSignal.timeout(28_000),
+      });
       const j = await res.json().catch(() => ({}));
       await Promise.all([reloadAds(), reloadShop(), reloadActs()]);
       if (manual) {

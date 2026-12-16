@@ -38,7 +38,8 @@ export type LivePull = {
   at: string | null;
 };
 
-export async function pullLiveNow(bid: number, budgetMs = 22_000): Promise<LivePull> {
+/** force: the brand pressed Refresh — every ticked ad account, not only the ones in the live lane. */
+export async function pullLiveNow(bid: number, budgetMs = 22_000, opts: { force?: boolean } = {}): Promise<LivePull> {
   // Claim the slot atomically: only one caller per minute gets a row back.
   const claim = await db
     .prepare(
@@ -61,7 +62,7 @@ export async function pullLiveNow(bid: number, budgetMs = 22_000): Promise<LiveP
   const before = await fingerprint(bid);
   const t0 = Date.now();
   const ads = await db.prepare("SELECT 1 AS x FROM tiktok_ads_connections WHERE brand_user_id = ?").get(bid);
-  if (ads) await syncBrand(bid, Math.max(6_000, budgetMs - 8_000), "live").catch(() => null);
+  if (ads) await syncBrand(bid, Math.max(6_000, budgetMs - 8_000), "live", { force: opts.force }).catch(() => null);
   const shop = await db
     .prepare("SELECT 1 AS x FROM tiktok_shop_connections WHERE brand_user_id = ? AND revoked_at IS NULL")
     .get(bid);

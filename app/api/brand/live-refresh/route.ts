@@ -14,11 +14,14 @@ export const maxDuration = 30;
  * LIVEs from TikTok now — once a minute at most (lib/livePull.ts); within the
  * cooldown nothing is asked from TikTok and the page just re-reads.
  */
-export async function POST() {
+export async function POST(req: Request) {
   const t = serverT();
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
-  const r = await pullLiveNow(ctx.brandUserId);
+  // A click on "Muat semula" ({manual: true}) reads every ticked ad account; the 60 s auto-refresh
+  // only the ones in the live lane (lib/tiktokSync.ts linkActivity).
+  const body = await req.json().catch(() => ({}));
+  const r = await pullLiveNow(ctx.brandUserId, undefined, { force: body?.manual === true });
   await flushApiCalls();
   dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, ...r });

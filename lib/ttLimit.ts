@@ -1,15 +1,21 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import db from "@/lib/db";
 
 /**
  * TikTok rate limits, shared by the Marketing API (ads) and Shop API clients.
  *
+ *  - Shared budget (all brands, all serverless instances): calls of a limited endpoint group
+ *    (GROUPS) each take a ticket from tt_rate_acquire() in Postgres before they go out. Live first,
+ *    then the 10-min / daily syncs, then history, then repair; inside a tier the brands take turns
+ *    (round-robin, work-conserving). A caller that cannot get a slot within its time budget gives up
+ *    with RateLimited, like a TikTok rate-limit answer, and the run tries again later.
  *  - Pacing: in this process, calls of one scope (an advertiser / a shop) are spaced SCOPE_GAP ms
  *    apart and every call of the API APP_GAP ms apart, so a sync never bursts.
  *  - Rate-limit answer (HTTP 429 / "too many requests"): wait Retry-After (capped) and retry at
  *    most twice; after that the scope is cooled down for every run (tiktok_rate_limits), so other
  *    runs fail fast for that scope instead of adding to a retry storm. Other scopes go on.
  *  - Every rate-limit answer is counted per hour per API (tiktok_rate_hits) for monitoring.
- *  - Every HTTP attempt is counted per minute per endpoint (tiktok_api_calls): calls/day, peak/min.
+ *  - Every HTTP attempt is counted per minute per endpoint, brand and lane (tiktok_api_calls).
  */
 export type TtApi = "ads" | "shop";
 
@@ -24,6 +30,63 @@ export const RATE_LIMIT_MESSAGE = "TikTok hadkan permintaan (terlalu banyak perm
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const next = new Map<string, number>();
+
+/* ── Who is calling: brand + lane (set by the syncs; read by the budget and the counter) ── */
+
+export type TtLane = "live" | "sync" | "history" | "repair" | "ui";
+type TtCtx = { bid: number; lane: TtLane; deadline: number };
+const ctxStore = new AsyncLocalStorage<TtCtx>();
+/** Queue tier per lane: lower goes first. A brand page waiting on TikTok counts as live. */
+const TIER: Record<TtLane, number> = { live: 0, ui: 0, sync: 1, history: 2, repair: 3 };
+
+/** Run `fn` with every TikTok call inside it counted for this brand and lane, and bounded by budgetMs. */
+export function withTtContext<T>(bid: number, lane: TtLane, budgetMs: number, fn: () => Promise<T>): Promise<T> {
+  return ctxStore.run({ bid, lane, deadline: Date.now() + budgetMs }, fn);
+}
+const currentCtx = (): TtCtx => ctxStore.getStore() ?? { bid: 0, lane: "ui", deadline: Date.now() + 15_000 };
+
+/* ── Shared budget per endpoint group (tt_rate_acquire in Postgres) ──
+ * ads:report — TikTok caps /gmv_max/report/get/ per app (all brands together) at 240/min and
+ * 8/s on the Basic tier; we stay under it. tierCaps[t]: tier t may start a call only while the
+ * group's last-60 s count is below it (so live always has the top 30 of the minute);
+ * ownCaps[t]: tier t's own last-60 s count (repair at most 60/min).
+ * shop:analytics — our own cap, above today's peak; TikTok has not limited it so far. */
+type Group = { perMin: number; perSec: number; tierCaps: number[]; ownCaps: number[] };
+export const GROUPS: Record<string, Group> = {
+  "ads:report": { perMin: 200, perSec: 6, tierCaps: [200, 170, 120, 120], ownCaps: [200, 200, 200, 60] },
+  "shop:analytics": { perMin: 600, perSec: 10, tierCaps: [600, 540, 400, 400], ownCaps: [600, 600, 600, 120] },
+};
+const groupOf = (api: TtApi, endpoint: string): string | null =>
+  api === "ads" && endpoint === "/gmv_max/report/get/" ? "ads:report"
+    : api === "shop" && endpoint.startsWith("/analytics/") ? "shop:analytics" : null;
+/** Longest a call waits for its turn (the caller's own deadline may cut it shorter). */
+const MAX_QUEUE_WAIT: Record<number, number> = { 0: 25_000, 1: 30_000, 2: 40_000, 3: 40_000 };
+
+async function acquire(grp: string, g: Group, ctx: TtCtx): Promise<void> {
+  const tier = TIER[ctx.lane];
+  const giveUpAt = Math.min(ctx.deadline - 2_500, Date.now() + MAX_QUEUE_WAIT[tier]);
+  const args = (ticket: number | null, giveUp: boolean) =>
+    [grp, tier, ctx.bid, ctx.lane, ticket, g.perMin, g.perSec, `{${g.tierCaps.join(",")}}`, `{${g.ownCaps.join(",")}}`, giveUp];
+  const SQL = "SELECT ticket, granted, wait_ms FROM tt_rate_acquire(?, ?, ?, ?, ?, ?, ?, ?::int[], ?::int[], ?)";
+  let ticket: number | null = null;
+  for (;;) {
+    let r: { ticket: number; granted: boolean; wait_ms: number } | undefined;
+    try {
+      r = await db.prepare(SQL).get<{ ticket: number; granted: boolean; wait_ms: number }>(...args(ticket, false));
+    } catch {
+      return; // budget table unreachable: go on with the in-process pacing only
+    }
+    if (!r) return;
+    ticket = Number(r.ticket);
+    if (r.granted) return;
+    const wait = Math.max(50, Math.min(1_000, Number(r.wait_ms) || 150));
+    if (Date.now() + wait > giveUpAt) {
+      await db.prepare(SQL).get(...args(ticket, true)).catch(() => null);
+      throw new RateLimited();
+    }
+    await sleep(wait);
+  }
+}
 
 async function pace(key: string, gap: number) {
   const now = Date.now();
@@ -83,7 +146,7 @@ async function countHit(api: TtApi) {
 const FLUSH_MS = 5_000;
 const FLUSH_KEYS = 50;
 const KEEP_DAYS = 14;
-type Tally = { m: string; a: TtApi; e: string; n: number; l: number };
+type Tally = { m: string; a: TtApi; e: string; b: number; ln: string; n: number; l: number };
 let tally = new Map<string, Tally>();
 let lastFlush = Date.now();
 let lastPrune = 0;
@@ -98,8 +161,9 @@ export const endpointKey = (path: string) =>
 
 function tallyCall(api: TtApi, endpoint: string, limited: boolean) {
   const m = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString();
-  const k = `${m}|${api}|${endpoint}`;
-  const t = tally.get(k) ?? { m, a: api, e: endpoint, n: 0, l: 0 };
+  const { bid, lane } = currentCtx();
+  const k = `${m}|${api}|${endpoint}|${bid}|${lane}`;
+  const t = tally.get(k) ?? { m, a: api, e: endpoint, b: bid, ln: lane, n: 0, l: 0 };
   t.n++;
   if (limited) t.l++;
   tally.set(k, t);
@@ -116,10 +180,10 @@ export async function flushApiCalls(): Promise<void> {
     try {
       await db
         .prepare(
-          `INSERT INTO tiktok_api_calls (minute, api, endpoint, n, limited)
-           SELECT (x->>'m')::timestamptz, x->>'a', x->>'e', (x->>'n')::int, (x->>'l')::int
+          `INSERT INTO tiktok_api_calls (minute, api, endpoint, brand_user_id, lane, n, limited)
+           SELECT (x->>'m')::timestamptz, x->>'a', x->>'e', (x->>'b')::int, x->>'ln', (x->>'n')::int, (x->>'l')::int
            FROM jsonb_array_elements(?::text::jsonb) x
-           ON CONFLICT (minute, api, endpoint) DO UPDATE
+           ON CONFLICT (minute, api, endpoint, brand_user_id, lane) DO UPDATE
              SET n = tiktok_api_calls.n + EXCLUDED.n, limited = tiktok_api_calls.limited + EXCLUDED.limited`
         )
         .run(JSON.stringify(rows));
@@ -131,7 +195,7 @@ export async function flushApiCalls(): Promise<void> {
       // Put the counts back (merged with anything counted meanwhile); cap so a dead DB can't grow it forever.
       for (const r of rows) {
         if (tally.size >= 2_000) break;
-        const k = `${r.m}|${r.a}|${r.e}`;
+        const k = `${r.m}|${r.a}|${r.e}|${r.b}|${r.ln}`;
         const t = tally.get(k);
         if (t) { t.n += r.n; t.l += r.l; } else tally.set(k, r);
       }
@@ -140,6 +204,13 @@ export async function flushApiCalls(): Promise<void> {
     }
   })();
   return flushing;
+}
+
+/** Keep the budget tables small: tickets 1 h (only the last 60 s count), round-robin pointers 2 days, stats 14 days. */
+export async function pruneRateTables(): Promise<void> {
+  await db.prepare("DELETE FROM tt_rate_tickets WHERE enq_at < now() - interval '1 hour'").run().catch(() => null);
+  await db.prepare("DELETE FROM tt_rate_rr WHERE last_grant_at < now() - interval '2 days'").run().catch(() => null);
+  await db.prepare("DELETE FROM tt_rate_stats WHERE minute < now() - interval '14 days'").run().catch(() => null);
 }
 
 async function maybeFlush() {
@@ -180,9 +251,12 @@ export async function ttLimited<T>(
   path = "?"
 ): Promise<T> {
   const endpoint = endpointKey(path);
+  const grp = groupOf(api, endpoint);
   for (let attempt = 0; ; attempt++) {
     const until = await cooledUntil(api, scope);
     if (until > Date.now()) throw new RateLimited();
+    // Every attempt (retries too) takes its turn in the shared budget.
+    if (grp) await acquire(grp, GROUPS[grp], currentCtx());
     await pace(`${api}:app`, APP_GAP);
     if (scope) await pace(`${api}:${scope}`, SCOPE_GAP);
     let r: Awaited<ReturnType<typeof call>>;

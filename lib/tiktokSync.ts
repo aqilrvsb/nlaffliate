@@ -4,6 +4,7 @@ import { demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPer
 import { refreshAdAccounts, type AccountsResult } from "@/lib/adsAccounts";
 import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours } from "@/lib/fx";
 import { durationToSeconds } from "@/lib/format";
+import { withTtContext, type TtLane } from "@/lib/ttLimit";
 import {
   TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
   listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, windows, ymd,
@@ -140,6 +141,8 @@ const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "
 type Link = { advertiser_id: string; advertiser_name: string | null; store_id: string; currency?: string | null; timezone?: string | null };
 type SyncCtx = {
   bid: number; token: string; deadline: number; errors: string[]; rooms: number;
+  /** A call was refused for rate (TikTok's answer or our shared budget): this run's windows are incomplete. */
+  limited: boolean;
   /** Ad accounts billing in another currency → the brand's fixed rate (1 MYR = per_myr). */
   fx: Map<string, { currency: string; per_myr: number }>;
   /** Ad account → its UTC offset (report hours are in the account's own timezone). */
@@ -159,11 +162,15 @@ async function step<X>(c: SyncCtx, label: string, fn: () => Promise<X>): Promise
   try {
     return await fn();
   } catch (e: any) {
+    if (isRateErr(e)) c.limited = true;
     // Message only — never the request URL/headers, which carry the token.
     c.errors.push(`${label}: ${String(e?.message || e).slice(0, 140)}`);
     return null;
   }
 }
+
+/** ttFetch turns every rate refusal (TikTok's, or no turn in the shared budget) into code 40100. */
+const isRateErr = (e: unknown) => e instanceof TikTokError && e.code === 40100;
 
 const CAMP_METRICS = [
   "campaign_name", "operation_status", "bid_type", "roas_bid", "target_roi_budget", "max_delivery_budget",
@@ -199,6 +206,13 @@ async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from
   return rows;
 }
 
+/** Whether TikTok honoured sort_field on the room report (per warm instance). */
+let roomSort: "unknown" | "on" | "off" = "unknown";
+const isZeroRoom = (r: any) => {
+  const m = r?.metrics ?? {};
+  return !num(m.cost) && !num(m.gross_revenue) && !num(m.orders) && !num(m.live_views);
+};
+
 /**
  * Livestream level for ONE campaign with ONE ID dimension — the only shape in
  * which TikTok returns the attribute metrics (live_name, live_status,
@@ -206,14 +220,38 @@ async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from
  */
 async function pullRooms(
   c: SyncCtx, l: Link, cid: string, info: { name: string | null; acc: string | null },
-  from: string, to: string
+  from: string, to: string, earlyStop = false
 ) {
-  const list = await reportAll(c.token, {
+  const query = {
     advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: from, end_date: to,
     dimensions: ["room_id"],
     metrics: ["live_name", "live_status", "live_launched_time", "live_duration", "cost", "gross_revenue", "orders", "roi", "live_views"],
     filtering: { campaign_ids: [cid] },
-  });
+  };
+  let list: any[];
+  if (earlyStop && roomSort !== "off") {
+    // TikTok answers EVERY room the campaign ever had (outside the window with zeros): 4,000+ rooms
+    // = 5 pages for a big shop, every 2 minutes. Sorted by cost (high → low), the rooms that spent in
+    // the window come first; once a page ends on an all-zero row, the next pages hold no spend.
+    // Rooms with GMV but no spend in the window may sit past that point: the daily re-pull and the
+    // history read every page, so they still land the same day.
+    try {
+      list = await reportAll(c.token, { ...query, sort_field: "cost", sort_type: "DESC" }, (page) => {
+        const sorted = page.every((r, i) => i === 0 || num(r.metrics?.cost) <= num(page[i - 1].metrics?.cost));
+        const tail = page.length > 0 && isZeroRoom(page[page.length - 1]);
+        // Proof the sort is honoured: spenders first, in falling order, zeros after. Until seen,
+        // every page is read (an all-zero first page proves nothing).
+        if (sorted && tail && !isZeroRoom(page[0])) roomSort = "on";
+        return sorted && tail && roomSort === "on";
+      });
+    } catch (e) {
+      if (!(e instanceof TikTokError) || !/sort/i.test(e.message)) throw e;
+      roomSort = "off"; // this report does not take sort_field: read every page, as before
+      list = await reportAll(c.token, query);
+    }
+  } else {
+    list = await reportAll(c.token, query);
+  }
   const rows: Row[] = [];
   const whole: boolean[] = [];
   const today = ymd(nowMYT());
@@ -415,7 +453,7 @@ async function syncCreativeAttrs(
           filtering: { campaign_ids: [p.campaign_id], item_group_ids: [p.item_group_id], creative_delivery_statuses: ALL_STATUSES },
         });
       } catch (e) {
-        if (!(e instanceof TikTokError)) throw e;
+        if (!(e instanceof TikTokError) || isRateErr(e)) throw e;
         // Older accounts: the to-be-deprecated creative_types filter (no status metric).
         list = await reportAll(c.token, {
           ...base, metrics: [...CREATIVE_ATTRS, "cost"],
@@ -453,13 +491,17 @@ async function syncCreativeAttrs(
   }
 }
 
-type PullOpts = { rooms: boolean; hourlyDays: string[]; deep: boolean; backfill: boolean; liveOnly?: boolean };
+type PullOpts = {
+  rooms: boolean; hourlyDays: string[]; deep: boolean; backfill: boolean; liveOnly?: boolean;
+  /** Room report: stop paging after the rooms with spend (see pullRooms). Fast lanes only. */
+  earlyStop?: boolean;
+};
 
-/** Pull one date window for every ticked pair. Returns false if time ran out. */
+/** Pull one date window for every ticked pair. Returns false if time ran out or a call was refused for rate. */
 async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o: PullOpts): Promise<boolean> {
   const advertisers = new Set<string>();
   for (const l of links) {
-    if (left(c) < 6000) return false;
+    if (c.limited || left(c) < 6000) return false;
     advertisers.add(l.advertiser_id);
     const live = (await step(c, "Kempen LIVE", () => pullCampaigns(c, l, "LIVE", from, to))) ?? [];
     const prod = o.liveOnly ? [] : (await step(c, "Kempen Product", () => pullCampaigns(c, l, "PRODUCT", from, to))) ?? [];
@@ -476,35 +518,35 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
       }
       for (const [cid, v] of info) {
         if (!v.active) continue;
-        if (left(c) < 4000) return false;
-        await step(c, "Room LIVE", () => pullRooms(c, l, cid, v, from, to));
+        if (c.limited || left(c) < 4000) return false;
+        await step(c, "Room LIVE", () => pullRooms(c, l, cid, v, from, to, o.earlyStop));
       }
     }
     for (const d of o.hourlyDays) {
-      if (left(c) < 4000) return false;
+      if (c.limited || left(c) < 4000) return false;
       await step(c, "LIVE ikut jam", () => pullHourly(c, l, d));
     }
     if (o.deep) {
       const activeCamps = [...new Set(prod.filter((r) => num(r.cost) > 0 || num(r.gross_revenue) > 0).map((r) => String(r.campaign_id)))];
       const gids = new Set<string>();
       for (const cid of activeCamps) {
-        if (left(c) < 4000) return false;
+        if (c.limited || left(c) < 4000) return false;
         const rows = (await step(c, "Produk", () => pullProducts(c, l, cid, from, to))) ?? [];
         for (const r of rows) if (num(r.cost) > 0 || num(r.gross_revenue) > 0) gids.add(String(r.item_group_id));
       }
       if (activeCamps.length && gids.size) {
-        if (left(c) < 4000) return false;
+        if (c.limited || left(c) < 4000) return false;
         await step(c, "Kreatif", () => pullCreatives(c, l, activeCamps, [...gids], from, to));
       }
     }
   }
   if (o.deep) {
     for (const adv of advertisers) {
-      if (left(c) < 3000) return false;
+      if (c.limited || left(c) < 3000) return false;
       await step(c, "TTAM", () => pullTtam(c, adv, from, to));
     }
   }
-  return true;
+  return !c.limited;
 }
 
 type SyncState = {
@@ -626,9 +668,63 @@ const HISTORY_DAYS = 90;
 const HOURLY_HISTORY_DAYS = 30;
 const CHUNK_DAYS = 7;
 
-export type SyncMode = "full" | "live" | "history";
+export type SyncMode = "full" | "live" | "history" | "repair";
+/** force: the brand pressed Refresh / "Segerak sekarang" — every ticked ad account, fast lane or not. */
+export type SyncOpts = { force?: boolean };
 
-async function syncReal(bid: number, token: string, st: SyncState, budgetMs: number, mode: SyncMode = "full") {
+/**
+ * Lanes (DB only, no TikTok call). An ad account is polled often only while it spends:
+ *  - live lane (2-min LIVE pull): LIVE spend since yesterday, an ONGOING room, or a Seller Center
+ *    LIVE on air right now for a TikTok account that one of its LIVE campaigns promotes;
+ *  - 10-min sync: any spend (GMV Max or auction) in the last 7 days, or the two LIVE signals above;
+ *  - every other ad account: once an hour (poll_due), plus the daily day-7..day-1 re-pull.
+ * New spend found by the hourly poll puts the account back in the fast lanes on the next run.
+ */
+type Activity = { spend7: boolean; spend1: boolean; ongoing: boolean; shop_live: boolean; poll_due: boolean };
+async function linkActivity(bid: number, today: string): Promise<Map<string, Activity>> {
+  const rows = await db
+    .prepare(
+      `SELECT l.advertiser_id, l.store_id,
+         (l.last_polled_at IS NULL OR l.last_polled_at < now() - interval '55 minutes') AS poll_due,
+         (EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d
+                   WHERE d.brand_user_id = l.brand_user_id AND d.advertiser_id = l.advertiser_id AND d.store_id = l.store_id
+                     AND NOT d.demo AND d.stat_date >= ?::date - 7 AND d.cost > 0)
+          OR EXISTS (SELECT 1 FROM tiktok_ttam_daily t
+                   WHERE t.brand_user_id = l.brand_user_id AND t.advertiser_id = l.advertiser_id
+                     AND NOT t.demo AND t.stat_date >= ?::date - 7 AND t.spend > 0)) AS spend7,
+         EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d
+                  WHERE d.brand_user_id = l.brand_user_id AND d.advertiser_id = l.advertiser_id AND d.store_id = l.store_id
+                    AND NOT d.demo AND d.promotion_type = 'LIVE' AND d.stat_date >= ?::date - 1 AND d.cost > 0) AS spend1,
+         EXISTS (SELECT 1 FROM tiktok_live_rooms r
+                  WHERE r.brand_user_id = l.brand_user_id AND r.advertiser_id = l.advertiser_id AND r.store_id = l.store_id
+                    AND NOT r.demo AND r.live_status = 'ONGOING' AND r.launched_at >= ?::date - 1) AS ongoing,
+         EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d
+                   JOIN tiktok_shop_lives s ON s.brand_user_id = d.brand_user_id
+                    AND lower(ltrim(s.creator_username, '@')) = lower(ltrim(d.tt_account_name, '@'))
+                  WHERE d.brand_user_id = l.brand_user_id AND d.advertiser_id = l.advertiser_id AND d.store_id = l.store_id
+                    AND NOT d.demo AND d.promotion_type = 'LIVE' AND d.tt_account_name IS NOT NULL
+                    AND d.stat_date >= ?::date - 90
+                    AND NOT s.demo AND s.ended_at IS NULL AND s.stat_date >= ?::date - 1) AS shop_live
+         FROM tiktok_ads_links l
+        WHERE l.brand_user_id = ? AND l.selected AND l.store_id <> ''`
+    )
+    .all<Activity & { advertiser_id: string; store_id: string }>(today, today, today, today, today, today, bid);
+  return new Map(rows.map((r) => [`${r.advertiser_id}|${r.store_id}`, r]));
+}
+
+async function markPolled(bid: number, links: Link[]) {
+  if (!links.length) return;
+  await db
+    .prepare(
+      `UPDATE tiktok_ads_links SET last_polled_at = now()
+        WHERE brand_user_id = ? AND advertiser_id || '|' || store_id = ANY(string_to_array(?, ','))`
+    )
+    .run(bid, links.map((l) => `${l.advertiser_id}|${l.store_id}`).join(","));
+}
+
+async function syncReal(
+  bid: number, token: string, st: SyncState, budgetMs: number, mode: SyncMode = "full", opts: SyncOpts = {}
+) {
   const links = await db
     .prepare(
       `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
@@ -637,7 +733,7 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
     )
     .all<Link>(bid);
   const rates = await rateMap(bid);
-  const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], rooms: 0, fx: new Map(), tz: new Map() };
+  const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], rooms: 0, limited: false, fx: new Map(), tz: new Map() };
   for (const l of links) {
     c.tz.set(l.advertiser_id, tzOffsetHours(l.timezone));
     if (l.currency && l.currency !== HOME_CURRENCY && rates.has(l.currency))
@@ -654,9 +750,22 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   const set = (sql: string, ...args: unknown[]) =>
     db.prepare(`UPDATE tiktok_ads_connections SET ${sql} WHERE brand_user_id = ?`).run(...args, bid);
 
-  // "live" (LIVE Sekarang refresh / 2-minute on-air pass): today's LIVE campaigns, rooms + hours only.
+  // Lanes (see linkActivity). If the activity read fails, every account counts as active (old behaviour).
+  const act = await linkActivity(bid, today).catch(() => null);
+  const actOf = (l: Link) => act?.get(`${l.advertiser_id}|${l.store_id}`);
+  const hot = (l: Link) => { const x = actOf(l); return !x || x.spend1 || x.ongoing || x.shop_live; };
+  const fast = (l: Link) => { const x = actOf(l); return !x || x.spend7 || x.ongoing || x.shop_live || x.poll_due; };
+
+  // "live" (LIVE Sekarang refresh / 2-minute on-air pass): today's LIVE campaigns, rooms + hours only,
+  // for the accounts in the live lane (all of them when the brand pressed Refresh).
   if (mode === "live") {
-    await pullWindow(c, links, today, today, { rooms: true, hourlyDays: [today], deep: false, backfill: false, liveOnly: true });
+    const ls = opts.force ? links : links.filter(hot);
+    if (ls.length)
+      await pullWindow(c, ls, today, today, { rooms: true, hourlyDays: [today], deep: false, backfill: false, liveOnly: true, earlyStop: true });
+    return c;
+  }
+  if (mode === "repair") {
+    await runRepair(c, links, today);
     return c;
   }
   // "history" (own cron slot): the whole budget goes to the 90-day backfill — with many linked ad
@@ -673,9 +782,12 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
     return c;
   }
 
-  // 1) Every run: yesterday..today (+ deep pass once an hour).
+  // 1) Every run: yesterday..today for the accounts in the fast lane or due their hourly poll
+  //    (+ deep pass once an hour).
   const hourlyDays = now.getUTCHours() < 3 ? [yest, today] : [today];
-  const ok = await pullWindow(c, links, yest, today, { rooms: true, hourlyDays, deep: st.deep_due, backfill: false });
+  const ls = opts.force ? links : links.filter(fast);
+  const ok = await pullWindow(c, ls, yest, today, { rooms: true, hourlyDays, deep: st.deep_due, backfill: false, earlyStop: true });
+  if (!c.limited) await markPolled(bid, ls);
   if (st.deep_due && ok) {
     await syncCreativeAttrs(c);
     await set("last_deep_sync_at = now()");
@@ -687,6 +799,7 @@ async function syncReal(bid: number, token: string, st: SyncState, budgetMs: num
   // 3) Once a day: re-pull day-7..day-1 so late attribution / net cost settle (ending at day-1,
   //    not day-2, so a LIVE that crossed midnight into yesterday is inside one window whole).
   if (st.week_due && left(c) > 15000) {
+    // Every ticked account, idle ones too (their daily check); every room page.
     const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -1), { rooms: true, hourlyDays: [], deep: true, backfill: false });
     if (ok2) await set("last_week_sync_at = now()");
   }
@@ -797,6 +910,9 @@ async function pullHistory(
     const hourly: string[] = [];
     for (let d = end; d >= start; d = addDays(d, -1)) if (d >= hourFloor) hourly.push(d);
     const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true });
+    // Refused for rate (TikTok, or no turn in the shared budget): keep this chunk as it is and stop;
+    // it is pulled again next run. (Before, the cursor moved on and the chunk stayed incomplete.)
+    if (c.limited) break;
     if (ok || (chunk === 1 && h.history_fails >= 2)) {
       if (!ok) c.errors.push(`Sejarah ${l.advertiser_name ?? l.advertiser_id} ${start}: sebahagian sahaja (masa tamat)`);
       const done = start <= target;
@@ -808,17 +924,82 @@ async function pullHistory(
       await upd(h, "history_fails = history_fails + 1");
     }
   }
-  if (left(c) < 12000) break;
+  if (c.limited || left(c) < 12000) break;
   }
   await set("history_status = ?", open > 0 ? "running" : "done");
+}
+
+/**
+ * Repair (own nightly slot, 01:00–07:00 MYT): re-pull one past week of LIVE campaigns with every
+ * room page, for a brand whose history came back incomplete (tiktok_repair_jobs). One week per
+ * night, at the lowest priority of the shared budget (≤ 60 calls/min). Each ad account's part of
+ * the week is kept once done, so a run cut short by time or rate goes on where it stopped. A week
+ * is read as 8 days (start..start+7) so a LIVE that crosses into the next Monday is read whole.
+ */
+async function runRepair(c: SyncCtx, links: Link[], today: string) {
+  const job = await db
+    .prepare(
+      `SELECT id, to_char(from_date, 'YYYY-MM-DD') AS f, to_char(to_date, 'YYYY-MM-DD') AS t,
+              to_char(cursor, 'YYYY-MM-DD') AS cur, week_done
+         FROM tiktok_repair_jobs
+        WHERE brand_user_id = ? AND status <> 'done' AND (last_week_on IS NULL OR last_week_on < ?::date)
+        ORDER BY id LIMIT 1`
+    )
+    .get<{ id: number; f: string; t: string; cur: string | null; week_done: string[] | null }>(c.bid, today);
+  if (!job) return;
+  const note = (status: string, text: string) =>
+    db.prepare("UPDATE tiktok_repair_jobs SET status = ?, last_run_at = now(), last_note = ? WHERE id = ?").run(status, text.slice(0, 300), job.id);
+  const start = job.cur ?? job.f;
+  if (start > job.t) {
+    await note("done", "selesai");
+    return;
+  }
+  const end = addDays(start, 7) > addDays(job.t, 1) ? addDays(job.t, 1) : addDays(start, 7);
+  const done = new Set(job.week_done ?? []);
+  for (const l of links) {
+    const key = `${l.advertiser_id}|${l.store_id}`;
+    if (done.has(key)) continue;
+    if (left(c) < 8000) break;
+    const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: [], deep: false, backfill: true, liveOnly: true });
+    if (!ok) break;
+    done.add(key);
+    await db.prepare("UPDATE tiktok_repair_jobs SET week_done = array_append(week_done, ?) WHERE id = ?").run(key, job.id);
+  }
+  if (!links.every((l) => done.has(`${l.advertiser_id}|${l.store_id}`))) {
+    await note("running", `${start}..${end}: ${done.size}/${links.length} akaun${c.limited ? " · had API, sambung kemudian" : ""}`);
+    return;
+  }
+  const next = addDays(start, 7);
+  await db
+    .prepare(
+      `UPDATE tiktok_repair_jobs
+          SET cursor = ?::date, week_done = '{}', weeks_done = weeks_done + 1, last_week_on = ?::date,
+              status = ?, last_run_at = now(), last_note = ?
+        WHERE id = ?`
+    )
+    .run(next, today, next > job.t ? "done" : "running", `minggu ${start}..${end} siap`, job.id);
+}
+
+/** Brands with a repair week still to do tonight (one week per brand per night). */
+export async function repairDue(): Promise<number[]> {
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT brand_user_id FROM tiktok_repair_jobs
+        WHERE status <> 'done'
+          AND (last_week_on IS NULL OR last_week_on < (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date)`
+    )
+    .all<{ brand_user_id: number }>();
+  return rows.map((r) => Number(r.brand_user_id));
 }
 
 /**
  * Sync one brand. Guarded by a short DB lock so the cron and a manual
  * "Segerak sekarang" never run the same brand at once.
  */
+const LANE: Record<SyncMode, TtLane> = { live: "live", full: "sync", history: "history", repair: "repair" };
+
 export async function syncBrand(
-  brandUserId: number, budgetMs = 45_000, mode: SyncMode = "full"
+  brandUserId: number, budgetMs = 45_000, mode: SyncMode = "full", opts: SyncOpts = {}
 ): Promise<{ ok: boolean; rooms: number; error?: string; skipped?: boolean }> {
   const st = await db
     .prepare(
@@ -843,8 +1024,11 @@ export async function syncBrand(
       if (!tiktokConfigured()) throw new Error("TIKTOK_ADS_APP_ID / TIKTOK_ADS_SECRET belum ditetapkan.");
       if (!st.access_token_enc) throw new Error("Tiada token — sila sambung semula.");
       const token = decryptToken(st.access_token_enc);
-      if (st.accounts_due && mode === "full") await relinkAdAccounts(brandUserId, token).catch(() => null);
-      const c = await syncReal(brandUserId, token, st, budgetMs, mode);
+      // Every TikTok call below is counted for this brand + lane and queued in the shared budget.
+      const c = await withTtContext(brandUserId, LANE[mode], budgetMs, async () => {
+        if (st.accounts_due && mode === "full") await relinkAdAccounts(brandUserId, token).catch(() => null);
+        return syncReal(brandUserId, token, st, budgetMs, mode, opts);
+      });
       rooms = c.rooms;
       if (c.errors.length) error = [...new Set(c.errors)].join(" · ").slice(0, 300);
     }

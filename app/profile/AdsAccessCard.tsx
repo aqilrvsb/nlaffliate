@@ -21,7 +21,13 @@ const toForm = (g: Rails): Form => ({
   roi_floor: g.roi_floor == null ? "" : String(g.roi_floor),
   max_actions_day: g.max_actions_day == null ? "" : String(g.max_actions_day),
 });
-const dmy = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
+/** "2026-12-16 21:24:53+00" (UTC) → "17/12/2026" (Malaysia day). */
+const dmy = (s: string) => {
+  const d = new Date(s.replace(" ", "T").replace(/\+00$/, "Z"));
+  if (Number.isNaN(d.getTime())) return s.slice(0, 10);
+  const m = new Date(d.getTime() + 8 * 3600_000).toISOString();
+  return `${m.slice(8, 10)}/${m.slice(5, 7)}/${m.slice(0, 4)}`;
+};
 
 const MATRIX: [string, "yes" | "ask" | "no"][] = [
   ["Jeda kempen / iklan", "yes"],

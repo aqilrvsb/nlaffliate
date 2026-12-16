@@ -476,7 +476,7 @@ function BoostSection({ d, c, can, reloadKey, onSession, onList }: {
             <p className="pv mt-1 line-clamp-2 break-words font-semibold text-ink">{s.kind === "creative_boost" ? vidTitle(s.item_id) : prodName(s.spu_id)}</p>
             {s.kind === "creative_boost" && <p className="pv truncate text-muted-fg">{t("Produk")}: {prodName(s.spu_id)}</p>}
             <p className="tabular-nums text-muted-fg">
-              {t("Bajet harian")} <b className="text-ink">{money(s.budget, data.currency)}</b> · {t("Mula")} {dmhm(s.start_local)} · {t("Tamat")} {s.end_local ? dmhm(s.end_local) : t("Berterusan")}
+              {t("Jumlah sesi")} <b className="text-ink">{money(s.budget, data.currency)}</b> · {t("Mula")} {dmhm(s.start_local)} · {t("Tamat")} {s.end_local ? dmhm(s.end_local) : t("Berterusan")}
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">

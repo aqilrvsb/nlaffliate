@@ -15,7 +15,7 @@ import { MY_FEES, aovOf, breakEvenRoi, estProfit, type Margin } from "@/lib/marg
 import type { SelfChange } from "@/lib/adsSelfChange";
 import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { Help } from "./help";
-import { advise, fmtMyt, isLearning, lowSpend, safeRoi, type Advice } from "./beginner";
+import { advise, fmtMyt, isLearning, lowSpend, noLive7, safeRoi, type Advice } from "./beginner";
 import type { DiagFix, DiagKey, DiagResult, DiagRow } from "@/lib/adsDiagnose";
 import { alertDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
@@ -29,6 +29,16 @@ import { lostReasons, protectionHint, protectionImpact, type ProtCounts, type Pr
  * preview → confirm (before → after, warnings, the exact TikTok request) → commit through
  * lib/adsWrite.ts, which in dry_run only writes the audit log. No automation here.
  */
+
+/** now + 2h in the ad account timezone, rounded up to 15 min, as datetime-local "YYYY-MM-DDTHH:mm". */
+function plus2hLocal(tz?: string): string {
+  const q = 15 * 60_000;
+  const at = new Date(Math.ceil((Date.now() + 2 * 3600_000) / q) * q);
+  const fmt = (zone: string) => Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((x) => [x.type, x.value]));
+  let p: Record<string, string>;
+  try { p = fmt(tz || "Asia/Kuala_Lumpur"); } catch { p = fmt("Asia/Kuala_Lumpur"); }
+  return p.year + "-" + p.month + "-" + p.day + "T" + p.hour + ":" + p.minute;
+}
 
 type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "promotion_days" | "creative" | "session_create" | "session_update" | "session_delete";
 type PromoDays = {
@@ -332,6 +342,7 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
             <span>ID {c.campaign_id}</span>
             {c.tt_account_name && <span className="pv">· @{c.tt_account_name}</span>}
           </p>
+          {noLive7(c) && <p className="mt-0.5 text-xs text-muted-fg">{t("Tiada LIVE dalam 7 hari — iklan LIVE hanya spend semasa LIVE")}</p>}
           <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm tabular-nums">
             <span><b className="text-ink">{fmtRM(c.today.spend)}</b> <span className="text-xs text-muted-fg">{t("belanja hari ini")}</span></span>
             <span>
@@ -795,8 +806,12 @@ function ActionModal({ c, action, creative, session, prefill, onClose, onDone }:
   // Boost session form.
   const [spu, setSpu] = useState(session?.products[0]?.spu ?? "");
   const [sBudget, setSBudget] = useState("");
-  const [untilOn, setUntilOn] = useState(!!session?.session?.end_local);
-  const [until, setUntil] = useState(session?.session?.end_local ? session.session.end_local.replace(" ", "T").slice(0, 16) : "");
+  // New sessions default to an end time (now + 2h in the account timezone, rounded up to 15 min);
+  // "Berterusan" needs an explicit "Saya faham" tick. Updates keep the session's current end time.
+  const [untilOn, setUntilOn] = useState(action === "session_create" ? true : !!session?.session?.end_local);
+  const [until, setUntil] = useState(session?.session?.end_local ? session.session.end_local.replace(" ", "T").slice(0, 16)
+    : action === "session_create" ? plus2hLocal(session?.tz) : "");
+  const [ackOngoing, setAckOngoing] = useState(false);
   const ids = { advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, action };
 
   const preview = useCallback(async (v: Record<string, unknown>) => {
@@ -903,16 +918,17 @@ function ActionModal({ c, action, creative, session, prefill, onClose, onDone }:
     : action === "session_update" ? t("Ubah sesi boost")
     : action === "session_delete" ? t("Tamatkan sesi boost")
     : actionLabel(action, t);
-  const sessionReady = action === "session_create" ? Number(sBudget) > 0 && !!spu && (!untilOn || !!until)
-    : action === "session_update" ? (sBudget.trim() !== "" || untilOn !== !!session?.session?.end_local || (untilOn && until !== (session?.session?.end_local ?? "").replace(" ", "T").slice(0, 16))) && (!untilOn || !!until)
+  const sessionReady = action === "session_create" ? Number(sBudget) > 0 && !!spu && (untilOn ? !!until : ackOngoing)
+    : action === "session_update" ? (sBudget.trim() !== "" || untilOn !== !!session?.session?.end_local || (untilOn && until !== (session?.session?.end_local ?? "").replace(" ", "T").slice(0, 16))) && (untilOn ? !!until : ackOngoing)
     : true;
   // Why "Semak perubahan" is greyed — shown under the button (beginner hint).
   const blockMsg = phase !== "form" || busy || noForm ? ""
     : action === "budget_roi" && rec && budget.trim() === "" && roiT.trim() === "" ? t("Isi bajet harian baharu atau ROI target baharu untuk teruskan.")
     : action === "session_create" && !spu ? t("Pilih produk untuk teruskan.")
     : (action === "session_create" || action === "session_update") && untilOn && !until ? t("Pilih masa tamat, atau pilih Berterusan.")
-    : action === "session_create" && !(Number(sBudget) > 0) ? t("Isi bajet harian sesi untuk teruskan.")
-    : action === "session_update" && !sessionReady ? t("Ubah bajet harian atau masa tamat untuk teruskan.")
+    : action === "session_create" && !(Number(sBudget) > 0) ? t("Isi jumlah untuk dibelanja untuk teruskan.")
+    : (action === "session_create" || action === "session_update") && !untilOn && !ackOngoing ? t("Tandakan \"Saya faham\" untuk sesi tanpa masa tamat, atau pilih masa tamat.")
+    : action === "session_update" && !sessionReady ? t("Ubah jumlah atau masa tamat untuk teruskan.")
     : action === "rename" && !name.trim() ? t("Isi nama kempen untuk teruskan.")
     : action === "promotion_days" && pdOn && pdRanges.some((r) => !r.start !== !r.end) ? t("Lengkapkan tarikh Dari dan Hingga untuk teruskan.")
     : action === "promotion_days" && pdOn && pdRanges.some((r) => r.start && r.end && r.end < r.start) ? t("Tarikh tamat promosi mesti sama atau selepas tarikh mula.")
@@ -1192,21 +1208,28 @@ function ActionModal({ c, action, creative, session, prefill, onClose, onDone }:
                 </label>
               )}
               {action === "session_update" && session.session && (
-                <p className="text-muted-fg">{t("Bajet harian sekarang")}: <b className="text-ink">{money(session.session.budget, cur)}</b></p>
+                <p className="text-muted-fg">{t("Jumlah sesi sekarang")}: <b className="text-ink">{money(session.session.budget, cur)}</b></p>
               )}
               <label className="block">
-                <span className="label">{t("Bajet harian sesi ({c})", { c: cur })}</span>
+                <span className="label">{t("Jumlah untuk dibelanja dalam tempoh ini ({c})", { c: cur })}</span>
                 <input className="input" inputMode="decimal" value={sBudget} onChange={(e) => setSBudget(e.target.value)}
                   placeholder={session.session?.budget != null ? String(session.session.budget) : ""} />
                 <span className="text-xs text-muted-fg">{t("Minimum TikTok: USD 10 sehari (setara dalam mata wang akaun).")}</span>
+                <span className="mt-1 block rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("TikTok belanja jumlah penuh ini dalam tempoh sesi, walaupun tempoh kurang 24 jam.")}</span>
               </label>
               <fieldset className="space-y-1.5">
                 <legend className="label">{t("Tempoh")}</legend>
                 <label className="flex items-center gap-2">
                   <input type="radio" className="h-4 w-4" checked={!untilOn} onChange={() => setUntilOn(false)} />{t("Berterusan (sehingga ditamatkan)")}
                 </label>
+                {!untilOn && (
+                  <label className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
+                    <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={ackOngoing} onChange={(e) => setAckOngoing(e.target.checked)} />
+                    <span>{t("Saya faham")} — {t("Sesi akan berjalan sehingga kempen tamat — spend tidak dilindungi ROI protection.")}</span>
+                  </label>
+                )}
                 <label className="flex items-center gap-2">
-                  <input type="radio" className="h-4 w-4" checked={untilOn} onChange={() => setUntilOn(true)} />{t("Sehingga tarikh & masa")}
+                  <input type="radio" className="h-4 w-4" checked={untilOn} onChange={() => { setUntilOn(true); if (!until) setUntil(plus2hLocal(session.tz)); }} />{t("Sehingga tarikh & masa")}
                 </label>
                 {untilOn && (
                   <input type="datetime-local" className="input" value={until} onChange={(e) => setUntil(e.target.value)} aria-label={t("Masa tamat")} />

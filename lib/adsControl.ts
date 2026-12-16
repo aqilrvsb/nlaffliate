@@ -46,6 +46,13 @@ export type GmvCampaign = {
    * time (ISO, UTC). From TikTok's change log + our own live writes (demo: rehearsals too). Null = none.
    */
   learn_until?: string | null;
+  /**
+   * LIVE campaigns only — spend judged per LIVE session, not per calendar day (H6 "Kenapa tak spend?"):
+   * on_air = the linked account is LIVE now (since = start ISO UTC, mins on air, spend RM in this
+   * session); days7 = days in the 7-day window with a LIVE of that account (Seller Center) or a GMV
+   * Max room of this campaign; spend_live_days = the campaign's spend (RM) on those days.
+   */
+  live_rule?: { on_air: { since: string; mins: number; spend: number } | null; days7: number; spend_live_days: number } | null;
   /** TikTok ROI protection today, from our audit log (see lib/roiProtectionRules.ts). */
   protection: ProtStatus | null;
 };
@@ -272,6 +279,8 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
 
   const byCamp = new Map<string, GmvCampaign>();
   const spend7ByAdv = new Map<string, number>();
+  /** Spend (RM) per campaign per day in the 7-day window — for the LIVE-session rule. */
+  const costByDay = new Map<string, Map<string, number>>();
   for (const r of rows) {
     let c = byCamp.get(r.campaign_id);
     if (!c) {
@@ -292,6 +301,9 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     if (r.d === today) { c.today = metric(c.today.spend + cost, c.today.gmv + gmv); c.orders_today += Number(r.orders) || 0; }
     if (r.d === yday) c.yesterday = metric(c.yesterday.spend + cost, c.yesterday.gmv + gmv);
     if (r.d >= from7) {
+      const m = costByDay.get(r.campaign_id) ?? new Map<string, number>();
+      m.set(r.d, (m.get(r.d) ?? 0) + cost);
+      costByDay.set(r.campaign_id, m);
       c.d7 = metric(c.d7.spend + cost, c.d7.gmv + gmv);
       c.orders_d7 += Number(r.orders) || 0;
       // Days of spend left: the 7 whole days before today.
@@ -384,6 +396,59 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     .all<{ currency: string }>(bid);
 
   const accounts = await buildAccounts(bid, conn, links, spend7ByAdv);
+
+  // LIVE campaigns: their LIVE days (Seller Center lives of the account + GMV Max rooms of the
+  // campaign) and the session on air now. Matching by account = username or nickname, as elsewhere.
+  const liveCamps = [...byCamp.values()].filter((c) => c.type === "LIVE");
+  if (liveCamps.length) {
+    const acc = (s: string | null | undefined) => (s || "").replace(/^@/, "").trim().toLowerCase();
+    const shop = await db
+      .prepare(
+        `SELECT lower(COALESCE(creator_username, '')) AS u, lower(COALESCE(creator_nickname, '')) AS n,
+                to_char(stat_date, 'YYYY-MM-DD') AS d,
+                (ended_at IS NULL AND synced_at > now() - interval '45 minutes') AS on_air,
+                to_char((started_at AT TIME ZONE 'Asia/Kuala_Lumpur') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS since
+           FROM tiktok_shop_lives
+          WHERE brand_user_id = ? AND demo = ? AND stat_date >= ?::date`
+      )
+      .all<{ u: string; n: string; d: string; on_air: boolean; since: string | null }>(bid, demo, from7)
+      .catch(() => []);
+    const rooms = await db
+      .prepare(
+        `SELECT campaign_id, lower(ltrim(COALESCE(tt_account_name, ''), '@')) AS acc,
+                to_char(launched_at, 'YYYY-MM-DD') AS d, COALESCE(cost, 0)::float8 AS cost,
+                (live_status = 'ONGOING' AND synced_at > now() - interval '45 minutes') AS on_air,
+                to_char((launched_at AT TIME ZONE 'Asia/Kuala_Lumpur') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS since
+           FROM tiktok_live_rooms
+          WHERE brand_user_id = ? AND demo = ? AND launched_at >= ?::date`
+      )
+      .all<{ campaign_id: string; acc: string; d: string; cost: number; on_air: boolean; since: string | null }>(bid, demo, from7)
+      .catch(() => []);
+    const now = Date.now();
+    for (const c of liveCamps) {
+      const a = acc(c.tt_account_name);
+      const days = new Set<string>();
+      const mine = rooms.filter((r) => r.campaign_id === c.campaign_id);
+      for (const r of mine) days.add(r.d);
+      const live = mine.filter((r) => r.on_air && r.since).sort((x, y) => (x.since! < y.since! ? -1 : 1));
+      let onAir: { since: string; mins: number; spend: number } | null = live.length
+        ? { since: live[0].since!, mins: 0, spend: live.reduce((t, r) => t + (Number(r.cost) || 0), 0) }
+        : null;
+      if (a) {
+        for (const s of shop) {
+          if (s.u !== a && s.n !== a) continue;
+          days.add(s.d);
+          // On air in Seller Center but no ad room yet → this session's ad spend is 0.
+          if (s.on_air && s.since && !onAir) onAir = { since: s.since, mins: 0, spend: 0 };
+        }
+      }
+      if (onAir) onAir.mins = Math.max(0, Math.floor((now - Date.parse(onAir.since)) / 60_000));
+      const byDay = costByDay.get(c.campaign_id);
+      let spendLive = 0;
+      for (const d of days) if (d >= from7 && d <= today) spendLive += byDay?.get(d) ?? 0;
+      c.live_rule = { on_air: onAir, days7: [...days].filter((d) => d >= from7 && d <= today).length, spend_live_days: Math.round(spendLive * 100) / 100 };
+    }
+  }
 
   const order = (c: GmvCampaign) => (c.status === "ENABLE" ? 0 : 1);
   const campaigns = [...byCamp.values()]

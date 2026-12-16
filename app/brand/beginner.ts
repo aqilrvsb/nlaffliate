@@ -16,16 +16,31 @@ export type Advice = {
 };
 
 /**
- * H6: spend far below the budget → offer "Kenapa tak spend?". Active campaigns only: today under
- * 20% of the daily budget after 12:00 MYT, or the 7 days under 30% of 7 × budget. A budget with no
- * RM value (currency without a rate) always offers the check — the currency row explains it.
+ * H6: spend far below the budget → offer "Kenapa tak spend?". Active campaigns only.
+ *   Product: today under 20% of the daily budget after 12:00 MYT, or the 7 days under 30% of 7 × budget.
+ *   LIVE (judged per LIVE session, never per calendar day — owner rule): the account is on air now
+ *   and this session spent under 20% of the daily budget after 30 min; or there were LIVE days in the
+ *   7-day window but spend on those days is under 30% of budget × LIVE days. No LIVE in 7 days → no
+ *   button (the card says why instead — see noLive7).
+ * A budget with no RM value (currency without a rate) offers the check — the currency row explains it.
  */
 export function lowSpend(c: GmvCampaign, now: number): boolean {
   if (c.status !== "ENABLE") return false;
   const b = c.budget_rm;
+  if (c.type === "LIVE" && c.live_rule) {
+    const r = c.live_rule;
+    if (b == null || b <= 0) return c.budget != null && c.budget > 0 && (!!r.on_air || r.days7 > 0);
+    if (r.on_air && r.on_air.mins >= 30 && r.on_air.spend < 0.2 * b) return true;
+    return r.days7 > 0 && r.spend_live_days < 0.3 * b * r.days7;
+  }
   if (b == null || b <= 0) return c.budget != null && c.budget > 0;
   const hour = new Date(now + 8 * 3600_000).getUTCHours();
   return (hour >= 12 && c.today.spend < 0.2 * b) || c.d7.spend < 0.3 * 7 * b;
+}
+
+/** An active LIVE campaign whose account had no LIVE at all in 7 days (and isn't on air now). */
+export function noLive7(c: GmvCampaign): boolean {
+  return c.status === "ENABLE" && c.type === "LIVE" && !!c.live_rule && !c.live_rule.on_air && c.live_rule.days7 === 0;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;

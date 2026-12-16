@@ -108,8 +108,7 @@ export default function MarginCard() {
       </h2>
       <p className="mb-4 text-sm text-muted-fg">
         Pilihan. Bila diisi, tab Run Iklan GMV tunjuk <b className="text-ink">ROI pulang modal</b> dan{" "}
-        <b className="text-ink">untung anggaran</b> setiap kempen. Kosong = tidak ditunjukkan. Hanya brand nampak angka ini
-        (bukan marketer).
+        <b className="text-ink">untung anggaran</b> setiap kempen. Kosong = tidak ditunjukkan.
       </p>
       {!d ? (
         <p className="flex items-center gap-2 text-sm text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Memuatkan…</p>

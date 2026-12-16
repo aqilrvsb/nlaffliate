@@ -137,7 +137,7 @@ function endTime(v: unknown, tz: string): { utc: string | null; local: string | 
 
 function budgetOf(v: unknown): number {
   const b = Math.round(Number(v) * 100) / 100;
-  if (!(b > 0)) throw new Error("Bajet harian sesi mesti lebih daripada 0.");
+  if (!(b > 0)) throw new Error("Jumlah sesi mesti lebih daripada 0.");
   return b;
 }
 
@@ -158,7 +158,7 @@ export async function planSession(bid: number, s: CampaignState, action: Session
     let spu = String(value?.spu_id ?? "");
     const item = kind === "creative_boost" ? String(value?.item_id ?? "") : null;
     const budget = budgetOf(value?.budget);
-    if (s.currency === "USD" && budget < 10) throw new Error("Bajet harian sesi mesti sekurang-kurangnya USD 10.");
+    if (s.currency === "USD" && budget < 10) throw new Error("Jumlah sesi mesti sekurang-kurangnya USD 10.");
     const end = endTime(value?.end_local, tz);
     let productName: string | null = null, videoTitle: string | null = null;
 
@@ -231,8 +231,8 @@ export async function planSession(bid: number, s: CampaignState, action: Session
     const before: Record<string, unknown> = {}, after: Record<string, unknown> = { session_id: sid };
     if (value?.budget !== undefined && value?.budget !== null && value?.budget !== "") {
       const b = budgetOf(value.budget);
-      if (s.currency === "USD" && b < 10) throw new Error("Bajet harian sesi mesti sekurang-kurangnya USD 10.");
-      if (cur?.budget != null && Math.abs(cur.budget - b) < 0.005) throw new Error("Bajet sama seperti sekarang.");
+      if (s.currency === "USD" && b < 10) throw new Error("Jumlah sesi mesti sekurang-kurangnya USD 10.");
+      if (cur?.budget != null && Math.abs(cur.budget - b) < 0.005) throw new Error("Jumlah sama seperti sekarang.");
       session.budget = b; before.budget = cur?.budget ?? null; after.budget = b;
     }
     if (value?.end_local !== undefined) {

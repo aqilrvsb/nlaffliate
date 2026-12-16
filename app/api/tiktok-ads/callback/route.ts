@@ -13,9 +13,14 @@ export const maxDuration = 60;
  * https://www.nlaffliatearmy.com/api/tiktok-ads/callback
  *
  * Exchanges auth_code for a long-lived advertiser token (stored encrypted),
- * then lists every authorised advertiser and its GMV Max stores for the
- * Sambungan picker. Nothing is selected automatically unless there is exactly
- * one store, so the brand ticks only the ad accounts that are really theirs.
+ * then lists every authorised advertiser and its GMV Max stores; ad accounts
+ * are linked automatically by the Seller Center shop id.
+ *
+ * Reconnect ("Sambung semula", e.g. after new TikTok permissions): a brand that
+ * already has a REAL connection keeps everything — only the token + scope are
+ * replaced in place, then the ad-account links are re-checked (pairs no longer
+ * authorised are dropped, new ones back-filled). Only a first connection (or a
+ * DEMO one) starts from scratch.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -41,9 +46,33 @@ export async function GET(req: Request) {
     return back("err=token");
   }
 
+  const prev = await db
+    .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean }>(bid);
+  if (prev && !prev.demo) {
+    // Same ad accounts? A different TikTok for Business login with no access to the linked accounts
+    // would leave a token that reads nothing — keep the old one and say so.
+    const linked = (await db
+      .prepare("SELECT DISTINCT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND selected")
+      .all<{ advertiser_id: string }>(bid)).map((r) => String(r.advertiser_id));
+    const granted = new Set(advIds.map(String));
+    if (linked.length && granted.size && !linked.some((a) => granted.has(a))) return back("err=other_account");
+    await db
+      .prepare(
+        `UPDATE tiktok_ads_connections SET access_token_enc = ?, scope = ?, connected_at = now(), last_error = NULL
+          WHERE brand_user_id = ?`
+      )
+      .run(encryptToken(token), scope, bid);
+    // New permissions → the ads-control gate asks TikTok again on the next visit.
+    await db.prepare("DELETE FROM ads_scope_checks WHERE brand_user_id = ?").run(bid);
+    await relinkAdAccounts(bid, token, advIds).catch(() => null);
+    return back("reconnected=1");
+  }
+
   // A real connection replaces any DEMO data outright.
   await purgeBrandData(bid);
   await db.prepare("DELETE FROM tiktok_ads_links WHERE brand_user_id = ?").run(bid);
+  await db.prepare("DELETE FROM ads_scope_checks WHERE brand_user_id = ?").run(bid);
   await db
     .prepare(
       `INSERT INTO tiktok_ads_connections (brand_user_id, demo, access_token_enc, scope, connected_at)

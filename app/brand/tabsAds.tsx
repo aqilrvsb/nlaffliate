@@ -11,6 +11,7 @@ import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsControl";
 import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
+import { alertDialog } from "@/lib/swal";
 
 /**
  * "Run Iklan GMV": GMV Max campaigns of the brand's ad accounts, with human-click actions
@@ -75,6 +76,34 @@ export function ModeBanner({ mode, demo }: { mode: string; demo: boolean }) {
   );
 }
 
+/**
+ * "Sambung semula" — opens TikTok's ads authorisation at once (no Putuskan step). The callback
+ * swaps in the new token in place, so every report, link and history row is kept.
+ */
+export function ReconnectAdsButton({ className = "btn" }: { className?: string }) {
+  const t = useT();
+  const tx = useText();
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/tiktok-ads/connect", { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.url) throw new Error(d.error || t("Gagal."));
+      window.location.href = d.url;
+    } catch (e: any) {
+      setBusy(false);
+      await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
+    }
+  }
+  return (
+    <button type="button" className={className} onClick={go} disabled={busy}>
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plug className="h-4 w-4" aria-hidden="true" />}
+      {t("Sambung semula")}
+    </button>
+  );
+}
+
 export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => void }) {
   const t = useT();
   const tx = useText();
@@ -92,9 +121,10 @@ export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => vo
         {steps.map((s, i) => (
           <li key={s.key} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white/60 px-3 py-2">
             <span className="min-w-0 flex-1 text-sm text-ink">{many && <b>{i + 1}. </b>}{tx(s.reason)}</span>
-            {(s.key === "scope" || s.key === "no_conn") && (
+            {s.key === "scope" && <ReconnectAdsButton className="btn !py-1.5 text-xs" />}
+            {s.key === "no_conn" && (
               <button type="button" className="btn !py-1.5 text-xs" onClick={() => goTab("sambungan")}>
-                <Plug className="h-4 w-4" aria-hidden="true" />{s.key === "scope" ? t("Sambung semula") : t("Buka Sambungan")}
+                <Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}
               </button>
             )}
             {s.key === "toggle" && (

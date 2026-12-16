@@ -76,6 +76,58 @@ export async function attachShop(bid: number, t: SealedToken, shops: ClaimShop[]
   return pick;
 }
 
+/**
+ * Reconnect in place ("Sambung semula": new permissions, revoked or expired token) — the
+ * brand's selected shop is still authorised: replace the tokens + scopes only and keep
+ * every row and the history. Days missed while the token was dead are pulled again
+ * (back from the newest stored day). Returns false when this is not a reconnect of the
+ * same shop (first connection, DEMO, or another seller) — the caller then uses attachShop.
+ */
+export async function reauthShop(bid: number, t: SealedToken, shops: ClaimShop[]): Promise<boolean> {
+  const cur = await db
+    .prepare(
+      `SELECT c.demo, s.shop_id FROM tiktok_shop_connections c
+         LEFT JOIN tiktok_shop_shops s ON s.brand_user_id = c.brand_user_id AND s.selected
+        WHERE c.brand_user_id = ?`
+    )
+    .get<{ demo: boolean; shop_id: string | null }>(bid);
+  if (!cur || cur.demo || !cur.shop_id || !shops.some((s) => s.id === cur.shop_id)) return false;
+  await db
+    .prepare(
+      `UPDATE tiktok_shop_connections SET access_token_enc = ?, refresh_token_enc = ?, access_expires_at = ?,
+         refresh_expires_at = ?, open_id = COALESCE(?, open_id), seller_name = COALESCE(?, seller_name),
+         seller_region = COALESCE(?, seller_region), granted_scopes = ?, connected_at = now(), app_key = ?,
+         revoked_at = NULL, reauth_reason = NULL, expiry_warned_at = NULL, last_error = NULL
+        WHERE brand_user_id = ?`
+    )
+    .run(
+      t.access_token_enc, t.refresh_token_enc, t.access_expires_at, t.refresh_expires_at,
+      t.open_id, t.seller_name, t.seller_region, t.granted_scopes, t.app_key, bid
+    );
+  for (const s of shops) {
+    await db
+      .prepare(
+        `INSERT INTO tiktok_shop_shops (brand_user_id, shop_id, shop_name, region, seller_type, shop_code, cipher, selected)
+         VALUES (?, ?, ?, ?, ?, ?, ?, false)
+         ON CONFLICT (brand_user_id, shop_id) DO UPDATE SET shop_name = EXCLUDED.shop_name, region = EXCLUDED.region,
+           seller_type = EXCLUDED.seller_type, shop_code = EXCLUDED.shop_code, cipher = EXCLUDED.cipher`
+      )
+      .run(bid, s.id, s.name, s.region, s.seller_type, s.code, s.cipher);
+  }
+  // A gap older than the recent window (token was dead for days): walk the history back to it.
+  await db
+    .prepare(
+      `UPDATE tiktok_shop_connections c
+          SET history_status = 'pending', history_cursor = NULL,
+              history_from = GREATEST(g.newest - 1, (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 90)
+         FROM (SELECT MAX(stat_date) AS newest FROM tiktok_shop_daily WHERE brand_user_id = ? AND shop_id = ?) g
+        WHERE c.brand_user_id = ? AND g.newest IS NOT NULL
+          AND g.newest < (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 4`
+    )
+    .run(bid, cur.shop_id, bid);
+  return true;
+}
+
 /* ── Store-initiated installs: 30-minute, single-use, browser-bound claims ── */
 
 export const CLAIM_COOKIE = "tts_claim";

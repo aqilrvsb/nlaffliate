@@ -26,7 +26,7 @@ import {
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
-import { AdsBalanceChips, RunGmvTab } from "./tabsAds";
+import { AdsBalanceChips, ReconnectAdsButton, RunGmvTab } from "./tabsAds";
 import { RunSmartTab } from "./tabsSmart";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
@@ -1273,6 +1273,7 @@ const CB_ERRORS: Record<string, string> = {
   session: "Sesi log masuk tidak sepadan. Log masuk sebagai brand ini dan cuba lagi.",
   config: "Integrasi TikTok belum dikonfigurasi di server.",
   token: "TikTok menolak kod kebenaran. Sila cuba sambung semula.",
+  other_account: "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang sedang disambung, jadi token lama dikekalkan. Sambung semula guna akaun yang sama (akses Admin/Operator), atau Putuskan dahulu jika mahu tukar akaun.",
 };
 
 function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b: boolean) => void }) {
@@ -1430,6 +1431,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
 
   return (
     <div className="space-y-4">
+      {params.get("reconnected") === "1" && (
+        <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{t("Akaun iklan TikTok disambung semula — token baharu digunakan, semua data dan sejarah dikekalkan.")}
+        </p>
+      )}
       {params.get("connected") === "1" && (
         <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />{t("Akaun iklan TikTok disambung. Akaun iklan kedai anda dipadankan automatik — lihat senarai di bawah.")}
@@ -1497,6 +1503,22 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 <div><dt className="text-xs text-muted-fg">{t("Dikemas kini pada")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
+              {!conn.demo && conn.upgrade?.needed && configured && (
+                <div id="ads-upgrade" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                  <p className="flex items-start gap-2 font-extrabold">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    {conn.upgrade.retry
+                      ? t("Token baharu masih belum ada kebenaran kawalan iklan")
+                      : t("Kebenaran baharu TikTok tersedia — sambung semula untuk aktifkan kawalan iklan (bajet, on/off, Smart+, baki)")}
+                  </p>
+                  <p className="mt-1 text-xs">
+                    {conn.upgrade.retry
+                      ? t("Semasa sambung semula, tanda SEMUA kebenaran yang diminta dan guna akaun TikTok for Business yang ada akses Admin/Operator pada akaun iklan ini.")
+                      : t("Data, laporan dan sejarah 90 hari dikekalkan — hanya token ditukar. Ambil masa ~1 minit.")}
+                  </p>
+                  <ReconnectAdsButton className="btn mt-2 !py-2" />
+                </div>
+              )}
               {!conn.demo && <SyncBars sources={["ads", "creatives"]} />}
               {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{tx(conn.last_error)}</p>}
               {!conn.demo && links.length === 0 && (conn.accounts_error ? (

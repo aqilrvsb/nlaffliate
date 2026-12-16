@@ -214,4 +214,5 @@ export const EN_ADS: Record<string, string> = {
   "Tidak dapat membaca kempen TTAM.": "Can't read TTAM campaigns.",
   "Run Iklan TTAM": "Run TTAM Ads",
   "Paparan": "Impressions",
+  "Semua data dan sejarah dikekalkan — hanya token ditukar.": "All data and history are kept — only the token is replaced.",
 };

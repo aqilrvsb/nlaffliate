@@ -10,7 +10,7 @@ import { useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { SpAccount, SpAd, SpAdgroup, SpCampaign, SpChange, SpDetail, SpMetric, SpPayload, SpReview } from "@/lib/adsSmart";
 import { ErrorBox, Loading, Note, useJson } from "./kit";
-import { BeforeAfter, GateCard, HistorySection, ModeBanner, StatusChip, actionLabel, money } from "./tabsAds";
+import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, actionLabel, money } from "./tabsAds";
 
 /**
  * "Run Iklan TTAM" (tab key run-smart): Upgraded Smart+ campaigns (Leads, Traffic, community interaction, video
@@ -607,7 +607,8 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
           <Lock className="mx-auto mb-3 h-8 w-8 text-amber-600" aria-hidden="true" />
           <p className="font-semibold text-ink">{t("Kempen TTAM belum boleh dibaca")}</p>
           <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Token TikTok akaun iklan ini dibuat sebelum kebenaran Smart+ diluluskan. Sambung semula akaun iklan TikTok untuk melihat dan mengurus kempen TTAM.")}</p>
-          <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Sambung semula")}</button>
+          <div className="flex justify-center"><ReconnectAdsButton /></div>
+          <p className="mt-2 text-xs text-muted-fg">{t("Semua data dan sejarah dikekalkan — hanya token ditukar.")}</p>
         </div>
       ) : (
         <>

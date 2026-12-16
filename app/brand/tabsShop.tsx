@@ -29,6 +29,8 @@ export type ShopConn = {
   today_live: { gmv: number; sku_orders: number; items_sold: number; views: number | null; updated_at: string | null; date: string } | null;
   needs_reauth: boolean; expiring: string | null;
   reauth?: "app" | "token" | "revoked" | "expired" | null; reauth_detail?: string | null;
+  /** New Shop permissions this token lacks → "Sambung semula"; retry = still missing after reconnecting. */
+  missing_scopes?: string[]; scopes_retry?: boolean;
   today_shop: {
     date: string; gmv: number; items_sold: number; customers: number; visitors: number; ready_at: string | null;
     hours: { hour: number; gmv: number; items_sold: number; visitors: number }[];
@@ -1669,6 +1671,18 @@ const SHOP_ERR: Record<string, string> = {
   shops: "Tidak dapat membaca senarai kedai yang dibenarkan. Sila cuba lagi.",
   noshop: "Akaun ini tidak membenarkan sebarang kedai kepada app.",
 };
+/** Plain-Malay names for the Seller Center permissions (TikTok's id shown small beside it). */
+const SHOP_SCOPE_NAME: Record<string, string> = {
+  "seller.authorization.info": "Maklumat kedai",
+  "data.shop_analytics.public.read": "Analytics kedai",
+  "seller.promotion.info": "Promosi (baca)",
+  "seller.promotion.write": "Promosi (urus)",
+  "seller.growth.read": "Growth (baca)",
+  "seller.growth.write": "Growth (urus)",
+  "data.bestselling.public.read": "Pasaran — produk terlaris",
+  "creator.data.live.read.public": "Pasaran — LIVE kreator",
+  "seller.shoppable.carousel": "Karusel boleh beli",
+};
 
 type ShopPick = { shop_id: string; shop_name: string | null; region: string | null; seller_type: string | null; selected: boolean };
 
@@ -1778,6 +1792,11 @@ export function ShopConnectCard() {
         <Store className="h-5 w-5 text-primary" aria-hidden="true" />
         <h2 className="text-base font-extrabold text-ink">TikTok Shop (Seller Center)</h2>
       </div>
+      {params.get("shop") === "reconnected" && (
+        <p className="mb-3 flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{t("TikTok Shop disambung semula — token baharu digunakan, semua data dan sejarah dikekalkan.")}
+        </p>
+      )}
       {params.get("shop") === "connected" && (
         <p className="mb-3 flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{t("TikTok Shop disambung — sejarah 90 hari sedang ditarik.")}
@@ -1821,7 +1840,7 @@ export function ShopConnectCard() {
           )}
           <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted-fg">
             <li>{t("Log masuk Seller Center sebagai pemilik kedai (atau pengguna dengan akses kebenaran app).")}</li>
-            <li>{t("Kebenaran yang diminta: maklumat kedai yang dibenarkan + TikTok Shop Analytics sahaja.")}</li>
+            <li>{t("Kebenaran yang diminta: maklumat kedai, Analytics, Promosi, Growth dan Pasaran (produk & LIVE terlaris). Tiada pesanan, kewangan atau data pembeli.")}</li>
           </ul>
         </>
       ) : (
@@ -1849,12 +1868,36 @@ export function ShopConnectCard() {
               <p className="flex items-center gap-2 font-extrabold"><RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />{t("Sila sambung semula TikTok Shop")}</p>
               <p className="mt-1">{t(REAUTH_FULL[conn.reauth ?? "expired"])}</p>
               {conn.reauth === "token" && conn.reauth_detail && <p className="mt-1 break-words text-xs">{t("Jawapan TikTok:")} {tx(conn.reauth_detail)}</p>}
-              <p className="mt-1 text-xs">{t("Selepas disambung semula, sejarah 90 hari ditarik semula secara automatik.")}</p>
+              <p className="mt-1 text-xs">{t("Kedai yang sama: semua data dikekalkan dan hari yang tertinggal ditarik semula secara automatik.")}</p>
               {d?.shop_configured && (
                 <button className="btn mt-2 !py-2" onClick={connect} disabled={!!busy}>
                   {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}{t("Sambung semula TikTok Shop")}
                 </button>
               )}
+            </div>
+          )}
+          {!conn.demo && !conn.needs_reauth && !!conn.missing_scopes?.length && d?.shop_configured && (
+            <div id="shop-upgrade" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+              <p className="flex items-start gap-2 font-extrabold">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                {conn.scopes_retry
+                  ? t("TikTok belum memberi semua kebenaran kepada token ini")
+                  : t("Kebenaran baharu tersedia — sambung semula untuk aktifkan Promosi & Pasaran")}
+              </p>
+              <p className="mt-1 text-xs">
+                {conn.scopes_retry
+                  ? t("Semasa sambung semula, log masuk sebagai pemilik kedai dan benarkan semua kebenaran yang diminta.")
+                  : t("Data dan sejarah kedai dikekalkan — hanya token ditukar.")}
+              </p>
+              <p className="mt-1.5 text-xs">
+                <b>{t("Belum diberi:")}</b>{" "}
+                {conn.missing_scopes.map((s, i) => (
+                  <span key={s}>{i ? ", " : ""}{t(SHOP_SCOPE_NAME[s] ?? s)} <span className="text-[10px] text-muted-fg">({s})</span></span>
+                ))}
+              </p>
+              <button className="btn mt-2 !py-2" onClick={connect} disabled={!!busy}>
+                {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}{t("Sambung semula")}
+              </button>
             </div>
           )}
           {conn.last_error && !conn.needs_reauth && (

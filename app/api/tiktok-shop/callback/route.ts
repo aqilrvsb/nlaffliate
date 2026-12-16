@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { ShopError, exchangeShopCode, listAuthorizedShops, shopConfigured, verifyShopState } from "@/lib/tiktokShop";
 import { syncShop } from "@/lib/tiktokShopSync";
-import { CLAIM_COOKIE, CLAIM_TTL_MIN, attachShop, createClaim, sealToken, type ClaimShop } from "@/lib/shopConnect";
+import { CLAIM_COOKIE, CLAIM_TTL_MIN, attachShop, createClaim, reauthShop, sealToken, type ClaimShop } from "@/lib/shopConnect";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -76,8 +76,11 @@ export async function GET(req: Request) {
   } catch {
     return back("shop_err=shops");
   }
-  // A real connection replaces any DEMO shop data outright.
-  const pick = await attachShop(bid, sealToken(t), shops);
+  // Reconnecting the same shop ("Sambung semula"): new tokens + scopes, all data kept.
+  const sealed = sealToken(t);
+  if (await reauthShop(bid, sealed, shops)) return back("shop=reconnected");
+  // A first / different-shop connection replaces any DEMO (or older) shop data outright.
+  const pick = await attachShop(bid, sealed, shops);
   if (pick) await syncShop(bid, 30_000).catch(() => null);
   return back(shops.length ? "shop=connected" : "shop_err=noshop");
 }

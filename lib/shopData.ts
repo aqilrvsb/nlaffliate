@@ -3,6 +3,7 @@ import { shopAppKey, shopConfigured } from "@/lib/tiktokShop";
 import { shopDemoAllowed, syncShop } from "@/lib/tiktokShopSync";
 import { serverText } from "@/lib/i18nServer";
 import { adsState } from "@/lib/shopJoin";
+import { SCOPES_APPROVED_AT, missingShopScopes } from "@/lib/scopeUpgrade";
 
 /**
  * Phase 2 base for every TikTok Shop response: app status, the shop
@@ -24,6 +25,10 @@ export type ShopConn = {
   expiring: string | null;
   /** Whole-shop real-time figures for TODAY (MYT), per hour + overall; null until the first reading. */
   today_shop: TodayShop | null;
+  /** Shop scopes this token lacks (new permissions → "Sambung semula"); [] for demo. */
+  missing_scopes: string[];
+  /** Reconnected after the new permissions were approved, yet TikTok still left some out. */
+  scopes_retry: boolean;
 };
 export type TodayShop = {
   date: string; gmv: number; items_sold: number; customers: number; visitors: number; ready_at: string | null;
@@ -59,16 +64,19 @@ const SQL = `
          CASE WHEN NOT c.demo AND c.refresh_expires_at IS NOT NULL
                    AND (c.refresh_expires_at < now() + interval '30 days' OR c.expiry_warned_at IS NOT NULL)
               THEN to_char(c.refresh_expires_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') END AS expiring,
-         (c.last_sync_at IS NULL OR c.last_sync_at < now() - interval '30 minutes') AS stale
+         (c.last_sync_at IS NULL OR c.last_sync_at < now() - interval '30 minutes') AS stale,
+         c.granted_scopes, (c.connected_at >= '${SCOPES_APPROVED_AT}'::timestamptz) AS after_approval
     FROM tiktok_shop_connections c
     LEFT JOIN tiktok_shop_shops s ON s.brand_user_id = c.brand_user_id AND s.selected
    WHERE c.brand_user_id = ?`;
 
+type ShopRow = ShopConn & { stale: boolean; granted_scopes: string | null; after_approval: boolean };
+
 export async function loadShopBase(bid: number): Promise<ShopBase> {
-  let conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(shopAppKey(), bid);
+  let conn = await db.prepare(SQL).get<ShopRow>(shopAppKey(), bid);
   if (conn?.demo && conn.stale) {
     await syncShop(bid).catch(() => null);
-    conn = await db.prepare(SQL).get<ShopConn & { stale: boolean }>(shopAppKey(), bid);
+    conn = await db.prepare(SQL).get<ShopRow>(shopAppKey(), bid);
   }
   // Today's per-hour shop GMV (real time), for the selected shop only.
   let today_shop: TodayShop | null = null;
@@ -101,6 +109,8 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
         shops: Number(conn.shops ?? 0), today_live: conn.today_live ?? null, needs_reauth: !!conn.reauth,
         reauth: conn.reauth ?? null, reauth_detail: serverText(conn.reauth_detail),
         expiring: conn.expiring ?? null, today_shop,
+        missing_scopes: conn.demo ? [] : missingShopScopes(conn.granted_scopes),
+        scopes_retry: !conn.demo && !!conn.after_approval,
       }
     : null;
   return {

@@ -4,6 +4,7 @@ import { demoAllowed, syncBrand } from "@/lib/tiktokSync";
 import { serverText } from "@/lib/i18nServer";
 import { adsReady } from "@/lib/shopJoin";
 import { fxInfo } from "@/lib/fx";
+import { SCOPES_APPROVED_AT } from "@/lib/scopeUpgrade";
 
 /**
  * What every Brand data response starts with: TikTok app status, the
@@ -19,6 +20,11 @@ export type BrandConn = {
   links_total: number; links_selected: number;
   /** TikTok's last answer when listing ad accounts (count + request_id), or its error. */
   accounts_checked_at: string | null; accounts_info: string | null; accounts_error: string | null;
+  /**
+   * New TikTok permissions: the token predates the approval, or TikTok refused the ads-control
+   * read (retry = refused although reconnected after the approval). Real connections only.
+   */
+  upgrade: { needed: boolean; retry: boolean } | null;
 };
 
 const CONN_SQL = `
@@ -34,16 +40,19 @@ const CONN_SQL = `
          (SELECT COUNT(*)::int FROM tiktok_ads_links l WHERE l.brand_user_id = c.brand_user_id) AS links_total,
          (SELECT COUNT(*)::int FROM tiktok_ads_links l
            WHERE l.brand_user_id = c.brand_user_id AND l.selected AND l.store_id <> '') AS links_selected,
-         (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes') AS stale
+         (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes') AS stale,
+         (connected_at < '${SCOPES_APPROVED_AT}'::timestamptz) AS before_approval,
+         EXISTS (SELECT 1 FROM ads_scope_checks k WHERE k.brand_user_id = c.brand_user_id AND NOT k.ok) AS scope_refused
     FROM tiktok_ads_connections c WHERE brand_user_id = ?`;
+type ConnRow = BrandConn & { stale: boolean; data_from: string | null; before_approval: boolean; scope_refused: boolean };
 
 export async function loadBrandBase(bid: number, range?: { from: string; to: string }) {
-  let conn = await db.prepare(CONN_SQL).get<BrandConn & { stale: boolean; data_from: string | null }>(bid);
+  let conn = await db.prepare(CONN_SQL).get<ConnRow>(bid);
   // DEMO rows are rebuilt relative to "now" so LIVE Sekarang stays alive.
   // Real accounts are synced by the cron only.
   if (conn?.demo && conn.stale) {
     await syncBrand(bid).catch(() => null);
-    conn = await db.prepare(CONN_SQL).get<BrandConn & { stale: boolean; data_from: string | null }>(bid);
+    conn = await db.prepare(CONN_SQL).get<ConnRow>(bid);
   }
   // A connected TikTok Shop (shop picked) + no GMV Max data yet (not linked, or linked with no ad
   // account picked / synced): tabs run on Seller Center data instead of "Belum disambung" / empty ad views.
@@ -76,6 +85,9 @@ export async function loadBrandBase(bid: number, range?: { from: string; to: str
           links_total: Number(conn.links_total ?? 0), links_selected: Number(conn.links_selected ?? 0),
           accounts_checked_at: conn.accounts_checked_at, accounts_info: serverText(conn.accounts_info),
           accounts_error: serverText(conn.accounts_error),
+          upgrade: conn.demo
+            ? null
+            : { needed: !!conn.before_approval || !!conn.scope_refused, retry: !conn.before_approval && !!conn.scope_refused },
         }
       : null,
   };

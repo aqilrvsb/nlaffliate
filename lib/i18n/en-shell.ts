@@ -293,4 +293,10 @@ export const EN_SHELL: Record<string, string> = {
   "Nota data": "Data notes",
   "Sambung TikTok Shop (Seller Center) dahulu": "Connect TikTok Shop (Seller Center) first",
   "Data LIVE, jualan, produk & video datang terus dari kedai TikTok anda. GMV Max ialah pilihan — ia menambah Spend & ROAS iklan.": "LIVE, sales, product & video data come straight from your TikTok shop. GMV Max is optional — it adds ad Spend & ROAS.",
+  "Akaun iklan TikTok disambung semula — token baharu digunakan, semua data dan sejarah dikekalkan.": "TikTok ad account reconnected — the new token is in use; all data and history are kept.",
+  "Token baharu masih belum ada kebenaran kawalan iklan": "The new token still doesn't have ads-control permission",
+  "Kebenaran baharu TikTok tersedia — sambung semula untuk aktifkan kawalan iklan (bajet, on/off, Smart+, baki)": "New TikTok permissions are available — reconnect to switch on ads control (budget, on/off, Smart+, balance)",
+  "Semasa sambung semula, tanda SEMUA kebenaran yang diminta dan guna akaun TikTok for Business yang ada akses Admin/Operator pada akaun iklan ini.": "When reconnecting, tick ALL requested permissions and use the TikTok for Business account that has Admin/Operator access to this ad account.",
+  "Data, laporan dan sejarah 90 hari dikekalkan — hanya token ditukar. Ambil masa ~1 minit.": "Your data, reports and 90-day history are kept — only the token is replaced. Takes about 1 minute.",
+  "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang sedang disambung, jadi token lama dikekalkan. Sambung semula guna akaun yang sama (akses Admin/Operator), atau Putuskan dahulu jika mahu tukar akaun.": "This TikTok for Business account has no access to the ad accounts currently connected, so the old token was kept. Reconnect with the same account (Admin/Operator access), or Disconnect first if you want to switch accounts.",
 };

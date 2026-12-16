@@ -10,6 +10,7 @@ import { fmtRM, fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsControl";
+import type { SelfChange } from "@/lib/adsSelfChange";
 import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { alertDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
@@ -1128,6 +1129,62 @@ function ChangelogNote({ s }: { s: ClSync }) {
 
 /* ── The tab ────────────────────────────────────────────────────── */
 
+/* ── Changed outside this app (TikTok itself / Ads Manager), last 24 h ─── */
+
+const SEEN_KEY = "nl-ads-selfchange-seen";
+function readSeen(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
+function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
+  const t = useT();
+  const [items, setItems] = useState<SelfChange[] | null>(null);
+  const [seen, setSeen] = useState<string[]>([]);
+  useEffect(() => { setSeen(readSeen()); }, []);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/brand/ads/gmv/self-changes", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (alive && Array.isArray(j?.items)) setItems(j.items); })
+      .catch(() => null);
+    return () => { alive = false; };
+  }, [reloadKey]);
+  const fresh = (items ?? []).filter((i) => !seen.includes(i.key));
+  if (!fresh.length) return null;
+  const hide = () => {
+    const next = [...new Set([...readSeen(), ...fresh.map((i) => i.key)])].slice(-300);
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)); } catch { /* private mode: hide for this visit only */ }
+    setSeen(next);
+  };
+  const head = (i: SelfChange) =>
+    i.kind === "budget_up" ? (i.pct != null ? t("Bajet naik +{p}%", { p: i.pct }) : t("Bajet naik"))
+      : i.kind === "paused" ? t("Dijeda")
+      : t("{n} kempen manual dijeda serentak", { n: i.count });
+  return (
+    <section className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950" aria-label={t("Diubah di luar app ini")}>
+      <p className="flex items-start gap-2 font-semibold">
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
+        <span>{t("{n} perubahan dibuat di luar app ini (24 jam lepas)", { n: fresh.length })}</span>
+      </p>
+      <ul className="space-y-2">
+        {fresh.map((i) => (
+          <li key={i.key} className="rounded-xl border border-amber-200 bg-white/70 px-3 py-2 text-sm">
+            <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <b className={i.kind === "budget_up" ? "text-amber-800" : "text-red-700"}>{head(i)}</b>
+              {i.campaign_name && <span className="pv break-words font-semibold text-ink">{i.campaign_name}</span>}
+              {i.kind === "budget_up" && i.before && i.after && <span className="tabular-nums text-ink">{i.before} → {i.after}</span>}
+              <span className="text-xs text-muted-fg">{i.at_label}</span>
+            </p>
+            <p className="mt-0.5 text-ink">{i.cause}</p>
+            {i.raw && <p className="text-xs text-muted-fg">{t("Log TikTok: {r}", { r: i.raw })}</p>}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="btn-ghost !py-1 text-xs" onClick={hide}>{t("Faham, sembunyikan")}</button>
+    </section>
+  );
+}
+
 export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { data, loading, error, reload } = useJson<GmvPayload>("/api/brand/ads/gmv");
@@ -1157,6 +1214,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
     <div className="space-y-4">
       <ModeBanner mode={data.mode} demo={data.demo} />
       <GateCard gate={data.gate} goTab={goTab} />
+      <SelfChangeBanner reloadKey={histKey} />
       <ProposalsPanel platform="gmv_max" onChanged={() => { reload(); setHistKey((k) => k + 1); }} />
 
       {!data.accounts.length ? (

@@ -370,7 +370,21 @@ async function demoSync(bid: number): Promise<number> {
       before: live ? before.toFixed(1) : `${before.toFixed(2)} MYR`, after: live ? after.toFixed(1) : `${after.toFixed(2)} MYR`,
       kind: live ? "roi" : "budget", before_num: live ? before : null, after_num: live ? after : null,
     };
-    added += await store(bid, c.advertiser_id, [e]);
+    // PRODUCT: also a budget rise made by TikTok itself (as Promotion days would), for the "changed outside this app" banner.
+    const extra: Entry[] = [];
+    if (!live) {
+      const pat = new Date(Math.max(dayStart, Math.min(localToDate(`${now.day}T08:00`, tz).getTime(), Date.now() - 20 * 60_000)));
+      const pp = localParts(pat, tz);
+      const b0 = c.budget ?? 200;
+      extra.push({
+        k: `demo-${now.day}-${c.campaign_id}-promo`, at: pat, at_local: `${pp.day} ${pp.time}`,
+        object_type: "Campaign", object_id: c.campaign_id, campaign_id: c.campaign_id,
+        section: "Budget & Schedule", operator: "System", source: "Promotion days",
+        app_id: null, ours: false, action: "Change", field: "Budget",
+        before: `${b0.toFixed(2)} MYR`, after: `${(b0 * 1.5).toFixed(2)} MYR`, kind: "budget", before_num: null, after_num: null,
+      });
+    }
+    added += await store(bid, c.advertiser_id, [e, ...extra]);
   }
   return added;
 }

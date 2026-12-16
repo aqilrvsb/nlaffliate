@@ -221,22 +221,24 @@ export default function BrandShell({
 
   return (
     <div className="touch-40 flex min-h-screen">
-      <aside className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-line bg-white/80 backdrop-blur transition-transform duration-200 md:sticky md:top-0 md:h-screen md:translate-x-0 ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="flex h-full flex-col p-4">
-          <div className="mb-4 flex items-center gap-2.5 px-2">
+      <aside className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 transform border-r border-line bg-white/80 backdrop-blur transition-transform duration-200 max-md:h-[100dvh] md:sticky md:top-0 md:h-screen md:translate-x-0 ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        {/* Phone: account + Tukar Brand / Log out sit under the brand (order-4), above the menu, so the
+            browser's bottom bar can never hide them; desktop keeps them at the bottom (md:order-6). */}
+        <div className="flex h-full flex-col p-4 max-md:overflow-y-auto">
+          <div className="order-1 mb-4 flex items-center gap-2.5 px-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-fg shadow-lift">
               <Radio className="h-4 w-4" aria-hidden="true" />
             </span>
             <span className="truncate text-base font-extrabold tracking-tight text-ink">NL Affiliate Army</span>
           </div>
-          <span className="mb-1 px-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Brand</span>
-          <div className="mb-3 flex flex-wrap gap-1 px-2">
+          <span className="order-2 mb-1 px-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Brand</span>
+          <div className="order-3 mb-3 flex flex-wrap gap-1 px-2">
             {catalogue.map((c) => (
               <span key={c.id} className="pv chip bg-primary/10 text-primary">{c.name}</span>
             ))}
           </div>
 
-          <nav className="-mx-1 flex flex-1 flex-col gap-1 overflow-y-auto px-1 pb-2">
+          <nav className="order-5 -mx-1 flex flex-col gap-1 px-1 pb-2 md:flex-1 md:overflow-y-auto">
             {TOP.map((tab) => item(tab))}
             {GROUPS.map((g) => {
               const inGroup = g.children.some((c) => c.key === active.key);
@@ -260,7 +262,7 @@ export default function BrandShell({
             <div className="mt-1 flex flex-col gap-1">{BOTTOM.filter(shown).map((tab) => item(tab))}</div>
           </nav>
 
-          <div className="border-t border-line pt-3">
+          <div className="order-4 border-line max-md:mb-3 max-md:border-b max-md:pb-3 md:order-6 md:border-t md:pt-3">
             {ctx.viaAdmin ? (
               <button onClick={stopManaging} className="btn-ghost mb-2 w-full !py-2">
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />{t("Kembali ke Admin")}
@@ -280,7 +282,7 @@ export default function BrandShell({
               </Link>
             )}
             {!ctx.viaAdmin && ctx.group ? (
-              // Switch Brand beside Log out (brands of the same group only; the menu opens upwards).
+              // Switch Brand beside Log out (brands of the same group only; the menu opens down on a phone, up on desktop).
               <div className="relative grid grid-cols-2 gap-2">
                 <SwitchBrand />
                 <button onClick={logout} className="btn-ghost w-full !px-2 !py-2">

@@ -10,7 +10,8 @@ type B = { id: number; name: string; staff_id: string; current: boolean };
 /**
  * "Tukar Brand" beside Log out: lists the brand logins in this login's group and switches to
  * one (the server re-checks the group, then reloads the dashboard as that brand). Render it
- * inside a `relative` box: the menu opens upwards over the full width of that box.
+ * inside a `relative` box: the menu spans that box, opening downwards on a phone (the buttons sit at
+ * the top of the drawer there) and upwards on desktop (they sit at the bottom of the sidebar).
  */
 export function SwitchBrand() {
   const t = useT();
@@ -66,7 +67,7 @@ export function SwitchBrand() {
       </button>
       {open && (
         <div ref={menu} role="menu" aria-label={t("Tukar Brand")}
-          className="absolute bottom-full left-0 right-0 z-50 mb-2 max-h-80 overflow-y-auto rounded-xl border border-line bg-white p-1 shadow-lift">
+          className="absolute left-0 right-0 top-full z-50 mt-2 max-h-80 overflow-y-auto md:bottom-full md:top-auto md:mb-2 md:mt-0 rounded-xl border border-line bg-white p-1 shadow-lift">
           {list === null ? (
             <div className="flex items-center justify-center gap-2 py-4 text-xs text-muted-fg">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Memuatkan…")}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
@@ -10,6 +10,7 @@ import { fmtRM, fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsControl";
+import { MY_FEES, aovOf, breakEvenRoi, estProfit, type Margin } from "@/lib/margin";
 import type { SelfChange } from "@/lib/adsSelfChange";
 import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { alertDialog } from "@/lib/swal";
@@ -36,6 +37,35 @@ type Gate = GmvPayload["gate"];
 export const money = (n: number | null | undefined, cur: string) =>
   n == null ? "—" : cur === "MYR" ? fmtRM(n) : cur ? `${cur} ${fmtNum(n, 2)}` : fmtNum(n, 2);
 const roi1 = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(Number(n) * 100) / 100));
+
+/** The brand's margin (Profile) — set: break-even ROI + estimated profit show; unset / marketer: hidden. */
+const MarginCtx = createContext<Margin | null>(null);
+/** Break-even ROI from the campaign's 7-day order value, and its 7-day estimated profit. */
+function campMargin(m: Margin, c: GmvCampaign) {
+  const be = breakEvenRoi(m, aovOf(c.d7.gmv, c.orders_d7));
+  const target = c.bid_type === "NO_BID" ? null : c.roas_bid;
+  const has7 = c.d7.spend > 0 || c.d7.gmv > 0;
+  return {
+    be,
+    /** The ROI target is below break-even (or nothing breaks even): each ad sale is expected to lose money. */
+    under: target != null && (be == null || target < be),
+    profit: has7 ? estProfit(m, c.d7.gmv, c.orders_d7, c.d7.spend) : null,
+  };
+}
+/** A typed ROI target vs break-even, for the Bajet & ROI form and its review step. */
+function BelowBreakEven({ m, c, roi }: { m: Margin; c: GmvCampaign; roi: number }) {
+  const t = useT();
+  const be = breakEvenRoi(m, aovOf(c.d7.gmv, c.orders_d7));
+  if (be != null && roi >= be) return null;
+  return (
+    <p className="flex items-start gap-2 rounded-lg border-2 border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-900">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      {be == null
+        ? t("Margin {m}% tidak cukup untuk tampung yuran TikTok — tiada ROI yang pulang modal (anggaran).", { m: m.margin_pct })
+        : t("ROI {v} bawah pulang modal ≈ {b} — setiap jualan iklan dijangka rugi (anggaran, margin {m}%).", { v: roi1(roi), b: roi1(be), m: m.margin_pct })}
+    </p>
+  );
+}
 
 function statusLabel(s: string, t: TFn) {
   if (s === "ENABLE") return t("Aktif");
@@ -243,6 +273,8 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
   const [open, setOpen] = useState(false);
   const live = c.status === "ENABLE";
   const target = c.bid_type === "NO_BID" ? null : c.roas_bid;
+  const margin = useContext(MarginCtx);
+  const mg = margin ? campMargin(margin, c) : null;
   const btn = "btn-ghost !px-2.5 !py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
   const off = !can || c.status === "DELETE";
   return (
@@ -265,6 +297,12 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
               <span className="text-xs text-muted-fg">{t("ROAS 7 hari")}</span> <b className={roasTone(c.d7.roas, target)}>{fmtRoas(c.d7.roas)}</b>
               {target != null && <span className="text-xs text-muted-fg"> / {t("target")} {roi1(target)}</span>}
             </span>
+            {mg?.profit != null && (
+              <span>
+                <b className={mg.profit >= 0 ? "text-emerald-700" : "text-red-700"}>{fmtRM(mg.profit)}</b>{" "}
+                <span className="text-xs text-muted-fg">{t("untung anggaran 7 hari")}</span>
+              </span>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -304,6 +342,12 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("ROI target")}</p>
           <p className="tabular-nums text-ink">{c.bid_type === "NO_BID" ? t("Max Delivery") : roi1(c.roas_bid)}</p>
+          {mg && (
+            <p className={`tabular-nums ${mg.under ? "font-semibold text-red-700" : "text-muted-fg"}`}>
+              {mg.be == null ? t("Tiada ROI pulang modal") : t("Pulang modal ≈ {v}", { v: roi1(mg.be) })}
+            </p>
+          )}
+          {mg?.under && mg.be != null && <p className="text-red-700">{t("Target bawah pulang modal")}</p>}
         </div>
         <MetricCell label={t("Hari ini")} m={c.today} />
         <MetricCell label={t("Semalam")} m={c.yesterday} />
@@ -551,6 +595,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
   };
 
   const cur = rec?.state.currency ?? pv?.currency ?? c.currency;
+  const margin = useContext(MarginCtx);
   const danger = action === "delete" || (action === "status" && c.status === "ENABLE") || (action === "creative" && creative?.op === "REMOVE")
     || action === "session_delete";
   const noForm = action === "status" || action === "creative" || action === "session_delete";
@@ -620,6 +665,11 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                     <div className="rounded-lg bg-slate-50 px-3 py-2">
                       <p className="text-xs text-muted-fg">{t("ROI target sekarang")}</p>
                       <p className="font-bold tabular-nums text-ink">{rec.state.bid_type === "NO_BID" ? t("Max Delivery") : roi1(rec.state.roas_bid)}</p>
+                      {margin && (
+                        <p className="text-xs tabular-nums text-muted-fg">
+                          {(() => { const be = breakEvenRoi(margin, aovOf(c.d7.gmv, c.orders_d7)); return be == null ? t("Tiada ROI pulang modal") : t("Pulang modal ≈ {v}", { v: roi1(be) }); })()}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <label className="block">
@@ -641,6 +691,9 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                         <button type="button" className="mt-1 text-xs font-semibold text-primary underline" onClick={() => setRoiT(String(recommend.roas_bid))}>
                           {t("Disyorkan TikTok: ROI {v} — guna", { v: roi1(recommend.roas_bid) })}
                         </button>
+                      )}
+                      {margin && roiNum != null && Number.isFinite(roiNum) && roiNum > 0 && (
+                        <span className="mt-1.5 block"><BelowBreakEven m={margin} c={c} roi={roiNum} /></span>
                       )}
                     </label>
                   )}
@@ -862,6 +915,9 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
               <BeforeAfter before={pv.before} after={pv.after} cur={cur} />
               {"roas_bid" in pv.after && (
                 <p className="text-xs text-muted-fg">{t("Perubahan ROI hari ini: {n}", { n: pv.roi_changes_today })}</p>
+              )}
+              {margin && "roas_bid" in pv.after && Number(pv.after.roas_bid) > 0 && (
+                <BelowBreakEven m={margin} c={c} roi={Number(pv.after.roas_bid)} />
               )}
               {pv.recommend && ("roas_bid" in pv.after || "budget" in pv.after) && (
                 <p className="text-xs text-muted-fg">
@@ -1194,6 +1250,7 @@ function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
 
 export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
+  const role = useAdsRole();
   const { data, loading, error, reload } = useJson<GmvPayload>("/api/brand/ads/gmv");
   const [type, setType] = useState<"ALL" | "LIVE" | "PRODUCT">("ALL");
   const [q, setQ] = useState("");
@@ -1217,7 +1274,9 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   if (!data) return null;
 
   const can = data.gate.allowed;
+  const margin = data.margin ?? null;
   return (
+    <MarginCtx.Provider value={margin}>
     <div className="space-y-4">
       <ModeBanner mode={data.mode} demo={data.demo} />
       <GateCard gate={data.gate} goTab={goTab} />
@@ -1293,6 +1352,22 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
             );
           })}
           <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap ~10 minit.")}</Note>
+          {margin ? (
+            <Note>
+              {t("Pulang modal & untung anggaran = anggaran: margin kasar {m}%{a}, yuran TikTok Shop MY (komisen ~{c}%, transaksi ~{x}%, RM{p} + SST setiap pesanan; disemak {d}). GMV Max ikut harga sebelum diskaun, jadi untung sebenar mungkin lebih rendah.", {
+                m: margin.margin_pct,
+                a: margin.affiliate_pct > 0 ? t(", komisen affiliate {v}%", { v: margin.affiliate_pct }) : "",
+                c: MY_FEES.commission_pct, x: MY_FEES.transaction_pct, p: MY_FEES.platform_fee_base_rm.toFixed(2),
+                d: MY_FEES.reviewed.split("-").reverse().join("/"),
+              })}{" "}
+              <a href="/profile#margin" className="underline">{t("Ubah di Profil")}</a>
+            </Note>
+          ) : role === "brand" ? (
+            <Note>
+              {t("Isi margin kasar di Profil untuk lihat ROI pulang modal & untung anggaran setiap kempen.")}{" "}
+              <a href="/profile#margin" className="underline">{t("Tetapkan margin")}</a>
+            </Note>
+          ) : null}
           {clog && <ChangelogNote s={clog} />}
         </>
       )}
@@ -1308,6 +1383,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
           onDone={() => { reload(); setHistKey((k) => k + 1); }} />
       )}
     </div>
+    </MarginCtx.Provider>
   );
 }
 

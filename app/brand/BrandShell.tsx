@@ -1031,7 +1031,11 @@ function ScReport({ catalogue, goTab, linked }: { catalogue: Cat[]; goTab: (k: s
             <Note>
               {ads
                 ? t("Total Sales & Items = Seller Center (setiap LIVE kedai). Budget, Spend, Gross & ROI = GMV Max, dipadankan ikut ID LIVE, atau akaun + masa; \"—\" = LIVE tanpa iklan. Viewers = LIVE views GMV Max bila LIVE ada iklan, jika tidak views Seller Center (sama seperti View dalam WhatsApp). ROI = Gross ÷ Spend. Format WhatsApp: GMV = Total Sales, ROAS = ROI.")
-                : t("Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga GMV Max disambung.")}
+                : !linked.linked
+                  ? t("Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga GMV Max disambung.")
+                  : linked.picked
+                    ? t("Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga kempen GMV Max mula berjalan.")
+                    : t("Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga akaun iklan & kedai dipilih di tab Sambungan.")}
             </Note>
           </>
         )}

@@ -1,3 +1,4 @@
+import type { Margin } from "@/lib/margin";
 import db from "@/lib/db";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 import { TikTokError, decryptToken, ttFetch } from "@/lib/tiktokAds";
@@ -38,6 +39,8 @@ export type GmvCampaign = {
   from_tiktok: boolean;
   /** SKU orders today (for the ROI-protection credit estimate). */
   orders_today: number;
+  /** SKU orders over the 7-day window (d7) — average order value for the margin layer. */
+  orders_d7: number;
   /** TikTok ROI protection today, from our audit log (see lib/roiProtectionRules.ts). */
   protection: ProtStatus | null;
 };
@@ -46,6 +49,8 @@ export type GmvPayload = {
   scope: { ok: boolean; code: number | null; message: string | null };
   accounts: GmvAccount[]; campaigns: GmvCampaign[];
   today: string;
+  /** The brand's margin (Profile) → break-even ROI / estimated profit. Null when unset or for a marketer. */
+  margin?: Margin | null;
 };
 
 const mytToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -272,7 +277,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
         bid_type: r.bid_type, roas_bid: r.roas_bid, budget: raw ?? budgetRm ?? null, budget_rm: budgetRm ?? null, currency: r.currency,
         tt_account_name: r.tt_account_name, last_seen: r.d,
         today: metric(0, 0), yesterday: metric(0, 0), d7: metric(0, 0),
-        last_change: null, modify_time: null, roi_changes_today: 0, from_tiktok: false, orders_today: 0, protection: null,
+        last_change: null, modify_time: null, roi_changes_today: 0, from_tiktok: false, orders_today: 0, orders_d7: 0, protection: null,
       };
       byCamp.set(r.campaign_id, c);
     }
@@ -281,6 +286,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     if (r.d === yday) c.yesterday = metric(c.yesterday.spend + cost, c.yesterday.gmv + gmv);
     if (r.d >= from7) {
       c.d7 = metric(c.d7.spend + cost, c.d7.gmv + gmv);
+      c.orders_d7 += Number(r.orders) || 0;
       // Days of spend left: the 7 whole days before today.
     }
     if (r.d < today && r.d >= addDays(today, -7)) spend7ByAdv.set(r.advertiser_id, (spend7ByAdv.get(r.advertiser_id) ?? 0) + cost);
@@ -304,7 +310,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
             status: t.operation_status, secondary_status: t.secondary_status, bid_type: null, roas_bid: null, budget: null,
             budget_rm: null, currency: l.currency, tt_account_name: null, last_seen: today,
             today: metric(0, 0), yesterday: metric(0, 0), d7: metric(0, 0), last_change: null, modify_time: t.modify_time,
-            roi_changes_today: 0, from_tiktok: true, orders_today: 0, protection: null,
+            roi_changes_today: 0, from_tiktok: true, orders_today: 0, orders_d7: 0, protection: null,
           });
         }
       }

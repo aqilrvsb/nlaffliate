@@ -434,6 +434,10 @@ export const EN_SHOP: Record<string, string> = {
   "Tiada LIVE kedai dalam julat ini.": "No shop LIVEs in this range.",
   "Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga GMV Max disambung.":
     "Every shop LIVE (official, marketing & affiliate) from TikTok Shop Analytics. The WhatsApp format uses shop View & GMV; Spend & ROAS are \"—\" until GMV Max is connected.",
+  "Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga kempen GMV Max mula berjalan.":
+    "Every shop LIVE (official, marketing & affiliate) from TikTok Shop Analytics. The WhatsApp format uses shop View & GMV; Spend & ROAS are \"—\" until a GMV Max campaign starts running.",
+  "Setiap LIVE kedai (rasmi, marketing & affiliate) dari TikTok Shop Analytics. Format WhatsApp guna View & GMV kedai; Spend & ROAS \"—\" sehingga akaun iklan & kedai dipilih di tab Sambungan.":
+    "Every shop LIVE (official, marketing & affiliate) from TikTok Shop Analytics. The WhatsApp format uses shop View & GMV; Spend & ROAS are \"—\" until an ad account & shop are picked in the Connections tab.",
   "LIVE kedai — GMV ikut hari (RM)": "Shop LIVEs — GMV by day (RM)",
   "LIVE kedai — GMV ikut minggu (RM)": "Shop LIVEs — GMV by week (RM)",
   "LIVE kedai — GMV ikut bulan (RM)": "Shop LIVEs — GMV by month (RM)",

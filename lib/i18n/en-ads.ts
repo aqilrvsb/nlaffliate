@@ -104,6 +104,21 @@ export const EN_ADS: Record<string, string> = {
   "Tiada kempen GMV Max dalam 30 hari lalu untuk akaun ini.": "No GMV Max campaigns in the last 30 days for this account.",
   "Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap ~10 minit.":
     "Spend, GMV and ROAS from GMV Max campaigns (same as TikTok Ads Manager). Today's figures update every ~10 minutes.",
+  "Margin {m}% tidak cukup untuk tampung yuran TikTok — tiada ROI yang pulang modal (anggaran).":
+    "A {m}% margin can't cover TikTok's fees — no ROI breaks even (estimate).",
+  "ROI {v} bawah pulang modal ≈ {b} — setiap jualan iklan dijangka rugi (anggaran, margin {m}%).":
+    "ROI {v} is below break-even ≈ {b} — each ad sale is expected to lose money (estimate, {m}% margin).",
+  "untung anggaran 7 hari": "est. profit, 7 days",
+  "Tiada ROI pulang modal": "No break-even ROI",
+  "Pulang modal ≈ {v}": "Break-even ≈ {v}",
+  "Target bawah pulang modal": "Target below break-even",
+  "Pulang modal & untung anggaran = anggaran: margin kasar {m}%{a}, yuran TikTok Shop MY (komisen ~{c}%, transaksi ~{x}%, RM{p} + SST setiap pesanan; disemak {d}). GMV Max ikut harga sebelum diskaun, jadi untung sebenar mungkin lebih rendah.":
+    "Break-even & est. profit are estimates: {m}% gross margin{a}, TikTok Shop MY fees (commission ~{c}%, transaction ~{x}%, RM{p} + SST per order; reviewed {d}). GMV Max uses pre-discount prices, so real profit may be lower.",
+  ", komisen affiliate {v}%": ", {v}% affiliate commission",
+  "Ubah di Profil": "Change in Profile",
+  "Isi margin kasar di Profil untuk lihat ROI pulang modal & untung anggaran setiap kempen.":
+    "Set your gross margin in Profile to see each campaign's break-even ROI & estimated profit.",
+  "Tetapkan margin": "Set margin",
   "Selesaikan {n} langkah ini:": "Complete these {n} steps:",
   "Baki tidak dapat dibaca — sambung semula akaun iklan untuk melihatnya.": "Balance can't be read — reconnect the ad account to see it.",
   "TikTok laporkan baki 0 tetapi akaun ini masih berbelanja — dana mungkin dari kredit atau Business Center. Semak baki di TikTok Ads Manager.":

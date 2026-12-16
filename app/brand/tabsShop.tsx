@@ -12,7 +12,7 @@ import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
-  type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, labelEvery, roas, sum, todayMY, useWidth,
+  type AdsLink, type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, labelEvery, roas, sum, todayMY, useWidth,
   TtamOn, addDays, downloadCsv, inWindow, spanInWindow, useBrandName, useJson, useRange, useWindow, type TimeWin,
 } from "./kit";
 import { SyncBars, useSyncProgress } from "./syncProgress";
@@ -44,7 +44,14 @@ export type ShopBase = {
   ads_ready?: boolean;
   /** A GMV Max authorisation exists (it may still have no ad account picked). */
   ads_linked?: boolean;
+  /** An ad account + shop is picked and synced, but no GMV Max data yet (no campaign). */
+  ads_picked?: boolean;
+  /** Currencies of ad accounts with no rate set. */
+  ads_no_rate?: string[];
 };
+/** The ads-hint state from a shop base. */
+export const shopAdsLink = (d: ShopBase | null | undefined): AdsLink =>
+  ({ linked: !!d?.ads_linked, picked: !!d?.ads_picked, no_rate: d?.ads_no_rate ?? [] });
 /** No GMV Max data yet: every organic-vs-ads figure is unknown, not 0. */
 const adsOff = (d: ShopBase | null | undefined) => d?.ads_ready === false;
 /** Ad-split columns hidden while GMV Max is not connected (their values would read as RM0 / "Organik"). */
@@ -310,7 +317,7 @@ function ShopSection<T extends ShopBase>({
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
       </div>
       <ShopStamp shop={data!.shop!} uses={uses} />
-      <AdsLinked.Provider value={!!data!.ads_linked}>
+      <AdsLinked.Provider value={shopAdsLink(data!)}>
         {!realtime && t1Pending(data!.shop!, from)
           ? <T1Pending shop={data!.shop!} live={live} spend={spend?.(data!)} />
           : children(data!)}
@@ -380,7 +387,7 @@ export function ShopFrame<T extends ShopBase>({
           </span>
         </p>
       )}
-      <AdsLinked.Provider value={!!data!.ads_linked}>{blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}</AdsLinked.Provider>
+      <AdsLinked.Provider value={shopAdsLink(data!)}>{blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}</AdsLinked.Provider>
     </div>
   );
 }

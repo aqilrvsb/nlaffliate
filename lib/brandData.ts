@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { tiktokConfigured } from "@/lib/tiktokAds";
 import { demoAllowed, syncBrand } from "@/lib/tiktokSync";
 import { serverText } from "@/lib/i18nServer";
-import { adsReady } from "@/lib/shopJoin";
+import { adsState } from "@/lib/shopJoin";
 import { fxInfo } from "@/lib/fx";
 import { SCOPES_APPROVED_AT } from "@/lib/scopeUpgrade";
 
@@ -56,7 +56,8 @@ export async function loadBrandBase(bid: number, range?: { from: string; to: str
   }
   // A connected TikTok Shop (shop picked) + no GMV Max data yet (not linked, or linked with no ad
   // account picked / synced): tabs run on Seller Center data instead of "Belum disambung" / empty ad views.
-  const ads_ready = conn ? (conn.demo ? true : await adsReady(bid)) : false;
+  const ads = conn && !conn.demo ? await adsState(bid) : null;
+  const ads_ready = conn ? (conn.demo ? true : !!ads?.ready) : false;
   // shop_active = a TikTok Shop is connected (with or without GMV Max): Seller Center is then the main
   // LIVE source (Report LIVE, Ranking), GMV Max only adds spend / gross / ROI.
   const shop = await db
@@ -73,6 +74,9 @@ export async function loadBrandBase(bid: number, range?: { from: string; to: str
     demo_allowed: await demoAllowed(bid),
     shop_active: !!shop?.ok,
     ads_ready,
+    // Linked with an ad account picked (no campaign yet) / ad accounts needing a rate → the ads hint's wording.
+    ads_picked: !!ads?.picked,
+    ads_no_rate: ads?.no_rate ?? [],
     // Ad accounts billing in another currency: converted at the brand's fixed rate (≈), or not counted (no rate).
     fx: conn && !conn.demo ? await fxInfo(bid, range) : null,
     data_from: conn?.data_from ?? null,

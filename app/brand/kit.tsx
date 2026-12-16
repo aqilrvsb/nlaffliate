@@ -26,6 +26,10 @@ export type Base = {
   shop_active?: boolean;
   /** GMV Max has data to show (demo, or an ad account picked + synced). */
   ads_ready?: boolean;
+  /** An ad account + shop is picked and synced, but there is no GMV Max data yet (no campaign). */
+  ads_picked?: boolean;
+  /** Currencies of ad accounts with no rate set (not counted). */
+  ads_no_rate?: string[];
   /** Ad accounts in another currency (lib/fx.ts). */
   fx?: { converted: { currency: string; per_myr: number }[]; missing: string[]; in_range: boolean } | null;
 };
@@ -38,8 +42,13 @@ export const shopMode = (d: Base | null | undefined) => !!d && !!d.shop_active &
  * side is not the seeded demo (demo logins keep their GMV Max demo rooms, unchanged).
  */
 export const shopMain = (d: Base | null | undefined) => !!d && !!d.shop_active && !d.connection?.demo;
-/** GMV Max is linked but has no ad data yet (no ad account picked) — the ads hint says what to do. */
-export const AdsLinked = createContext(false);
+/** GMV Max link state for the ads hint: linked, an ad account picked (no campaign yet), currencies needing a rate. */
+export type AdsLink = { linked: boolean; picked?: boolean; no_rate?: string[] };
+/** GMV Max is linked but has no ad data yet — the ads hint says what to do. */
+export const AdsLinked = createContext<AdsLink>({ linked: false });
+/** The ads-hint state from a brand base (its connection = the GMV Max authorisation). */
+export const adsLink = (d: Base | null | undefined): AdsLink =>
+  ({ linked: !!d?.connection, picked: !!d?.ads_picked, no_rate: d?.ads_no_rate ?? [] });
 /** The brand has TTAM (non-GMV-Max) spend in the last 90 days, or is a demo login; else TTAM is hidden. */
 export const TtamOn = createContext(true);
 /** The brand's catalogue name(s) — the marketer tables' "Brand" column. */
@@ -371,19 +380,28 @@ export function NotConnected({ goTab }: { goTab: (k: string) => void; pending?: 
 export const HintShown = createContext(false);
 
 /** The one small, non-blocking hint while GMV Max is not connected (shop data is shown regardless). */
-export function AdsHint({ goTab, linked: linkedProp }: { goTab?: (k: string) => void; linked?: boolean }) {
+export function AdsHint({ goTab, linked: linkedProp }: { goTab?: (k: string) => void; linked?: boolean | AdsLink }) {
   const t = useT();
   const shown = useContext(HintShown);
-  const linkedCtx = useContext(AdsLinked);
+  const ctx = useContext(AdsLinked);
   if (shown) return null;
-  const linked = linkedProp ?? linkedCtx;
+  const s: AdsLink = linkedProp === undefined ? ctx : typeof linkedProp === "boolean" ? { linked: linkedProp } : linkedProp;
+  const noRate = s.linked ? s.no_rate ?? [] : [];
   return (
     <p className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line bg-white/60 px-4 py-2 text-sm text-muted-fg">
       <Info className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-      {linked
-        ? t("GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan dikemas kini.")
-        : t("Spend & ROAS keluar selepas GMV Max disambung.")}
-      {goTab && (
+      <span className="min-w-0 flex-1 basis-[15rem]">
+        {!s.linked
+          ? t("Spend & ROAS keluar selepas GMV Max disambung.")
+          : s.picked
+            ? t("Akaun iklan sudah dipilih tetapi belum ada kempen GMV Max — spend & ROAS akan keluar bila kempen mula berjalan.")
+            : t("GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan dikemas kini.")}
+        {noRate.length > 0 && <>{" "}{t("Akaun {c} perlukan kadar tukaran di Profil → Tukaran Mata Wang.", { c: noRate.join(", ") })}</>}
+      </span>
+      {noRate.length > 0 && (
+        <a href="/profile#currency" className="btn-ghost !px-3 !py-1 text-xs">{t("Profil")}</a>
+      )}
+      {goTab && !s.picked && (
         <button className="btn-ghost ml-auto !px-3 !py-1 text-xs" onClick={() => goTab("sambungan")}>
           <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambungan")}
         </button>
@@ -487,7 +505,7 @@ export function Frame<T extends Base>({
   if (shopMode(data))
     return (
       <div className="space-y-4">
-        {shop && <AdsHint goTab={goTab} linked={!!data?.connection} />}
+        {shop && <AdsHint goTab={goTab} linked={adsLink(data)} />}
         <HintShown.Provider value={true}>{shop ? shop(data!) : <AdsOnly goTab={goTab} linked={!!data?.connection} />}</HintShown.Provider>
       </div>
     );

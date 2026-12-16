@@ -53,7 +53,7 @@ export async function adsReady(bid: number): Promise<boolean> {
  * (demo, or an ad account + shop picked and synced). Linked but not ready → the brand still
  * runs on TikTok Shop data, with a hint to pick the ad account.
  */
-export async function adsState(bid: number): Promise<{ linked: boolean; ready: boolean }> {
+export async function adsState(bid: number): Promise<{ linked: boolean; ready: boolean; picked: boolean; no_rate: string[] }> {
   const r = await db
     .prepare(
       `SELECT EXISTS (SELECT 1 FROM tiktok_ads_connections c WHERE c.brand_user_id = ?) AS linked,
@@ -66,10 +66,17 @@ export async function adsState(bid: number): Promise<{ linked: boolean; ready: b
               -- real GMV Max rows, not just a successful sync (one may run before any ad account is picked)
               AND (EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id)
                    OR EXISTS (SELECT 1 FROM tiktok_live_rooms r WHERE r.brand_user_id = c.brand_user_id AND NOT r.demo))))
-       ) AS ok`
+       ) AS ok,
+              -- an ad account + shop is picked and its history synced (it may still have no GMV Max campaign)
+              EXISTS (SELECT 1 FROM tiktok_ads_links l
+                       WHERE l.brand_user_id = ? AND l.selected AND l.store_id <> ''
+                         AND l.link_status = 'linked' AND l.history_done) AS picked,
+              -- ad accounts in a currency with no rate set (Profil → Tukaran Mata Wang)
+              COALESCE((SELECT array_agg(DISTINCT l.currency ORDER BY l.currency) FROM tiktok_ads_links l
+                         WHERE l.brand_user_id = ? AND l.link_status = 'no_rate' AND l.currency IS NOT NULL), '{}') AS no_rate`
     )
-    .get<{ linked: boolean; ok: boolean }>(bid, bid);
-  return { linked: !!r?.linked, ready: !!r?.ok };
+    .get<{ linked: boolean; ok: boolean; picked: boolean; no_rate: string[] | null }>(bid, bid, bid, bid);
+  return { linked: !!r?.linked, ready: !!r?.ok, picked: !!r?.picked, no_rate: r?.no_rate ?? [] };
 }
 
 type Room = {

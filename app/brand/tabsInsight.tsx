@@ -8,7 +8,7 @@ import {
 import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import { useT, useText, useLang } from "@/lib/lang";
 import {
-  type Base, type Col, type Prev, AdsHint, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMain, shopMode, sum, useJson, useRange,
+  type AdsLink, type Base, type Col, type Prev, AdsHint, adsLink, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMain, shopMode, sum, useJson, useRange,
   hourInWindow, inWindow, useWindow,
 } from "./kit";
 import {
@@ -139,7 +139,7 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
   const { win } = useWindow();
   // A connected TikTok Shop is the main source (every LIVE, ads or not); GMV Max adds Spend / Gross / ROI.
   if (shopMain(res.data))
-    return <ShopRanking goTab={goTab} targets={res.data?.targets ?? {}} linked={!!res.data?.connection} />;
+    return <ShopRanking goTab={goTab} targets={res.data?.targets ?? {}} linked={adsLink(res.data)} />;
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => {
@@ -162,7 +162,7 @@ export function RankingTab({ goTab }: { goTab: (k: string) => void }) {
 }
 
 /** Ranking from the Seller Center LIVE list (same matched rows as Report LIVE, so the totals agree). */
-function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; targets: Record<string, number>; linked: boolean }) {
+function ShopRanking({ goTab, targets, linked }: { goTab: (k: string) => void; targets: Record<string, number>; linked: AdsLink }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useShop<LivesResp>("lives", from, to);

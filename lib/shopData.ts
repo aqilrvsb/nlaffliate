@@ -117,7 +117,7 @@ export async function loadShopBase(bid: number): Promise<ShopBase> {
     shop_configured: shopConfigured(),
     shop_demo_allowed: await shopDemoAllowed(bid),
     shop,
-    ...(await adsState(bid).then((a) => ({ ads_ready: a.ready, ads_linked: a.linked }))),
+    ...(await adsState(bid).then((a) => ({ ads_ready: a.ready, ads_linked: a.linked, ads_picked: a.picked, ads_no_rate: a.no_rate }))),
   };
 }
 

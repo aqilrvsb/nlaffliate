@@ -16,7 +16,7 @@ import { LangToggle, useLang, useT, useText } from "@/lib/lang";
 import { PrivacyToggle } from "@/lib/privacy";
 import type { TFn } from "@/lib/i18n";
 import {
-  type Base, type Col, type Prev, AdsHint, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
+  type AdsLink, type Base, type Col, type Prev, AdsHint, adsLink, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
   BrandName, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
   useJson, useRange, useWindow, winLabel, type TimeWin,
 } from "./kit";
@@ -638,7 +638,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
 
   return (
     <div className="space-y-4">
-      {shopOnly && <AdsHint goTab={goTab} linked={!!data?.connection} />}
+      {shopOnly && <AdsHint goTab={goTab} linked={adsLink(data)} />}
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <p className="text-3xl font-extrabold tracking-tight text-ink">
@@ -1000,7 +1000,7 @@ function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) 
   const rows = useMemo(() => (res.data?.rooms ?? []).map((r) => roomRow(r, catalogue)), [res.data, catalogue]);
   // A connected TikTok Shop is the main source: every LIVE (ads or not), GMV Max matched onto it.
   if (shopMain(res.data))
-    return <ScReport catalogue={catalogue} goTab={goTab} linked={!!res.data?.connection} />;
+    return <ScReport catalogue={catalogue} goTab={goTab} linked={adsLink(res.data)} />;
   return (
     <Frame res={res} from={from} to={to} goTab={goTab}>
       {(d) => (
@@ -1014,7 +1014,7 @@ function ReportTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) 
 }
 
 /** Report LIVE from the Seller Center LIVE list, with GMV Max spend / gross / ROI matched in. */
-function ScReport({ catalogue, goTab, linked }: { catalogue: Cat[]; goTab: (k: string) => void; linked: boolean }) {
+function ScReport({ catalogue, goTab, linked }: { catalogue: Cat[]; goTab: (k: string) => void; linked: AdsLink }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useShop<LivesResp>("lives", from, to);

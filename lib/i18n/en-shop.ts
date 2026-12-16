@@ -462,6 +462,10 @@ export const EN_SHOP: Record<string, string> = {
   "Tunjuk lagi ({n} lagi)": "Show more ({n} more)",
   "GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan dikemas kini.":
     "GMV Max is linked — pick your ad account & shop in the Connections tab; spend & ROAS appear once the ad data has synced.",
+  "Akaun iklan sudah dipilih tetapi belum ada kempen GMV Max — spend & ROAS akan keluar bila kempen mula berjalan.":
+    "Ad account picked, but there is no GMV Max campaign yet — spend & ROAS appear once a campaign starts running.",
+  "Akaun {c} perlukan kadar tukaran di Profil → Tukaran Mata Wang.": "{c} ad accounts need an exchange rate in Profile → Currency Convert.",
+  "Profil": "Profile",
   "Tersedia selepas akaun iklan GMV Max dipilih & dikemas kini": "Available once a GMV Max ad account is picked & synced",
   "Pilih akaun iklan": "Pick ad account",
   // Beg Kuning video gallery (/brand/videos)

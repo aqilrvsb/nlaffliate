@@ -297,7 +297,7 @@ export function FreshnessTag({ live, goTab }: { live: boolean; goTab: (k: string
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
       {open && (
-        <span className="glass absolute right-0 top-full z-30 mt-1 block w-max max-w-[calc(100vw-2rem)] rounded-xl px-3 py-2 text-xs text-ink shadow-lg">
+        <span className="absolute right-0 top-full z-30 mt-1 block w-max max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink shadow-lg">
           <b className="mb-1 block">{t("Segerak berjaya terakhir")}</b>
           {lines.map((l) => <span key={l} className="block font-mono tabular-nums">{l}</span>)}
         </span>

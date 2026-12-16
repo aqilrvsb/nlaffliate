@@ -9,7 +9,8 @@ import { flushApiCalls, withTtContext } from "@/lib/ttLimit";
  * campaign-level cost, read fresh (one report per ad account × campaign type × 30 days).
  *
  *   live_day    Σ tiktok_live_rooms.cost by launch day (MYT)   vs TikTok LIVE cost that day
- *   live_7d     the same over the 7 days ending that day (a LIVE that crosses midnight evens out)
+ *   live_7d     the same over the 7 days ending that day (a LIVE that crosses midnight evens out),
+ *               never reaching back before the brand's data start (history_from)
  *   product_day Σ tiktok_gmv_creative_daily.cost (cards + videos) vs TikTok PRODUCT cost that day
  *   total_day   brand: Affiliate tab TOTAL SPEND                vs all GMV Max cost (TikTok)
  *
@@ -61,8 +62,8 @@ const days = (from: string, to: string) => {
  */
 export async function runSpendRecon(bid: number, from: string, to: string, budgetMs = 40_000): Promise<{ rows: number; error?: string }> {
   const conn = await db
-    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
-    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+    .prepare("SELECT demo, access_token_enc, to_char(history_from, 'YYYY-MM-DD') AS data_from FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null; data_from: string | null }>(bid);
   if (!conn || conn.demo || !conn.access_token_enc) return { rows: 0, error: "Tiada sambungan GMV Max" };
   const token = decryptToken(conn.access_token_enc);
   const links = await db
@@ -117,7 +118,13 @@ export async function runSpendRecon(bid: number, from: string, to: string, budge
       for (const d of span) {
         const liveOurs = rooms.get(d) ?? 0, liveTk = tLive.get(d) ?? 0;
         let w7o = 0, w7t = 0;
-        for (let k = 0; k < 7; k++) { const x = addDays(d, -k); w7o += rooms.get(x) ?? 0; w7t += tLive.get(x) ?? 0; }
+        // Days before the brand's data starts (history_from) are left out on BOTH sides: we never
+        // pulled them, so counting TikTok's cost there would only flag the first week red.
+        for (let k = 0; k < 7; k++) {
+          const x = addDays(d, -k);
+          if (conn.data_from && x < conn.data_from) break;
+          w7o += rooms.get(x) ?? 0; w7t += tLive.get(x) ?? 0;
+        }
         const weekOff = off(w7o, w7t);
         const prodOurs = cre.get(d) ?? 0, prodTk = tProd.get(d) ?? 0;
         tkTotal.set(d, (tkTotal.get(d) ?? 0) + liveTk + prodTk);

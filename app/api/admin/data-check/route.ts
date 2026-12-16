@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
+import { openAlertCount } from "@/lib/syncHealth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,9 +12,10 @@ async function admin() {
 }
 
 /**
- * Admin → Semakan Data. ?count=1: only the sidebar badge (red spend rows in the last 8 days).
- * Otherwise the spend check rows (lib/spendRecon.ts) of the last 30 days, red first, plus each
- * brand's last run. Admin only; brands never see this.
+ * Admin → Semakan Data. ?count=1: only the sidebar badge (open sync alerts + red spend rows in the
+ * last 8 days). Otherwise the sync health per brand × source × job (lib/syncHealth.ts) with the
+ * alerts of the last 30 days, and the spend check rows (lib/spendRecon.ts) of the last 30 days,
+ * red first, plus each brand's last run. Admin only; brands never see this.
  */
 export async function GET(req: Request) {
   if (!(await admin())) return NextResponse.json({ error: "Admin only." }, { status: 403 });
@@ -24,7 +26,41 @@ export async function GET(req: Request) {
         WHERE status = 'bad' AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 8`
     )
     .get<{ n: number }>();
-  if (url.searchParams.get("count") === "1") return NextResponse.json({ count: badSpend?.n ?? 0 });
+  const alertsOpen = await openAlertCount();
+  const count = (badSpend?.n ?? 0) + alertsOpen;
+  if (url.searchParams.get("count") === "1") return NextResponse.json({ count, alerts: alertsOpen, spend: badSpend?.n ?? 0 });
+
+  const health = await db
+    .prepare(
+      `WITH k AS (
+         SELECT brand_user_id, source, job FROM sync_health
+         UNION SELECT brand_user_id, source, job FROM sync_alerts WHERE resolved_at IS NULL)
+       SELECT k.brand_user_id, u.name AS brand, u.staff_id, k.source, k.job,
+              to_char(h.last_ok_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS last_ok,
+              to_char(h.last_run_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS last_run,
+              to_char(h.last_fail_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS last_fail,
+              COALESCE(h.consec_fails, 0) AS consec_fails, COALESCE(h.partial, false) AS partial,
+              h.last_kind, h.last_code, h.last_error,
+              (SELECT json_agg(json_build_object('kind', a.kind, 'detail', a.detail,
+                        'opened', to_char(a.opened_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI')) ORDER BY a.opened_at)
+                 FROM sync_alerts a
+                WHERE a.resolved_at IS NULL AND a.brand_user_id = k.brand_user_id AND a.source = k.source AND a.job = k.job) AS alerts
+         FROM k JOIN users u ON u.id = k.brand_user_id
+         LEFT JOIN sync_health h ON h.brand_user_id = k.brand_user_id AND h.source = k.source AND h.job = k.job
+        ORDER BY u.name, k.source, k.job`
+    )
+    .all();
+  const alertLog = await db
+    .prepare(
+      `SELECT a.id, a.brand_user_id, u.name AS brand, a.source, a.job, a.kind, a.detail,
+              to_char(a.opened_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS opened,
+              to_char(a.resolved_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS resolved
+         FROM sync_alerts a JOIN users u ON u.id = a.brand_user_id
+        WHERE a.resolved_at IS NULL OR a.opened_at > now() - interval '30 days'
+        ORDER BY a.resolved_at IS NULL DESC, a.opened_at DESC
+        LIMIT 300`
+    )
+    .all();
 
   const rows = await db
     .prepare(
@@ -47,5 +83,5 @@ export async function GET(req: Request) {
          FROM tiktok_recon_runs r JOIN users u ON u.id = r.brand_user_id ORDER BY u.name`
     )
     .all();
-  return NextResponse.json({ count: badSpend?.n ?? 0, rows, runs });
+  return NextResponse.json({ count, alerts: alertsOpen, spend: badSpend?.n ?? 0, rows, runs, health, alertLog });
 }

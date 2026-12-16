@@ -7,6 +7,7 @@ import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
+import { evaluateAlerts, pruneHealth, recordSync } from "@/lib/syncHealth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -259,6 +260,7 @@ async function workRecon(t0: number): Promise<JobResult[]> {
       .catch((e) => ({ rows: 0, error: String(e?.message || e).slice(0, 200) }));
     const ms = Date.now() - s;
     await logRun(bid, "recon", 0, null, ms, !r.error, r.error);
+    await recordSync(bid, "gmvmax", "recon", { ok: !r.error, error: r.error });
     out.push({ brand: bid, source: "recon", ok: !r.error, ms, error: r.error });
   }
   return out;
@@ -299,6 +301,7 @@ async function handle(req: Request) {
     if (kind === "full") {
       await db.prepare("DELETE FROM brand_sync_runs WHERE started_at < now() - interval '3 days'").run().catch(() => null);
       await pruneRateTables();
+      await pruneHealth();
     }
   }
 
@@ -306,6 +309,9 @@ async function handle(req: Request) {
   const results = kind === "history" && !isWorker ? [...(await workRepair(t0)), ...(await workRecon(t0))] : [];
   results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0)));
   if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
+  // Sync health: stale / token alerts (admin → Semakan Data → Kesihatan Sync).
+  if (!isWorker && kind === "full") await evaluateAlerts("full");
+  if (!isWorker && kind === "live") await evaluateAlerts("live", await brandsOnAir().catch(() => []));
   const others = await Promise.all(spawned);
   await flushApiCalls();
   return NextResponse.json({ ok: true, kind, worker, workers: 1 + spawned.length, ms: Date.now() - t0, results, others });

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { fmtRM } from "@/lib/format";
+import SyncHealthSection, { type AlertLog, type HealthRow } from "./SyncHealth";
 
 type Row = {
   brand_user_id: number; brand: string; staff_id: string | null; advertiser_id: string; advertiser_name: string | null;
@@ -42,6 +43,8 @@ function note(r: Row): string {
 export default function DataCheckTab() {
   const [rows, setRows] = useState<Row[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
+  const [health, setHealth] = useState<HealthRow[]>([]);
+  const [alertLog, setAlertLog] = useState<AlertLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [brand, setBrand] = useState("all");
@@ -58,6 +61,8 @@ export default function DataCheckTab() {
       if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
       setRows(d.rows ?? []);
       setRuns(d.runs ?? []);
+      setHealth(d.health ?? []);
+      setAlertLog(d.alertLog ?? []);
     } catch (e: any) {
       setError(String(e?.message || e));
     } finally {
@@ -84,7 +89,9 @@ export default function DataCheckTab() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+      <SyncHealthSection health={health} alertLog={alertLog} loading={loading} />
+
+      <div className="flex flex-wrap items-start justify-between gap-2 border-t border-line pt-4">
         <div className="min-w-0">
           <h2 className="section-title">Semakan spend GMV Max</h2>
           <p className="text-sm text-muted-fg">

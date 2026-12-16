@@ -105,13 +105,18 @@ export default function AdminDashboard({
     router.refresh();
   }
   const [navOpen, setNavOpen] = useState(false);
-  // Red badge on "Semakan Data": spend-check rows that need a look (lib/spendRecon.ts).
-  const [checkBadge, setCheckBadge] = useState(0);
+  // Red badge on "Semakan Data": open sync alerts (lib/syncHealth.ts) + red spend rows of the
+  // last 8 days (lib/spendRecon.ts). Re-read every 2 minutes while the admin page is open.
+  const [checkBadge, setCheckBadge] = useState({ count: 0, alerts: 0, spend: 0 });
   useEffect(() => {
-    fetch("/api/admin/data-check?count=1", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setCheckBadge(Number(d?.count) || 0))
-      .catch(() => null);
+    const read = () =>
+      fetch("/api/admin/data-check?count=1", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setCheckBadge({ count: Number(d.count) || 0, alerts: Number(d.alerts) || 0, spend: Number(d.spend) || 0 }))
+        .catch(() => null);
+    read();
+    const id = setInterval(read, 120_000);
+    return () => clearInterval(id);
   }, []);
 
   function goTab(key: string) {
@@ -268,9 +273,11 @@ export default function AdminDashboard({
                   }`}>
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-left">{t.label}</span>
-                  {t.key === "datacheck" && checkBadge > 0 && (
+                  {t.key === "datacheck" && checkBadge.count > 0 && (
                     <span className="rounded-full bg-danger px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
-                      title={`${checkBadge} baris perlu disemak`}>{checkBadge > 99 ? "99+" : checkBadge}</span>
+                      title={`${checkBadge.alerts} amaran sync terbuka · ${checkBadge.spend} baris spend merah`}>
+                      {checkBadge.count > 99 ? "99+" : checkBadge.count}
+                    </span>
                   )}
                 </button>
               );

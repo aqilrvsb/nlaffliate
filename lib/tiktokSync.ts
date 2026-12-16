@@ -6,6 +6,7 @@ import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours
 import { durationToSeconds } from "@/lib/format";
 import { withTtContext, type TtLane } from "@/lib/ttLimit";
 import { getSetting, setSetting } from "@/lib/settings";
+import { recordSync } from "@/lib/syncHealth";
 import {
   TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
   listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, windows, ymd,
@@ -142,6 +143,8 @@ const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "
 type Link = { advertiser_id: string; advertiser_name: string | null; store_id: string; currency?: string | null; timezone?: string | null };
 type SyncCtx = {
   bid: number; token: string; deadline: number; errors: string[]; rooms: number;
+  /** TikTok error codes seen this run (sync health: token / scope / rate). */
+  codes: number[];
   /** A call was refused for rate (TikTok's answer or our shared budget): this run's windows are incomplete. */
   limited: boolean;
   /** Ad accounts billing in another currency → the brand's fixed rate (1 MYR = per_myr). */
@@ -164,6 +167,7 @@ async function step<X>(c: SyncCtx, label: string, fn: () => Promise<X>): Promise
     return await fn();
   } catch (e: any) {
     if (isRateErr(e)) c.limited = true;
+    if (typeof e?.code === "number" && e.code) c.codes.push(e.code);
     // Message only — never the request URL/headers, which carry the token.
     c.errors.push(`${label}: ${String(e?.message || e).slice(0, 140)}`);
     return null;
@@ -750,7 +754,7 @@ async function syncReal(
     )
     .all<Link>(bid);
   const rates = await rateMap(bid);
-  const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], rooms: 0, limited: false, fx: new Map(), tz: new Map() };
+  const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], codes: [], rooms: 0, limited: false, fx: new Map(), tz: new Map() };
   for (const l of links) {
     c.tz.set(l.advertiser_id, tzOffsetHours(l.timezone));
     if (l.currency && l.currency !== HOME_CURRENCY && rates.has(l.currency))
@@ -1034,6 +1038,7 @@ export async function syncBrand(
 
   let rooms = 0;
   let error: string | undefined;
+  let codes: number[] = [];
   try {
     if (st.demo) {
       rooms = await seedDemo(brandUserId, st.week_due || st.history_status !== "done" ? "full" : "light");
@@ -1047,10 +1052,12 @@ export async function syncBrand(
         return syncReal(brandUserId, token, st, budgetMs, mode, opts);
       });
       rooms = c.rooms;
+      codes = c.codes;
       if (c.errors.length) error = [...new Set(c.errors)].join(" · ").slice(0, 300);
     }
   } catch (e: any) {
     error = String(e?.message || e).slice(0, 300);
+    if (typeof e?.code === "number" && e.code) codes.push(e.code);
   }
   // A LIVE pull (every 2 min while on air) only releases the lock: last_sync_at stays the FULL
   // sync's stamp, or the 10-min cron would never see the brand as due (no relink / history / deep).
@@ -1064,6 +1071,7 @@ export async function syncBrand(
           WHERE brand_user_id = ?`
       )
       .run(!error, error ?? null, brandUserId);
+  if (!st.demo) await recordSync(brandUserId, "gmvmax", mode, { ok: !error, error, codes });
   return { ok: !error, rooms, error };
 }
 

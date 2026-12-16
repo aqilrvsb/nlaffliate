@@ -1,5 +1,6 @@
 import db from "@/lib/db";
 import { withTtContext } from "@/lib/ttLimit";
+import { recordSync } from "@/lib/syncHealth";
 import { recordSyncSample } from "@/lib/syncProgress";
 import { SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
@@ -227,7 +228,7 @@ const RECENT_DAYS = 3;
 const FINE_DAYS = 7;
 
 /** errors: per-endpoint failures (non-fatal); ok: calls that succeeded this run. */
-type Ctx = { bid: number; token: string; cipher: string; shopId: string; deadline: number; errors: string[]; ok: number };
+type Ctx = { bid: number; token: string; cipher: string; shopId: string; deadline: number; errors: string[]; ok: number; codes: number[] };
 const left = (c: Ctx) => c.deadline - Date.now();
 
 async function step<X>(c: Ctx, label: string, fn: () => Promise<X>): Promise<X | null> {
@@ -238,6 +239,7 @@ async function step<X>(c: Ctx, label: string, fn: () => Promise<X>): Promise<X |
     return r;
   } catch (e: any) {
     if (e?.message === "__budget__") throw e;
+    if (typeof e?.code === "number" && e.code) c.codes.push(e.code);
     c.errors.push(`${label}: ${String(e?.message || e).slice(0, 120)}`);
     return null;
   }
@@ -332,13 +334,13 @@ async function freshToken(bid: number, st: ShopState): Promise<string> {
 
 async function syncShopReal(
   bid: number, st: ShopState, budgetMs: number, mode: "full" | "live" = "full"
-): Promise<{ errors: string[]; ok: number }> {
+): Promise<{ errors: string[]; ok: number; codes: number[] }> {
   const token = await freshToken(bid, st);
   const shop = await db
     .prepare("SELECT shop_id, cipher FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
     .get<{ shop_id: string; cipher: string }>(bid);
-  if (!shop) return { errors: [], ok: 0 }; // nothing picked yet
-  const c: Ctx = { bid, token, cipher: shop.cipher, shopId: shop.shop_id, deadline: Date.now() + budgetMs, errors: [], ok: 0 };
+  if (!shop) return { errors: [], ok: 0, codes: [] }; // nothing picked yet
+  const c: Ctx = { bid, token, cipher: shop.cipher, shopId: shop.shop_id, deadline: Date.now() + budgetMs, errors: [], ok: 0, codes: [] };
   const set = (sql: string, ...args: unknown[]) =>
     db.prepare(`UPDATE tiktok_shop_connections SET ${sql} WHERE brand_user_id = ?`).run(...args, bid);
   const today = ymd(nowMYT());
@@ -403,7 +405,7 @@ async function syncShopReal(
   // 4) Reporting Sheet: per-minute breakdown of finished official / marketing
   //    LIVEs (TikTok only serves these after the LIVE ends), a few per run.
   if (left(c) > 8000) await pullLiveMinutes(c, today).catch(() => null);
-  return { errors: c.errors, ok: c.ok };
+  return { errors: c.errors, ok: c.ok, codes: c.codes };
 }
 
 async function pullLiveMinutes(c: Ctx, today: string) {
@@ -455,6 +457,7 @@ export async function syncShop(
   // sync: ok stays true and last_error names what failed (amber in the UI).
   let error: string | undefined;
   let ok = true;
+  let codes: number[] = [];
   try {
     if (st.demo) {
       if (st.demo_due) await seedShopDemo(bid);
@@ -469,6 +472,7 @@ export async function syncShop(
       }
       // Every Shop API call below is counted for this brand + lane and queued in the shared budget.
       const r = await withTtContext(bid, mode === "live" ? "live" : "sync", budgetMs, () => syncShopReal(bid, st, budgetMs, mode));
+      codes = r.codes;
       if (r.errors.length) {
         error = [...new Set(r.errors)].join(" · ").slice(0, 300);
         ok = r.ok > 0;
@@ -477,6 +481,7 @@ export async function syncShop(
   } catch (e: any) {
     error = String(e?.message || e).slice(0, 300);
     ok = false;
+    if (typeof e?.code === "number" && e.code) codes.push(e.code);
   }
   // LIVE pulls only release the lock (see syncBrand): last_sync_at belongs to the full sync.
   if (mode === "live") await db.prepare("UPDATE tiktok_shop_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(bid);
@@ -488,6 +493,7 @@ export async function syncShop(
           WHERE brand_user_id = ?`
       )
       .run(ok, error ?? null, bid);
+  if (!st.demo) await recordSync(bid, "shop", mode, { ok, error, codes });
   return { ok, error };
 }
 

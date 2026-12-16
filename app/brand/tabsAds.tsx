@@ -175,7 +175,7 @@ function actionLabel(a: string, t: TFn) {
 function CampaignRow({ c, can, onAction }: { c: GmvCampaign; can: boolean; onAction: (c: GmvCampaign, a: Action) => void }) {
   const t = useT();
   const live = c.status === "ENABLE";
-  const btn = "btn-ghost !px-2.5 !py-1.5 text-xs";
+  const btn = "btn-ghost !px-2.5 !py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
   const off = !can || c.status === "DELETE";
   return (
     <div className="rounded-xl border border-line bg-white/60 p-3">

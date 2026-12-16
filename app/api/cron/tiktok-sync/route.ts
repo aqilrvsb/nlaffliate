@@ -16,9 +16,11 @@ export const maxDuration = 60;
 /**
  * Supabase pg_cron + pg_net call this URL:
  *   (none)      every 2 min  — full sync, spread out: each connection is synced about every 10 min
- *               (due 8 min after its last sync), but one slot takes at most ~1/5 of all connections,
- *               so the report calls of a cycle are spread over 5 slots instead of one burst at :x0
- *               (that burst ran into the shared per-minute budget and made runs fail as "rate")
+ *               (due 8 min after its last sync), but one slot takes at most ~1/5 of all connections
+ *               and ~100 GMV Max report calls (each brand's measured calls per cycle), so a cycle's
+ *               calls are spread over 5 slots instead of one burst at :x0 (that burst ran into the
+ *               shared per-minute budget and made runs fail as "rate"). The dispatcher hands each
+ *               worker its own jobs, heaviest first, so a big brand starts at the top of a run.
  *   ?live=1     every 2 min  — brands with a LIVE on air: today's LIVEs (LIVE Sekarang)
  *   ?history=1  every 10 min — creative checks + the 90-day back-fill of new connections; between
  *               01:00 and 07:00 MYT the dispatcher also runs one week of each open repair job,
@@ -43,6 +45,73 @@ const MAX_WORKERS = 5;
 const PER_WORKER: Record<Kind, number> = { full: 4, live: 5, history: 1 };
 /** The full-sync cron fires every 2 min: 5 slots per 10-minute cycle. */
 const FULL_SLOTS = 5;
+
+/**
+ * GMV Max report calls one slot's jobs may use together. The sync tier gets 170/min at 6/s and
+ * LIVE pulls go first (~40/min), so ~100 calls finish in ~25 s even when the jobs run side by
+ * side. A job that would overshoot waits for the next slot (2 min), where it is first in line.
+ */
+const SLOT_ADS_CALLS = 100;
+/** Calls assumed for a brand with no recent measurement. */
+const DEFAULT_ADS_CALLS = 40;
+/** Least time left in a run to start a job (else it stays due and leads the next slot). */
+const MIN_START_MS = { ads: 34_000, shop: 12_000 } as const;
+
+type FullJob = { src: "ads" | "shop"; bid: number; wait_s: number | null; locked: boolean; demo: boolean };
+const jobKey = (j: { src: string; bid: number }) => `${j.src}:${j.bid}`;
+/** "ads:112,shop:120" (a worker's assigned jobs) → jobs; wait_s / locked are re-read when run. */
+const parseJobs = (v: string | null): FullJob[] =>
+  (v ?? "").split(",").map((x) => x.split(":")).filter(([src, bid]) => (src === "ads" || src === "shop") && Number(bid) > 0)
+    .map(([src, bid]) => ({ src: src as "ads" | "shop", bid: Number(bid), wait_s: null, locked: false, demo: false }));
+
+/** Each brand's GMV Max report calls per full-sync cycle (sync tier, average of the last 6 hours). */
+async function adsCallEstimate(): Promise<Map<number, number>> {
+  const rows = await db
+    .prepare(
+      `SELECT brand_user_id AS b, CEIL(AVG(n))::int AS n FROM (
+         SELECT brand_user_id, floor(extract(epoch FROM minute) / 600) AS c, SUM(grants) AS n
+           FROM tt_rate_stats
+          WHERE grp = 'ads:report' AND tier = 1 AND minute > now() - interval '6 hours'
+          GROUP BY 1, 2) x
+        GROUP BY 1`
+    )
+    .all<{ b: number; n: number }>()
+    .catch(() => []);
+  return new Map(rows.map((r) => [Number(r.b), Number(r.n)]));
+}
+
+/**
+ * This slot's jobs, oldest first: at most fullSlotCap() jobs, and GMV Max jobs only while their
+ * estimated report calls fit SLOT_ADS_CALLS (the first one always goes). Then split over workers
+ * by estimated time, heaviest first, so every big GMV Max job starts at the top of a run.
+ */
+async function planFullSlot(): Promise<{ jobs: FullJob[][]; calls: number }> {
+  const free = (await dueFull()).filter((j) => !j.locked);
+  const cap = await fullSlotCap();
+  const est = await adsCallEstimate();
+  const calls = (j: FullJob) => (j.src !== "ads" || j.demo ? 0 : est.get(j.bid) ?? DEFAULT_ADS_CALLS);
+  const picked: FullJob[] = [];
+  let total = 0;
+  for (const j of free) {
+    if (picked.length >= cap) break;
+    const n = calls(j);
+    if (n > 0 && total > 0 && total + n > SLOT_ADS_CALLS) continue;
+    total += n;
+    picked.push(j);
+  }
+  const n = Math.min(MAX_WORKERS, Math.max(1, picked.length));
+  const cost = (j: FullJob) => (j.src === "ads" ? 2_000 + calls(j) * 350 : 4_000);
+  const lists: FullJob[][] = Array.from({ length: n }, () => []);
+  const load = new Array<number>(n).fill(0);
+  for (const j of [...picked].sort((a, b) => cost(b) - cost(a))) {
+    const k = load.indexOf(Math.min(...load));
+    lists[k].push(j);
+    load[k] += cost(j);
+  }
+  // The dispatcher (list 0) also does housekeeping and the catch-up pass: give it the lightest list.
+  const order = lists.map((l, i) => i).sort((a, b) => load[a] - load[b]);
+  return { jobs: order.map((i) => lists[i]), calls: total };
+}
 
 /** Most full-sync jobs one slot may run: a fifth of all connections (+1), at least 4. */
 async function fullSlotCap(): Promise<number> {
@@ -93,7 +162,7 @@ async function logRun(bid: number, source: string, worker: number, waitS: number
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Due full-sync jobs, oldest first: GMV Max connections and TikTok Shop connections in one queue. */
-async function dueFull(): Promise<{ src: "ads" | "shop"; bid: number; wait_s: number | null; locked: boolean }[]> {
+async function dueFull(): Promise<FullJob[]> {
   const rows = await db
     .prepare(
       `SELECT * FROM (
@@ -112,8 +181,8 @@ async function dueFull(): Promise<{ src: "ads" | "shop"; bid: number; wait_s: nu
         ORDER BY demo, last_sync_at NULLS FIRST, src
         LIMIT 60`
     )
-    .all<{ src: "ads" | "shop"; bid: number; locked: boolean; wait_s: number | null }>();
-  return rows.map((r) => ({ src: r.src, bid: Number(r.bid), locked: !!r.locked, wait_s: r.wait_s == null ? null : Number(r.wait_s) }));
+    .all<{ src: "ads" | "shop"; bid: number; locked: boolean; wait_s: number | null; demo: boolean }>();
+  return rows.map((r) => ({ src: r.src, bid: Number(r.bid), locked: !!r.locked, demo: !!r.demo, wait_s: r.wait_s == null ? null : Number(r.wait_s) }));
 }
 
 async function historyTodo(): Promise<number[]> {
@@ -141,23 +210,26 @@ async function countDue(kind: Kind): Promise<number> {
   return (await dueFull()).filter((j) => !j.locked).length;
 }
 
-async function workFull(worker: number, t0: number, quota: number): Promise<JobResult[]> {
+async function workFull(worker: number, t0: number, assigned: FullJob[]): Promise<JobResult[]> {
   const out: JobResult[] = [];
-  const done = new Set<string>();
-  let first = true;
-  while (done.size < quota && BUDGET_MS - (Date.now() - t0) >= 12_000) {
-    const due = (await dueFull()).filter((j) => !done.has(`${j.src}:${j.bid}`));
-    const free = due.filter((j) => !j.locked);
-    if (!free.length) {
+  const pending = [...assigned];
+  while (pending.length) {
+    const left = BUDGET_MS - (Date.now() - t0);
+    const due = new Map((await dueFull()).map((j) => [jobKey(j), j]));
+    // Next assigned job that is still due, free, and has the time it needs (jobs synced
+    // meanwhile, e.g. by "Muat semula", are simply dropped).
+    const idx = pending.findIndex((j) => {
+      const d = due.get(jobKey(j));
+      return !!d && !d.locked && left >= MIN_START_MS[j.src];
+    });
+    if (idx < 0) {
       // Only locked jobs left (usually a LIVE pull, a few seconds): wait for them, while time allows.
-      if (!due.length || BUDGET_MS - (Date.now() - t0) < 16_000) break;
+      const waiting = pending.some((j) => due.get(jobKey(j))?.locked && left >= MIN_START_MS[j.src] + 2_000);
+      if (!waiting) break;
       await sleep(2_000);
       continue;
     }
-    // Workers start on different jobs; after that everyone takes the oldest free one.
-    const job = first ? free[Math.min(worker, free.length - 1)] : free[0];
-    first = false;
-    const left = BUDGET_MS - (Date.now() - t0);
+    const job = due.get(jobKey(pending.splice(idx, 1)[0]))!;
     const s = Date.now();
     const r: { ok: boolean; skipped?: boolean; error?: string; rooms?: number } = job.src === "ads"
       ? await syncBrand(job.bid, Math.min(40_000, left - 4_000)).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
@@ -167,7 +239,6 @@ async function workFull(worker: number, t0: number, quota: number): Promise<JobR
       await sleep(300);
       continue;
     }
-    done.add(`${job.src}:${job.bid}`);
     const ms = Date.now() - s;
     await logRun(job.bid, job.src, worker, job.wait_s, ms, r.ok, r.error);
     out.push({ brand: job.bid, source: job.src, ok: r.ok, ms, rooms: r.rooms, error: r.error, agg: await aggAfter(job.bid, t0, BUDGET_MS) });
@@ -299,18 +370,18 @@ async function handle(req: Request) {
   const worker = isWorker ? Math.max(1, Math.min(MAX_WORKERS - 1, Number(url.searchParams.get("worker")) || 1)) : 0;
 
   // Dispatcher: start the extra workers this cycle needs (same secret, own time budget each).
-  // Full sync: this slot's share of the due jobs, split over the workers (quota per run).
+  // Full sync: the dispatcher plans the slot (lib: planFullSlot) and hands each worker its jobs.
   const spawned: Promise<unknown>[] = [];
-  let quota = isWorker ? Math.max(1, Math.min(PER_WORKER.full, Number(url.searchParams.get("quota")) || PER_WORKER.full)) : PER_WORKER.full;
+  let myJobs: FullJob[] = isWorker && kind === "full" ? parseJobs(url.searchParams.get("jobs")) : [];
   if (!isWorker) {
-    let due = await countDue(kind).catch(() => 0);
-    if (kind === "full") due = Math.min(due, await fullSlotCap());
-    const n = Math.min(MAX_WORKERS, Math.max(1, Math.ceil(due / PER_WORKER[kind])));
-    if (kind === "full") quota = Math.max(1, Math.ceil(due / n));
+    const plan = kind === "full" ? await planFullSlot().catch(() => ({ jobs: [] as FullJob[][], calls: 0 })) : null;
+    const due = plan ? plan.jobs.flat().length : await countDue(kind).catch(() => 0);
+    const n = plan ? Math.max(1, plan.jobs.length) : Math.min(MAX_WORKERS, Math.max(1, Math.ceil(due / PER_WORKER[kind])));
+    if (plan) myJobs = plan.jobs[0] ?? [];
     for (let k = 1; k < n; k++) {
       const q = new URLSearchParams(kind === "full" ? {} : { [kind]: "1" });
       q.set("worker", String(k));
-      if (kind === "full") q.set("quota", String(quota));
+      if (plan) q.set("jobs", plan.jobs[k].map(jobKey).join(","));
       spawned.push(
         fetch(`${url.origin}${url.pathname}?${q}`, {
           method: "POST", headers: { authorization: auth }, cache: "no-store", signal: AbortSignal.timeout(57_000),
@@ -330,7 +401,7 @@ async function handle(req: Request) {
 
   // Night repair goes first in the dispatcher's history slot: the history pass fills whatever time it gets.
   const results = kind === "history" && !isWorker ? [...(await workRepair(t0)), ...(await workRecon(t0))] : [];
-  results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0, quota)));
+  results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0, myJobs)));
   if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   // Sync health: stale / token alerts (admin → Semakan Data → Kesihatan Sync).
   if (!isWorker && kind === "full") await evaluateAlerts("full");

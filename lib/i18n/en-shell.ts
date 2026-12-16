@@ -283,7 +283,7 @@ export const EN_SHELL: Record<string, string> = {
   "Dikemas kini {n} jam lalu": "Updated {n} h ago",
   "Dikemas kini {n} hari lalu": "Updated {n} days ago",
   "Perlu sambung semula TikTok — buka tab Sambungan": "TikTok needs reconnecting — open the Connections tab",
-  "Segerak berjaya terakhir": "Last successful sync",
+  "Kemas kini terakhir": "Last successful update",
   "data lama muncul sedikit demi sedikit": "older data appears bit by bit",
   "Butiran di Sambungan": "Details in Connections",
   "Sejarah TikTok Shop": "TikTok Shop history",

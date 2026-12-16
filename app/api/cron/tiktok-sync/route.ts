@@ -15,7 +15,10 @@ export const maxDuration = 60;
 
 /**
  * Supabase pg_cron + pg_net call this URL:
- *   (none)      every 10 min — full sync of every connected brand (GMV Max ads + TikTok Shop)
+ *   (none)      every 2 min  — full sync, spread out: each connection is synced about every 10 min
+ *               (due 8 min after its last sync), but one slot takes at most ~1/5 of all connections,
+ *               so the report calls of a cycle are spread over 5 slots instead of one burst at :x0
+ *               (that burst ran into the shared per-minute budget and made runs fail as "rate")
  *   ?live=1     every 2 min  — brands with a LIVE on air: today's LIVEs (LIVE Sekarang)
  *   ?history=1  every 10 min — creative checks + the 90-day back-fill of new connections; between
  *               01:00 and 07:00 MYT the dispatcher also runs one week of each open repair job,
@@ -38,6 +41,20 @@ const BUDGET_MS = 48_000;
 const MAX_WORKERS = 5;
 /** Jobs one worker gets through per run (sizing only). */
 const PER_WORKER: Record<Kind, number> = { full: 4, live: 5, history: 1 };
+/** The full-sync cron fires every 2 min: 5 slots per 10-minute cycle. */
+const FULL_SLOTS = 5;
+
+/** Most full-sync jobs one slot may run: a fifth of all connections (+1), at least 4. */
+async function fullSlotCap(): Promise<number> {
+  const r = await db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM tiktok_ads_connections)
+             + (SELECT COUNT(*) FROM tiktok_shop_connections WHERE demo OR access_token_enc IS NOT NULL) AS n`
+    )
+    .get<{ n: number }>()
+    .catch(() => null);
+  return Math.max(4, Math.ceil(Number(r?.n ?? 0) / FULL_SLOTS) + 1);
+}
 
 type JobResult = {
   brand: number; source: string; ok: boolean; ms: number;
@@ -124,11 +141,11 @@ async function countDue(kind: Kind): Promise<number> {
   return (await dueFull()).filter((j) => !j.locked).length;
 }
 
-async function workFull(worker: number, t0: number): Promise<JobResult[]> {
+async function workFull(worker: number, t0: number, quota: number): Promise<JobResult[]> {
   const out: JobResult[] = [];
   const done = new Set<string>();
   let first = true;
-  while (BUDGET_MS - (Date.now() - t0) >= 12_000) {
+  while (done.size < quota && BUDGET_MS - (Date.now() - t0) >= 12_000) {
     const due = (await dueFull()).filter((j) => !done.has(`${j.src}:${j.bid}`));
     const free = due.filter((j) => !j.locked);
     if (!free.length) {
@@ -282,13 +299,18 @@ async function handle(req: Request) {
   const worker = isWorker ? Math.max(1, Math.min(MAX_WORKERS - 1, Number(url.searchParams.get("worker")) || 1)) : 0;
 
   // Dispatcher: start the extra workers this cycle needs (same secret, own time budget each).
+  // Full sync: this slot's share of the due jobs, split over the workers (quota per run).
   const spawned: Promise<unknown>[] = [];
+  let quota = isWorker ? Math.max(1, Math.min(PER_WORKER.full, Number(url.searchParams.get("quota")) || PER_WORKER.full)) : PER_WORKER.full;
   if (!isWorker) {
-    const due = await countDue(kind).catch(() => 0);
+    let due = await countDue(kind).catch(() => 0);
+    if (kind === "full") due = Math.min(due, await fullSlotCap());
     const n = Math.min(MAX_WORKERS, Math.max(1, Math.ceil(due / PER_WORKER[kind])));
+    if (kind === "full") quota = Math.max(1, Math.ceil(due / n));
     for (let k = 1; k < n; k++) {
       const q = new URLSearchParams(kind === "full" ? {} : { [kind]: "1" });
       q.set("worker", String(k));
+      if (kind === "full") q.set("quota", String(quota));
       spawned.push(
         fetch(`${url.origin}${url.pathname}?${q}`, {
           method: "POST", headers: { authorization: auth }, cache: "no-store", signal: AbortSignal.timeout(57_000),
@@ -298,7 +320,8 @@ async function handle(req: Request) {
           .catch((e) => ({ worker: k, error: String(e?.message || e).slice(0, 120) }))
       );
     }
-    if (kind === "full") {
+    // Housekeeping once per 10 minutes (the full cron fires every 2).
+    if (kind === "full" && new Date().getUTCMinutes() % 10 < 2) {
       await db.prepare("DELETE FROM brand_sync_runs WHERE started_at < now() - interval '3 days'").run().catch(() => null);
       await pruneRateTables();
       await pruneHealth();
@@ -307,7 +330,7 @@ async function handle(req: Request) {
 
   // Night repair goes first in the dispatcher's history slot: the history pass fills whatever time it gets.
   const results = kind === "history" && !isWorker ? [...(await workRepair(t0)), ...(await workRecon(t0))] : [];
-  results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0)));
+  results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0, quota)));
   if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   // Sync health: stale / token alerts (admin → Semakan Data → Kesihatan Sync).
   if (!isWorker && kind === "full") await evaluateAlerts("full");

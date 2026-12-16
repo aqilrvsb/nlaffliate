@@ -103,7 +103,9 @@ export function DateBar({ from, to, onChange, extra }: {
 }) {
   const tr = useT();
   return (
-    <div className="glass flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
+    // relative z-10: its own stacking context (backdrop-filter) must sit above the cards below,
+    // or the freshness dropdown opens underneath them.
+    <div className="glass relative z-10 flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
       <CalendarRange className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
       {presets().map(([label, f, t]) => (
         <button key={label} onClick={() => onChange(f, t)}

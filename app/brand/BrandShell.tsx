@@ -353,7 +353,7 @@ export default function BrandShell({
 
           {active.key !== "sambungan" && <SyncBanner goTab={goTab} />}
           {active.dated && <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />} />}
-          {active.key === "live" && <div className="flex justify-end"><FreshnessTag live goTab={goTab} /></div>}
+          {active.key === "live" && <div className="relative z-10 flex justify-end"><FreshnessTag live goTab={goTab} /></div>}
           {WIN_TABS.has(active.key) && <WindowBar />}
 
           <TtamOn.Provider value={ttam}>

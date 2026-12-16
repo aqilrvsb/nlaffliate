@@ -718,21 +718,26 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                       </fieldset>
                       <div className="space-y-1.5">
                         {pdRanges.map((r, i) => (
-                          <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
-                            <label className="block min-w-0">
-                              <span className="label">{t("Dari")}</span>
-                              <input type="date" className="input !px-2" value={r.start}
-                                onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, start: e.target.value, end: x.end || e.target.value } : x)))} />
-                            </label>
-                            <label className="block min-w-0">
-                              <span className="label">{t("Hingga (termasuk)")}</span>
-                              <input type="date" className="input !px-2" value={r.end} min={r.start || undefined}
-                                onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)))} />
-                            </label>
-                            <button type="button" className="btn-ghost !px-2.5 !py-2" aria-label={t("Buang tarikh")}
-                              onClick={() => setPdRanges((l) => l.filter((_, j) => j !== i))}>
-                              <X className="h-4 w-4" aria-hidden="true" />
-                            </button>
+                          <div key={i} className="rounded-lg border border-line bg-white/60 p-2">
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-ink">{t("Tarikh promosi {n}", { n: i + 1 })}</span>
+                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" aria-label={t("Buang tarikh")}
+                                onClick={() => setPdRanges((l) => l.filter((_, j) => j !== i))}>
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />{t("Buang")}
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 items-end gap-2">
+                              <label className="block min-w-0">
+                                <span className="label">{t("Dari")}</span>
+                                <input type="date" className="input !px-2" value={r.start}
+                                  onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, start: e.target.value, end: x.end || e.target.value } : x)))} />
+                              </label>
+                              <label className="block min-w-0">
+                                <span className="label">{t("Hingga (termasuk)")}</span>
+                                <input type="date" className="input !px-2" value={r.end} min={r.start || undefined}
+                                  onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)))} />
+                              </label>
+                            </div>
                           </div>
                         ))}
                         {pdRanges.length < 50 && (

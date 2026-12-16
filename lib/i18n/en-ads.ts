@@ -535,6 +535,7 @@ export const EN_ADS: Record<string, string> = {
   "Tarikh sendiri sahaja": "Your own dates only",
   "Hingga (termasuk)": "To (inclusive)",
   "Buang tarikh": "Remove dates",
+  "Tarikh promosi {n}": "Promotion dates {n}",
   "Tambah tarikh sendiri": "Add your own dates",
   "ROI target pada hari promosi": "ROI target on promotion days",
   "Turun {r}%": "Down {r}%",

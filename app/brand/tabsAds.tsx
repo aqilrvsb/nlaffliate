@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
+  AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
 } from "lucide-react";
 import Link from "next/link";
@@ -23,7 +23,11 @@ import { lostReasons, protectionHint, protectionImpact, type ProtCounts, type Pr
  * lib/adsWrite.ts, which in dry_run only writes the audit log. No automation here.
  */
 
-type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "creative" | "session_create" | "session_update" | "session_delete";
+type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "promotion_days" | "creative" | "session_create" | "session_update" | "session_delete";
+type PromoDays = {
+  is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[];
+  roas_bid_multiplier: number | null; budget_increase_percentage: number | null; increase_limit: number | null;
+};
 type CreativePick = { item_id: string; title: string | null; op: "REMOVE" | "ADD" };
 type Gate = GmvPayload["gate"];
 
@@ -215,7 +219,7 @@ function ProtectionChip({ p }: { p: ProtStatus | null }) {
 
 export function actionLabel(a: string, t: TFn) {
   return a === "status" ? t("Status") : a === "delete" ? t("Padam") : a === "budget_roi" ? t("Bajet & ROI")
-    : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "control_toggle" ? t("Suis kawalan iklan")
+    : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "promotion_days" ? t("Hari promosi") : a === "control_toggle" ? t("Suis kawalan iklan")
     : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan")
     : a === "creative" ? t("Video kempen") : a === "session_create" ? t("Mula boost") : a === "session_update" ? t("Ubah boost")
     : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu") : a;
@@ -265,6 +269,11 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
           <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "auto_budget")}>
             <Zap className="h-3.5 w-3.5" aria-hidden="true" />{t("Auto bajet")}
           </button>
+          {c.bid_type !== "NO_BID" && (
+            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "promotion_days")}>
+              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />{t("Hari promosi")}
+            </button>
+          )}
           <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}>
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
           </button>
@@ -311,7 +320,7 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
 /* ── Before → after ─────────────────────────────────────────────── */
 
 const FIELD: Record<string, string> = {
-  operation_status: "Status", budget: "Bajet harian", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet",
+  operation_status: "Status", budget: "Bajet harian", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet", promotion_days: "Hari promosi",
   adgroup_name: "Nama ad group", creative: "Kreatif", appeal_reason: "Sebab rayuan", review: "Semakan",
   creative_status: "Status video", boost: "Boost", product: "Produk", end_local: "Tamat",
   type: "Jenis", store: "Kedai", products: "Produk", identities: "Akaun TikTok", start: "Mula", affiliate_posts: "Video affiliate",
@@ -327,6 +336,7 @@ const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative", "product
 /** "a, b, c +2 lagi" */
 const shortList = (xs: string[], t: TFn) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} ${t("+{n} lagi", { n: xs.length - 3 })}` : xs.join(", "));
 const dmhm = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)} ${v.slice(11, 16)}`;
+const dm = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)}`;
 function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (v == null || v === "—") return "—";
   if (k === "operation_status") return statusLabel(String(v), t);
@@ -341,6 +351,17 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "products") return v === "ALL" ? t("Semua produk") : Array.isArray(v) ? shortList(v.map(String), t) : String(v);
   if (k === "identities") return Array.isArray(v) ? (v.length ? shortList(v.map((x) => `@${x}`), t) : t("Tiada (gambar produk)")) : String(v);
   if (k === "affiliate_posts") return v ? t("Ya") : t("Tidak");
+  if (k === "promotion_days" && v && typeof v === "object") {
+    const p = v as PromoDays;
+    if (!p.is_enabled) return t("Mati");
+    const ranges = (p.custom ?? []).map((r) => (r.start === r.end ? dm(r.start) : `${dm(r.start)}–${dm(r.end)}`));
+    const when = p.auto_schedule_enabled
+      ? ranges.length ? t("hari promosi TikTok Shop + {d}", { d: shortList(ranges, t) }) : t("hari promosi TikTok Shop")
+      : shortList(ranges, t);
+    return t("Hidup · {w} · ROI target −{r}% · bajet naik {p}% (maks {n}×/hari)", {
+      w: when, r: p.roas_bid_multiplier ? 100 - p.roas_bid_multiplier : "—", p: p.budget_increase_percentage ?? "—", n: p.increase_limit ?? "—",
+    });
+  }
   if (k === "auto_budget" && typeof v === "object") {
     const a = v as { auto_budget_enabled?: boolean; budget_increase_percentage?: number; increase_limit?: number };
     return a.auto_budget_enabled
@@ -375,7 +396,7 @@ export function BeforeAfter({ before, after, cur }: { before: Record<string, unk
 type Rec = {
   state: { name: string; type: "LIVE" | "PRODUCT"; status: string; budget: number | null; roas_bid: number | null; bid_type: string | null;
     currency: string; auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
-    source: string; roi_protection: boolean | null };
+    promotion_days?: PromoDays | null; source: string; roi_protection: boolean | null };
   recommend: { roas_bid: number | null; budget: number | null } | null; roi_changes_today: number;
   protection: { counts: ProtCounts; rehearsal: boolean };
 };
@@ -416,6 +437,13 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
   const [abOn, setAbOn] = useState(true);
   const [abPct, setAbPct] = useState("100");
   const [abLim, setAbLim] = useState("3");
+  // Promotion days form.
+  const [pdOn, setPdOn] = useState(true);
+  const [pdAuto, setPdAuto] = useState(true);
+  const [pdMult, setPdMult] = useState("90");
+  const [pdPct, setPdPct] = useState("100");
+  const [pdLim, setPdLim] = useState("3");
+  const [pdRanges, setPdRanges] = useState<{ start: string; end: string }[]>([]);
   // "Saya faham" tick when this change ends today's ROI protection (a warning, never a block).
   const [ack, setAck] = useState(false);
   // Boost session form.
@@ -443,7 +471,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
     if (action === "status") { preview({ operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" }); return; }
     if (action === "creative" && creative) { preview({ item_id: creative.item_id, op: creative.op }); return; }
     if (action === "session_delete" && session?.session) { preview({ session_id: session.session.session_id }); return; }
-    if (action !== "budget_roi" && action !== "auto_budget") return;
+    if (action !== "budget_roi" && action !== "auto_budget" && action !== "promotion_days") return;
     let gone = false;
     (async () => {
       setBusy(true);
@@ -452,6 +480,17 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
         if (gone) return;
         if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal memuatkan data."));
         setRec(d);
+        const pd = (d as Rec).state.promotion_days;
+        if (pd) {
+          setPdOn(pd.is_enabled || !pd.custom.length);
+          if (pd.is_enabled) {
+            setPdAuto(pd.auto_schedule_enabled);
+            if (pd.roas_bid_multiplier) setPdMult(String(pd.roas_bid_multiplier));
+            if (pd.budget_increase_percentage) setPdPct(String(pd.budget_increase_percentage));
+            if (pd.increase_limit) setPdLim(String(pd.increase_limit));
+            setPdRanges(pd.custom);
+          }
+        }
         const ab = (d as Rec).state.auto_budget;
         if (ab) {
           setAbOn(ab.auto_budget_enabled);
@@ -492,6 +531,9 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
     else if (action === "rename") preview({ campaign_name: name });
     else if (action === "delete") preview({ confirm_name: confirmName });
     else if (action === "auto_budget") preview({ auto_budget_enabled: abOn, budget_increase_percentage: Number(abPct), increase_limit: Number(abLim) });
+    else if (action === "promotion_days")
+      preview({ is_enabled: pdOn, auto_schedule_enabled: pdAuto, roas_bid_multiplier: Number(pdMult), budget_increase_percentage: Number(pdPct),
+        increase_limit: Number(pdLim), custom: pdRanges.filter((r) => r.start || r.end) });
     else if (action === "session_create" && session)
       preview({ kind: session.kind, spu_id: spu, item_id: session.item_id, budget: Number(sBudget), end_local: untilOn ? until : "" });
     else if (action === "session_update" && session?.session)
@@ -520,6 +562,8 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
     : action === "session_create" && !(Number(sBudget) > 0) ? t("Isi bajet harian sesi untuk teruskan.")
     : action === "session_update" && !sessionReady ? t("Ubah bajet harian atau masa tamat untuk teruskan.")
     : action === "rename" && !name.trim() ? t("Isi nama kempen untuk teruskan.")
+    : action === "promotion_days" && pdOn && pdRanges.some((r) => !r.start !== !r.end) ? t("Lengkapkan tarikh Dari dan Hingga untuk teruskan.")
+    : action === "promotion_days" && pdOn && !pdAuto && !pdRanges.some((r) => r.start && r.end) ? t("Tambah sekurang-kurangnya satu tarikh promosi untuk teruskan.")
     : "";
   const recommend = rec?.recommend ?? null;
   // Live ROI-protection check while typing a new ROI target.
@@ -607,7 +651,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                       ) : null}
                       <p>{t("Kekalkan ROI baharu sekurang-kurangnya 3 hari supaya TikTok sempat belajar.")}</p>
                       {rec.state.roi_protection === false && <p>{t("TikTok: kempen ini tidak layak ROI protection sekarang.")}</p>}
-                      {rec.protection?.rehearsal && <p className="opacity-80">{t("Mod ujian: kiraan dari latihan dalam app — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
+                      {rec.protection?.rehearsal && <p className="opacity-80">{t("Mod ujian: perubahan melalui app dikira sebagai latihan — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
                     </div>
                   )}
                   <p className="text-xs text-muted-fg">{t("Kosongkan medan yang tidak mahu diubah.")}</p>
@@ -641,6 +685,88 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                     </div>
                   )}
                   <p className="text-xs text-muted-fg">{t("Auto bajet menaikkan bajet harian sendiri bila kempen perform; baki akaun mesti mencukupi.")}</p>
+                </>
+              )}
+            </>
+          )}
+
+          {phase === "form" && action === "promotion_days" && (
+            <>
+              {busy && !rec && <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Membaca kempen…")}</p>}
+              {rec && (
+                <>
+                  <p className="text-muted-fg">
+                    {t("Sekarang")}: <b className="text-ink">{rec.state.promotion_days ? fmtField("promotion_days", rec.state.promotion_days, cur, t) : t("Tidak diketahui")}</b>
+                  </p>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" className="h-4 w-4" checked={pdOn} onChange={(e) => setPdOn(e.target.checked)} />
+                    <span className="font-semibold text-ink">{t("Hidupkan hari promosi")}</span>
+                    <span className="text-[10px] text-muted-fg">Promotion days</span>
+                  </label>
+                  {pdOn && (
+                    <>
+                      <fieldset className="space-y-1.5">
+                        <legend className="label">{t("Bila")}</legend>
+                        <label className="flex items-start gap-2">
+                          <input type="radio" className="mt-0.5 h-4 w-4" checked={pdAuto} onChange={() => setPdAuto(true)} />
+                          <span>{t("Hari promosi TikTok Shop (cth 11.11, 12.12) + tarikh sendiri (pilihan)")}</span>
+                        </label>
+                        <label className="flex items-start gap-2">
+                          <input type="radio" className="mt-0.5 h-4 w-4" checked={!pdAuto} onChange={() => setPdAuto(false)} />
+                          <span>{t("Tarikh sendiri sahaja")}</span>
+                        </label>
+                      </fieldset>
+                      <div className="space-y-1.5">
+                        {pdRanges.map((r, i) => (
+                          <div key={i} className="flex flex-wrap items-end gap-2">
+                            <label className="block min-w-0 flex-1 basis-32">
+                              <span className="label">{t("Dari")}</span>
+                              <input type="date" className="input" value={r.start}
+                                onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, start: e.target.value, end: x.end || e.target.value } : x)))} />
+                            </label>
+                            <label className="block min-w-0 flex-1 basis-32">
+                              <span className="label">{t("Hingga (termasuk)")}</span>
+                              <input type="date" className="input" value={r.end} min={r.start || undefined}
+                                onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)))} />
+                            </label>
+                            <button type="button" className="btn-ghost !px-2.5 !py-2" aria-label={t("Buang tarikh")}
+                              onClick={() => setPdRanges((l) => l.filter((_, j) => j !== i))}>
+                              <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                        {pdRanges.length < 50 && (
+                          <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => setPdRanges((l) => [...l, { start: "", end: "" }])}>
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Tambah tarikh sendiri")}
+                          </button>
+                        )}
+                      </div>
+                      <label className="block">
+                        <span className="label">{t("ROI target pada hari promosi")}</span>
+                        <select className="input" value={pdMult} onChange={(e) => setPdMult(e.target.value)}>
+                          {["90", "80", "70"].map((m) => (
+                            <option key={m} value={m}>
+                              {t("Turun {r}%", { r: 100 - Number(m) })}
+                              {rec.state.roas_bid != null ? ` (${roi1(rec.state.roas_bid)} → ${roi1(rec.state.roas_bid * Number(m) / 100)})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block">
+                          <span className="label">{t("Bajet naik setiap kali (%)")}</span>
+                          <input className="input" inputMode="numeric" value={pdPct} onChange={(e) => setPdPct(e.target.value)} />
+                          <span className="text-xs text-muted-fg">50–300</span>
+                        </label>
+                        <label className="block">
+                          <span className="label">{t("Maksimum kali sehari")}</span>
+                          <input className="input" inputMode="numeric" value={pdLim} onChange={(e) => setPdLim(e.target.value)} />
+                          <span className="text-xs text-muted-fg">1–10</span>
+                        </label>
+                      </div>
+                    </>
+                  )}
+                  <p className="text-xs text-muted-fg">{t("Pada hari promosi TikTok turunkan ROI target dan naikkan bajet secara automatik; bajet kembali ke asal setiap hari. Hari biasa ikut Auto bajet.")}</p>
                 </>
               )}
             </>
@@ -728,7 +854,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                   </p>
                   {pv.protection.reason && <p className="text-xs">{pv.protection.reason}</p>}
                   <p className="text-xs">{t("Jika ROI hari ini jatuh bawah 90% target, TikTok tidak akan beri kredit untuk hari ini.")}</p>
-                  {pv.protection.rehearsal && <p className="text-xs opacity-80">{t("Mod ujian: kiraan dari latihan dalam app — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
+                  {pv.protection.rehearsal && <p className="text-xs opacity-80">{t("Mod ujian: perubahan melalui app dikira sebagai latihan — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
                   <label className="flex items-center gap-2 text-xs font-semibold">
                     <input type="checkbox" className="h-4 w-4" checked={ack} onChange={(e) => setAck(e.target.checked)} />
                     {t("Saya faham dan mahu teruskan")}
@@ -819,7 +945,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
             <>
               <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
               {!noForm && (
-                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget") && !rec) || (sessionForm && !sessionReady) || !!blockMsg} onClick={submitForm}>
+                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget" || action === "promotion_days") && !rec) || (sessionForm && !sessionReady) || !!blockMsg} onClick={submitForm}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Semak perubahan")}
                 </button>
               )}

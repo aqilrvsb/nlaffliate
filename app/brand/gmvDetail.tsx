@@ -206,7 +206,7 @@ function ProtectionPanel({ c, account }: { c: GmvCampaign; account: GmvAccount |
       {p.state === "active" && account?.days_left != null && account.days_left < 1 && (
         <p className="text-xs font-semibold">{t("Baki hampir habis — jika iklan berhenti kerana baki tidak mencukupi, ROI protection hari itu hilang.")}</p>
       )}
-      {p.rehearsal && <p className="text-xs opacity-80">{t("Mod ujian: kiraan dari latihan dalam app — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
+      {p.rehearsal && <p className="text-xs opacity-80">{t("Mod ujian: perubahan melalui app dikira sebagai latihan — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
       <details className="pt-0.5 text-xs">
         <summary className="cursor-pointer font-semibold">{t("Peraturan TikTok")}</summary>
         <ul className="mt-1 list-disc space-y-0.5 pl-4">

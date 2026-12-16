@@ -4,7 +4,8 @@ import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
 import { protectionDays } from "@/lib/roiProtection";
 import { NO_COUNTS, lostReasons, protectionImpact, type ProtChange, type ProtCounts } from "@/lib/roiProtectionRules";
-import { SESSION_ACTIONS, planSession, verifySessions, type SessionAction } from "@/lib/adsSession";
+import { SESSION_ACTIONS, accountTz, planSession, verifySessions, type SessionAction } from "@/lib/adsSession";
+import { localParts } from "@/lib/roiProtection";
 
 /**
  * GMV Max campaign actions for "Run Iklan GMV": the fresh "before" state of a campaign, validation,
@@ -15,13 +16,43 @@ import { SESSION_ACTIONS, planSession, verifySessions, type SessionAction } from
  *   budget_roi  POST /campaign/gmv_max/update/  budget (account currency) and/or roas_bid (1 decimal)
  *   rename      POST /campaign/gmv_max/update/  campaign_name
  *   auto_budget POST /campaign/gmv_max/update/  auto_budget { enabled, 50–300 %, 1–10 times }
+ *   promotion_days POST /campaign/gmv_max/update/  promotion_days { is_enabled, auto_schedule_enabled (TikTok Shop
+ *               promotion days), custom_schedule_list ≤50 × {start_date, end_date} (account time zone; TikTok ends
+ *               at 00:00 of end_date, so the UI's inclusive "Hingga" + 1 day), roas_bid_multiplier 90/80/70,
+ *               budget_increase_percentage 50–300, increase_limit 1–10 }
  *   creative    POST /campaign/gmv_max/creative/update/  REMOVE / ADD one video (status shows after ~20 min)
  *
  * statusRequest() is the one place that builds on/off/delete. We never send campaign-level
  * custom_anchor_video_list (sunset 15 Jan 2027) — creatives go through creative/update only.
  */
-export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "creative" | SessionAction;
-export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget", "creative", ...SESSION_ACTIONS];
+export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "promotion_days" | "creative" | SessionAction;
+export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget", "promotion_days", "creative", ...SESSION_ACTIONS];
+
+/** Promotion days, normalised for the UI: custom ranges have an inclusive end date. */
+export type PromoDays = {
+  is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[];
+  roas_bid_multiplier: number | null; budget_increase_percentage: number | null; increase_limit: number | null;
+};
+const DATE_RX = /^\d{4}-\d{2}-\d{2}$/;
+const shiftDay = (day: string, n: number) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const intOrNull = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+/** TikTok's promotion_days object → PromoDays (null when TikTok sent none). */
+function readPromoDays(p: any): PromoDays | null {
+  if (!p || typeof p !== "object") return null;
+  const custom = (Array.isArray(p.custom_schedule_list) ? p.custom_schedule_list : [])
+    .map((r: any) => ({ start: String(r?.start_date ?? r?.start_time ?? "").slice(0, 10), end: String(r?.end_date ?? r?.end_time ?? "").slice(0, 10) }))
+    .filter((r: { start: string; end: string }) => DATE_RX.test(r.start) && DATE_RX.test(r.end))
+    .map((r: { start: string; end: string }) => ({ start: r.start, end: r.end > r.start ? shiftDay(r.end, -1) : r.end }));
+  return {
+    is_enabled: !!p.is_enabled, auto_schedule_enabled: !!p.auto_schedule_enabled, custom,
+    roas_bid_multiplier: intOrNull(p.roas_bid_multiplier), budget_increase_percentage: intOrNull(p.budget_increase_percentage),
+    increase_limit: intOrNull(p.increase_limit),
+  };
+}
 
 /** Creative statuses that count as "running" (spending or about to). */
 const RUNNING = new Set(["DELIVERING", "LEARNING", "IN_QUEUE"]);
@@ -31,6 +62,7 @@ export type CampaignState = {
   name: string; status: string; type: "LIVE" | "PRODUCT"; currency: string;
   budget: number | null; roas_bid: number | null; bid_type: string | null;
   auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
+  promotion_days: PromoDays | null;
   source: "tiktok" | "synced" | "demo";
   /** TikTok's own "eligible for ROI protection" flag (only when read live from TikTok). */
   roi_protection: boolean | null;
@@ -65,7 +97,7 @@ export async function campaignState(bid: number, adv: string, cid: string): Prom
         campaign_id: cid, advertiser_id: adv, store_id: row.store_id, name: row.campaign_name ?? cid,
         status: row.operation_status ?? "UNKNOWN", type: row.promotion_type === "PRODUCT" ? "PRODUCT" : "LIVE",
         currency: row.currency, budget: row.bid_type === "NO_BID" ? row.mdb : row.trb, roas_bid: row.roas_bid,
-        bid_type: row.bid_type, auto_budget: null, source: conn.demo ? "demo" : "synced", roi_protection: null,
+        bid_type: row.bid_type, auto_budget: null, promotion_days: null, source: conn.demo ? "demo" : "synced", roi_protection: null,
       }
     : null;
   if (conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return synced;
@@ -87,6 +119,7 @@ export async function campaignState(bid: number, adv: string, cid: string): Prom
         budget_increase_percentage: ab.budget_increase_percentage == null ? null : Number(ab.budget_increase_percentage),
         increase_limit: ab.increase_limit == null ? null : Number(ab.increase_limit),
       } : null,
+      promotion_days: readPromoDays(d.promotion_days),
       source: "tiktok",
       roi_protection: typeof d.roi_protection_enabled === "boolean" ? d.roi_protection_enabled : null,
     };
@@ -209,6 +242,48 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
       body: { ...base, auto_budget: ab }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
   }
 
+  if (action === "promotion_days") {
+    if (s.bid_type === "NO_BID") throw new Error("Hari promosi hanya untuk kempen dengan ROI target (bukan max delivery).");
+    const on = !!value?.is_enabled;
+    let after: PromoDays = { is_enabled: false, auto_schedule_enabled: false, custom: [], roas_bid_multiplier: null, budget_increase_percentage: null, increase_limit: null };
+    let pd: Record<string, unknown> = { is_enabled: false };
+    if (on) {
+      const auto = value?.auto_schedule_enabled !== false;
+      const mult = Number(value?.roas_bid_multiplier ?? 90);
+      const pct = Number(value?.budget_increase_percentage);
+      const lim = Number(value?.increase_limit);
+      if (![90, 80, 70].includes(mult)) throw new Error("Penurunan ROI target mesti 10%, 20% atau 30%.");
+      if (!Number.isInteger(pct) || pct < 50 || pct > 300) throw new Error("Peratus kenaikan bajet mesti 50–300%.");
+      if (!Number.isInteger(lim) || lim < 1 || lim > 10) throw new Error("Had kenaikan mesti 1–10 kali sehari.");
+      const raw: any[] = Array.isArray(value?.custom) ? value.custom : [];
+      if (raw.length > 50) throw new Error("Maksimum 50 julat tarikh promosi.");
+      const today = localParts(new Date(), await accountTz(bid, adv)).day;
+      const ranges = raw.map((r) => ({ start: String(r?.start ?? ""), end: String(r?.end ?? "") }));
+      for (const r of ranges) {
+        if (!DATE_RX.test(r.start) || !DATE_RX.test(r.end) || Number.isNaN(Date.parse(r.start)) || Number.isNaN(Date.parse(r.end)))
+          throw new Error("Tarikh promosi tidak sah.");
+        if (r.start > r.end) throw new Error("Tarikh mula promosi mesti sebelum atau sama dengan tarikh tamat.");
+        if (r.start < today) throw new Error("Tarikh promosi tidak boleh sebelum hari ini (zon waktu akaun iklan).");
+      }
+      ranges.sort((a, b) => (a.start < b.start ? -1 : 1));
+      for (let i = 1; i < ranges.length; i++) if (ranges[i].start <= ranges[i - 1].end) throw new Error("Tarikh promosi bertindih.");
+      if (!auto && !ranges.length) throw new Error("Tambah sekurang-kurangnya satu tarikh promosi, atau guna hari promosi TikTok Shop.");
+      after = { is_enabled: true, auto_schedule_enabled: auto, custom: ranges, roas_bid_multiplier: mult, budget_increase_percentage: pct, increase_limit: lim };
+      pd = { is_enabled: true, auto_schedule_enabled: auto, roas_bid_multiplier: mult, budget_increase_percentage: pct, increase_limit: lim };
+      // TikTok ends a custom range at 00:00 of end_date: send the day after the last promotion day.
+      if (ranges.length) pd.custom_schedule_list = ranges.map((r) => ({ start_date: r.start, end_date: shiftDay(r.end, 1) }));
+      warnings.push("Pada hari promosi, TikTok menurunkan ROI target dan menaikkan bajet harian secara automatik; bajet kembali ke asal setiap hari.");
+      warnings.push("Kredit ROI protection pada hari promosi dikira ikut ROI target hari promosi.");
+      if (auto) warnings.push("Hari promosi TikTok Shop (cth 11.11, 12.12) ditetapkan oleh TikTok.");
+      warnings.push("Pastikan baki akaun iklan mencukupi untuk kenaikan bajet automatik.");
+    } else {
+      warnings.push("Hari promosi dimatikan — ROI target dan bajet tidak berubah pada hari promosi.");
+    }
+    if (s.promotion_days && JSON.stringify(s.promotion_days) === JSON.stringify(after)) throw new Error("Tetapan sama seperti sekarang.");
+    return { before: { promotion_days: s.promotion_days ?? "—" }, after: { promotion_days: after }, warnings, path: "/campaign/gmv_max/update/",
+      body: { ...base, promotion_days: pd }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
+  }
+
   if (action === "budget_roi") {
     const body: Record<string, unknown> = { ...base };
     const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
@@ -313,5 +388,5 @@ export async function verifyCampaign(token: string, adv: string, cid: string, ac
     return c ? { operation_status: c.operation_status, secondary_status: c.secondary_status ?? null } : { operation_status: "DELETE?" };
   }
   const d = await ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } });
-  return { campaign_name: d.campaign_name, budget: d.budget, roas_bid: d.roas_bid, auto_budget: d.auto_budget ?? null };
+  return { campaign_name: d.campaign_name, budget: d.budget, roas_bid: d.roas_bid, auto_budget: d.auto_budget ?? null, promotion_days: d.promotion_days ?? null };
 }

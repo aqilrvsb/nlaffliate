@@ -26,7 +26,7 @@ const STATUS: Record<string, [string, string]> = {
   error: ["Gagal", "bg-danger/10 text-danger"], blocked: ["Disekat", "bg-slate-100 text-slate-700"],
 };
 const ACTION: Record<string, string> = {
-  status: "Status", delete: "Padam", budget_roi: "Bajet & ROI", rename: "Nama", auto_budget: "Auto bajet", control_toggle: "Suis kawalan iklan",
+  status: "Status", delete: "Padam", budget_roi: "Bajet & ROI", rename: "Nama", auto_budget: "Auto bajet", promotion_days: "Hari promosi", control_toggle: "Suis kawalan iklan",
 };
 const scopeCell = (v: boolean | null) =>
   v == null ? <span className="text-muted-fg">belum disemak</span>

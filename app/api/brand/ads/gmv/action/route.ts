@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     const counts = prot.days.get(cid)?.counts ?? NO_COUNTS;
     return NextResponse.json({
       state: { name: s.name, type: s.type, status: s.status, budget: s.budget, roas_bid: s.roas_bid, bid_type: s.bid_type,
-        currency: s.currency, auto_budget: s.auto_budget, source: s.source, roi_protection: s.roi_protection },
+        currency: s.currency, auto_budget: s.auto_budget, promotion_days: s.promotion_days, source: s.source, roi_protection: s.roi_protection },
       recommend: rec, roi_changes_today: counts.changes, protection: { counts, rehearsal: prot.rehearsal },
       gate: await writeGate(bid, "gmv_max"),
     });

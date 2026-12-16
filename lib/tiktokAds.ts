@@ -99,7 +99,16 @@ export class TikTokError extends Error {
   }
 }
 
-type TtOpts = { token?: string; method?: "GET" | "POST"; query?: Record<string, unknown>; body?: unknown; timeoutMs?: number };
+type TtOpts = {
+  token?: string; method?: "GET" | "POST"; query?: Record<string, unknown>; body?: unknown; timeoutMs?: number;
+  /** Read bare integers of 16+ digits as strings (JS numbers lose digits past 2^53, e.g. 19-digit scope ids). */
+  bigIntSafe?: boolean;
+};
+
+/** JSON.parse that keeps 16+ digit bare integers exact by quoting them first. */
+function parseBigIntSafe(text: string): any {
+  return JSON.parse(text.replace(/([:[,]\s*)(-?\d{16,})(?=\s*[,\]}])/g, '$1"$2"'));
+}
 
 export async function ttFetch(path: string, opts: TtOpts = {}): Promise<any> {
   return (await ttFetchMeta(path, opts)).data;
@@ -128,7 +137,9 @@ export async function ttFetchMeta(path: string, opts: TtOpts = {}): Promise<{ da
         signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
         cache: "no-store",
       });
-      const json: any = await res.json().catch(() => null);
+      const json: any = opts.bigIntSafe
+        ? await res.text().then(parseBigIntSafe).catch(() => null)
+        : await res.json().catch(() => null);
       if (isRateLimit(res.status, json?.code, json?.message))
         return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")) };
       if (!json) throw new TikTokError(`TikTok HTTP ${res.status}`, res.status);
@@ -147,6 +158,7 @@ export async function exchangeAuthCode(authCode: string): Promise<{
 }> {
   const d = await ttFetch("/oauth2/access_token/", {
     method: "POST",
+    bigIntSafe: true, // scope ids are 19-digit numbers: keep every digit
     body: {
       app_id: process.env.TIKTOK_ADS_APP_ID,
       secret: process.env.TIKTOK_ADS_SECRET,
@@ -157,7 +169,7 @@ export async function exchangeAuthCode(authCode: string): Promise<{
   return {
     access_token: String(d.access_token),
     advertiser_ids: Array.isArray(d.advertiser_ids) ? d.advertiser_ids.map(String) : [],
-    scope: Array.isArray(d.scope) ? d.scope.join(",") : String(d.scope ?? ""),
+    scope: Array.isArray(d.scope) ? d.scope.map(String).join(",") : String(d.scope ?? ""),
   };
 }
 

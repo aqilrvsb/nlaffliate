@@ -718,15 +718,15 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                       </fieldset>
                       <div className="space-y-1.5">
                         {pdRanges.map((r, i) => (
-                          <div key={i} className="flex flex-wrap items-end gap-2">
-                            <label className="block min-w-0 flex-1 basis-32">
+                          <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
+                            <label className="block min-w-0">
                               <span className="label">{t("Dari")}</span>
-                              <input type="date" className="input" value={r.start}
+                              <input type="date" className="input !px-2" value={r.start}
                                 onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, start: e.target.value, end: x.end || e.target.value } : x)))} />
                             </label>
-                            <label className="block min-w-0 flex-1 basis-32">
+                            <label className="block min-w-0">
                               <span className="label">{t("Hingga (termasuk)")}</span>
-                              <input type="date" className="input" value={r.end} min={r.start || undefined}
+                              <input type="date" className="input !px-2" value={r.end} min={r.start || undefined}
                                 onChange={(e) => setPdRanges((l) => l.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)))} />
                             </label>
                             <button type="button" className="btn-ghost !px-2.5 !py-2" aria-label={t("Buang tarikh")}

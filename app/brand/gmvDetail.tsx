@@ -191,6 +191,9 @@ function ProtectionPanel({ c, account }: { c: GmvCampaign; account: GmvAccount |
       {p.state !== "not_covered" && (
         <p className="text-xs">{t("Perubahan ROI hari ini: {n}", { n: p.counts.changes })}</p>
       )}
+      {!!p.external && (
+        <p className="text-xs">{t("Termasuk {n} perubahan terus di TikTok Ads Manager hari ini (dari log perubahan TikTok).", { n: p.external })}</p>
+      )}
       {p.credit && (
         <p className="text-xs font-semibold">
           {t("Anggaran kredit hari ini: {v}", { v: fmtRM(p.credit.amount) })}{" "}
@@ -213,7 +216,7 @@ function ProtectionPanel({ c, account }: { c: GmvCampaign; account: GmvAccount |
           <li>{t("Kredit hanya jika ROI hari itu di bawah 90% target dan lebih 20 pesanan.")}</li>
           <li>{t("Max Delivery, Creative Boost dan Viewer Boost tidak dilindungi.")}</li>
           <li>{t("Hari dikira ikut zon waktu akaun iklan ({tz}).", { tz: p.tz })}</li>
-          <li>{t("Hanya perubahan melalui app ini dikira — perubahan terus di TikTok Ads Manager belum dikira.")}</li>
+          <li>{t("Perubahan melalui app ini dan perubahan terus di TikTok Ads Manager (dari log perubahan TikTok, dikemas kini setiap ~10 minit) dikira.")}</li>
         </ul>
         <a href={HELP_ROI} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 font-semibold underline">
           {t("Baca di TikTok Help")}<ExternalLink className="h-3 w-3" aria-hidden="true" />

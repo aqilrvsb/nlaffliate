@@ -839,6 +839,40 @@ type AuditRow = {
   action: string; before: any; after: any; mode: string; status: string; response_code: number | null;
   response_message: string | null; request_id: string | null;
 };
+/** A change TikTok's change log saw made outside this app (TikTok Ads Manager or another tool). */
+type ExtRow = {
+  id: number; at: string; at_local: string; object_type: string | null; object_id: string | null; campaign_id: string | null;
+  campaign_name: string | null; section: string | null; operator: string | null; source: string | null;
+  action: string | null; field: string | null; before: string | null; after: string | null; kind: string;
+};
+function extLabel(e: ExtRow, t: TFn) {
+  const m: Record<string, string> = {
+    roi: t("ROI target diubah"), budget: t("Bajet diubah"), pause: t("Dijeda"), enable: t("Diaktifkan"),
+    delete: t("Dipadam"), create: t("Dicipta"),
+  };
+  return m[e.kind] ?? e.section ?? e.field ?? t("Perubahan");
+}
+function ExtItem({ e }: { e: ExtRow }) {
+  const t = useT();
+  const target = e.campaign_name ?? (e.object_id ? `${e.object_type ?? ""} ${e.object_id}`.trim() : null);
+  return (
+    <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs">
+      <p className="flex flex-wrap items-center gap-1.5">
+        <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-900">{t("Di luar app")}</span>
+        <b className="text-ink">{extLabel(e, t)}</b>
+        {target && <span className="pv text-ink">· {target}</span>}
+      </p>
+      {(e.before != null || e.after != null) && (
+        <p className="mt-0.5 break-words text-ink">{e.field ? `${e.field}: ` : ""}{e.before ?? "—"} → {e.after ?? "—"}</p>
+      )}
+      <p className="mt-0.5 text-muted-fg">
+        {e.at} · <span className="pv">{e.operator ?? "—"}</span>{e.source && <> · {e.source}</>}
+        {" "}<span className="text-[10px] opacity-70">TikTok change log</span>
+      </p>
+    </div>
+  );
+}
+
 function AuditStatus({ s }: { s: string }) {
   const t = useT();
   const m: Record<string, [string, string]> = {
@@ -862,7 +896,15 @@ export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey:
   const t = useT();
   const tx = useText();
   const [open, setOpen] = useState(false);
-  const { data, loading, error, reload } = useJson<{ rows: AuditRow[] }>(open ? `/api/brand/ads/audit?platform=${platform}&k=${reloadKey}` : null);
+  const { data, loading, error, reload } = useJson<{ rows: AuditRow[]; external?: ExtRow[] }>(open ? `/api/brand/ads/audit?platform=${platform}&k=${reloadKey}` : null);
+  const items = useMemo(() => {
+    if (!data) return [];
+    const list: ({ k: string; at: string; r: AuditRow; e?: undefined } | { k: string; at: string; e: ExtRow; r?: undefined })[] = [
+      ...data.rows.map((r) => ({ k: `a${r.id}`, at: r.at, r })),
+      ...(data.external ?? []).map((e) => ({ k: `t${e.id}`, at: e.at, e })),
+    ];
+    return list.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0)).slice(0, 120);
+  }, [data]);
   return (
     <details className="glass rounded-2xl p-4" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary className="flex cursor-pointer items-center gap-2 font-bold text-ink">
@@ -871,11 +913,11 @@ export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey:
       <div className="mt-3">
         {open && loading && !data && <Loading />}
         {open && error && <ErrorBox text={error} retry={reload} />}
-        {data && !data.rows.length && <p className="text-sm text-muted-fg">{t("Belum ada perubahan.")}</p>}
-        {data && data.rows.length > 0 && (
+        {data && !items.length && <p className="text-sm text-muted-fg">{t("Belum ada perubahan.")}</p>}
+        {data && items.length > 0 && (
           <div className="space-y-2">
-            {data.rows.slice(0, 100).map((r) => (
-              <div key={r.id} className="rounded-lg border border-line bg-white/60 px-3 py-2 text-xs">
+            {items.map(({ k, r, e }) => e ? <ExtItem key={k} e={e} /> : r && (
+              <div key={k} className="rounded-lg border border-line bg-white/60 px-3 py-2 text-xs">
                 <p className="flex flex-wrap items-center gap-1.5">
                   <AuditStatus s={r.status} />
                   <b className="text-ink">{actionLabel(r.action, t)}</b>
@@ -898,6 +940,44 @@ export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey:
   );
 }
 
+/* ── TikTok change log (changes made outside this app) ──────────── */
+
+type ClSync = { state: "fresh" | "pending" | "done" | "none" | "error"; note: string | null; updated_at: string | null; added: number };
+
+/** On open: ask the server to bring TikTok's change log up to date; while TikTok prepares the file, ask again (max ~40 s). */
+function useChangelogSync(onNew: () => void): ClSync | null {
+  const [s, setS] = useState<ClSync | null>(null);
+  useEffect(() => {
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let tries = 0;
+    const run = async () => {
+      try {
+        const r = await fetch("/api/brand/ads/gmv/changelog", { method: "POST" });
+        const j = (await r.json().catch(() => null)) as ClSync | null;
+        if (stop || !j || !r.ok) return;
+        setS(j);
+        if (j.state === "pending" && tries++ < 8) timer = setTimeout(run, 5000);
+        else if (j.added > 0) onNew();
+      } catch {
+        /* the note simply stays as it was */
+      }
+    };
+    run();
+    return () => { stop = true; if (timer) clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return s;
+}
+
+function ChangelogNote({ s }: { s: ClSync }) {
+  const t = useT();
+  if (s.state === "pending") return <Note>{t("Membaca log perubahan TikTok…")}</Note>;
+  if (s.note) return <Note>{s.note}</Note>;
+  if (!s.updated_at) return null;
+  return <Note>{t("Log perubahan TikTok dikemas kini {at} — perubahan terus di TikTok Ads Manager turut dikira dalam ROI protection.", { at: s.updated_at })}</Note>;
+}
+
 /* ── The tab ────────────────────────────────────────────────────── */
 
 export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
@@ -909,6 +989,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const [modal, setModal] = useState<{ c: GmvCampaign; a: Action; creative?: CreativePick; session?: SessionPick } | null>(null);
   const [histKey, setHistKey] = useState(0);
   const [creating, setCreating] = useState(false);
+  const clog = useChangelogSync(() => { reload(); setHistKey((k) => k + 1); });
 
   // Default: campaigns that are on or spent in the last 7 days (old paused ones behind "Tunjuk semua").
   const { campaigns, hidden } = useMemo(() => {
@@ -959,6 +1040,9 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
               title={!can ? t("Kawalan iklan dikunci") : t("Cipta kempen GMV Max baharu")}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Kempen baharu")}
             </button>
+            {!can && (
+              <p className="w-full text-right text-xs text-muted-fg">{t("Kempen baharu dikunci — lihat sebabnya pada kad di atas.")}</p>
+            )}
           </div>
 
           {(hidden > 0 || showAll) && (
@@ -995,6 +1079,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
             );
           })}
           <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap ~10 minit.")}</Note>
+          {clog && <ChangelogNote s={clog} />}
         </>
       )}
 

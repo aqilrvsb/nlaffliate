@@ -33,6 +33,8 @@ export type ProtStatus = {
   credit: { amount: number; roi: number; target: number; orders: number } | null;
   /** Counts come from rehearsals (dry_run), not real TikTok changes. */
   rehearsal: boolean;
+  /** Of today's changes, how many came from TikTok's change log (made outside this app). */
+  external?: number;
   tz: string;
 };
 

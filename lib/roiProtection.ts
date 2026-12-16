@@ -3,12 +3,14 @@ import { adsWriteMode } from "@/lib/adsWrite";
 import { NO_COUNTS, type ProtCounts } from "@/lib/roiProtectionRules";
 
 /**
- * Today's ROI-protection counters per GMV Max campaign, from our own audit log (ads_write_audit).
+ * Today's ROI-protection counters per GMV Max campaign, from our own audit log (ads_write_audit)
+ * plus TikTok's change log (ads_tt_changelog, lib/adsChangelog.ts): changes made directly in TikTok
+ * Ads Manager or by another tool. Our own app's entries in TikTok's log are skipped (already counted).
  * "Today" is the ad account's time zone (TikTok's rule), falling back to Malaysia time.
- * In dry_run the counters come from rehearsals (nothing reached TikTok) — callers label that.
- * Changes made directly in TikTok Ads Manager are not in our log and are not counted here.
+ * In dry_run the app counters come from rehearsals (nothing reached TikTok) — callers label that;
+ * TikTok's log is always real.
  */
-export type ProtDay = { counts: ProtCounts; lastRoiChange: string | null; calmUntil: string | null; tz: string; today: string };
+export type ProtDay = { counts: ProtCounts; lastRoiChange: string | null; calmUntil: string | null; tz: string; today: string; external: number };
 
 const FALLBACK_TZ = "Asia/Kuala_Lumpur";
 
@@ -59,24 +61,42 @@ export async function protectionDays(bid: number, campaignId: string | null): Pr
     )
     .all<{ object_id: string; advertiser_id: string | null; action: string; at: Date | string; b: string | null; a: string | null; op: string | null }>(
       bid, status, campaignId, campaignId);
+  const ext = await db
+    .prepare(
+      `SELECT campaign_id AS object_id, advertiser_id, kind, at, before_num::text AS b, after_num::text AS a
+         FROM ads_tt_changelog
+        WHERE brand_user_id = ? AND NOT ours AND campaign_id IS NOT NULL AND kind IN ('roi', 'pause', 'delete')
+          AND at > now() - interval '4 days' AND (?::text IS NULL OR campaign_id = ?::text)`
+    )
+    .all<{ object_id: string; advertiser_id: string; kind: string; at: Date | string; b: string | null; a: string | null }>(bid, campaignId, campaignId);
+  // One timeline: our app's changes and TikTok's log, oldest first.
+  const events = [
+    ...rows.map((r) => ({ ...r, ext: false })),
+    ...ext.map((r) => ({
+      object_id: r.object_id, advertiser_id: r.advertiser_id, at: r.at, b: r.b, a: r.a, ext: true,
+      action: r.kind === "roi" ? "budget_roi" : r.kind === "pause" ? "status" : "delete", op: r.kind === "pause" ? "DISABLE" : null,
+    })),
+  ].sort((x, y) => new Date(x.at).getTime() - new Date(y.at).getTime());
   const days = new Map<string, ProtDay>();
-  for (const r of rows) {
+  for (const r of events) {
     const tz = tzOf(r.advertiser_id ?? "");
     const today = localParts(new Date(), tz).day;
     const at = localParts(new Date(r.at), tz);
     let d = days.get(r.object_id);
-    if (!d) { d = { counts: { ...NO_COUNTS }, lastRoiChange: null, calmUntil: null, tz, today }; days.set(r.object_id, d); }
-    const roiChange = r.action === "budget_roi" && r.a != null && r.a !== r.b;
+    if (!d) { d = { counts: { ...NO_COUNTS }, lastRoiChange: null, calmUntil: null, tz, today, external: 0 }; days.set(r.object_id, d); }
+    // TikTok's log may not say the new value: still a change.
+    const roiChange = r.action === "budget_roi" && (r.ext || (r.a != null && r.a !== r.b));
     if (roiChange) {
       // Best practice: leave a new ROI target for 3 days so TikTok can re-learn.
       d.lastRoiChange = `${at.day} ${at.time}`;
       d.calmUntil = plusDays(at.day, 3);
     }
     if (at.day !== today) continue;
+    if (r.ext) d.external += 1;
     if (roiChange) {
       const before = r.b == null ? null : Number(r.b);
-      const after = Number(r.a);
-      const raise = before != null && Number.isFinite(before) && after > before;
+      const after = r.a == null ? NaN : Number(r.a);
+      const raise = before != null && Number.isFinite(before) && Number.isFinite(after) && after > before;
       d.counts = { ...d.counts, changes: d.counts.changes + 1, raises: d.counts.raises + (raise ? 1 : 0), lowers: d.counts.lowers + (raise ? 0 : 1) };
     } else if (r.action === "status" && r.op === "DISABLE") {
       d.counts = { ...d.counts, paused: true };

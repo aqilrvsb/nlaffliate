@@ -84,7 +84,7 @@ export const GROUPS: Record<string, Group> = {
 const ADS_WRITE_RX = /\/(create|update|delete|appeal)\/$/;
 const groupOf = (api: TtApi, endpoint: string): string | null =>
   api === "ads" && endpoint === "/gmv_max/report/get/" ? "ads:report"
-    : api === "ads" && ADS_WRITE_RX.test(endpoint) ? "ads:write"
+    : api === "ads" && ADS_WRITE_RX.test(endpoint) && !endpoint.startsWith("/changelog/") ? "ads:write"
     : api === "ads" ? "ads:other"
     : api === "shop" && endpoint.startsWith("/analytics/") ? "shop:analytics" : null;
 

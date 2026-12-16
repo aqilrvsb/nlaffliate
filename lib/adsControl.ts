@@ -329,12 +329,15 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
   for (const c of byCamp.values()) {
     const d = prot.days.get(c.campaign_id);
     c.roi_changes_today = d?.counts.changes ?? 0;
-    c.protection = protectionStatus({
-      type: c.type, bidType: c.bid_type, status: c.status, roasBid: c.roas_bid,
-      counts: d?.counts ?? NO_COUNTS, lastRoiChange: d?.lastRoiChange ?? null, calmUntil: d?.calmUntil ?? null,
-      rehearsal: prot.rehearsal, tz: d?.tz ?? prot.tzOf(c.advertiser_id),
-      today: { cost: c.today.spend, gmv: c.today.gmv, orders: c.orders_today },
-    });
+    c.protection = {
+      ...protectionStatus({
+        type: c.type, bidType: c.bid_type, status: c.status, roasBid: c.roas_bid,
+        counts: d?.counts ?? NO_COUNTS, lastRoiChange: d?.lastRoiChange ?? null, calmUntil: d?.calmUntil ?? null,
+        rehearsal: prot.rehearsal, tz: d?.tz ?? prot.tzOf(c.advertiser_id),
+        today: { cost: c.today.spend, gmv: c.today.gmv, orders: c.orders_today },
+      }),
+      external: d?.external ?? 0,
+    };
   }
 
   const accounts = await buildAccounts(bid, conn, links, spend7ByAdv);

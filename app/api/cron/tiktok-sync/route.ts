@@ -213,14 +213,38 @@ async function workRepair(t0: number): Promise<JobResult[]> {
     const remaining = 50_000 - (Date.now() - t0);
     if (remaining < 15_000) break;
     const s = Date.now();
-    const r: { ok: boolean; skipped?: boolean; error?: string } = await syncBrand(bid, Math.min(40_000, remaining - 4_000), "repair")
+    const before = await weeksDone(bid);
+    const r: { ok: boolean; skipped?: boolean; error?: string } = await syncBrand(bid, Math.min(34_000, remaining - 10_000), "repair")
       .catch((e) => ({ ok: false, error: String(e?.message || e) }));
     if (r.skipped) continue;
     const ms = Date.now() - s;
     await logRun(bid, "repair", 0, null, ms, r.ok, r.error);
     out.push({ brand: bid, source: "repair", ok: r.ok, ms, error: r.error });
+    // A week just finished: re-check its spend at once (Semakan Data turns green when it worked).
+    const after = await weeksDone(bid);
+    if (after && before && after.weeks > before.weeks && after.prev) {
+      const left = 50_000 - (Date.now() - t0);
+      if (left > 12_000) {
+        const to = after.prev.to < after.job_to ? after.prev.to : after.job_to;
+        await runSpendRecon(bid, after.prev.from, to, left - 4_000).catch(() => null);
+      }
+    }
   }
   return out;
+}
+
+/** Weeks a brand's open/last repair job has finished, and the range of the last one. */
+async function weeksDone(bid: number) {
+  const r = await db
+    .prepare(
+      `SELECT weeks_done, to_char(cursor - 7, 'YYYY-MM-DD') AS f, to_char(cursor - 1, 'YYYY-MM-DD') AS t,
+              to_char(to_date, 'YYYY-MM-DD') AS job_to
+         FROM tiktok_repair_jobs WHERE brand_user_id = ? ORDER BY id DESC LIMIT 1`
+    )
+    .get<{ weeks_done: number; f: string | null; t: string | null; job_to: string }>(bid)
+    .catch(() => null);
+  if (!r) return null;
+  return { weeks: Number(r.weeks_done) || 0, job_to: r.job_to, prev: r.f && r.t ? { from: r.f, to: r.t } : null };
 }
 
 /** Daily spend check (admin "Semakan Data"), dispatcher only, sync priority: a few brands per slot. */

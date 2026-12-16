@@ -16,8 +16,9 @@ import { flushApiCalls, withTtContext } from "@/lib/ttLimit";
  * Off = |ours − TikTok| > 2 % of TikTok AND > RM20. Status:
  *   ok   — not off;
  *   warn — off, but explained: a LIVE day whose 7-day window is fine; a brand total whose gap is
- *          the spend the Affiliate tab leaves out on purpose (product cards, spend not matched to an account);
- *   bad  — off and not explained.
+ *          the spend the Affiliate tab leaves out on purpose (product cards, spend not matched to an
+ *          account) plus day-edge LIVE differences, while every per-account check of that day passes;
+ *   bad  — off and not explained (a brand total: some per-account check of that day is red).
  * Rows are kept 30 days after they were checked. Brands never see this.
  */
 type Kind = "live_day" | "live_7d" | "product_day" | "total_day";
@@ -138,6 +139,7 @@ export async function runSpendRecon(bid: number, from: string, to: string, budge
     .prepare("SELECT shop_id FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
     .get<{ shop_id: string }>(bid);
   if (!error && shop) {
+    const dayBad = new Set(out.filter((o) => o.status === "bad" && o.kind !== "live_day").map((o) => o.stat_date));
     for (const d of span) {
       if (Date.now() > hardEnd - 3_000) { error = "masa tamat (jumlah brand)"; break; }
       const tk = tkTotal.get(d) ?? 0;
@@ -162,11 +164,14 @@ export async function runSpendRecon(bid: number, from: string, to: string, budge
       const videoUnmatched = rep.spend_unmatched || 0;
       const liveMatched = Math.max(0, ours - (videos - videoUnmatched));
       const liveUnmatched = Math.max(0, roomsAll - liveMatched);
-      const explained = ours + card + videoUnmatched + liveUnmatched;
+      // tk − (rooms + creatives): what the per-account LIVE / product rows of the day already show.
+      const dataDiff = tk - roomsAll - (card + videos);
       out.push({
         advertiser_id: "", store_id: "", stat_date: d, kind: "total_day", ours, tiktok: tk,
-        status: !off(ours, tk) ? "ok" : off(explained, tk) ? "bad" : "warn",
-        detail: { product_card: r2(card), video_unmatched: r2(videoUnmatched), live_unmatched: r2(liveUnmatched) },
+        status: !off(ours, tk) ? "ok" : dayBad.has(d) ? "bad" : "warn",
+        detail: {
+          product_card: r2(card), video_unmatched: r2(videoUnmatched), live_unmatched: r2(liveUnmatched), data_diff: r2(dataDiff),
+        },
       });
     }
   }

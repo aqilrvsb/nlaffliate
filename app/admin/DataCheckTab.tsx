@@ -8,7 +8,7 @@ type Row = {
   brand_user_id: number; brand: string; staff_id: string | null; advertiser_id: string; advertiser_name: string | null;
   stat_date: string; kind: "live_day" | "live_7d" | "product_day" | "total_day";
   ours: number; tiktok: number; diff: number; pct: number | null; status: "ok" | "warn" | "bad";
-  detail: { product_card?: number; video_unmatched?: number; live_unmatched?: number } | null; checked_at: string;
+  detail: { product_card?: number; video_unmatched?: number; live_unmatched?: number; data_diff?: number } | null; checked_at: string;
 };
 type Run = { brand_user_id: number; brand: string; last_run_at: string | null; error: string | null };
 
@@ -28,7 +28,8 @@ const PAGE = 100;
 function note(r: Row): string {
   if (r.kind === "total_day" && r.detail) {
     const d = r.detail;
-    return `Tidak dikira dalam tab Affiliate: kad produk ${fmtRM(d.product_card ?? 0)} · video tanpa akaun ${fmtRM(d.video_unmatched ?? 0)} · room tanpa padanan LIVE ${fmtRM(d.live_unmatched ?? 0)}`;
+    const base = `Tidak dikira dalam tab Affiliate: kad produk ${fmtRM(d.product_card ?? 0)} · video tanpa akaun ${fmtRM(d.video_unmatched ?? 0)} · room tanpa padanan LIVE ${fmtRM(d.live_unmatched ?? 0)}`;
+    return d.data_diff ? `${base} · beza data akaun (lihat baris LIVE/produk) ${fmtRM(d.data_diff)}` : base;
   }
   if (r.kind === "live_day" && r.status === "warn") return "Beza sehari sahaja — jumlah 7 hari sepadan (LIVE melintasi tengah malam).";
   return "";

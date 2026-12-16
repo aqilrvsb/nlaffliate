@@ -163,9 +163,11 @@ function ProtectionPanel({ c, account }: { c: GmvCampaign; account: GmvAccount |
       : { Icon: ShieldOff, tone: "border-slate-200 bg-slate-50 text-slate-800", label: t("Tidak dilindungi") };
   return (
     <div className={`space-y-1 rounded-xl border px-3 py-2.5 text-sm ${head.tone}`}>
-      <p className="flex flex-wrap items-center gap-1.5 font-extrabold">
-        <head.Icon className="h-4 w-4 shrink-0" aria-hidden="true" />{t("Perlindungan ROI")}: {head.label}
-        <span className="text-[10px] font-normal opacity-70">ROI protection</span>
+      <p className="flex items-start gap-1.5 font-extrabold">
+        <head.Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0">
+          {t("Perlindungan ROI")}: {head.label} <span className="text-[10px] font-normal opacity-70">ROI protection</span>
+        </span>
       </p>
       {p.reasons.map((r) => <p key={r} className="text-xs">• {t(r)}</p>)}
       {p.hint && <p className="text-xs">{t(p.hint)}</p>}

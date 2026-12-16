@@ -218,16 +218,18 @@ function MetricList({ m, cur, card }: { m: SpCrMetric | undefined; cur: string; 
     [t("Kos/penukaran"), m.cpa == null ? "—" : money(m.cpa, cur)],
   ];
   if (m.plays) {
-    items.push([t("Tonton 2s / 6s"), `${pct1(ratio(m.v2s, m.plays))} / ${pct1(ratio(m.v6s, m.plays))}`]);
+    items.push([t("Tonton 2s"), pct1(ratio(m.v2s, m.plays))]);
+    items.push([t("Tonton 6s"), pct1(ratio(m.v6s, m.plays))]);
     items.push([t("Tonton habis"), pct1(ratio(m.p100, m.plays))]);
   }
   if (!card) return <VideoStats items={items} />;
+  // Cards can be ~200px wide on a phone (nested in campaign + ad group): small labels, short values.
   return (
-    <dl className="grid grid-cols-1 gap-y-0.5 text-xs sm:grid-cols-2 sm:gap-x-3 sm:gap-y-1.5">
+    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
       {items.map(([k, v]) => (
-        <div key={k} className="flex min-w-0 items-baseline justify-between gap-2 sm:block">
-          <dt className="truncate text-muted-fg sm:text-[10px] sm:uppercase">{k}</dt>
-          <dd className="shrink-0 font-semibold tabular-nums text-ink sm:truncate">{v}</dd>
+        <div key={k} className="min-w-0">
+          <dt className="truncate text-[10px] uppercase text-muted-fg">{k}</dt>
+          <dd className="truncate font-semibold tabular-nums text-ink">{v}</dd>
         </div>
       ))}
     </dl>
@@ -328,9 +330,9 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
               const kind = cr.tiktok_item_id ? t("Post TikTok") : cr.video_id ? t("Video") : (cr.images?.length ?? 0) > 1 ? t("Karusel") : t("Gambar");
               const openIt = () => (play ? setOpen({ v: play.v, m, note: play.note }) : imgs.length ? setOpen({ images: imgs, title: cr.label, m }) : null);
               return (
-                <div key={cr.material_id || cr.label} className="flex min-w-0 flex-row overflow-hidden rounded-lg border border-line bg-white sm:flex-col">
+                <div key={cr.material_id || cr.label} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-white">
                   <button type="button" onClick={openIt} disabled={!play && !imgs.length}
-                    className="group relative flex aspect-[9/16] w-28 shrink-0 items-center justify-center self-start overflow-hidden bg-gradient-to-b from-slate-700 to-slate-900 text-white disabled:cursor-default sm:max-h-64 sm:w-full sm:self-auto">
+                    className="group relative flex h-44 w-full shrink-0 items-center justify-center overflow-hidden bg-gradient-to-b from-slate-700 to-slate-900 text-white disabled:cursor-default sm:aspect-[9/16] sm:h-auto sm:max-h-64">
                     {cover && <img src={cover} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />}
                     {!cover && extra?.demo && (
                       <span aria-hidden="true" className="absolute inset-0 flex items-end bg-gradient-to-br from-primary/80 via-fuchsia-600/70 to-slate-900 p-2">

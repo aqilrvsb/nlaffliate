@@ -6,7 +6,7 @@ import {
   TrendingUp, Users, ShoppingBag, UserRound, Bot, Check, ExternalLink,
   Loader2, KeyRound, Clock, AlertTriangle, CalendarDays, Timer,
   LayoutDashboard, Package, Boxes, Link2, Trash2, Plus, AlertCircle, BarChart3, MessageCircle,
-  Tag, Search, UserCheck, UserX, Menu, LogOut, Settings, X, Radio, Crown, Pencil, Phone, Send, Building2,
+  Tag, Search, UserCheck, UserX, Menu, LogOut, Settings, X, Radio, Crown, Pencil, Phone, Send, Building2, ShieldCheck,
 } from "lucide-react";
 import Link from "next/link";
 import type { SessionUser } from "@/lib/session";
@@ -22,6 +22,7 @@ import ProductsTab from "./ProductsTab";
 import AdminBrandsTab from "./BrandsTab";
 import BrandUsersTab from "./BrandUsersTab";
 import SamplesTab from "./SamplesTab";
+import DataCheckTab from "./DataCheckTab";
 import AdminReportingTab, { type AdminLive, type AdminLink } from "./ReportingTab";
 import DateRangeFilter from "@/components/DateRangeFilter";
 import Pagination from "@/components/Pagination";
@@ -66,6 +67,7 @@ const ADMIN_TABS = [
   { key: "product",   label: "Product",            icon: Package },
   { key: "reporting", label: "Reporting Affiliate", icon: BarChart3 },
   { key: "sample",    label: "Sample",             icon: Boxes },
+  { key: "datacheck", label: "Semakan Data",       icon: ShieldCheck },
 ] as const;
 
 export default function AdminDashboard({
@@ -103,6 +105,14 @@ export default function AdminDashboard({
     router.refresh();
   }
   const [navOpen, setNavOpen] = useState(false);
+  // Red badge on "Semakan Data": spend-check rows that need a look (lib/spendRecon.ts).
+  const [checkBadge, setCheckBadge] = useState(0);
+  useEffect(() => {
+    fetch("/api/admin/data-check?count=1", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setCheckBadge(Number(d?.count) || 0))
+      .catch(() => null);
+  }, []);
 
   function goTab(key: string) {
     router.push(key === "overview" ? "/admin" : `/admin?tab=${key}`);
@@ -257,7 +267,11 @@ export default function AdminDashboard({
                     on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"
                   }`}>
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {t.label}
+                  <span className="min-w-0 flex-1 truncate text-left">{t.label}</span>
+                  {t.key === "datacheck" && checkBadge > 0 && (
+                    <span className="rounded-full bg-danger px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
+                      title={`${checkBadge} baris perlu disemak`}>{checkBadge > 99 ? "99+" : checkBadge}</span>
+                  )}
                 </button>
               );
             })}
@@ -314,6 +328,7 @@ export default function AdminDashboard({
       {tab === "brandacc" && <BrandUsersTab />}
       {tab === "product" && <ProductsTab />}
       {tab === "sample" && <SamplesTab />}
+      {tab === "datacheck" && <DataCheckTab />}
       {tab === "reporting" && (
         <AdminReportingTab affiliates={affiliates}
           rows={rows as unknown as AdminLive[]} links={links} />

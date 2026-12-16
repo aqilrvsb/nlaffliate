@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { flushApiCalls, pruneRateTables } from "@/lib/ttLimit";
 import { getSetting } from "@/lib/settings";
 import { repairDue, syncBrand } from "@/lib/tiktokSync";
+import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
@@ -16,7 +17,8 @@ export const maxDuration = 60;
  *   (none)      every 10 min — full sync of every connected brand (GMV Max ads + TikTok Shop)
  *   ?live=1     every 2 min  — brands with a LIVE on air: today's LIVEs (LIVE Sekarang)
  *   ?history=1  every 10 min — creative checks + the 90-day back-fill of new connections; between
- *               01:00 and 07:00 MYT the dispatcher also runs one week of each open repair job
+ *               01:00 and 07:00 MYT the dispatcher also runs one week of each open repair job,
+ *               and from 08:30 MYT the daily spend check of each brand (lib/spendRecon.ts)
  *
  * Scale-out: the call that pg_cron makes is the dispatcher. It counts the due work and starts
  * up to MAX_WORKERS-1 extra workers (the same URL with &worker=N, same secret), each its own
@@ -221,6 +223,23 @@ async function workRepair(t0: number): Promise<JobResult[]> {
   return out;
 }
 
+/** Daily spend check (admin "Semakan Data"), dispatcher only, sync priority: a few brands per slot. */
+async function workRecon(t0: number): Promise<JobResult[]> {
+  const out: JobResult[] = [];
+  for (const bid of await reconDue().catch(() => [] as number[])) {
+    const remaining = 50_000 - (Date.now() - t0);
+    if (remaining < 20_000) break;
+    const s = Date.now();
+    const { from, to } = reconWindow();
+    const r = await runSpendRecon(bid, from, to, Math.min(35_000, remaining - 5_000))
+      .catch((e) => ({ rows: 0, error: String(e?.message || e).slice(0, 200) }));
+    const ms = Date.now() - s;
+    await logRun(bid, "recon", 0, null, ms, !r.error, r.error);
+    out.push({ brand: bid, source: "recon", ok: !r.error, ms, error: r.error });
+  }
+  return out;
+}
+
 async function handle(req: Request) {
   const auth = req.headers.get("authorization") || "";
   const given = auth.replace(/^Bearer\s+/i, "").trim();
@@ -260,7 +279,7 @@ async function handle(req: Request) {
   }
 
   // Night repair goes first in the dispatcher's history slot: the history pass fills whatever time it gets.
-  const results = kind === "history" && !isWorker ? await workRepair(t0) : [];
+  const results = kind === "history" && !isWorker ? [...(await workRepair(t0)), ...(await workRecon(t0))] : [];
   results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0)));
   if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   const others = await Promise.all(spawned);

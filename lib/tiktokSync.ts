@@ -5,6 +5,7 @@ import { refreshAdAccounts, type AccountsResult } from "@/lib/adsAccounts";
 import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours } from "@/lib/fx";
 import { durationToSeconds } from "@/lib/format";
 import { withTtContext, type TtLane } from "@/lib/ttLimit";
+import { getSetting, setSetting } from "@/lib/settings";
 import {
   TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
   listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, windows, ymd,
@@ -206,8 +207,18 @@ async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from
   return rows;
 }
 
-/** Whether TikTok honoured sort_field on the room report (per warm instance). */
+/**
+ * Whether TikTok honours sort_field on the room report. Proven once (a page of spenders in falling
+ * order, then zeros), it is kept in settings so every instance trusts it — then an all-zero first page
+ * (no room spent in the window yet) also ends the paging.
+ */
 let roomSort: "unknown" | "on" | "off" = "unknown";
+let roomSortRead = 0;
+async function loadRoomSort() {
+  if (roomSort !== "unknown" || Date.now() - roomSortRead < 300_000) return;
+  roomSortRead = Date.now();
+  if ((await getSetting("tt_room_sort").catch(() => null)) === "on") roomSort = "on";
+}
 const isZeroRoom = (r: any) => {
   const m = r?.metrics ?? {};
   return !num(m.cost) && !num(m.gross_revenue) && !num(m.orders) && !num(m.live_views);
@@ -229,6 +240,7 @@ async function pullRooms(
     filtering: { campaign_ids: [cid] },
   };
   let list: any[];
+  if (earlyStop) await loadRoomSort();
   if (earlyStop && roomSort !== "off") {
     // TikTok answers EVERY room the campaign ever had (outside the window with zeros): 4,000+ rooms
     // = 5 pages for a big shop, every 2 minutes. Sorted by cost (high → low), the rooms that spent in
@@ -241,7 +253,10 @@ async function pullRooms(
         const tail = page.length > 0 && isZeroRoom(page[page.length - 1]);
         // Proof the sort is honoured: spenders first, in falling order, zeros after. Until seen,
         // every page is read (an all-zero first page proves nothing).
-        if (sorted && tail && !isZeroRoom(page[0])) roomSort = "on";
+        if (sorted && tail && !isZeroRoom(page[0]) && roomSort !== "on") {
+          roomSort = "on";
+          setSetting("tt_room_sort", "on").catch(() => null);
+        }
         return sorted && tail && roomSort === "on";
       });
     } catch (e) {
@@ -697,14 +712,16 @@ async function linkActivity(bid: number, today: string): Promise<Map<string, Act
                     AND NOT d.demo AND d.promotion_type = 'LIVE' AND d.stat_date >= ?::date - 1 AND d.cost > 0) AS spend1,
          EXISTS (SELECT 1 FROM tiktok_live_rooms r
                   WHERE r.brand_user_id = l.brand_user_id AND r.advertiser_id = l.advertiser_id AND r.store_id = l.store_id
-                    AND NOT r.demo AND r.live_status = 'ONGOING' AND r.launched_at >= ?::date - 1) AS ongoing,
+                    AND NOT r.demo AND r.live_status = 'ONGOING' AND r.launched_at >= ?::date - 1
+                    AND r.launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours') AS ongoing,
          EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d
                    JOIN tiktok_shop_lives s ON s.brand_user_id = d.brand_user_id
                     AND lower(ltrim(s.creator_username, '@')) = lower(ltrim(d.tt_account_name, '@'))
                   WHERE d.brand_user_id = l.brand_user_id AND d.advertiser_id = l.advertiser_id AND d.store_id = l.store_id
                     AND NOT d.demo AND d.promotion_type = 'LIVE' AND d.tt_account_name IS NOT NULL
                     AND d.stat_date >= ?::date - 90
-                    AND NOT s.demo AND s.ended_at IS NULL AND s.stat_date >= ?::date - 1) AS shop_live
+                    AND NOT s.demo AND s.ended_at IS NULL AND s.stat_date >= ?::date - 1
+                    AND s.started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours') AS shop_live
          FROM tiktok_ads_links l
         WHERE l.brand_user_id = ? AND l.selected AND l.store_id <> ''`
     )

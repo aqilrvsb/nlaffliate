@@ -83,13 +83,15 @@ export async function brandsOnAir(): Promise<number[]> {
   const rows = await db
     .prepare(
       // Least recently pulled first, so with many brands on air nobody waits behind the same few.
+      // A LIVE "on air" for over 12 h is a row whose end TikTok never sent us: not on air.
       `SELECT a.brand_user_id FROM (
          SELECT brand_user_id FROM tiktok_live_rooms
           WHERE NOT demo AND live_status = 'ONGOING'
-            AND launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
+            AND launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours'
          UNION
          SELECT brand_user_id FROM tiktok_shop_lives
-          WHERE NOT demo AND ended_at IS NULL AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1) a
+          WHERE NOT demo AND ended_at IS NULL AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
+            AND started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours') a
        LEFT JOIN brand_live_pulls p USING (brand_user_id)
        ORDER BY p.pulled_at NULLS FIRST`
     )

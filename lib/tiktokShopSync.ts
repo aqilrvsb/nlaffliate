@@ -357,9 +357,21 @@ async function syncShopReal(
 
   // 1c) Today's LIVE list, every run: TikTok lists today's sessions intraday (numbers
   //     are provisional and settle T+1 through the recent window below).
+  //     A LIVE that started yesterday and has no end yet is only in yesterday's list: read that too
+  //     while one is open, or it stays "on air" (and the brand polled every 2 min) until the 3-hourly window.
+  const openYest = await db
+    .prepare(
+      `SELECT 1 AS x FROM tiktok_shop_lives
+        WHERE brand_user_id = ? AND shop_id = ? AND NOT demo AND ended_at IS NULL AND stat_date = ?::date LIMIT 1`
+    )
+    .get(bid, c.shopId, addDays(today, -1))
+    .catch(() => null);
   for (const t of ACCOUNT_TYPES) {
     const r = await step(c, `live ${t}`, () => getShopLives(c.token, c.cipher, today, addDays(today, 1), t, 2)).catch(() => null);
     if (r) await putLives(c.bid, false, r.sessions.map((s) => mapLive(s, c.shopId, t)).filter((x): x is Row => !!x));
+    if (!openYest) continue;
+    const y = await step(c, `live ${t} (semalam)`, () => getShopLives(c.token, c.cipher, addDays(today, -1), today, t, 2)).catch(() => null);
+    if (y) await putLives(c.bid, false, y.sessions.map((s) => mapLive(s, c.shopId, t)).filter((x): x is Row => !!x));
   }
 
   // "live" (LIVE Sekarang refresh / 2-minute on-air pass): today's total + LIVE list only.

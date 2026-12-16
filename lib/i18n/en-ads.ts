@@ -726,4 +726,8 @@ export const EN_ADS: Record<string, string> = {
   "Dijeda oleh TikTok sendiri — biasanya baki akaun habis, produk / kedai tidak layak, atau iklan ditolak semakan.": "Paused by TikTok itself — usually the account balance ran out, the product / shop isn't eligible, or an ad failed review.",
   "Dijeda serentak di TikTok Ads Manager oleh {op}.": "Paused together in TikTok Ads Manager by {op}.",
   "Kemungkinan Growth Reinvestment — TikTok menjeda kempen manual yang bersaing dengan GMV Max untuk produk yang sama. Semak di TikTok Ads Manager.": "Likely Growth Reinvestment — TikTok paused manual campaigns competing with GMV Max for the same products. Check in TikTok Ads Manager.",
+  // M7 program pauses
+  "{n} kempen GMV Max dijeda pada hari yang sama": "{n} GMV Max campaigns paused on the same day",
+  "Kemungkinan Growth Reinvestment — TikTok menjeda kempen GMV Max yang anda cipta apabila kedai dimasukkan ke program ini. Lihat Radar Growth Reinvestment di tab Overall untuk cara keluar.":
+    "Possibly Growth Reinvestment — TikTok pauses the GMV Max campaigns you created when a shop is enrolled in this program. See the Growth Reinvestment radar in the Overall tab for how to opt out.",
 };

@@ -10,11 +10,14 @@ import { makeT, type TFn } from "@/lib/i18n";
  *   paused         a GMV Max campaign was paused outside this app (TikTok itself, or a person)
  *   manual_paused  2+ non-GMV-Max (manual) campaigns paused within 30 minutes of each other —
  *                  possibly Growth Reinvestment / GMV Max taking over the same products
+ *   program_paused 2+ of the brand's own GMV Max campaigns paused by TikTok (not a person) on the
+ *                  same Malaysia day — possibly enrolled in Growth Reinvestment (M7); replaces
+ *                  those campaigns' single "paused" items
  *
  * Read only. The cause is a best guess from the change log's Operator / Source / field text
  * ("kemungkinan"), never a fact we invent; the raw TikTok words are shown in small grey text.
  */
-export type SelfChangeKind = "budget_up" | "paused" | "manual_paused";
+export type SelfChangeKind = "budget_up" | "paused" | "manual_paused" | "program_paused";
 export type SelfChange = {
   key: string; kind: SelfChangeKind; at: string; at_label: string; advertiser_id: string;
   campaign_id: string | null; campaign_name: string | null;
@@ -26,7 +29,7 @@ export type SelfChange = {
 type Row = {
   id: number; at: string; at_label: string; advertiser_id: string; object_type: string | null; object_id: string | null;
   campaign_id: string | null; operator: string | null; source: string | null; section: string | null; field: string | null;
-  before: string | null; after: string | null; kind: string; campaign_name: string | null;
+  before: string | null; after: string | null; kind: string; campaign_name: string | null; day: string;
 };
 
 const num = (s: string | null) => {
@@ -48,6 +51,7 @@ export async function selfChanges(bid: number, t: TFn = makeT("bm")): Promise<Se
   const rows = await db
     .prepare(
       `SELECT c.id, c.at::text AS at, to_char(c.at AT TIME ZONE 'Asia/Kuala_Lumpur', 'DD/MM HH24:MI') AS at_label, c.advertiser_id,
+              to_char(c.at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') AS day,
               c.object_type, c.object_id, c.campaign_id, c.operator, c.source, c.section, c.field, c.before, c.after, c.kind,
               (SELECT d.campaign_name FROM tiktok_gmv_campaign_daily d
                 WHERE d.brand_user_id = c.brand_user_id AND d.campaign_id = c.campaign_id ORDER BY d.stat_date DESC LIMIT 1) AS campaign_name
@@ -82,6 +86,23 @@ export async function selfChanges(bid: number, t: TFn = makeT("bm")): Promise<Se
     }
   }
 
+  // The brand's own GMV Max campaigns paused by TikTok on the same day: one grouped item instead.
+  for (const day of new Set(rows.map((r) => r.day))) {
+    const hit = rows.filter((r) => r.day === day && r.kind === "pause" && r.campaign_id && whoOf(r) !== "person");
+    const ids = new Set(hit.map((r) => r.campaign_id));
+    if (ids.size < 2) continue;
+    const drop = new Set(hit.map((r) => `p${r.id}`));
+    for (let i = out.length - 1; i >= 0; i--) if (drop.has(out[i].key)) out.splice(i, 1);
+    const last = hit[0];
+    out.push({
+      key: `g${last.id}`, kind: "program_paused", campaign_id: null,
+      campaign_name: [...new Set(hit.map((r) => r.campaign_name || r.campaign_id))].slice(0, 4).join(", "),
+      before: null, after: null, pct: null, count: ids.size, who: "system",
+      cause: t("Kemungkinan Growth Reinvestment — TikTok menjeda kempen GMV Max yang anda cipta apabila kedai dimasukkan ke program ini. Lihat Radar Growth Reinvestment di tab Overall untuk cara keluar."),
+      ...base(last),
+    });
+  }
+
   // Manual (non-GMV-Max) campaigns paused close together: one item per burst of 2+.
   const manual = rows
     .filter((r) => r.kind === "pause" && !r.campaign_id && /campaign/i.test(r.object_type ?? "") && r.object_id)
@@ -110,4 +131,32 @@ export async function selfChanges(bid: number, t: TFn = makeT("bm")): Promise<Se
   flush();
 
   return out.sort((x, y) => (x.at < y.at ? 1 : -1)).slice(0, 20);
+}
+
+export type ProgramPause = { day: string; day_label: string; count: number; campaigns: string[]; raw: string };
+
+/** M7: days on which TikTok (not a person, not this app) paused 2+ of the brand's own GMV Max campaigns. */
+export async function programPauses(bid: number, days: number): Promise<ProgramPause[]> {
+  const rows = await db
+    .prepare(
+      `SELECT c.campaign_id, c.operator, c.source, c.section, c.field,
+              to_char(c.at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') AS day,
+              (SELECT d.campaign_name FROM tiktok_gmv_campaign_daily d
+                WHERE d.brand_user_id = c.brand_user_id AND d.campaign_id = c.campaign_id ORDER BY d.stat_date DESC LIMIT 1) AS campaign_name
+         FROM ads_tt_changelog c
+        WHERE c.brand_user_id = ? AND NOT c.ours AND c.kind = 'pause' AND c.campaign_id IS NOT NULL
+          AND c.at >= now() - make_interval(days => ?)
+        ORDER BY c.at DESC LIMIT 1000`
+    )
+    .all<{ campaign_id: string; operator: string | null; source: string | null; section: string | null; field: string | null; day: string; campaign_name: string | null }>(bid, days);
+  const byDay = new Map<string, typeof rows>();
+  for (const r of rows) if (whoOf(r) !== "person") byDay.set(r.day, [...(byDay.get(r.day) ?? []), r]);
+  const out: ProgramPause[] = [];
+  for (const [day, list] of byDay) {
+    const names = new Map(list.map((r) => [r.campaign_id, r.campaign_name || r.campaign_id]));
+    if (names.size < 2) continue;
+    out.push({ day, day_label: `${day.slice(8, 10)}/${day.slice(5, 7)}`, count: names.size, campaigns: [...names.values()].slice(0, 6),
+      raw: [list[0].operator, list[0].source].filter(Boolean).join(" · ") });
+  }
+  return out.sort((a, b) => (a.day < b.day ? 1 : -1));
 }

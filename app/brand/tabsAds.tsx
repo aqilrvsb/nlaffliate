@@ -1160,6 +1160,7 @@ function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
   const head = (i: SelfChange) =>
     i.kind === "budget_up" ? (i.pct != null ? t("Bajet naik +{p}%", { p: i.pct }) : t("Bajet naik"))
       : i.kind === "paused" ? t("Dijeda")
+      : i.kind === "program_paused" ? t("{n} kempen GMV Max dijeda pada hari yang sama", { n: i.count })
       : t("{n} kempen manual dijeda serentak", { n: i.count });
   return (
     <section className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950" aria-label={t("Diubah di luar app ini")}>

@@ -1,8 +1,9 @@
 "use client";
 
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { Wallet, TrendingUp, Gauge, ShoppingBag, Eye, Layers, Search, Megaphone, Store, PackageSearch, AlertTriangle } from "lucide-react";
-import { fmtNum, fmtRM } from "@/lib/format";
+import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
+import type { GrowthRadar } from "@/lib/growthRadar";
 import { useT } from "@/lib/lang";
 import {
   type Base, type Col, type Prev, type TimeWin, Approx, DataTable, Frame, Kpi, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
@@ -370,6 +371,7 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
                 : t("Overall iklan = LIVE GMV Max + Product GMV Max (kempen, per hari) dari TikTok Marketing API. GMV seluruh kedai (termasuk organik) di atas datang dari TikTok Shop Analytics apabila kedai disambung.")}
             </Note>
             <GmvVsShopPanel from={from} to={to} />
+            <GrowthRadarCard />
           </>
         );
       }}
@@ -484,6 +486,97 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
         {t("GMV Max = jualan yang TikTok kaitkan dengan iklan Product GMV Max (atribusi, ikut harga sebelum diskaun). GMV kedai = semua jualan produk itu dalam Seller Center (iklan, LIVE, organik dan affiliate). Cara kira berbeza, jadi dua angka ini tidak boleh dicampur. Kempen LIVE tidak dipecahkan ikut produk.")}
         {" "}{t("Angka GMV Max berwarna jingga dengan ▲ = lebih tinggi daripada GMV kedai.")}
         {lag && <>{" "}{t("Data produk kedai sehingga {d} (TikTok kemas kini T+1).", { d: dayLabel(lag) })}</>}
+      </Note>
+    </section>
+  );
+}
+
+/** One radar number: value, whether it meets TikTok's condition (red) or not (green), and the limit. */
+function RadarTile({ Icon, label, term, value, bad, state, sub }: {
+  Icon: any; label: string; term?: string; value: string; bad: boolean | null; state: string | null; sub: ReactNode;
+}) {
+  return (
+    <div className="glass min-w-0 rounded-2xl p-4">
+      <p className="flex flex-wrap items-center gap-x-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span>{label}</span>
+        {term && <span className="font-normal normal-case tracking-normal">({term})</span>}
+      </p>
+      <p className="mt-1 break-words text-lg font-extrabold tabular-nums text-ink xl:text-xl">{value}</p>
+      {state && <p className={`text-xs font-semibold ${bad ? "text-red-700" : "text-emerald-700"}`}>{state}</p>}
+      <p className="text-xs text-muted-fg">{sub}</p>
+    </div>
+  );
+}
+
+/**
+ * M7 — Growth Reinvestment radar: the two numbers TikTok uses to auto-enrol a shop (30-day average
+ * daily GMV vs USD 250, ad take rate vs 5%), days on which TikTok paused 2+ of the brand's GMV Max
+ * campaigns, and how to opt out. Always "kemungkinan": there is no API flag for enrolment.
+ */
+function GrowthRadarCard() {
+  const t = useT();
+  const { data: r } = useJson<GrowthRadar>("/api/brand/growth-radar");
+  if (!r || (!r.shop_linked && !r.ads_ready)) return null;
+  const pct = (n: number) => `${n.toFixed(1)}%`;
+  const limit = r.threshold_fixed
+    ? t("Had: USD 250 = {rm} (kadar tetap anda)", { rm: fmtRM(r.threshold_rm) })
+    : t("Had: USD 250 ≈ {rm} (anggaran — tetapkan kadar USD di Profil untuk angka tepat)", { rm: fmtRM(r.threshold_rm) });
+  const open = r.at_risk === true || r.pauses.length > 0;
+  return (
+    <section className="space-y-3" aria-label={t("Radar Growth Reinvestment")}>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 className="pt-1 text-sm font-extrabold text-ink">{t("Radar Growth Reinvestment")}</h2>
+          <p className="text-xs text-muted-fg">{t("30 hari penuh lepas ({f} – {to}) · tidak ikut tarikh di atas", { f: fmtDate(r.from), to: fmtDate(r.to) })}</p>
+        </div>
+        {r.at_risk === true
+          ? <span className="chip bg-red-100 font-semibold text-red-800"><AlertTriangle className="mr-1 h-3.5 w-3.5" aria-hidden="true" />{t("Berisiko auto-enrol pada 15hb ({d})", { d: fmtDate(r.next_enrol) })}</span>
+          : r.at_risk === false
+            ? <span className="chip bg-emerald-100 font-semibold text-emerald-800">{t("Tidak berisiko")}</span>
+            : <span className="chip bg-slate-100 text-slate-700">{t("Belum dapat dinilai")}</span>}
+      </div>
+      <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
+        <RadarTile Icon={Store} label={t("Purata GMV kedai sehari")} value={r.avg_gmv != null ? fmtRM(r.avg_gmv) : "—"}
+          bad={r.gmv_over} state={r.gmv_over == null ? null : r.gmv_over ? t("Melebihi had") : t("Bawah had")}
+          sub={!r.shop_linked ? t("Kedai belum disambung")
+            : <>{limit}{r.shop_days < 30 ? <> · {t("{n} hari data", { n: r.shop_days })}</> : null}</>} />
+        <RadarTile Icon={Gauge} label={t("Kadar iklan")} term="take rate" value={r.take_rate != null ? pct(r.take_rate) : "—"}
+          bad={r.take_under} state={r.take_under == null ? null : r.take_under ? t("Bawah 5%") : t("5% atau lebih")}
+          sub={!r.ads_ready ? t("Akaun iklan GMV Max belum disambung")
+            : r.spend != null && r.shop_gmv != null
+              ? t("Spend GMV Max {s} ÷ GMV kedai {g} · had 5% (3% jika kategori utama elektronik)", { s: fmtRM(r.spend), g: fmtRM(r.shop_gmv) })
+              : t("Perlu data kedai untuk dikira")} />
+      </div>
+      {r.uncounted.length > 0 && (
+        <Note>{t("Spend akaun iklan {c} tidak dikira (tiada kadar tukaran) — kadar iklan sebenar mungkin lebih tinggi.", { c: r.uncounted.join(", ") })}</Note>
+      )}
+      {r.pauses.length > 0 && (
+        <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950" role="note">
+          <p className="flex items-start gap-2 font-semibold">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
+            <span>{t("TikTok menjeda 2+ kempen GMV Max anda pada hari yang sama — kemungkinan kedai dimasukkan ke program.")}</span>
+          </p>
+          <ul className="space-y-1 text-sm">
+            {r.pauses.map((p) => (
+              <li key={p.day} className="rounded-xl border border-amber-200 bg-white/70 px-3 py-2">
+                <b className="tabular-nums">{p.day_label}</b> · {t("{n} kempen", { n: p.count })}: <span className="pv break-words">{p.campaigns.join(", ")}</span>
+                {p.raw && <span className="block text-xs text-muted-fg">{t("Log TikTok: {r}", { r: p.raw })}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <details className="glass rounded-2xl p-4 text-sm" open={open}>
+        <summary className="cursor-pointer font-semibold text-ink">{t("Cara keluar program (opt-out)")}</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-ink">
+          <li>{t("Semak e-mel dan notifikasi Seller Center tentang \"Growth Reinvestment Program\".")}</li>
+          <li>{t("Hubungi Account Manager TikTok Shop anda, atau hantar tiket di Seller Center (Bantuan → Hubungi kami).")}</li>
+          <li>{t("Minta keluar (opt-out) daripada program. TikTok mengambil masa sehingga 15 hari bekerja.")}</li>
+          <li>{t("Selepas diluluskan, hidupkan semula kempen GMV Max anda di tab Run Iklan GMV.")}</li>
+        </ol>
+      </details>
+      <Note>
+        {t("Peraturan TikTok Shop Malaysia (mulai 15 Sep 2026): kedai dengan purata GMV harian 30 hari melebihi USD 250 dan kadar iklan bawah 5% (3% elektronik) boleh dimasukkan secara automatik pada 15hb; 3–5% GMV dilaburkan semula ke kempen GMV Max automatik dan kempen GMV Max sedia ada dijeda. TikTok tiada API untuk status program, jadi radar ini hanya kemungkinan, dikira dari data kedai dan akaun iklan yang disambung.")}
       </Note>
     </section>
   );

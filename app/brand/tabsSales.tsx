@@ -351,7 +351,7 @@ export function OverallTab({ goTab }: { goTab: (k: string) => void }) {
   // No TTAM spend in 90 days: the TTAM columns go (they would only ever be RM0).
   const cols = ttamOn ? allCols : allCols.filter((c) => c.key !== "tc" && c.key !== "tg");
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopOverallSection goTab={goTab} />}>
+    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <><ShopOverallSection goTab={goTab} /><GrowthRadarCard /></>}>
       {(d) => {
         const rows = d.rows ?? [];
         const parts = gmvParts(rows);

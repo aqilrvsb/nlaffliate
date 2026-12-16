@@ -792,4 +792,145 @@ export const EN_ADS: Record<string, string> = {
   "{n} kempen GMV Max dijeda pada hari yang sama": "{n} GMV Max campaigns paused on the same day",
   "Kemungkinan Growth Reinvestment — TikTok menjeda kempen GMV Max yang anda cipta apabila kedai dimasukkan ke program ini. Lihat Radar Growth Reinvestment di tab Overall untuk cara keluar.":
     "Possibly Growth Reinvestment — TikTok pauses the GMV Max campaigns you created when a shop is enrolled in this program. See the Growth Reinvestment radar in the Overall tab for how to opt out.",
+  // H6 "Kenapa tak spend?"
+  "Kenapa tak spend?":
+    "Why no spend?",
+  "Spend jauh bawah bajet — semak kenapa.":
+    "Spend is far below the budget — check why.",
+  "Status kempen":
+    "Campaign status",
+  "Jeda oleh TikTok":
+    "Paused by TikTok",
+  "LIVE sedang berjalan?":
+    "LIVE on air?",
+  "Mata wang":
+    "Currency",
+  "Profil → Tukaran Mata Wang":
+    "Profile → Currency exchange",
+  "Buka senarai video":
+    "Open the video list",
+  "Senarai belum dikemas kini — muat semula halaman dahulu.":
+    "The list isn't updated yet — reload the page first.",
+  "Guna cadangan di Bajet & ROI":
+    "Use the suggestion in Budget & ROI",
+  "Semak semula":
+    "Check again",
+  "Menyemak kempen…":
+    "Checking the campaign…",
+  "{n} punca mungkin ditemui (✗ di bawah).":
+    "{n} possible cause(s) found (✗ below).",
+  "Tiada punca jelas — semua yang dapat disemak lulus.":
+    "No clear cause — everything that could be checked passed.",
+  "{n} perkara tak dapat disemak.":
+    "{n} item(s) could not be checked.",
+  "tak dapat semak":
+    "can't check",
+  "Data setakat {t} MYT":
+    "Data as of {t} MYT",
+  "Tiada data tersimpan":
+    "No stored data",
+  "status dibaca terus dari TikTok":
+    "status read live from TikTok",
+  "Semakan peraturan tetap (bukan AI) — tiada perubahan dibuat.":
+    "Fixed-rule check (not AI) — nothing was changed.",
+  "Tidak dapat menyemak kempen sekarang. Cuba lagi sebentar.":
+    "Can't check the campaign right now. Try again shortly.",
+  "Kempen dijeda — iklan tak akan spend sehingga diaktifkan.":
+    "The campaign is paused — it won't spend until enabled.",
+  "Kempen belum bermula — dijadual mula {d} MYT.":
+    "The campaign hasn't started — scheduled to start {d} MYT.",
+  "Kempen sudah tamat pada {d} MYT.":
+    "The campaign ended on {d} MYT.",
+  "Kempen aktif.":
+    "The campaign is active.",
+  "Kempen aktif (dibaca terus dari TikTok).":
+    "The campaign is active (read live from TikTok).",
+  "Kempen aktif (data simpanan — TikTok tak dapat dibaca sekarang).":
+    "The campaign is active (stored data — TikTok couldn't be read right now).",
+  "Tak dapat semak — log perubahan TikTok belum tersedia untuk akaun ini.":
+    "Can't check — TikTok's change log isn't available for this account yet.",
+  "program hari promosi":
+    "the promotion-day program",
+  "bajet automatik":
+    "automatic budget",
+  "sistem TikTok (cth. Growth Reinvestment)":
+    "a TikTok system (e.g. Growth Reinvestment)",
+  "TikTok sendiri menjeda kempen ini hari ini pada {t} ({w}).":
+    "TikTok itself paused this campaign today at {t} ({w}).",
+  "TikTok menjeda kempen ini hari ini pada {t} ({w}) — kini aktif semula, jadi spend hari ini lebih rendah.":
+    "TikTok paused this campaign today at {t} ({w}) — it's active again, so today's spend is lower.",
+  "TikTok menjeda {n} kempen lain brand ini hari ini — kempen ini tidak terlibat.":
+    "TikTok paused {n} other campaigns of this brand today — this campaign wasn't affected.",
+  "Tiada jeda oleh TikTok hari ini.":
+    "No pause by TikTok today.",
+  "Tak dapat semak — akaun TikTok kempen ini belum diketahui.":
+    "Can't check — this campaign's TikTok account isn't known yet.",
+  "@{h} sedang LIVE sekarang.":
+    "@{h} is LIVE now.",
+  "@{h} tidak LIVE sekarang. Iklan LIVE hanya spend bila LIVE berjalan.":
+    "@{h} is not LIVE now. LIVE ads only spend while the LIVE is on.",
+  "Tak dapat semak — data LIVE lama (kemas kini terakhir {t} MYT).":
+    "Can't check — LIVE data is old (last update {t} MYT).",
+  "Tak dapat semak — tiada data LIVE.":
+    "Can't check — no LIVE data.",
+  "Cadangan TikTok bawah pulang modal (≈{be}) — borang akan naikkan ke paras selamat.":
+    "TikTok's suggestion is below break-even (≈{be}) — the form will raise it to a safe level.",
+  "Max Delivery — tiada ROI target yang menyekat spend.":
+    "Max Delivery — no ROI target limiting spend.",
+  "Tak dapat semak ROI target.":
+    "Can't check the ROI target.",
+  "ROI target {v} lebih tinggi dari cadangan TikTok ({r}). Target terlalu tinggi = TikTok kurang tunjuk iklan.":
+    "ROI target {v} is higher than TikTok's suggestion ({r}). Too high a target = TikTok shows the ads less.",
+  "ROI target {v} jauh atas ROI sebenar 7 hari ({a}). TikTok susah capai target ini, jadi spend perlahan.":
+    "ROI target {v} is well above the actual 7-day ROI ({a}). TikTok struggles to reach it, so spend is slow.",
+  "Tak dapat semak — tiada cadangan TikTok tersimpan. Buka Bajet & ROI untuk lihat cadangan.":
+    "Can't check — no stored TikTok suggestion. Open Budget & ROI to see it.",
+  "ROI target {v} munasabah (cadangan TikTok {r}).":
+    "ROI target {v} is reasonable (TikTok suggests {r}).",
+  "ROI target {v} munasabah berbanding ROI sebenar 7 hari ({a}).":
+    "ROI target {v} is reasonable vs the actual 7-day ROI ({a}).",
+  "Tak dapat semak bajet harian.":
+    "Can't check the daily budget.",
+  "Bajet hari ini hampir habis — bajet bukan punca.":
+    "Today's budget is nearly used — the budget isn't the cause.",
+  "Bajet {b} bawah cadangan TikTok ({r}). Bajet kecil hadkan spend.":
+    "Budget {b} is below TikTok's suggestion ({r}). A small budget limits spend.",
+  "Tak dapat semak — tiada cadangan bajet TikTok tersimpan. Buka Bajet & ROI untuk lihat.":
+    "Can't check — no stored TikTok budget suggestion. Open Budget & ROI to see it.",
+  "Bajet {b} cukup (cadangan TikTok {r}).":
+    "Budget {b} is enough (TikTok suggests {r}).",
+  "Tak dapat semak — tiada data video lagi.":
+    "Can't check — no video data yet.",
+  "Tiada video dalam kempen ini.":
+    "No videos in this campaign.",
+  "Semua {n} video telah dibuang dari kempen.":
+    "All {n} videos were removed from the campaign.",
+  "Tiada video sedang berjalan ({n} video, {x} dibuang).":
+    "No video is delivering ({n} videos, {x} removed).",
+  "{a} daripada {n} video sedang berjalan ({x} dibuang).":
+    "{a} of {n} videos delivering ({x} removed).",
+  "{a} daripada {n} video sedang berjalan.":
+    "{a} of {n} videos delivering.",
+  "Fasa belajar sehingga {d} MYT — spend naik turun adalah normal. Tunggu, elak ubah lagi.":
+    "Learning phase until {d} MYT — spend going up and down is normal. Wait and avoid more changes.",
+  "Tidak dalam fasa belajar.":
+    "Not in the learning phase.",
+  "Tak dapat semak — baki perlukan peranan Finance di Business Center.":
+    "Can't check — the balance needs the Finance role in Business Center.",
+  "TikTok tunjuk baki 0 tetapi akaun masih spend (kredit / dana Business Center) — tak dapat semak.":
+    "TikTok shows a 0 balance but the account still spends (credit / Business Center funds) — can't check.",
+  "Baki akaun habis — tambah nilai di TikTok Ads Manager.":
+    "The account balance is empty — top up in TikTok Ads Manager.",
+  "Baki akaun {b} kurang dari bajet harian {d} — tambah nilai di TikTok Ads Manager.":
+    "Account balance {b} is below the daily budget {d} — top up in TikTok Ads Manager.",
+  "Baki akaun {b} (setakat {t} MYT).":
+    "Account balance {b} (as of {t} MYT).",
+  "Baki akaun {b}.":
+    "Account balance {b}.",
+  "Akaun ini guna {c} tanpa kadar tukaran — spend tak dikira dalam RM.":
+    "This account uses {c} with no exchange rate — spend isn't counted in RM.",
+  "Mata wang MYR.":
+    "Currency MYR.",
+  "Mata wang {c} — kadar tukaran ada.":
+    "Currency {c} — exchange rate set.",
 };

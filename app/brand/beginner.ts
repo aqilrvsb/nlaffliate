@@ -12,8 +12,21 @@ export type Advice = {
   text: string;
   vars?: Record<string, string | number>;
   /** The one button that helps (opens the normal confirm flow; nothing is sent by itself). */
-  act?: "budget_roi" | "status";
+  act?: "budget_roi" | "status" | "diagnose";
 };
+
+/**
+ * H6: spend far below the budget → offer "Kenapa tak spend?". Active campaigns only: today under
+ * 20% of the daily budget after 12:00 MYT, or the 7 days under 30% of 7 × budget. A budget with no
+ * RM value (currency without a rate) always offers the check — the currency row explains it.
+ */
+export function lowSpend(c: GmvCampaign, now: number): boolean {
+  if (c.status !== "ENABLE") return false;
+  const b = c.budget_rm;
+  if (b == null || b <= 0) return c.budget != null && c.budget > 0;
+  const hour = new Date(now + 8 * 3600_000).getUTCHours();
+  return (hour >= 12 && c.today.spend < 0.2 * b) || c.d7.spend < 0.3 * 7 * b;
+}
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 /** Break-even + 10 %, rounded UP to one decimal (TikTok takes ROI targets to 1 dp). */

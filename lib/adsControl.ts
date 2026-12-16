@@ -171,7 +171,7 @@ export async function dropCampaignCache(bid: number, adv: string) {
 }
 
 /** Demo balance: about 2–6 days of the account's own spend (BRD-REVIEW / demo brands only). */
-const demoBalance = (adv: string, avg7: number) => {
+export const demoBalance = (adv: string, avg7: number) => {
   let h = 0;
   for (const ch of adv) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return Math.round(avg7 * (0.6 + (h % 55) / 10) * 100) / 100;

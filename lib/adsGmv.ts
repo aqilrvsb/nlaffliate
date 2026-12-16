@@ -66,6 +66,9 @@ export type CampaignState = {
   source: "tiktok" | "synced" | "demo";
   /** TikTok's own "eligible for ROI protection" flag (only when read live from TikTok). */
   roi_protection: boolean | null;
+  /** Schedule (UTC "YYYY-MM-DD HH:mm:ss"), only when read live from TikTok. */
+  schedule_start?: string | null;
+  schedule_end?: string | null;
 };
 
 /** The campaign as TikTok has it now (scope allowing), else our latest synced row. */
@@ -122,6 +125,8 @@ export async function campaignState(bid: number, adv: string, cid: string): Prom
       promotion_days: readPromoDays(d.promotion_days),
       source: "tiktok",
       roi_protection: typeof d.roi_protection_enabled === "boolean" ? d.roi_protection_enabled : null,
+      schedule_start: d.schedule_start_time ? String(d.schedule_start_time) : null,
+      schedule_end: d.schedule_end_time ? String(d.schedule_end_time) : null,
     };
   } catch {
     return synced;

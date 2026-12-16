@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import {
   AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
-  Circle, EyeOff, Hourglass, Lightbulb, Sparkles,
+  Circle, EyeOff, Hourglass, Lightbulb, Sparkles, Stethoscope, Info, HelpCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { fmtRM, fmtNum } from "@/lib/format";
@@ -15,7 +15,8 @@ import { MY_FEES, aovOf, breakEvenRoi, estProfit, type Margin } from "@/lib/marg
 import type { SelfChange } from "@/lib/adsSelfChange";
 import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { Help } from "./help";
-import { advise, fmtMyt, isLearning, safeRoi, type Advice } from "./beginner";
+import { advise, fmtMyt, isLearning, lowSpend, safeRoi, type Advice } from "./beginner";
+import type { DiagFix, DiagKey, DiagResult, DiagRow } from "@/lib/adsDiagnose";
 import { alertDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
 import { CreateWizard } from "./gmvCreate";
@@ -269,7 +270,7 @@ export function actionLabel(a: string, t: TFn) {
 
 function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSession }: {
   c: GmvCampaign; account: GmvAccount | undefined; can: boolean; reloadKey: number;
-  onAction: (c: GmvCampaign, a: Action) => void; onCreative: (c: GmvCampaign, item: CreativePick) => void;
+  onAction: (c: GmvCampaign, a: Action, prefill?: Prefill) => void; onCreative: (c: GmvCampaign, item: CreativePick) => void;
   onSession: (c: GmvCampaign, p: SessionPick) => void;
 }) {
   const t = useT();
@@ -280,6 +281,8 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
   const { beginner } = useContext(Beginner);
   const [adv, setAdv] = useState(false);
   const [tips, setTips] = useState(false);
+  const [diag, setDiag] = useState(false);
+  const low = lowSpend(c, Date.now());
   const mg = margin ? campMargin(margin, c) : null;
   const btn = "btn-ghost !px-2.5 !py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
   const off = !can || c.status === "DELETE";
@@ -351,6 +354,12 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
           <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "budget_roi")}>
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROI")}
           </button>
+          {low && (
+            <button type="button" className={`${btn} ${diag ? "!border-primary !text-primary" : "!border-amber-300 !text-amber-800"}`} aria-expanded={diag}
+              onClick={() => setDiag((v) => !v)}>
+              <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />{t("Kenapa tak spend?")}
+            </button>
+          )}
           {beginner ? (
             <>
               <button type="button" className={`${btn} ${tips ? "!border-primary !text-primary" : ""}`} aria-expanded={tips}
@@ -365,7 +374,13 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSessi
         </div>
       </div>
       {beginner && adv && <div className="mt-2 flex flex-wrap justify-end gap-1.5 border-t border-line/60 pt-2">{advanced}</div>}
-      {beginner && tips && <AdviceBox c={c} margin={margin} off={off} onAct={(a) => onAction(c, a)} />}
+      {beginner && tips && (
+        <AdviceBox c={c} margin={margin} off={off} low={low} onAct={(a) => (a === "diagnose" ? setDiag(true) : onAction(c, a))} />
+      )}
+      {diag && (
+        <DiagnosePanel c={c} off={off} onClose={() => setDiag(false)}
+          onFix={(f, p) => (f === "creatives" ? setOpen(true) : f === "status" || f === "budget_roi" ? onAction(c, f, p) : undefined)} />
+      )}
       <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Bajet harian")}</p>
@@ -489,9 +504,15 @@ const ADVICE_TONE: Record<Advice["tone"], string> = {
 };
 
 /** Rule-based advice for one campaign (app/brand/beginner.ts). Its button only opens the normal confirm flow. */
-function AdviceBox({ c, margin, off, onAct }: { c: GmvCampaign; margin: Margin | null; off: boolean; onAct: (a: "budget_roi" | "status") => void }) {
+function AdviceBox({ c, margin, off, low, onAct }: {
+  c: GmvCampaign; margin: Margin | null; off: boolean; low: boolean; onAct: (a: "budget_roi" | "status" | "diagnose") => void;
+}) {
   const t = useT();
-  const list = advise(c, margin, Date.now(), { money: (n) => money(n, c.currency), rm: fmtRM });
+  const list: Advice[] = [
+    // H6: spend far below the budget → the diagnosis comes first.
+    ...(low ? [{ tone: "warn" as const, text: "Spend jauh bawah bajet — semak kenapa.", act: "diagnose" as const }] : []),
+    ...advise(c, margin, Date.now(), { money: (n) => money(n, c.currency), rm: fmtRM }),
+  ];
   return (
     <div className="mt-2 space-y-1.5" aria-live="polite">
       {list.map((a, i) => (
@@ -499,14 +520,129 @@ function AdviceBox({ c, margin, off, onAct }: { c: GmvCampaign; margin: Margin |
           <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 basis-48">{t(a.text, a.vars)}</span>
           {a.act && (
-            <button type="button" className="btn-ghost !bg-white !px-2.5 !py-1 text-xs" disabled={off} onClick={() => onAct(a.act!)}>
-              {a.act === "status" ? t("Aktifkan") : t("Buka Bajet & ROI")}
+            <button type="button" className="btn-ghost !bg-white !px-2.5 !py-1 text-xs" disabled={off && a.act !== "diagnose"} onClick={() => onAct(a.act!)}>
+              {a.act === "status" ? t("Aktifkan") : a.act === "diagnose" ? t("Kenapa tak spend?") : t("Buka Bajet & ROI")}
             </button>
           )}
         </div>
       ))}
       <p className="text-[11px] text-muted-fg">{t("Cadangan dari peraturan tetap atas angka kempen ini (bukan AI). Setiap perubahan tetap perlu disahkan.")}</p>
     </div>
+  );
+}
+
+/* ── H6 "Kenapa tak spend?" ─────────────────────────────────────── */
+
+type Prefill = { roas_bid: number | null; budget: number | null };
+const DIAG_TITLE: Record<DiagKey, string> = {
+  status: "Status kempen", program: "Jeda oleh TikTok", live: "LIVE sedang berjalan?", roi: "ROI target", budget: "Bajet harian",
+  creatives: "Video kempen", learning: "Fasa belajar", balance: "Baki akaun", currency: "Mata wang",
+};
+const DIAG_ICON: Record<DiagRow["state"], { icon: typeof CheckCircle2; cls: string }> = {
+  ok: { icon: CheckCircle2, cls: "text-emerald-600" },
+  bad: { icon: XCircle, cls: "text-red-600" },
+  info: { icon: Info, cls: "text-sky-600" },
+  unknown: { icon: HelpCircle, cls: "text-slate-400" },
+};
+
+/** Read-only checks of one campaign (lib/adsDiagnose.ts). Its buttons only open the normal confirm flow. */
+function DiagnosePanel({ c, off, onFix, onClose }: {
+  c: GmvCampaign; off: boolean; onFix: (f: DiagFix, prefill?: Prefill) => void; onClose: () => void;
+}) {
+  const t = useT();
+  const tx = useText();
+  const [d, setD] = useState<DiagResult | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let gone = false;
+    (async () => {
+      setBusy(true); setErr("");
+      try {
+        const q = `advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}`;
+        const r = await fetch(`/api/brand/ads/gmv/diagnose?${q}`, { cache: "no-store" });
+        const j = await r.json().catch(() => ({}));
+        if (gone) return;
+        if (!r.ok) throw new Error(typeof j.error === "string" ? tx(j.error) : t("Tidak dapat menyemak kempen sekarang. Cuba lagi sebentar."));
+        setD(j as DiagResult);
+      } catch (e: any) {
+        if (!gone) setErr(e?.message || t("Tidak dapat menyemak kempen sekarang. Cuba lagi sebentar."));
+      } finally {
+        if (!gone) setBusy(false);
+      }
+    })();
+    return () => { gone = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.advertiser_id, c.campaign_id, n]);
+  const bad = d?.rows.filter((r) => r.state === "bad").length ?? 0;
+  const unknown = d?.rows.filter((r) => r.state === "unknown").length ?? 0;
+  const fixBtn = "btn-ghost !bg-white !px-2.5 !py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40";
+  const fix = (r: DiagRow) => {
+    if (!r.fix) return null;
+    if (r.fix === "currency")
+      return <Link href="/profile#currency" className={fixBtn}>{t("Profil → Tukaran Mata Wang")}</Link>;
+    if (r.fix === "creatives")
+      return <button type="button" className={fixBtn} onClick={() => onFix("creatives")}>{t("Buka senarai video")}</button>;
+    // The list still shows the campaign as active: refresh first, so the confirm flow flips the right way.
+    if (r.fix === "status" && c.status === "ENABLE")
+      return <span className="text-[11px] text-muted-fg">{t("Senarai belum dikemas kini — muat semula halaman dahulu.")}</span>;
+    return (
+      <button type="button" className={fixBtn} disabled={off} onClick={() => onFix(r.fix!, r.prefill)}>
+        {r.fix === "status" ? t("Aktifkan") : r.prefill ? t("Guna cadangan di Bajet & ROI") : t("Buka Bajet & ROI")}
+      </button>
+    );
+  };
+  return (
+    <section className="mt-2 rounded-lg border border-line bg-white p-3" aria-live="polite" aria-label={t("Kenapa tak spend?")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+          <Stethoscope className="h-4 w-4 text-primary" aria-hidden="true" />{t("Kenapa tak spend?")}
+        </p>
+        <div className="flex gap-1.5">
+          <button type="button" className={fixBtn} disabled={busy} onClick={() => setN((v) => v + 1)}>
+            <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{t("Semak semula")}
+          </button>
+          <button type="button" className={fixBtn} onClick={onClose} aria-label={t("Tutup")}><X className="h-3.5 w-3.5" aria-hidden="true" /></button>
+        </div>
+      </div>
+      {busy && !d && <p className="mt-2 flex items-center gap-2 text-xs text-muted-fg"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Menyemak kempen…")}</p>}
+      {err && <p className="mt-2 rounded-md bg-red-50 px-2 py-1.5 text-xs text-red-800">{err}</p>}
+      {d && (
+        <>
+          <p className={`mt-1 text-xs font-semibold ${bad ? "text-red-700" : "text-emerald-700"}`}>
+            {bad ? t("{n} punca mungkin ditemui (✗ di bawah).", { n: bad }) : t("Tiada punca jelas — semua yang dapat disemak lulus.")}
+            {unknown > 0 && <span className="font-normal text-muted-fg"> {t("{n} perkara tak dapat disemak.", { n: unknown })}</span>}
+          </p>
+          <ul className="mt-2 divide-y divide-line/60">
+            {d.rows.map((r) => {
+              const I = DIAG_ICON[r.state];
+              // {w} is a BM phrase of its own (who paused) — translated too.
+              const vars = r.vars?.w ? { ...r.vars, w: t(String(r.vars.w)) } : r.vars;
+              return (
+                <li key={r.key} className="flex flex-wrap items-start gap-2 py-2 text-xs">
+                  <I.icon className={`mt-0.5 h-4 w-4 shrink-0 ${I.cls}`} aria-label={r.state === "ok" ? "✓" : r.state === "bad" ? "✗" : r.state === "info" ? "i" : "?"} />
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="font-semibold text-ink">
+                      {t(DIAG_TITLE[r.key])}
+                      {r.state === "unknown" && <span className="chip ml-1.5 bg-slate-100 font-normal text-slate-700">{t("tak dapat semak")}</span>}
+                    </p>
+                    <p className={r.state === "bad" ? "text-red-800" : "text-muted-fg"}><span className="pv">{t(r.text, vars)}</span></p>
+                    {r.note && <p className="text-amber-800">{t(r.note, vars)}</p>}
+                  </div>
+                  {fix(r)}
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-1 text-[11px] text-muted-fg">
+            {d.data_at ? t("Data setakat {t} MYT", { t: d.data_at }) : t("Tiada data tersimpan")}
+            {d.status_fresh ? ` · ${t("status dibaca terus dari TikTok")}` : ""}
+            {` · ${t("Semakan peraturan tetap (bukan AI) — tiada perubahan dibuat.")}`}
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -603,8 +739,11 @@ async function postAction(body: Record<string, unknown>) {
   return { ok: r.ok, d };
 }
 
-function ActionModal({ c, action, creative, session, onClose, onDone }: {
-  c: GmvCampaign; action: Action; creative?: CreativePick; session?: SessionPick; onClose: () => void; onDone: () => void;
+function ActionModal({ c, action, creative, session, prefill, onClose, onDone }: {
+  c: GmvCampaign; action: Action; creative?: CreativePick; session?: SessionPick;
+  /** "Kenapa tak spend?" → Bajet & ROI starts from these values (raised to break-even + 10 % if needed). */
+  prefill?: Prefill;
+  onClose: () => void; onDone: () => void;
 }) {
   const t = useT();
   const tx = useText();
@@ -686,7 +825,8 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
         if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal memuatkan data."));
         setRec(d);
         // Beginner mode: start from TikTok's recommendation (raised to break-even + 10 % if it would lose money).
-        if (beginner && action === "budget_roi" && (d as Rec).recommend) applyRec((d as Rec).recommend!, (d as Rec).state);
+        if (action === "budget_roi" && prefill) applyRec(prefill, (d as Rec).state);
+        else if (beginner && action === "budget_roi" && (d as Rec).recommend) applyRec((d as Rec).recommend!, (d as Rec).state);
         const pd = (d as Rec).state.promotion_days;
         if (pd) {
           setPdOn(pd.is_enabled || !pd.custom.length);
@@ -1436,7 +1576,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const [type, setType] = useState<"ALL" | "LIVE" | "PRODUCT">("ALL");
   const [q, setQ] = useState("");
   const [showAll, setShowAll] = useState(false);
-  const [modal, setModal] = useState<{ c: GmvCampaign; a: Action; creative?: CreativePick; session?: SessionPick } | null>(null);
+  const [modal, setModal] = useState<{ c: GmvCampaign; a: Action; creative?: CreativePick; session?: SessionPick; prefill?: Prefill } | null>(null);
   const [histKey, setHistKey] = useState(0);
   const [creating, setCreating] = useState(false);
   const [createType, setCreateType] = useState<"LIVE" | "PRODUCT" | undefined>(undefined);
@@ -1527,7 +1667,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
                   <div className="space-y-2">
                     {list.map((c) => (
                       <CampaignRow key={c.campaign_id} c={c} account={a} can={can} reloadKey={histKey}
-                        onAction={(c, act) => setModal({ c, a: act })}
+                        onAction={(c, act, prefill) => setModal({ c, a: act, prefill })}
                         onCreative={(c, item) => setModal({ c, a: "creative", creative: item })}
                         onSession={(c, p) => setModal({ c, a: p.op === "create" ? "session_create" : p.op === "update" ? "session_update" : "session_delete", session: p })} />
                     ))}
@@ -1566,7 +1706,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
           onDone={() => { reload(); setHistKey((k) => k + 1); }} />
       )}
       {modal && (
-        <ActionModal c={modal.c} action={modal.a} creative={modal.creative} session={modal.session} onClose={() => setModal(null)}
+        <ActionModal c={modal.c} action={modal.a} creative={modal.creative} session={modal.session} prefill={modal.prefill} onClose={() => setModal(null)}
           onDone={() => { reload(); setHistKey((k) => k + 1); }} />
       )}
     </div>

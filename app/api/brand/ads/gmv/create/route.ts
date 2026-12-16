@@ -7,6 +7,7 @@ import { dropCampaignCache } from "@/lib/adsControl";
 import {
   createContext, listIdentities, listProducts, listStores, newRequestId, planCreate, recommendNew, shopUsage, verifyCreate,
 } from "@/lib/adsCreate";
+import { createProposal, decideAccess } from "@/lib/adsAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ export const maxDuration = 60;
  */
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
   const u = new URL(req.url);
@@ -58,7 +59,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   const me = await getRealSession();
   if (!ctx || !me) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const b = await req.json().catch(() => null);
@@ -70,14 +71,27 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
   }
   const gate = await writeGate(bid, "gmv_max");
+  const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
+    platform: "gmv_max", action: "create", before: plan.before, after: plan.after, currency: plan.ctx.currency,
+  }, t);
+  const warnings = [...plan.warnings.map((w) => t(w)), ...access.notes];
   if (b?.step !== "commit") {
     return NextResponse.json({
-      before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)),
+      before: plan.before, after: plan.after, warnings, access: { decision: access.decision, reason: access.reason },
       request: { path: plan.path, body: plan.body }, gate, recommend: plan.recommend,
       currency: plan.ctx.currency, tz: plan.ctx.tz, source: plan.ctx.source,
     });
   }
   const adv = String(plan.body.advertiser_id);
+  if (access.decision === "deny") return NextResponse.json({ error: access.reason }, { status: 403 });
+  if (access.decision === "proposal") {
+    const pid = await createProposal({
+      bid, marketer: { id: me.id, name: me.name }, platform: "gmv_max", advertiserId: adv, objectType: "campaign", objectId: null,
+      objectName: plan.objectName, action: "create", value: b?.value ?? {}, before: plan.before, after: plan.after, warnings: plan.warnings,
+      reason: access.reason, currency: plan.ctx.currency,
+    });
+    return NextResponse.json({ result: { status: "proposed", proposal_id: pid }, before: plan.before, after: plan.after, warnings });
+  }
   const result = await runWrite({
     bid, platform: "gmv_max",
     actor: { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role },
@@ -87,6 +101,6 @@ export async function POST(req: Request) {
     verify: (token, data) => verifyCreate(token, adv, data),
   });
   if (result.status === "ok") await dropCampaignCache(bid, adv);
-  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)) },
+  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },
     { status: result.status === "error" ? 502 : 200 });
 }

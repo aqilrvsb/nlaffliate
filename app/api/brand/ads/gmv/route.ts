@@ -13,7 +13,7 @@ export const maxDuration = 60;
  */
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   try {
     const onlyAccounts = new URL(req.url).searchParams.get("accounts") === "1";

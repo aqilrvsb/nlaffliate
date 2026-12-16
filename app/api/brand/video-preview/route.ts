@@ -86,7 +86,7 @@ async function preview(bid: number, id: string): Promise<Preview | Miss> {
 
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const id = new URL(req.url).searchParams.get("id") || "";
   if (!/^\d{10,25}$/.test(id)) return NextResponse.json({ error: t("ID video tidak sah.") }, { status: 400 });

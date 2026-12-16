@@ -11,6 +11,7 @@ import { confirmDialog } from "@/lib/swal";
 import { CommissionButton, CommissionSummary } from "@/components/BrandCommission";
 import LiveWaCard from "./LiveWaCard";
 import AdsControlCard from "./AdsControlCard";
+import AdsAccessCard from "./AdsAccessCard";
 
 type ProfileBrand = {
   id: number; name: string; wa_group_url: string | null;
@@ -72,6 +73,7 @@ export default function ProfileSettings({ role }: { role: string }) {
       {(role === "brand" || role === "admin") && <CurrencyCard role={role} />}
       {(role === "brand" || role === "admin") && <LiveWaCard />}
       {(role === "brand" || role === "admin") && <AdsControlCard />}
+      {(role === "brand" || role === "admin") && <AdsAccessCard />}
     </div>
   );
 }

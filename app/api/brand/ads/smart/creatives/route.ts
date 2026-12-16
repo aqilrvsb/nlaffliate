@@ -14,7 +14,7 @@ export const maxDuration = 60;
  */
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const url = new URL(req.url);
   const adv = url.searchParams.get("advertiser_id") ?? "";
@@ -31,7 +31,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const b = await req.json().catch(() => null);
   const adv = typeof b?.advertiser_id === "string" ? b.advertiser_id : "";

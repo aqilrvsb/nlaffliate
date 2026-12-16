@@ -15,7 +15,7 @@ export const maxDuration = 30;
  */
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const u = new URL(req.url);
   const adv = u.searchParams.get("advertiser_id") ?? "";

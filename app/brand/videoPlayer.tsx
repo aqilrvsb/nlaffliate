@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Copy, ExternalLink, Loader2, Play, X, VideoOff } from "lucide-react";
 import { useT } from "@/lib/lang";
 import { toast } from "@/lib/swal";
+import { createPortal } from "react-dom";
 
 export type PlayableVideo = {
   id: string; creator: string | null; title: string | null; duration_secs: number | null;
@@ -280,9 +281,11 @@ export function VideoModal({ v, onClose, children, note }: {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [v, onClose]);
-  if (!v) return null;
+  if (!v || typeof document === "undefined") return null;
   const url = linkOf(v);
-  return (
+  // Portalled to <body>: a .glass card's backdrop-filter makes it the containing block of
+  // position:fixed children, which trapped the overlay inside the card instead of the screen.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={v.title || t("Video TikTok")}
         className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl md:flex-row"
@@ -314,10 +317,11 @@ export function VideoModal({ v, onClose, children, note }: {
               </div>
             </div>
           )}
-          <p className="text-xs text-muted-fg">{note ?? t("Pratonton rasmi TikTok (GMV Max). Video yang bukan post GMV Max dibuka di TikTok.")}</p>
+          {note !== "" && <p className="text-xs text-muted-fg">{note ?? t("Pratonton rasmi TikTok (GMV Max). Video yang bukan post GMV Max dibuka di TikTok.")}</p>}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

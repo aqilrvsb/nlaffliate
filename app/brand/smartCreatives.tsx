@@ -5,6 +5,7 @@ import { Copy, ExternalLink, Eye, ImageIcon, Loader2, Play, X } from "lucide-rea
 import { fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import { toast } from "@/lib/swal";
+import { createPortal } from "react-dom";
 import type { SpAd, SpCreative } from "@/lib/adsSmart";
 import type { SpCrMetric, SpCreativeExtra } from "@/lib/adsSmartCreative";
 import { VideoModal, VideoStats, mmss, type PlayableVideo } from "./videoPlayer";
@@ -22,6 +23,9 @@ export const ttamUrl = (adv: string) => `https://ads.tiktok.com/i18n/dashboard?a
 
 export function TtamLink({ adv }: { adv: string }) {
   const t = useT();
+  if (adv.startsWith("DEMO-")) {
+    return <span className="inline-flex items-center gap-1 text-xs text-muted-fg"><ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t("Buka di TikTok Ads Manager (tiada untuk akaun demo)")}</span>;
+  }
   return (
     <a className="touch-link inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
       href={ttamUrl(adv)} target="_blank" rel="noopener noreferrer">
@@ -247,7 +251,8 @@ function ImageModal({ images, title, onClose, children }: { images: string[]; ti
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  return (
+  if (typeof document === "undefined") return null;
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={title} className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}>
@@ -262,7 +267,8 @@ function ImageModal({ images, title, onClose, children }: { images: string[]; ti
         </div>
         <div className="overflow-y-auto p-3">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -291,7 +297,7 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
 
   const playOf = (cr: SpCreative): { v: PlayableVideo; note: string } | null => {
     const creator = (cr.identity ? extra?.identities[cr.identity.id]?.username : null) ?? identity?.username ?? null;
-    if (extra?.demo) return { v: { id: cr.material_id, creator: null, title: cr.label, duration_secs: null, demo: true }, note: t("Kreatif demo — tiada video sebenar.") };
+    if (extra?.demo) return { v: { id: cr.material_id, creator: null, title: cr.label, duration_secs: null, demo: true }, note: "" };
     if (cr.tiktok_item_id)
       return { v: { id: cr.tiktok_item_id, creator, title: cr.label, duration_secs: null }, note: t("Post TikTok (Spark Ads). Jika tiada pratonton di sini, buka post di TikTok.") };
     if (cr.video_id) {

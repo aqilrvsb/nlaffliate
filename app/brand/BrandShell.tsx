@@ -31,6 +31,7 @@ import { RunSmartTab } from "./tabsSmart";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
+import { AdsRoleCtx } from "./adsAccessUi";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -106,6 +107,8 @@ const BOTTOM: TabDef[] = [
   { key: "affiliate-report", label: "Affiliate", icon: ClipboardList, dated: true },
 ];
 const ALL_TABS: TabDef[] = [...TOP, ...GROUPS.flatMap((g) => g.children), ...BOTTOM];
+/** The only tabs a granted marketer opens (their APIs accept a marketer; nothing else does). */
+const MARKETER_TABS = new Set(["run-gmv", "run-smart"]);
 /** Tabs that follow the time-of-day window (?wf=&wt=): per-LIVE-session tables + LIVE sales. */
 const WIN_TABS = new Set(["report", "live-organik", "reporting-sheet", "ranking", "creator", "sales-live", "sales-live-campaign"]);
 const TITLES: Record<string, string> = {
@@ -176,9 +179,11 @@ export default function BrandShell({
     q.delete("tab");
     router.replace(q.toString() ? `/brand?${q.toString()}` : "/brand", { scroll: false });
   }, [rawTab, params, router]);
+  // A marketer the brand granted ads access ("Akses Iklan Marketer") sees only the two ads tabs.
+  const mk = !!ctx.viaMarketer;
   // TTAM is hidden for a brand with no TTAM spend in the last 90 days (see page.tsx).
-  const shown = (tab: TabDef) => ttam || tab.key !== "ttam";
-  const active = ALL_TABS.filter(shown).find((tab) => tab.key === key) ?? ALL_TABS[0];
+  const shown = (tab: TabDef) => (mk ? MARKETER_TABS.has(tab.key) : ttam || tab.key !== "ttam");
+  const active = ALL_TABS.filter(shown).find((tab) => tab.key === key) ?? (mk ? ALL_TABS.find((tab) => tab.key === "run-gmv")! : ALL_TABS[0]);
   const [navOpen, setNavOpen] = useState(false);
   const [demo, setDemo] = useState<boolean>(initialDemo);
   // "Brand" column of the marketer tables: the catalogue brand(s), else the login's own name.
@@ -203,6 +208,10 @@ export default function BrandShell({
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.href = "/login";
+  }
+  async function backToMarketer() {
+    await fetch("/api/marketer/brand-ads", { method: "DELETE" });
+    window.location.href = "/marketer";
   }
   async function stopManaging() {
     await fetch("/api/admin/act-as-brand", { method: "DELETE" });
@@ -243,6 +252,7 @@ export default function BrandShell({
           </div>
 
           <nav className="order-5 -mx-1 flex flex-col gap-1 px-1 pb-2 md:flex-1 md:overflow-y-auto">
+            {mk ? BOTTOM.filter(shown).map((tab) => item(tab)) : <>
             {TOP.map((tab) => item(tab))}
             {GROUPS.map((g) => {
               const inGroup = g.children.some((c) => c.key === active.key);
@@ -264,10 +274,15 @@ export default function BrandShell({
               );
             })}
             <div className="mt-1 flex flex-col gap-1">{BOTTOM.filter(shown).map((tab) => item(tab))}</div>
+            </>}
           </nav>
 
           <div className="order-4 border-line max-md:mb-3 max-md:border-b max-md:pb-3 md:order-6 md:border-t md:pt-3">
-            {ctx.viaAdmin ? (
+            {mk ? (
+              <button onClick={backToMarketer} className="btn-ghost mb-2 w-full !py-2">
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />{t("Kembali ke dashboard marketer")}
+              </button>
+            ) : ctx.viaAdmin ? (
               <button onClick={stopManaging} className="btn-ghost mb-2 w-full !py-2">
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />{t("Kembali ke Admin")}
               </button>
@@ -285,7 +300,7 @@ export default function BrandShell({
                 <Settings className="h-3.5 w-3.5 shrink-0 text-muted-fg" aria-hidden="true" />
               </Link>
             )}
-            {!ctx.viaAdmin && ctx.group ? (
+            {!ctx.viaAdmin && !mk && ctx.group ? (
               // Switch Brand beside Log out (brands of the same group only; the menu opens down on a phone, up on desktop).
               <div className="relative grid grid-cols-2 gap-2">
                 <SwitchBrand />
@@ -331,6 +346,14 @@ export default function BrandShell({
 
         <SyncProgressProvider>
         <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-8">
+          {mk && (
+            <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
+              {inline(
+                t("Anda (marketer {m}) sedang mengurus iklan brand {el}. Perubahan tertentu dihantar sebagai cadangan untuk kelulusan brand.", { m: ctx.marketerName }),
+                <b className="pv">{ctx.name}</b>
+              )}
+            </p>
+          )}
           {ctx.viaAdmin && (
             <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
               {inline(
@@ -355,7 +378,7 @@ export default function BrandShell({
             </div>
           )}
 
-          {active.key !== "sambungan" && <SyncBanner goTab={goTab} />}
+          {active.key !== "sambungan" && !mk && <SyncBanner goTab={goTab} />}
           {active.dated && <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />} />}
           {active.key === "live" && (
             <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">
@@ -364,6 +387,7 @@ export default function BrandShell({
           )}
           {WIN_TABS.has(active.key) && <WindowBar />}
 
+          <AdsRoleCtx.Provider value={mk ? "marketer" : "brand"}>
           <TtamOn.Provider value={ttam}>
           <BrandName.Provider value={brandLabel}>
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
@@ -391,6 +415,7 @@ export default function BrandShell({
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
           </TtamOn.Provider>
+          </AdsRoleCtx.Provider>
         </div>
         </SyncProgressProvider>
       </main>

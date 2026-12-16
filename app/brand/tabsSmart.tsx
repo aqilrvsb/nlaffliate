@@ -13,6 +13,7 @@ import type { SpCreativeExtra } from "@/lib/adsSmartCreative";
 import { ErrorBox, Loading, Note, useJson } from "./kit";
 import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, actionLabel, money } from "./tabsAds";
 import { AdCreatives, TtamLink } from "./smartCreatives";
+import { AccessNote, ProposedNote, ProposalsPanel, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 
 /** The campaign's creative extras (playable videos, identities, forms, per-creative metrics). */
 type Extra = { data: SpCreativeExtra | null; loading: boolean };
@@ -56,7 +57,7 @@ function ReviewChip({ r }: { r: SpReview }) {
     approved: [t("Diluluskan"), "bg-emerald-100 text-emerald-800"],
     review: [t("Dalam semakan"), "bg-amber-100 text-amber-900"],
     partial: [t("Lulus sebahagian"), "bg-amber-100 text-amber-900"],
-    rejected: [t("Ditolak"), "bg-red-100 text-red-800"],
+    rejected: [t("Ditolak — tidak ditayang"), "bg-red-100 text-red-800"],
   };
   const [label, tone] = m[r];
   return <span className={`chip ${tone}`}>{label}</span>;
@@ -250,7 +251,7 @@ function AdBlock({ a, c, can, change, extra, onAct, onReview }: {
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Iklan")}</p>
           <p className="pv break-words font-semibold text-ink">{a.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
-            <StatusChip s={a.status} /><ReviewChip r={a.review} /><span>ID {a.ad_id}</span>
+            {a.review === "rejected" ? <><ReviewChip r={a.review} /><StatusChip s={a.status} /></> : <><StatusChip s={a.status} /><ReviewChip r={a.review} /></>}<span>ID {a.ad_id}</span>
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -280,9 +281,9 @@ function AdBlock({ a, c, can, change, extra, onAct, onReview }: {
 
 type Preview = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
-  request: { path: string; body: unknown }; gate: SpPayload["gate"]; source: string; currency: string;
+  request: { path: string; body: unknown }; gate: SpPayload["gate"]; source: string; currency: string; access?: AccessInfo;
 };
-type Result = { status: "dry_run" | "ok" | "error" | "blocked"; mode: string; code: number | null; message: string | null; requestId: string | null; verified: unknown };
+type Result = { status: "dry_run" | "ok" | "error" | "blocked" | "proposed"; mode: string; code: number | null; message: string | null; requestId: string | null; verified: unknown };
 
 async function postAction(body: Record<string, unknown>) {
   const r = await fetch("/api/brand/ads/smart/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -305,6 +306,7 @@ function titleOf(x: Target, t: TFn) {
 function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const tx = useText();
+  const gateText = useGateText();
   const [phase, setPhase] = useState<"form" | "review" | "done">("form");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -428,9 +430,10 @@ function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; on
                 <p className="mt-2 font-mono text-ink">POST {pv.request.path}</p>
                 <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2 font-mono text-[11px] text-ink">{JSON.stringify(pv.request.body, null, 2)}</pre>
               </details>
+              <AccessNote access={pv.access} />
               {!pv.gate.allowed ? (
-                <p className="rounded-lg bg-slate-100 px-3 py-2 text-slate-800">{tx(pv.gate.reason)}</p>
-              ) : pv.gate.mode !== "live" || pv.gate.demo ? (
+                <p className="rounded-lg bg-slate-100 px-3 py-2 text-slate-800">{gateText(pv.gate.reasonKey, pv.gate.reason)}</p>
+              ) : pv.access?.decision === "proposal" ? null : pv.gate.mode !== "live" || pv.gate.demo ? (
                 <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                   <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   {t("Mod ujian — tiada perubahan dihantar ke TikTok. Tindakan ini hanya direkod dalam log.")}
@@ -445,6 +448,7 @@ function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; on
 
           {phase === "done" && res && (
             <div className="space-y-2">
+              {res.status === "proposed" && <ProposedNote />}
               {res.status === "dry_run" && (
                 <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                   <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t("Direkod dalam log (mod ujian). Tiada perubahan dihantar ke TikTok.")}
@@ -485,8 +489,8 @@ function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; on
               <button type="button" className="btn-ghost" disabled={busy} onClick={() => (instant ? onClose() : (setPhase("form"), setErr("")))}>
                 {instant ? t("Batal") : t("Kembali")}
               </button>
-              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed} onClick={commit}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{x.action === "appeal" ? t("Hantar rayuan") : t("Sahkan")}
+              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed || pv?.access?.decision === "deny"} onClick={commit}>
+                {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{commitText(pv?.access, x.action === "appeal" ? t("Hantar rayuan") : t("Sahkan"), t)}
               </button>
             </>
           ) : (
@@ -592,6 +596,7 @@ export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
         <p>{t("Iklan TTAM di sini ialah kempen Smart+ bukan-Shop. Ia tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Run Iklan GMV.")}</p>
       </div>
       <GateCard gate={data.gate} goTab={goTab} />
+      <ProposalsPanel platform="smart_plus" onChanged={reload} />
 
       {!data.accounts.length ? (
         <div className="glass rounded-2xl p-8 text-center">

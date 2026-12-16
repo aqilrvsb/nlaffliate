@@ -10,7 +10,7 @@ export const maxDuration = 30;
 /** Why TikTok rejected a Smart+ ad (read only). ?advertiser_id=…&ad_id=…&lang=ms|en */
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const url = new URL(req.url);
   const adv = url.searchParams.get("advertiser_id") ?? "";

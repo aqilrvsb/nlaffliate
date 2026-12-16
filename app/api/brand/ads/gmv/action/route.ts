@@ -7,6 +7,7 @@ import { GMV_ACTIONS, bidRecommend, campaignState, planGmvAction, verifyCampaign
 import { dropCampaignCache } from "@/lib/adsControl";
 import { protectionDays } from "@/lib/roiProtection";
 import { NO_COUNTS } from "@/lib/roiProtectionRules";
+import { createProposal, decideAccess } from "@/lib/adsAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ export const maxDuration = 60;
  */
 export async function POST(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   const me = await getRealSession();
   if (!ctx || !me) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const b = await req.json().catch(() => null);
@@ -55,17 +56,34 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
   }
   const gate = await writeGate(bid, "gmv_max");
+  // A granted marketer: allowed now / sent to the brand as a proposal / not allowed (lib/adsAccess.ts).
+  const marketerId = ctx.viaMarketer ? ctx.marketerId ?? null : null;
+  const access = await decideAccess(bid, marketerId, {
+    platform: "gmv_max", action, before: plan.before, after: plan.after, currency: plan.state.currency,
+    budgetNow: plan.state.budget, losesProtection: plan.protection.loses && !plan.protection.already,
+  }, t);
+  const warnings = [...plan.warnings.map((w) => t(w)), ...access.notes];
 
   if (b?.step !== "commit") {
     const rec = action === "budget_roi" ? await bidRecommend(bid, plan.state, b?.identity_id ?? null) : null;
     return NextResponse.json({
-      before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)),
+      before: plan.before, after: plan.after, warnings, access: { decision: access.decision, reason: access.reason },
       request: { path: plan.path, body: plan.body }, gate, recommend: rec,
       roi_changes_today: plan.roiChangesToday, source: plan.state.source, currency: plan.state.currency,
       protection: { ...plan.protection, reason: plan.protection.reason ? t(plan.protection.reason) : null },
       roi_protection: plan.state.roi_protection,
       campaign: { name: plan.state.name, type: plan.state.type, status: plan.state.status },
     });
+  }
+
+  if (access.decision === "deny") return NextResponse.json({ error: access.reason }, { status: 403 });
+  if (access.decision === "proposal") {
+    const pid = await createProposal({
+      bid, marketer: { id: me.id, name: me.name }, platform: "gmv_max", advertiserId: adv, objectType: "campaign", objectId: cid,
+      objectName: plan.objectName, action, value: b?.value ?? {}, before: plan.before, after: plan.after, warnings: plan.warnings,
+      reason: access.reason, currency: plan.state.currency,
+    });
+    return NextResponse.json({ result: { status: "proposed", proposal_id: pid, mode: gate.mode }, before: plan.before, after: plan.after, warnings });
   }
 
   const result = await runWrite({
@@ -77,6 +95,6 @@ export async function POST(req: Request) {
     verify: (token) => verifyCampaign(token, adv, cid, action),
   });
   if (result.status === "ok") await dropCampaignCache(bid, adv);
-  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)) },
+  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },
     { status: result.status === "error" ? 502 : 200 });
 }

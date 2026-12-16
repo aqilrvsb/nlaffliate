@@ -3,6 +3,7 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
+import { createProposal, decideAccess } from "@/lib/adsAccess";
 import { SP_ACTIONS, SP_LEVELS, dropSmartCache, planSmartAction, verifySmart, type SpAction, type SpLevel } from "@/lib/adsSmart";
 
 export const runtime = "nodejs";
@@ -18,7 +19,7 @@ export const maxDuration = 60;
  */
 export async function POST(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   const me = await getRealSession();
   if (!ctx || !me) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const b = await req.json().catch(() => null);
@@ -37,12 +38,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
   }
 
+  const st = plan.state;
+  const budgetNow = st.level === "campaign" ? st.c.budget : st.level === "adgroup" ? st.g.budget : null;
+  const bmode = st.level === "campaign" ? st.c.budget_mode : st.level === "adgroup" ? st.g.budget_mode : null;
+  const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
+    platform: "smart_plus", action, before: plan.before, after: plan.after, currency: plan.state.currency,
+    budgetNow, lifetime: /TOTAL/i.test(bmode ?? ""),
+  }, t);
+  const warnings = [...plan.warnings.map((w) => t(w)), ...access.notes];
+
   if (b?.step !== "commit") {
     return NextResponse.json({
-      before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)),
+      before: plan.before, after: plan.after, warnings, access: { decision: access.decision, reason: access.reason },
       request: { path: plan.path, body: plan.body }, gate: await writeGate(bid, "smart_plus"),
       source: plan.state.source, currency: plan.state.currency, object: { name: plan.objectName, level },
     });
+  }
+
+  if (access.decision === "deny") return NextResponse.json({ error: access.reason }, { status: 403 });
+  if (access.decision === "proposal") {
+    const pid = await createProposal({
+      bid, marketer: { id: me.id, name: me.name }, platform: "smart_plus", advertiserId: adv, objectType: plan.objectType, objectId: id,
+      objectName: plan.objectName, level, action, value: b?.value ?? {}, before: plan.before, after: plan.after, warnings: plan.warnings,
+      reason: access.reason, currency: plan.state.currency,
+    });
+    return NextResponse.json({ result: { status: "proposed", proposal_id: pid }, before: plan.before, after: plan.after, warnings });
   }
 
   const result = await runWrite({
@@ -54,6 +74,6 @@ export async function POST(req: Request) {
     verify: (token) => verifySmart(token, adv, level, id, action),
   });
   if (result.status === "ok") await dropSmartCache(bid, adv);
-  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)) },
+  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },
     { status: result.status === "error" ? 502 : 200 });
 }

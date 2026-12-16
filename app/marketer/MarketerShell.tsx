@@ -23,6 +23,7 @@ import {
 } from "@/components/BrandCommission";
 import AddProfileLink, { DeleteProfileLink, EditProfileLink } from "@/components/AddProfileLink";
 import AffiliatePosts from "./AffiliatePosts";
+import BrandAdsEntry from "./BrandAdsEntry";
 import SortTh, { useTableSort } from "@/components/SortableTable";
 import SopButton from "@/components/SopButton";
 import Modal from "@/components/Modal";
@@ -590,6 +591,7 @@ export default function MarketerShell({
           </nav>
 
           <div className="mt-4 border-t border-line pt-4">
+            <BrandAdsEntry />
             {/* The whole identity block is the way into settings — clicking
                 your own name is where people look for it. */}
             <Link href="/profile"

@@ -16,7 +16,7 @@ const parsed = (v: unknown) => {
  *  plus (GMV Max) the changes TikTok's change log saw made outside this app (newest 200). */
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const url = new URL(req.url);
   const platform = url.searchParams.get("platform");

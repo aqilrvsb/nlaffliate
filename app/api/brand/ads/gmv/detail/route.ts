@@ -10,7 +10,7 @@ export const maxDuration = 30;
 /** Run Iklan GMV → "Butiran" of one campaign: videos, products, LIVE rooms (stored data, no TikTok calls). */
 export async function GET(req: Request) {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const u = new URL(req.url);
   const adv = u.searchParams.get("advertiser_id") ?? "";

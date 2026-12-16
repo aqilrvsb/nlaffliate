@@ -26,11 +26,39 @@ export type BrandContext = {
   adminName?: string;
   /** users.brand_group — brands in the same group can switch between each other (Switch Brand). */
   group?: string | null;
+  /** True when a marketer the brand granted ("Akses Iklan Marketer") is working on its ads. */
+  viaMarketer?: boolean;
+  marketerId?: number;
+  marketerName?: string;
 };
 
-export async function getBrandContext(): Promise<BrandContext | null> {
+/**
+ * opts.marketer: also accept a marketer / leader the brand granted ads access to. Only the brand
+ * page and the /api/brand/ads/** + video-preview routes pass it — every other brand API stays
+ * brand / admin only, so a granted marketer sees the brand's ads tabs and nothing else.
+ */
+export async function getBrandContext(opts?: { marketer?: boolean }): Promise<BrandContext | null> {
   const real = await getRealSession();
   if (!real) return null;
+
+  if (opts?.marketer && (real.role === "marketer" || real.role === "leader")) {
+    const raw = cookies().get(ACT_AS_BRAND)?.value;
+    if (!raw || !/^\d+$/.test(raw)) return null;
+    // Re-checked every request: revoking the grant (or deactivating either login) ends access at once.
+    const b = await db
+      .prepare(
+        `SELECT b.id, b.name, b.staff_id FROM brand_ads_marketers g
+           JOIN users b ON b.id = g.brand_user_id AND b.role = 'brand' AND b.activated
+           JOIN users m ON m.id = g.marketer_user_id AND m.activated
+          WHERE g.brand_user_id = ? AND g.marketer_user_id = ?`
+      )
+      .get<{ id: number; name: string; staff_id: string | null }>(Number(raw), real.id);
+    if (!b) return null;
+    return {
+      brandUserId: Number(b.id), name: b.name, staff_id: b.staff_id ?? "", viaAdmin: false,
+      viaMarketer: true, marketerId: real.id, marketerName: real.name,
+    };
+  }
 
   if (real.role === "brand") {
     // Re-checked every request: a brand deactivated or deleted by admin loses

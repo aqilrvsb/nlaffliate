@@ -15,7 +15,7 @@ export const maxDuration = 45;
  */
 export async function POST() {
   const t = serverT();
-  const ctx = await getBrandContext();
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   try {
     const r = await syncChangelog(ctx.brandUserId);

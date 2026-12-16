@@ -9,6 +9,7 @@ import type { TFn } from "@/lib/i18n";
 import type { GmvAccount } from "@/lib/adsControl";
 import type { CreateType, IdentityOpt, ProductOpt, Recommend, StoreOpt, Usage } from "@/lib/adsCreate";
 import { BeforeAfter, money } from "./tabsAds";
+import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 
 /**
  * "Kempen baharu" — GMV Max create wizard: 1 jenis + akaun + kedai → 2 apa dipromosi →
@@ -16,15 +17,15 @@ import { BeforeAfter, money } from "./tabsAds";
  * Every TikTok read happens when the person opens a step; nothing is created without "Sahkan".
  */
 
-type Gate = { allowed: boolean; reason: string; mode: string; demo: boolean };
+type Gate = { allowed: boolean; reason: string; reasonKey?: string | null; mode: string; demo: boolean };
 type Info = { source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string; gate: Gate };
 type StoresPayload = Info & { stores: StoreOpt[]; request_id?: string };
 type StorePayload = Info & { store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; usage?: Usage; recommend?: Recommend };
 type Preview = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
-  request: { path: string; body: unknown }; gate: Gate; recommend: Recommend; currency: string; tz: string; source: string;
+  request: { path: string; body: unknown }; gate: Gate; recommend: Recommend; currency: string; tz: string; source: string; access?: AccessInfo;
 };
-type Result = { status: "dry_run" | "ok" | "error" | "blocked"; code: number | null; message: string | null; requestId: string | null; verified: unknown };
+type Result = { status: "dry_run" | "ok" | "error" | "blocked" | "proposed"; code: number | null; message: string | null; requestId: string | null; verified: unknown };
 
 const ddmm = () => {
   const d = new Date();
@@ -61,6 +62,7 @@ function Avatar({ src, name }: { src: string | null; name: string }) {
 export function CreateWizard({ accounts, onClose, onDone }: { accounts: GmvAccount[]; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const tx = useText();
+  const gateText = useGateText();
   const [step, setStep] = useState<1 | 2 | 3 | "review" | "done">(1);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -466,9 +468,10 @@ export function CreateWizard({ accounts, onClose, onDone }: { accounts: GmvAccou
                 <p className="mt-2 font-mono text-ink">POST {pv.request.path}</p>
                 <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2 font-mono text-[11px] text-ink">{JSON.stringify(pv.request.body, null, 2)}</pre>
               </details>
+              <AccessNote access={pv.access} />
               {!pv.gate.allowed ? (
-                <p className="rounded-lg bg-slate-100 px-3 py-2 text-slate-800">{tx(pv.gate.reason)}</p>
-              ) : pv.gate.mode !== "live" || pv.gate.demo ? (
+                <p className="rounded-lg bg-slate-100 px-3 py-2 text-slate-800">{gateText(pv.gate.reasonKey, pv.gate.reason)}</p>
+              ) : pv.access?.decision === "proposal" ? null : pv.gate.mode !== "live" || pv.gate.demo ? (
                 <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                   <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   {t("Mod ujian — tiada kempen dicipta di TikTok. Tindakan ini hanya direkod dalam log.")}
@@ -484,6 +487,7 @@ export function CreateWizard({ accounts, onClose, onDone }: { accounts: GmvAccou
 
           {step === "done" && res && (
             <div className="space-y-2">
+              {res.status === "proposed" && <ProposedNote />}
               {res.status === "dry_run" && (
                 <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                   <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -527,8 +531,8 @@ export function CreateWizard({ accounts, onClose, onDone }: { accounts: GmvAccou
                   ? <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
                   : <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setErr(""); setStep(step === 2 ? 1 : step === 3 ? 2 : 3); }}>{t("Kembali")}</button>}
                 {step === "review" ? (
-                  <button type="button" className="btn" disabled={busy || !pv?.gate.allowed} onClick={() => post("commit")}>
-                    {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Sahkan & cipta")}
+                  <button type="button" className="btn" disabled={busy || !pv?.gate.allowed || pv?.access?.decision === "deny"} onClick={() => post("commit")}>
+                    {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{commitText(pv?.access, t("Sahkan & cipta"), t)}
                   </button>
                 ) : (
                   <button type="button" className="btn" disabled={busy || !!block}

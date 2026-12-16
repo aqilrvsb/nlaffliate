@@ -24,7 +24,8 @@ export async function generateMetadata({ searchParams }: { searchParams: Record<
  * from /api/brand/data, so a slow sync can never block this render.
  */
 export default async function BrandPage({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }) {
-  const ctx = await getBrandContext();
+  // A granted marketer may open the brand page (it then shows only the ads tabs).
+  const ctx = await getBrandContext({ marketer: true });
   if (!ctx) {
     const real = await getRealSession();
     if (!real) redirect("/login");

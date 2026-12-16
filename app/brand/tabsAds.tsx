@@ -14,6 +14,7 @@ import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { alertDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
 import { CreateWizard } from "./gmvCreate";
+import { AccessNote, ProposalsPanel, ProposedNote, commitText, useAdsRole, useGateText, type AccessInfo } from "./adsAccessUi";
 import { lostReasons, protectionHint, protectionImpact, type ProtCounts, type ProtStatus } from "@/lib/roiProtectionRules";
 
 /**
@@ -89,6 +90,11 @@ export function ModeBanner({ mode, demo }: { mode: string; demo: boolean }) {
  * swaps in the new token in place, so every report, link and history row is kept.
  */
 export function ReconnectAdsButton({ className = "btn" }: { className?: string }) {
+  const role = useAdsRole();
+  return role === "marketer" ? null : <ReconnectAdsButtonInner className={className} />;
+}
+
+function ReconnectAdsButtonInner({ className }: { className: string }) {
   const t = useT();
   const tx = useText();
   const [busy, setBusy] = useState(false);
@@ -114,7 +120,8 @@ export function ReconnectAdsButton({ className = "btn" }: { className?: string }
 
 export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => void }) {
   const t = useT();
-  const tx = useText();
+  const gateText = useGateText();
+  const marketer = useAdsRole() === "marketer";
   if (gate.allowed) return null;
   const steps = gate.blockers?.length ? gate.blockers : [{ key: gate.reasonKey ?? "", reason: gate.reason ?? "" }];
   const many = steps.length > 1;
@@ -128,14 +135,14 @@ export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => vo
       <ol className="space-y-2">
         {steps.map((s, i) => (
           <li key={s.key} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white/60 px-3 py-2">
-            <span className="min-w-0 flex-1 text-sm text-ink">{many && <b>{i + 1}. </b>}{tx(s.reason)}</span>
-            {s.key === "scope" && <ReconnectAdsButton className="btn !py-1.5 text-xs" />}
-            {s.key === "no_conn" && (
+            <span className="min-w-0 flex-1 text-sm text-ink">{many && <b>{i + 1}. </b>}{gateText(s.key, s.reason)}</span>
+            {marketer ? null : s.key === "scope" && <ReconnectAdsButton className="btn !py-1.5 text-xs" />}
+            {!marketer && s.key === "no_conn" && (
               <button type="button" className="btn !py-1.5 text-xs" onClick={() => goTab("sambungan")}>
                 <Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}
               </button>
             )}
-            {s.key === "toggle" && (
+            {!marketer && s.key === "toggle" && (
               <Link className="btn touch-link !py-1.5 text-xs" href="/profile">
                 <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />{t("Buka Profil")}
               </Link>
@@ -405,9 +412,9 @@ type Preview = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
   request: { path: string; body: unknown }; gate: Gate; roi_changes_today: number; currency: string; source: string;
   recommend: { roas_bid: number | null; budget: number | null } | null;
-  protection: PlanProtection; roi_protection: boolean | null;
+  protection: PlanProtection; roi_protection: boolean | null; access?: AccessInfo;
 };
-type Result = { status: "dry_run" | "ok" | "error" | "blocked"; mode: string; code: number | null; message: string | null; requestId: string | null; verified: unknown; auditId: number };
+type Result = { status: "dry_run" | "ok" | "error" | "blocked" | "proposed"; mode: string; code: number | null; message: string | null; requestId: string | null; verified: unknown; auditId: number };
 
 async function postAction(body: Record<string, unknown>) {
   const r = await fetch("/api/brand/ads/gmv/action", {
@@ -422,6 +429,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
 }) {
   const t = useT();
   const tx = useText();
+  const gateText = useGateText();
   const [phase, setPhase] = useState<"form" | "review" | "done">("form");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -889,9 +897,10 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
                 <p className="mt-2 font-mono text-ink">POST {pv.request.path}</p>
                 <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2 font-mono text-[11px] text-ink">{JSON.stringify(pv.request.body, null, 2)}</pre>
               </details>
+              <AccessNote access={pv.access} />
               {!pv.gate.allowed ? (
-                <p className="rounded-lg bg-slate-100 px-3 py-2 text-slate-800">{tx(pv.gate.reason)}</p>
-              ) : pv.gate.mode !== "live" || pv.gate.demo ? (
+                <p className="rounded-lg bg-slate-100 px-3 py-2 text-slate-800">{gateText(pv.gate.reasonKey, pv.gate.reason)}</p>
+              ) : pv.access?.decision === "proposal" ? null : pv.gate.mode !== "live" || pv.gate.demo ? (
                 <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                   <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   {t("Mod ujian — tiada perubahan dihantar ke TikTok. Tindakan ini hanya direkod dalam log.")}
@@ -907,6 +916,7 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
 
           {phase === "done" && res && (
             <div className="space-y-2">
+              {res.status === "proposed" && <ProposedNote />}
               {res.status === "dry_run" && (
                 <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                   <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -947,9 +957,9 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
             <>
               {!noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setPhase("form"); setErr(""); }}>{t("Kembali")}</button>}
               {noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>}
-              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed || (!!pv?.protection?.loses && !ack)} onClick={commit}>
+              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed || pv?.access?.decision === "deny" || (!!pv?.protection?.loses && !ack)} onClick={commit}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                {action === "delete" ? t("Sahkan padam") : action === "session_delete" ? t("Sahkan tamat") : t("Sahkan")}
+                {commitText(pv?.access, action === "delete" ? t("Sahkan padam") : action === "session_delete" ? t("Sahkan tamat") : t("Sahkan"), t)}
               </button>
             </>
           ) : (
@@ -1146,6 +1156,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
     <div className="space-y-4">
       <ModeBanner mode={data.mode} demo={data.demo} />
       <GateCard gate={data.gate} goTab={goTab} />
+      <ProposalsPanel platform="gmv_max" onChanged={() => { reload(); setHistKey((k) => k + 1); }} />
 
       {!data.accounts.length ? (
         <div className="glass rounded-2xl p-8 text-center">

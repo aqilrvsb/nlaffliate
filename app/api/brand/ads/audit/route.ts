@@ -6,6 +6,12 @@ import { serverT } from "@/lib/i18nServer";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** jsonb columns can arrive as JSON text: hand the client objects. */
+const parsed = (v: unknown) => {
+  if (typeof v !== "string") return v;
+  try { return JSON.parse(v); } catch { return v; }
+};
+
 /** The brand's ads-control audit log (newest first, 300): every write, rehearsal and blocked attempt. */
 export async function GET(req: Request) {
   const t = serverT();
@@ -23,6 +29,8 @@ export async function GET(req: Request) {
         WHERE brand_user_id = ? AND (?::text IS NULL OR platform = ?::text) AND (?::text IS NULL OR object_id = ?::text)
         ORDER BY at DESC LIMIT 300`
     )
-    .all(ctx.brandUserId, platform, platform, object, object);
-  return NextResponse.json({ rows }, { headers: { "Cache-Control": "no-store" } });
+    .all<Record<string, unknown>>(ctx.brandUserId, platform, platform, object, object);
+  const out = rows.map((r) => ({ ...r, before: parsed(r.before), after: parsed(r.after), warnings: parsed(r.warnings),
+    request_body: parsed(r.request_body), verified: parsed(r.verified) }));
+  return NextResponse.json({ rows: out }, { headers: { "Cache-Control": "no-store" } });
 }

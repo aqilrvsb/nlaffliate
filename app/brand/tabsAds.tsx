@@ -127,8 +127,8 @@ function AccountHeader({ a, count }: { a: GmvAccount; count: number }) {
           )}
         </p>
       </div>
-      <div className="text-right">
-        <p className="flex items-center justify-end gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg">
+      <div className="sm:text-right">
+        <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-fg sm:justify-end">
           <Wallet className="h-3.5 w-3.5" aria-hidden="true" />{t("Baki akaun")}
         </p>
         <p className="text-lg font-extrabold tabular-nums text-ink" title={a.info_error ?? undefined}>{money(a.balance, a.currency)}</p>

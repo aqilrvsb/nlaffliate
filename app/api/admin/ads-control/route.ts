@@ -7,6 +7,12 @@ import { adsWriteMode, killSwitchOn } from "@/lib/adsWrite";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** jsonb columns can arrive as JSON text: hand the client objects. */
+const parsed = (v: unknown) => {
+  if (typeof v !== "string") return v;
+  try { return JSON.parse(v); } catch { return v; }
+};
+
 async function admin() {
   const u = await getRealSession();
   return u && u.role === "admin" ? u : null;
@@ -35,8 +41,9 @@ export async function GET() {
          FROM ads_write_audit a JOIN users u ON u.id = a.brand_user_id
         ORDER BY a.at DESC LIMIT 300`
     )
-    .all();
-  return NextResponse.json({ mode: adsWriteMode(), kill: await killSwitchOn(), brands, audit });
+    .all<Record<string, unknown>>();
+  const rows = audit.map((r) => ({ ...r, before: parsed(r.before), after: parsed(r.after) }));
+  return NextResponse.json({ mode: adsWriteMode(), kill: await killSwitchOn(), brands, audit: rows });
 }
 
 export async function POST(req: Request) {

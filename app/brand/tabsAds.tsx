@@ -229,7 +229,8 @@ export function actionLabel(a: string, t: TFn) {
     : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "promotion_days" ? t("Hari promosi") : a === "control_toggle" ? t("Suis kawalan iklan")
     : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan")
     : a === "creative" ? t("Video kempen") : a === "session_create" ? t("Mula boost") : a === "session_update" ? t("Ubah boost")
-    : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu") : a;
+    : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu")
+    : a === "marketer_grant" ? t("Akses marketer diberi") : a === "marketer_revoke" ? t("Akses marketer ditarik balik") : a === "guardrails" ? t("Had marketer") : a;
 }
 
 function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSession }: {

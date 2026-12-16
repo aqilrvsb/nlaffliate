@@ -28,9 +28,11 @@ export async function GET(req: Request) {
               mode, status, response_code, response_message, request_id, verified
          FROM ads_write_audit
         WHERE brand_user_id = ? AND (?::text IS NULL OR platform = ?::text) AND (?::text IS NULL OR object_id = ?::text)
+          AND (NOT ?::boolean OR object_type IS DISTINCT FROM 'access')
         ORDER BY at DESC LIMIT 300`
     )
-    .all<Record<string, unknown>>(ctx.brandUserId, platform, platform, object, object);
+    // A granted marketer sees ad actions only — not who else has access or the guardrail changes.
+    .all<Record<string, unknown>>(ctx.brandUserId, platform, platform, object, object, !!ctx.viaMarketer);
   const out = rows.map((r) => ({ ...r, before: parsed(r.before), after: parsed(r.after), warnings: parsed(r.warnings),
     request_body: parsed(r.request_body), verified: parsed(r.verified) }));
   // GMV Max: changes made outside this app, from TikTok's change log (lib/adsChangelog.ts).

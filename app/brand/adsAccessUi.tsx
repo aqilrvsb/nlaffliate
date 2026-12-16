@@ -101,6 +101,12 @@ function StatusPill({ s }: { s: Proposal["status"] }) {
 }
 
 const what = (p: Proposal, t: TFn) => (p.action === "create" ? t("Kempen baharu") : actionLabel(p.action, t));
+/** Why this needed the brand (brand-facing; the stored reason is worded for the marketer). */
+const brandWhy = (p: Proposal, t: TFn) =>
+  p.action === "create" ? t("Sebab perlu kelulusan: kempen baharu oleh marketer")
+    : p.action === "auto_budget" ? t("Sebab perlu kelulusan: menghidupkan bajet automatik")
+    : p.action === "promotion_days" ? t("Sebab perlu kelulusan: menghidupkan Hari promosi")
+    : t("Sebab perlu kelulusan: menaikkan sasaran ROI");
 
 export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | "smart_plus"; onChanged?: () => void }) {
   const t = useT();
@@ -164,10 +170,21 @@ export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | 
                 <p className="text-sm font-semibold text-ink">
                   {what(p, t)} · <span className="pv break-words">{p.object_name ?? "—"}</span>
                 </p>
+                {/* Who proposed comes first; the pill + "oleh …" is who DECIDED (never reads as the marketer's verdict). */}
                 <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
-                  <StatusPill s={p.status} />
-                  <span>{t("oleh {m} · {w}", { m: p.marketer_name, w: when(p.created_at) })}</span>
-                  {p.decided_name && p.status !== "pending" && <span>· {t("{s} oleh {n}", { s: when(p.decided_at), n: p.decided_name })}</span>}
+                  {p.status === "pending" ? (
+                    <>
+                      <StatusPill s={p.status} />
+                      <span>{t("dicadang oleh {m} · {w}", { m: p.marketer_name, w: when(p.created_at) })}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{t("Cadangan {m} · {w}", { m: p.marketer_name, w: when(p.created_at) })}</span>
+                      <span aria-hidden="true">·</span>
+                      <StatusPill s={p.status} />
+                      {p.decided_name && p.status !== "expired" && <span>{t("oleh {n} · {s}", { n: p.decided_name, s: when(p.decided_at) })}</span>}
+                    </>
+                  )}
                 </p>
               </div>
               {p.status === "pending" && (
@@ -192,7 +209,7 @@ export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | 
             {p.before && p.after && (
               <div className="mt-2 text-sm"><BeforeAfter before={p.before} after={p.after} cur={p.currency || "MYR"} /></div>
             )}
-            {p.reason && <p className="mt-1.5 text-xs text-muted-fg">{p.reason}</p>}
+            {brand ? <p className="mt-1.5 text-xs text-muted-fg">{brandWhy(p, t)}</p> : p.reason && <p className="mt-1.5 text-xs text-muted-fg">{p.reason}</p>}
             {p.decision_note && <p className="mt-1 text-xs text-ink">{t("Nota: {n}", { n: p.decision_note })}</p>}
           </li>
         ))}
@@ -268,7 +285,8 @@ function ReviewModal({ p, onClose, onDone }: { p: Proposal; onClose: () => void;
         <div className="border-b border-line px-4 py-3">
           <p className="font-bold text-ink">{t("Semak cadangan")} · {what(p, t)}</p>
           <p className="pv break-words text-sm text-muted-fg">{p.object_name ?? "—"}</p>
-          <p className="text-xs text-muted-fg">{t("oleh {m} · {w}", { m: p.marketer_name, w: when(p.created_at) })}</p>
+          <p className="text-xs text-muted-fg">{t("Cadangan {m} · {w}", { m: p.marketer_name, w: when(p.created_at) })}</p>
+          <p className="text-xs text-muted-fg">{brandWhy(p, t)}</p>
         </div>
         <div className="space-y-3 overflow-y-auto px-4 py-3 text-sm">
           {busy && !pv && !err && <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Membaca kempen dari TikTok…")}</p>}

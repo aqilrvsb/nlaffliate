@@ -352,14 +352,16 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
 export function BeforeAfter({ before, after, cur }: { before: Record<string, unknown>; after: Record<string, unknown>; cur: string }) {
   const t = useT();
   const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((k) => k in after && !HIDE.has(k));
+  // A new object (create): no "before" — show the values alone.
+  const fresh = Object.keys(before).length === 0;
   return (
     <div className="space-y-1.5">
       {keys.map((k) => (
         <div key={k} className="rounded-lg bg-slate-50 px-3 py-2 text-sm">
           <p className="text-xs font-semibold text-muted-fg">{t(FIELD[k] ?? k)}</p>
           <p className="flex flex-wrap items-center gap-2 tabular-nums">
-            <span className={`text-muted-fg line-through ${NAME_KEYS.has(k) ? "pv" : ""}`}>{fmtField(k, before[k], cur, t)}</span>
-            <ArrowRight className="h-3.5 w-3.5 text-muted-fg" aria-hidden="true" />
+            {!fresh && <span className={`text-muted-fg line-through ${NAME_KEYS.has(k) ? "pv" : ""}`}>{fmtField(k, before[k], cur, t)}</span>}
+            {!fresh && <ArrowRight className="h-3.5 w-3.5 text-muted-fg" aria-hidden="true" />}
             <b className={`text-ink ${NAME_KEYS.has(k) ? "pv" : ""}`}>{fmtField(k, after[k], cur, t)}</b>
           </p>
         </div>

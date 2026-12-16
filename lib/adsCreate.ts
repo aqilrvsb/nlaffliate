@@ -178,9 +178,9 @@ async function demoProducts(bid: number): Promise<ProductOpt[]> {
     usable: false, reason: "OCCUPIED", shop_ads: false,
   }));
   list.push(
-    { spu: "DEMO-SPU-1005", title: "Sample Serum 30ml", image: null, price: "59", currency: "MYR", sales: 120, usable: true, reason: null, shop_ads: false },
+    { spu: "DEMO-SPU-1005", title: "Sample Lip Tint 5g", image: null, price: "59", currency: "MYR", sales: 120, usable: true, reason: null, shop_ads: false },
     { spu: "DEMO-SPU-1006", title: "Sample Mist 100ml", image: null, price: "29", currency: "MYR", sales: 64, usable: true, reason: null, shop_ads: true },
-    { spu: "DEMO-SPU-1007", title: "Sample Cleanser 100ml", image: null, price: "35", currency: "MYR", sales: 8, usable: false, reason: "NOT_AVAILABLE", shop_ads: false },
+    { spu: "DEMO-SPU-1007", title: "Sample Hand Cream 50ml", image: null, price: "35", currency: "MYR", sales: 8, usable: false, reason: "NOT_AVAILABLE", shop_ads: false },
   );
   return list;
 }

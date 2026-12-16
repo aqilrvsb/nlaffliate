@@ -97,8 +97,10 @@ function presets(): [string, string, string][] {
   ];
 }
 
-/** Hari ini / Semalam / 7 hari / 30 hari / Bulan ini / Bulan lepas / custom. */
-export function DateBar({ from, to, onChange }: { from: string; to: string; onChange: (f: string, t: string) => void }) {
+/** Hari ini / Semalam / 7 hari / 30 hari / Bulan ini / Bulan lepas / custom. extra: shown at the end (freshness tag). */
+export function DateBar({ from, to, onChange, extra }: {
+  from: string; to: string; onChange: (f: string, t: string) => void; extra?: ReactNode;
+}) {
   const tr = useT();
   return (
     <div className="glass flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5">
@@ -118,6 +120,7 @@ export function DateBar({ from, to, onChange }: { from: string; to: string; onCh
         <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={to} min={from}
           onChange={(e) => e.target.value && onChange(from, e.target.value)} aria-label={tr("Hingga tarikh")} />
       </span>
+      {extra && <span className="ml-auto flex min-w-0 max-w-full justify-end">{extra}</span>}
     </div>
   );
 }

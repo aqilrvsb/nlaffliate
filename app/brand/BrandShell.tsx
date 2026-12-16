@@ -28,7 +28,7 @@ import {
 import { AffiliateReportTab } from "./tabsAffReport";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
-import { SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
+import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -352,7 +352,8 @@ export default function BrandShell({
           )}
 
           {active.key !== "sambungan" && <SyncBanner goTab={goTab} />}
-          {active.dated && <DateBar from={from} to={to} onChange={setRange} />}
+          {active.dated && <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />} />}
+          {active.key === "live" && <div className="flex justify-end"><FreshnessTag live goTab={goTab} /></div>}
           {WIN_TABS.has(active.key) && <WindowBar />}
 
           <TtamOn.Provider value={ttam}>

@@ -213,3 +213,95 @@ export function SyncBanner({ goTab }: { goTab: (k: string) => void }) {
     </div>
   );
 }
+
+/* ── "Dikemas kini X minit lalu" (every tab, next to the date filter) ── */
+
+type FreshSrc = {
+  source: "gmvmax" | "shop"; full_ok: string | null; live_ok: string | null;
+  full_fails: number; live_fails: number; last_kind: string | null; reauth: boolean;
+};
+const SRC_NAME: Record<FreshSrc["source"], string> = { gmvmax: "GMV Max", shop: "Seller Center" };
+/** ISO → "2026-12-17 01:12" Malaysia time. */
+const mytStamp = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+
+/**
+ * Freshness of the brand's data: the oldest last SUCCESSFUL sync among its connected sources
+ * (GMV Max, Seller Center). LIVE Sekarang also counts the 2-minute LIVE pull. Green / amber /
+ * red: LIVE ≤3 / ≤10 / >10 min, other tabs ≤30 min / ≤2 h / >2 h — and always red when a
+ * connection needs a reconnect or its last 3 runs failed, with the reason on one line.
+ */
+export function FreshnessTag({ live, goTab }: { live: boolean; goTab: (k: string) => void }) {
+  const t = useT();
+  const [d, setD] = useState<{ sources: FreshSrc[]; fails_red: number } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      fetch("/api/brand/freshness", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (alive && j && Array.isArray(j.sources)) setD(j); })
+        .catch(() => null);
+    load();
+    const poll = setInterval(load, live ? 30_000 : 60_000);
+    const tick = setInterval(() => setNow(Date.now()), 15_000);
+    return () => { alive = false; clearInterval(poll); clearInterval(tick); };
+  }, [live]);
+  if (!d?.sources?.length) return null;
+
+  const lastOk = (s: FreshSrc) => {
+    const a = s.full_ok ? Date.parse(s.full_ok) : NaN;
+    const b = live && s.live_ok ? Date.parse(s.live_ok) : NaN;
+    const m = Math.max(Number.isFinite(a) ? a : -Infinity, Number.isFinite(b) ? b : -Infinity);
+    return Number.isFinite(m) ? m : null;
+  };
+  const fails = (s: FreshSrc) => (live ? Math.max(s.live_fails, s.full_fails) : s.full_fails);
+  const oldest = Math.min(...d.sources.map((s) => lastOk(s) ?? -Infinity));
+  const mins = Number.isFinite(oldest) ? Math.max(0, (now - oldest) / 60_000) : Infinity;
+  const [green, amber] = live ? [3, 10] : [30, 120];
+  const reauth = d.sources.some((s) => s.reauth);
+  const failing = d.sources.filter((s) => fails(s) >= (d.fails_red || 3));
+  const red = reauth || failing.length > 0 || mins > amber;
+  const level = red ? "red" : mins <= green ? "green" : "amber";
+  const cls = level === "red" ? "bg-danger/10 text-danger" : level === "amber" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-700";
+  const dot = level === "red" ? "bg-danger" : level === "amber" ? "bg-amber-500" : "bg-emerald-500";
+
+  const ago = !Number.isFinite(mins) ? t("Belum pernah dikemas kini")
+    : mins < 1 ? t("Dikemas kini baru tadi")
+    : mins < 60 ? t("Dikemas kini {n} minit lalu", { n: Math.floor(mins) })
+    : mins < 48 * 60 ? t("Dikemas kini {n} jam lalu", { n: Math.floor(mins / 60) })
+    : t("Dikemas kini {n} hari lalu", { n: Math.floor(mins / 1440) });
+  const tokenFail = failing.some((s) => s.last_kind === "token" || s.last_kind === "scope");
+  const reason = !red ? null
+    : reauth || tokenFail ? t("Perlu sambung semula TikTok — buka tab Sambungan")
+    : failing.some((s) => s.last_kind === "rate") ? t("Tertangguh — TikTok hadkan permintaan, cuba semula 10 minit")
+    : t("Tertangguh — sistem akan cuba semula secara automatik");
+  const lines = d.sources.flatMap((s) => {
+    const out = [`${SRC_NAME[s.source]}: ${s.full_ok ? `${mytStamp(s.full_ok)} MYT` : "—"}`];
+    if (live) out.push(`${SRC_NAME[s.source]} · LIVE: ${s.live_ok ? `${mytStamp(s.live_ok)} MYT` : "—"}`);
+    return out;
+  });
+
+  return (
+    <span className="relative flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+      {reason && (
+        reauth || tokenFail ? (
+          <button type="button" className="min-w-0 cursor-pointer text-left text-xs font-semibold text-danger underline-offset-2 hover:underline"
+            onClick={() => goTab("sambungan")}>{reason}</button>
+        ) : <span className="min-w-0 text-xs text-danger">{reason}</span>
+      )}
+      <button type="button" onClick={() => setOpen((v) => !v)} title={lines.join("\n")} aria-expanded={open}
+        className={`chip min-h-[32px] cursor-pointer whitespace-nowrap ${cls}`}>
+        <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+        {ago}
+        <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+      </button>
+      {open && (
+        <span className="glass absolute right-0 top-full z-30 mt-1 block w-max max-w-[calc(100vw-2rem)] rounded-xl px-3 py-2 text-xs text-ink shadow-lg">
+          <b className="mb-1 block">{t("Segerak berjaya terakhir")}</b>
+          {lines.map((l) => <span key={l} className="block font-mono tabular-nums">{l}</span>)}
+        </span>
+      )}
+    </span>
+  );
+}

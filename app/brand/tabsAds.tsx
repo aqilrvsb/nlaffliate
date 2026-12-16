@@ -13,6 +13,7 @@ import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsContr
 import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { alertDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone } from "./gmvDetail";
+import { lostReasons, protectionHint, protectionImpact, type ProtCounts, type ProtStatus } from "@/lib/roiProtectionRules";
 
 /**
  * "Run Iklan GMV": GMV Max campaigns of the brand's ad accounts, with human-click actions
@@ -199,6 +200,18 @@ function MetricCell({ label, m }: { label: string; m: Metric }) {
   );
 }
 
+/** Today's TikTok ROI protection, as a chip (details in the campaign panel). */
+function ProtectionChip({ p }: { p: ProtStatus | null }) {
+  const t = useT();
+  if (!p || p.state === "paused") return null;
+  const test = p.rehearsal && p.state === "lost" ? ` (${t("ujian")})` : "";
+  if (p.state === "active")
+    return <span className="chip bg-emerald-100 text-emerald-800" title="ROI protection"><ShieldCheck className="h-3 w-3" aria-hidden="true" />{t("Perlindungan ROI aktif")}</span>;
+  if (p.state === "lost")
+    return <span className="chip bg-red-100 text-red-800" title="ROI protection"><ShieldAlert className="h-3 w-3" aria-hidden="true" />{t("Perlindungan ROI hilang hari ini")}{test}</span>;
+  return <span className="chip bg-slate-100 text-slate-700" title="ROI protection">{t("Tiada perlindungan ROI")}</span>;
+}
+
 export function actionLabel(a: string, t: TFn) {
   return a === "status" ? t("Status") : a === "delete" ? t("Padam") : a === "budget_roi" ? t("Bajet & ROI")
     : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "control_toggle" ? t("Suis kawalan iklan")
@@ -223,6 +236,7 @@ function CampaignRow({ c, account, can, reloadKey, onAction, onCreative }: {
           <p className="pv break-words font-semibold text-ink">{c.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
             <TypeChip type={c.type} /><StatusChip s={c.status} />
+            <ProtectionChip p={c.protection} />
             {c.roi_changes_today > 0 && (
               <span className="chip bg-amber-100 text-amber-900">{t("ROI diubah {n}× hari ini", { n: c.roi_changes_today })}</span>
             )}
@@ -345,13 +359,16 @@ export function BeforeAfter({ before, after, cur }: { before: Record<string, unk
 type Rec = {
   state: { name: string; type: "LIVE" | "PRODUCT"; status: string; budget: number | null; roas_bid: number | null; bid_type: string | null;
     currency: string; auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
-    source: string };
+    source: string; roi_protection: boolean | null };
   recommend: { roas_bid: number | null; budget: number | null } | null; roi_changes_today: number;
+  protection: { counts: ProtCounts; rehearsal: boolean };
 };
+type PlanProtection = { loses: boolean; already: boolean; reason: string | null; counts: ProtCounts; rehearsal: boolean };
 type Preview = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
   request: { path: string; body: unknown }; gate: Gate; roi_changes_today: number; currency: string; source: string;
   recommend: { roas_bid: number | null; budget: number | null } | null;
+  protection: PlanProtection; roi_protection: boolean | null;
 };
 type Result = { status: "dry_run" | "ok" | "error" | "blocked"; mode: string; code: number | null; message: string | null; requestId: string | null; verified: unknown; auditId: number };
 
@@ -383,6 +400,8 @@ function ActionModal({ c, action, creative, onClose, onDone }: {
   const [abOn, setAbOn] = useState(true);
   const [abPct, setAbPct] = useState("100");
   const [abLim, setAbLim] = useState("3");
+  // "Saya faham" tick when this change ends today's ROI protection (a warning, never a block).
+  const [ack, setAck] = useState(false);
   const ids = { advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, action };
 
   const preview = useCallback(async (v: Record<string, unknown>) => {
@@ -390,7 +409,7 @@ function ActionModal({ c, action, creative, onClose, onDone }: {
     try {
       const { ok, d } = await postAction({ ...ids, step: "preview", value: v });
       if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menyemak perubahan."));
-      setValue(v); setPv(d); setPhase("review");
+      setValue(v); setPv(d); setAck(false); setPhase("review");
     } catch (e: any) {
       setErr(e?.message || t("Gagal menyemak perubahan."));
     } finally {
@@ -460,7 +479,15 @@ function ActionModal({ c, action, creative, onClose, onDone }: {
     : action === "creative" ? (creative?.op === "REMOVE" ? t("Buang video dari kempen") : t("Pulihkan video ke kempen"))
     : actionLabel(action, t);
   const recommend = rec?.recommend ?? null;
-  const maxCuts = c.type === "PRODUCT" ? 1 : 2;
+  // Live ROI-protection check while typing a new ROI target.
+  const roiNum = roiT.trim() === "" ? null : Number(roiT);
+  const curRoi = rec?.state.roas_bid ?? null;
+  const counts = rec?.protection?.counts ?? null;
+  const lostNow = rec && counts ? lostReasons(rec.state.type, counts).length > 0 : false;
+  const typed = rec && counts && roiNum != null && Number.isFinite(roiNum) && roiNum > 0
+    && (curRoi == null || Math.round(roiNum * 10) !== Math.round(curRoi * 10))
+    ? protectionImpact(rec.state.type, rec.state.bid_type, counts, curRoi == null || roiNum > curRoi ? "raise" : "lower")
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-3" onClick={() => !busy && onClose()}>
@@ -519,10 +546,26 @@ function ActionModal({ c, action, creative, onClose, onDone }: {
                     </label>
                   )}
                   {!recommend && <p className="text-xs text-muted-fg">{t("Cadangan TikTok tidak tersedia untuk kempen ini sekarang.")}</p>}
-                  <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    <p className="font-semibold">{t("Perubahan ROI hari ini: {n}", { n: rec.roi_changes_today })}</p>
-                    <p>{t("Naikkan ROI target = perlindungan ROI hilang untuk hari ini. Turunkan lebih daripada {n} kali sehari pun sama. Kekalkan ROI baharu sekurang-kurangnya 3 hari.", { n: maxCuts })}</p>
-                  </div>
+                  {rec.state.bid_type === "NO_BID" ? (
+                    <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">{t("Max Delivery tidak dilindungi ROI protection.")}</p>
+                  ) : (
+                    <div className={`space-y-0.5 rounded-lg px-3 py-2 text-xs ${typed?.loses ? "border-2 border-red-300 bg-red-50 text-red-900" : "bg-amber-50 text-amber-900"}`}>
+                      <p className="font-semibold">{t("Perlindungan ROI")} · {t("Perubahan ROI hari ini: {n}", { n: rec.roi_changes_today })}</p>
+                      {typed?.loses ? (
+                        <>
+                          <p className="font-bold">{t("Perubahan ini akan menggugurkan ROI protection hari ini")}</p>
+                          {typed.reason && <p>{t(typed.reason)}</p>}
+                        </>
+                      ) : lostNow ? (
+                        <p>{t("ROI protection hari ini sudah hilang — perubahan ini tidak menjejaskannya lagi.")}</p>
+                      ) : counts ? (
+                        <p>{t(protectionHint(rec.state.type, counts))}</p>
+                      ) : null}
+                      <p>{t("Kekalkan ROI baharu sekurang-kurangnya 3 hari supaya TikTok sempat belajar.")}</p>
+                      {rec.state.roi_protection === false && <p>{t("TikTok: kempen ini tidak layak ROI protection sekarang.")}</p>}
+                      {rec.protection?.rehearsal && <p className="opacity-80">{t("Mod ujian: kiraan dari latihan dalam app — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
+                    </div>
+                  )}
                   <p className="text-xs text-muted-fg">{t("Kosongkan medan yang tidak mahu diubah.")}</p>
                 </>
               )}
@@ -593,9 +636,23 @@ function ActionModal({ c, action, creative, onClose, onDone }: {
                   {t("Cadangan TikTok")}: ROI {roi1(pv.recommend.roas_bid)} · {t("Bajet harian")} {money(pv.recommend.budget, cur)}
                 </p>
               )}
-              {pv.warnings.length > 0 && (
+              {pv.protection?.loses && (
+                <div className="space-y-1.5 rounded-lg border-2 border-red-300 bg-red-50 px-3 py-2 text-red-900">
+                  <p className="flex items-start gap-2 font-extrabold">
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t("Perubahan ini akan menggugurkan ROI protection hari ini")}
+                  </p>
+                  {pv.protection.reason && <p className="text-xs">{pv.protection.reason}</p>}
+                  <p className="text-xs">{t("Jika ROI hari ini jatuh bawah 90% target, TikTok tidak akan beri kredit untuk hari ini.")}</p>
+                  {pv.protection.rehearsal && <p className="text-xs opacity-80">{t("Mod ujian: kiraan dari latihan dalam app — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
+                  <label className="flex items-center gap-2 text-xs font-semibold">
+                    <input type="checkbox" className="h-4 w-4" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+                    {t("Saya faham dan mahu teruskan")}
+                  </label>
+                </div>
+              )}
+              {pv.warnings.filter((w) => w !== pv.protection?.reason).length > 0 && (
                 <ul className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-                  {pv.warnings.map((w) => (
+                  {pv.warnings.filter((w) => w !== pv.protection?.reason).map((w) => (
                     <li key={w} className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{w}</li>
                   ))}
                 </ul>
@@ -668,7 +725,7 @@ function ActionModal({ c, action, creative, onClose, onDone }: {
             <>
               {!noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setPhase("form"); setErr(""); }}>{t("Kembali")}</button>}
               {noForm && <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>}
-              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed} onClick={commit}>
+              <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed || (!!pv?.protection?.loses && !ack)} onClick={commit}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {action === "delete" ? t("Sahkan padam") : t("Sahkan")}
               </button>

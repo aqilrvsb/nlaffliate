@@ -9,7 +9,8 @@
 
 import { useMemo, useState } from "react";
 import {
-  AlertTriangle, CheckCircle2, Clock, ExternalLink, Film, Info, Lightbulb, Package, Radio, RotateCcw, Trash2, XCircle,
+  AlertTriangle, CheckCircle2, Clock, ExternalLink, Film, Info, Lightbulb, Package, Radio, RotateCcw, ShieldAlert, ShieldCheck,
+  ShieldOff, Trash2, XCircle,
 } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
@@ -57,15 +58,26 @@ function adviceFor(c: GmvCampaign, a: GmvAccount | undefined, d: GmvDetail | nul
   const tips: Tip[] = [];
   const target = c.bid_type === "NO_BID" ? null : c.roas_bid;
   const r7 = c.d7.roas;
-  const maxCuts = c.type === "PRODUCT" ? 1 : 2;
   if (a?.days_left != null && a.days_left < 3)
     tips.push({ tone: "bad", text: t("Baki akaun iklan cukup untuk ~{d} hari sahaja → tambah baki supaya iklan tidak berhenti.", { d: fmtNum(Math.max(0, Math.floor(a.days_left))) }) });
   if (c.status !== "ENABLE") {
     tips.push({ tone: "info", text: t("Kempen dijeda — tiada perbelanjaan. Aktifkan jika mahu jualan dari kempen ini.") });
     return tips;
   }
-  if (c.roi_changes_today >= maxCuts)
-    tips.push({ tone: "warn", text: t("ROI sudah diubah {n}× hari ini → jangan ubah lagi hari ini supaya perlindungan ROI kekal.", { n: c.roi_changes_today }) });
+  // ROI protection (TikTok rules: Product = no raise, at most 1 lower a day; LIVE = at most 2 changes a day).
+  const p = c.protection;
+  if (p?.state === "lost") {
+    tips.push({ tone: "warn", text: t("ROI protection hari ini sudah hilang (sebab di bawah) → ia bermula semula esok. Elak ubah ROI berulang kali supaya TikTok sempat belajar.") });
+  } else if (p?.state === "active") {
+    if (p.credit)
+      tips.push({ tone: "info", text: t("ROI hari ini di bawah 90% target dengan lebih 20 pesanan → kempen mungkin layak kredit ROI protection (anggaran {v}). Jangan ubah ROI atau jeda kempen hari ini.", { v: fmtRM(p.credit.amount) }) });
+    if (c.type === "LIVE" && p.counts.changes === 1)
+      tips.push({ tone: "info", text: t("ROI sudah diubah sekali hari ini → boleh ubah sekali lagi sahaja hari ini (had LIVE: 2 kali sehari).") });
+    else if (c.type === "LIVE" && p.counts.changes >= 2)
+      tips.push({ tone: "warn", text: t("ROI sudah diubah 2 kali hari ini → jangan ubah lagi hari ini supaya ROI protection kekal.") });
+    else if (c.type === "PRODUCT" && p.counts.lowers >= 1)
+      tips.push({ tone: "warn", text: t("ROI sudah diturunkan sekali hari ini → jangan ubah ROI lagi hari ini supaya ROI protection kekal.") });
+  }
   const budget = c.budget_rm;
   const usedToday = budget ? c.today.spend / budget : null;
   const usedYday = budget ? c.yesterday.spend / budget : null;
@@ -78,7 +90,12 @@ function adviceFor(c: GmvCampaign, a: GmvAccount | undefined, d: GmvDetail | nul
     });
   } else if (target && r7 != null) {
     if (r7 < target * 0.8)
-      tips.push({ tone: "bad", text: t("ROAS 7 hari {r} jauh di bawah ROI target {t} → jangan naikkan bajet. Buang video yang rugi (senarai di bawah) dan tunggu 3 hari sebelum ubah ROI.", { r: fmtRoas(r7), t: roi1(target) }) });
+      tips.push({
+        tone: "bad",
+        text: c.type === "LIVE"
+          ? t("ROAS 7 hari {r} jauh di bawah ROI target {t} → jangan naikkan bajet. Semak sesi LIVE yang rugi di bawah (ROAS < 1) — biasanya isu tawaran/host, bukan iklan. Jangan ubah ROI lebih 2× sehari (had ROI protection LIVE).", { r: fmtRoas(r7), t: roi1(target) })
+          : t("ROAS 7 hari {r} jauh di bawah ROI target {t} → jangan naikkan bajet. Buang video yang rugi (senarai di bawah) dan tunggu 3 hari sebelum ubah ROI.", { r: fmtRoas(r7), t: roi1(target) }),
+      });
     else if (r7 >= target * 1.2 && usedToday != null && usedToday >= 0.9)
       tips.push({ tone: "good", text: t("ROAS {r} melepasi target dan bajet hari ini hampir habis → pertimbang naikkan bajet 20–30% (bukan lebih 2×) atau hidupkan Auto bajet.", { r: fmtRoas(r7) }) });
     else if (r7 >= target * 1.2 && usedToday != null && usedToday < 0.5 && usedYday != null && usedYday < 0.5)
@@ -126,6 +143,63 @@ function Advice({ tips }: { tips: Tip[] }) {
         })}
       </ul>
       <p className="text-xs text-muted-fg">{t("Panduan automatik dari angka kempen ini — keputusan tetap di tangan anda.")}</p>
+    </div>
+  );
+}
+
+/* ── ROI protection today ───────────────────────────────────────── */
+
+const HELP_ROI = "https://ads.tiktok.com/help/article/about-roi-protection-for-gmv-max-campaigns?lang=en";
+const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
+function ProtectionPanel({ c, account }: { c: GmvCampaign; account: GmvAccount | undefined }) {
+  const t = useT();
+  const p = c.protection;
+  if (!p || p.state === "paused" || c.status === "DELETE") return null;
+  const head = p.state === "active"
+    ? { Icon: ShieldCheck, tone: "border-emerald-200 bg-emerald-50 text-emerald-900", label: t("Aktif hari ini") }
+    : p.state === "lost"
+      ? { Icon: ShieldAlert, tone: "border-red-200 bg-red-50 text-red-900", label: t("Hilang hari ini") }
+      : { Icon: ShieldOff, tone: "border-slate-200 bg-slate-50 text-slate-800", label: t("Tidak dilindungi") };
+  return (
+    <div className={`space-y-1 rounded-xl border px-3 py-2.5 text-sm ${head.tone}`}>
+      <p className="flex flex-wrap items-center gap-1.5 font-extrabold">
+        <head.Icon className="h-4 w-4 shrink-0" aria-hidden="true" />{t("Perlindungan ROI")}: {head.label}
+        <span className="text-[10px] font-normal opacity-70">ROI protection</span>
+      </p>
+      {p.reasons.map((r) => <p key={r} className="text-xs">• {t(r)}</p>)}
+      {p.hint && <p className="text-xs">{t(p.hint)}</p>}
+      {p.state !== "not_covered" && (
+        <p className="text-xs">{t("Perubahan ROI hari ini: {n}", { n: p.counts.changes })}</p>
+      )}
+      {p.credit && (
+        <p className="text-xs font-semibold">
+          {t("Anggaran kredit hari ini: {v}", { v: fmtRM(p.credit.amount) })}{" "}
+          <span className="font-normal">({t("ROI {r} bawah 90% target {g}, {n} pesanan", { r: fmtRoas(p.credit.roi), g: roi1(p.credit.target), n: fmtNum(p.credit.orders) })})</span>
+        </p>
+      )}
+      {p.calm_until && p.last_roi_change && (
+        <p className="text-xs">{t("ROI terakhir diubah {at} → elak ubah lagi sehingga {d} supaya TikTok sempat belajar.", { at: `${dm(p.last_roi_change)} ${p.last_roi_change.slice(11, 16)}`, d: dm(p.calm_until) })}</p>
+      )}
+      {p.state === "active" && account?.days_left != null && account.days_left < 1 && (
+        <p className="text-xs font-semibold">{t("Baki hampir habis — jika iklan berhenti kerana baki tidak mencukupi, ROI protection hari itu hilang.")}</p>
+      )}
+      {p.rehearsal && <p className="text-xs opacity-80">{t("Mod ujian: kiraan dari latihan dalam app — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
+      <details className="pt-0.5 text-xs">
+        <summary className="cursor-pointer font-semibold">{t("Peraturan TikTok")}</summary>
+        <ul className="mt-1 list-disc space-y-0.5 pl-4">
+          <li>{t("Product: jangan naikkan ROI target; turunkan maksimum sekali sehari.")}</li>
+          <li>{t("LIVE: ubah ROI target maksimum 2 kali sehari.")}</li>
+          <li>{t("Jeda atau padam kempen = tiada perlindungan untuk hari itu.")}</li>
+          <li>{t("Kredit hanya jika ROI hari itu di bawah 90% target dan lebih 20 pesanan.")}</li>
+          <li>{t("Max Delivery, Creative Boost dan Viewer Boost tidak dilindungi.")}</li>
+          <li>{t("Hari dikira ikut zon waktu akaun iklan ({tz}).", { tz: p.tz })}</li>
+          <li>{t("Hanya perubahan melalui app ini dikira — perubahan terus di TikTok Ads Manager belum dikira.")}</li>
+        </ul>
+        <a href={HELP_ROI} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 font-semibold underline">
+          {t("Baca di TikTok Help")}<ExternalLink className="h-3 w-3" aria-hidden="true" />
+        </a>
+      </details>
     </div>
   );
 }
@@ -190,7 +264,7 @@ function ProductsSection({ d, target }: { d: GmvDetail; target: number | null })
           <div className="min-w-0 flex-1">
             <p className="pv truncate font-semibold text-ink">{p.name || p.spu}</p>
             <p className="flex flex-wrap gap-x-3 tabular-nums">
-              <span><span className="text-muted-fg">{t("Spend 7h")}</span> <b className="text-ink">{fmtRM(p.d7.spend)}</b></span>
+              <span><span className="text-muted-fg">{t("Spend 7 hari")}</span> <b className="text-ink">{fmtRM(p.d7.spend)}</b></span>
               <span><span className="text-muted-fg">GMV</span> <b className="text-ink">{fmtRM(p.d7.gmv)}</b></span>
               <span><span className="text-muted-fg">ROAS</span> <b className={roasTone(p.d7.roas, target)}>{fmtRoas(p.d7.roas)}</b></span>
               <span><span className="text-muted-fg">{t("Pesanan")}</span> <b className="text-ink">{fmtNum(p.d7.orders)}</b></span>
@@ -273,7 +347,7 @@ function CreativesSection({ d, c, can, onCreative }: {
                 </p>
               )}
               <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums">
-                <span><span className="text-muted-fg">{t("Spend 7h")}</span> <b className="text-ink">{fmtRM(x.d7.spend)}</b></span>
+                <span><span className="text-muted-fg">{t("Spend 7 hari")}</span> <b className="text-ink">{fmtRM(x.d7.spend)}</b></span>
                 <span><span className="text-muted-fg">GMV</span> <b className="text-ink">{fmtRM(x.d7.gmv)}</b></span>
                 <span><span className="text-muted-fg">ROAS</span> <b className={roasTone(x.d7.roas, target)}>{fmtRoas(x.d7.roas)}</b></span>
                 <span><span className="text-muted-fg">{t("Pesanan")}</span> <b className="text-ink">{fmtNum(x.d7.orders)}</b></span>
@@ -319,7 +393,7 @@ function CreativesSection({ d, c, can, onCreative }: {
       <VideoModal v={play ? video(play) : null} onClose={() => setPlay(null)}>
         {play && (
           <VideoStats items={[
-            [t("Spend 7h"), fmtRM(play.d7.spend)], ["GMV", fmtRM(play.d7.gmv)], ["ROAS", fmtRoas(play.d7.roas)],
+            [t("Spend 7 hari"), fmtRM(play.d7.spend)], ["GMV", fmtRM(play.d7.gmv)], ["ROAS", fmtRoas(play.d7.roas)],
             [t("Pesanan"), fmtNum(play.d7.orders)], ["Status", cs(play.status).label], ["CTR", pct(play.d7.ctr)],
             [t("Produk"), play.products.map((p) => p.name || p.spu).join(", ") || "—", true],
           ]} />
@@ -343,6 +417,7 @@ export function CampaignDetail({ c, account, can, reloadKey, onCreative }: {
   return (
     <div className="mt-3 space-y-4 border-t border-line pt-3">
       <Advice tips={tips} />
+      <ProtectionPanel c={c} account={account} />
       {loading && !data && <Loading />}
       {error && !data && <ErrorBox text={error} retry={reload} />}
       {data && (

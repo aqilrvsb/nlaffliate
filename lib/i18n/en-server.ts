@@ -30,7 +30,6 @@ export const EN_SERVER: Record<string, string> = {
   "Kempen Max Delivery tiada ROI target.": "Max Delivery campaigns have no ROI target.",
   "ROI target mesti lebih daripada 0.": "The ROI target must be more than 0.",
   "ROI target sama seperti sekarang.": "Same ROI target as now.",
-  "Menaikkan ROI target menghilangkan perlindungan ROI (ROI protection) kempen ini untuk hari ini.": "Raising the ROI target removes this campaign's ROI protection for today.",
   "Disyorkan kekalkan ROI target sekurang-kurangnya 3 hari selepas perubahan supaya sistem TikTok sempat belajar.": "Keep the ROI target for at least 3 days after a change so TikTok's system can learn.",
   "Tiada perubahan.": "No change.",
   "Tindakan tidak dikenali.": "Unknown action.",
@@ -244,7 +243,6 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
-  [/^Menurunkan ROI lebih daripada (\d+) kali sehari \((Product|LIVE)\) menghilangkan perlindungan ROI untuk hari ini\.$/, "Lowering the ROI more than $1 time(s) a day ($2) removes ROI protection for today."],
   // TikTok Shop refresh-token refusal (reauth_reason)
   [/^Token TikTok Shop ditolak semasa dibaharu: (.*) \(kod (-?\d+)\)$/, "TikTok Shop refused the token while refreshing it: $1 (code $2)"],
   [/^Token TikTok Shop ditolak semasa dibaharu: /, "TikTok Shop refused the token while refreshing it: "],

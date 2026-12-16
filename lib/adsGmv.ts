@@ -2,7 +2,8 @@ import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
-import { roiChangesToday } from "@/lib/adsControl";
+import { protectionDays } from "@/lib/roiProtection";
+import { NO_COUNTS, protectionImpact, type ProtChange, type ProtCounts } from "@/lib/roiProtectionRules";
 
 /**
  * GMV Max campaign actions for "Run Iklan GMV": the fresh "before" state of a campaign, validation,
@@ -30,6 +31,8 @@ export type CampaignState = {
   budget: number | null; roas_bid: number | null; bid_type: string | null;
   auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
   source: "tiktok" | "synced" | "demo";
+  /** TikTok's own "eligible for ROI protection" flag (only when read live from TikTok). */
+  roi_protection: boolean | null;
 };
 
 /** The campaign as TikTok has it now (scope allowing), else our latest synced row. */
@@ -61,7 +64,7 @@ export async function campaignState(bid: number, adv: string, cid: string): Prom
         campaign_id: cid, advertiser_id: adv, store_id: row.store_id, name: row.campaign_name ?? cid,
         status: row.operation_status ?? "UNKNOWN", type: row.promotion_type === "PRODUCT" ? "PRODUCT" : "LIVE",
         currency: row.currency, budget: row.bid_type === "NO_BID" ? row.mdb : row.trb, roas_bid: row.roas_bid,
-        bid_type: row.bid_type, auto_budget: null, source: conn.demo ? "demo" : "synced",
+        bid_type: row.bid_type, auto_budget: null, source: conn.demo ? "demo" : "synced", roi_protection: null,
       }
     : null;
   if (conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return synced;
@@ -84,6 +87,7 @@ export async function campaignState(bid: number, adv: string, cid: string): Prom
         increase_limit: ab.increase_limit == null ? null : Number(ab.increase_limit),
       } : null,
       source: "tiktok",
+      roi_protection: typeof d.roi_protection_enabled === "boolean" ? d.roi_protection_enabled : null,
     };
   } catch {
     return synced;
@@ -128,6 +132,8 @@ export type Plan = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
   path: string; body: Record<string, unknown>; objectName: string; state: CampaignState;
   roiChangesToday: number;
+  /** What this action does to today's ROI protection (warn, never block). */
+  protection: { loses: boolean; already: boolean; reason: string | null; counts: ProtCounts; rehearsal: boolean };
 };
 
 /** Validate one action and build its request. Throws Error(message) on invalid input (shown to the user). */
@@ -135,25 +141,36 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
   const s = await campaignState(bid, adv, cid);
   if (!s) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
   if (s.status === "DELETE") throw new Error("Kempen ini sudah dipadam.");
-  const roiToday = (await roiChangesToday(bid, cid)).get(cid) ?? 0;
+  const prot = await protectionDays(bid, cid);
+  const counts = prot.days.get(cid)?.counts ?? NO_COUNTS;
+  const roiToday = counts.changes;
   const warnings: string[] = [];
   const base = { advertiser_id: adv, campaign_id: cid };
+  let protection: Plan["protection"] = { loses: false, already: false, reason: null, counts, rehearsal: prot.rehearsal };
+  const impact = (ch: ProtChange) => {
+    const r = protectionImpact(s.type, s.bid_type, counts, ch);
+    protection = { ...r, counts, rehearsal: prot.rehearsal };
+    if (r.reason) warnings.push(r.reason);
+    else if (r.already) warnings.push("ROI protection hari ini sudah hilang — perubahan ini tidak menjejaskannya lagi.");
+  };
 
   if (action === "status") {
     const op = String(value?.operation_status ?? "");
     if (op !== "ENABLE" && op !== "DISABLE") throw new Error("Status tidak sah.");
     if (op === s.status) throw new Error(op === "ENABLE" ? "Kempen sudah aktif." : "Kempen sudah dijeda.");
     if (op === "ENABLE") warnings.push("Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
+    else impact("pause");
     const r = statusRequest(adv, cid, op);
-    return { before: { operation_status: s.status }, after: { operation_status: op }, warnings, ...r, objectName: s.name, state: s, roiChangesToday: roiToday };
+    return { before: { operation_status: s.status }, after: { operation_status: op }, warnings, ...r, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
   }
 
   if (action === "delete") {
     if (String(value?.confirm_name ?? "").trim() !== s.name.trim())
       throw new Error("Taip nama kempen dengan tepat untuk mengesahkan padam.");
     warnings.push("Kempen yang dipadam tidak boleh dipulihkan atau diubah lagi.");
+    if (s.status === "ENABLE") impact("delete");
     const r = statusRequest(adv, cid, "DELETE");
-    return { before: { operation_status: s.status, campaign_name: s.name }, after: { operation_status: "DELETE" }, warnings, ...r, objectName: s.name, state: s, roiChangesToday: roiToday };
+    return { before: { operation_status: s.status, campaign_name: s.name }, after: { operation_status: "DELETE" }, warnings, ...r, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
   }
 
   if (action === "rename") {
@@ -162,7 +179,7 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
     if (name.length > 512) throw new Error("Nama kempen terlalu panjang (maksimum 512 aksara).");
     if (name === s.name) throw new Error("Nama sama seperti sekarang.");
     return { before: { campaign_name: s.name }, after: { campaign_name: name }, warnings, path: "/campaign/gmv_max/update/",
-      body: { ...base, campaign_name: name }, objectName: s.name, state: s, roiChangesToday: roiToday };
+      body: { ...base, campaign_name: name }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
   }
 
   if (action === "auto_budget") {
@@ -177,7 +194,7 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
       ab.increase_limit = lim;
     }
     return { before: { auto_budget: s.auto_budget ?? "—" }, after: { auto_budget: ab }, warnings, path: "/campaign/gmv_max/update/",
-      body: { ...base, auto_budget: ab }, objectName: s.name, state: s, roiChangesToday: roiToday };
+      body: { ...base, auto_budget: ab }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
   }
 
   if (action === "budget_roi") {
@@ -198,15 +215,12 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
       if (s.roas_bid != null && r === round1(s.roas_bid)) throw new Error("ROI target sama seperti sekarang.");
       body.roas_bid = r;
       before.roas_bid = s.roas_bid; after.roas_bid = r;
-      const cuts = s.type === "PRODUCT" ? 1 : 2;
-      if (s.roas_bid != null && r > s.roas_bid)
-        warnings.push("Menaikkan ROI target menghilangkan perlindungan ROI (ROI protection) kempen ini untuk hari ini.");
-      else if (roiToday >= cuts)
-        warnings.push(`Menurunkan ROI lebih daripada ${cuts} kali sehari (${s.type === "PRODUCT" ? "Product" : "LIVE"}) menghilangkan perlindungan ROI untuk hari ini.`);
+      // Unknown current target: count it as a raise (the stricter rule for Product).
+      impact(s.roas_bid == null || r > s.roas_bid ? "raise" : "lower");
       warnings.push("Disyorkan kekalkan ROI target sekurang-kurangnya 3 hari selepas perubahan supaya sistem TikTok sempat belajar.");
     }
     if (!("budget" in after) && !("roas_bid" in after)) throw new Error("Tiada perubahan.");
-    return { before, after, warnings, path: "/campaign/gmv_max/update/", body, objectName: s.name, state: s, roiChangesToday: roiToday };
+    return { before, after, warnings, path: "/campaign/gmv_max/update/", body, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
   }
   if (action === "creative") {
     const item = String(value?.item_id ?? "");
@@ -267,7 +281,7 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
       after: { creative_status: op === "REMOVE" ? "EXCLUDED" : "RESTORED", video: title, item_id: item, creative_op: op },
       warnings, path: "/campaign/gmv_max/creative/update/",
       body: { ...base, action: op, item_list: [{ item_id: item, ...(s.type === "PRODUCT" ? { spu_id_list: spus } : {}) }] },
-      objectName: s.name, state: s, roiChangesToday: roiToday,
+      objectName: s.name, state: s, roiChangesToday: roiToday, protection,
     };
   }
   throw new Error("Tindakan tidak dikenali.");

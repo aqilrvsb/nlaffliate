@@ -442,8 +442,6 @@ export const EN_SHOP: Record<string, string> = {
 
   // ── Video player (in-page TikTok embed)
   "Main video": "Play video",
-  "Video contoh (demo) — tiada video sebenar": "Sample video (demo) — no real video",
-  "Video tidak tersedia": "Video unavailable",
   "Video TikTok": "TikTok video",
   "Besarkan": "Enlarge",
   "Tutup": "Close",

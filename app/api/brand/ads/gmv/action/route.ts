@@ -4,7 +4,9 @@ import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
 import { GMV_ACTIONS, bidRecommend, campaignState, planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
-import { dropCampaignCache, roiChangesToday } from "@/lib/adsControl";
+import { dropCampaignCache } from "@/lib/adsControl";
+import { protectionDays } from "@/lib/roiProtection";
+import { NO_COUNTS } from "@/lib/roiProtectionRules";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,14 +35,16 @@ export async function POST(req: Request) {
   if (b?.step === "recommend") {
     const s = await campaignState(bid, adv, cid);
     if (!s) return NextResponse.json({ error: t("Kempen tidak dijumpai dalam akaun iklan brand ini.") }, { status: 400 });
-    const [rec, roi] = await Promise.all([
+    const [rec, prot] = await Promise.all([
       action === "budget_roi" ? bidRecommend(bid, s, b?.identity_id ?? null) : Promise.resolve(null),
-      roiChangesToday(bid, cid),
+      protectionDays(bid, cid),
     ]);
+    const counts = prot.days.get(cid)?.counts ?? NO_COUNTS;
     return NextResponse.json({
       state: { name: s.name, type: s.type, status: s.status, budget: s.budget, roas_bid: s.roas_bid, bid_type: s.bid_type,
-        currency: s.currency, auto_budget: s.auto_budget, source: s.source },
-      recommend: rec, roi_changes_today: roi.get(cid) ?? 0, gate: await writeGate(bid, "gmv_max"),
+        currency: s.currency, auto_budget: s.auto_budget, source: s.source, roi_protection: s.roi_protection },
+      recommend: rec, roi_changes_today: counts.changes, protection: { counts, rehearsal: prot.rehearsal },
+      gate: await writeGate(bid, "gmv_max"),
     });
   }
 
@@ -58,6 +62,8 @@ export async function POST(req: Request) {
       before: plan.before, after: plan.after, warnings: plan.warnings.map((w) => t(w)),
       request: { path: plan.path, body: plan.body }, gate, recommend: rec,
       roi_changes_today: plan.roiChangesToday, source: plan.state.source, currency: plan.state.currency,
+      protection: { ...plan.protection, reason: plan.protection.reason ? t(plan.protection.reason) : null },
+      roi_protection: plan.state.roi_protection,
       campaign: { name: plan.state.name, type: plan.state.type, status: plan.state.status },
     });
   }

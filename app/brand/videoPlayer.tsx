@@ -44,6 +44,11 @@ export function VideoThumb({ v, onOpen }: { v: PlayableVideo; onOpen: () => void
     <button type="button" onClick={onOpen} title={t("Main video")}
       className="relative flex h-[85px] w-[48px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg bg-gradient-to-b from-slate-700 to-slate-900 text-white ring-1 ring-black/10 hover:from-primary/80 hover:to-slate-900">
       {v.thumb && <img src={v.thumb} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />}
+      {!v.thumb && v.demo && (
+        <span aria-hidden="true" className="absolute inset-0 flex items-end bg-gradient-to-br from-primary/80 via-fuchsia-600/70 to-slate-900 p-1">
+          <span className="line-clamp-3 break-words text-left text-[8px] font-semibold leading-tight">{v.title || "Demo"}</span>
+        </span>
+      )}
       <Play className="relative h-5 w-5 fill-white drop-shadow" aria-hidden="true" />
       <span className="sr-only">{t("Main video")}</span>
       {v.duration_secs != null && (
@@ -53,13 +58,17 @@ export function VideoThumb({ v, onOpen }: { v: PlayableVideo; onOpen: () => void
   );
 }
 
-/** Grey stand-in when a video can't be embedded (demo rows). */
-function Unavailable({ demo }: { demo?: boolean }) {
+/** Demo rows have made-up ids: a cover with the title and a clear note instead of a player. */
+function DemoStage({ v }: { v: PlayableVideo }) {
   const t = useT();
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-200 p-3 text-center text-xs text-slate-600">
-      <VideoOff className="h-6 w-6" aria-hidden="true" />
-      {demo ? t("Video contoh (demo) — tiada video sebenar") : t("Video tidak tersedia")}
+    <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 overflow-hidden bg-gradient-to-br from-primary/80 via-fuchsia-600/70 to-slate-900 p-4 text-center text-white">
+      {v.thumb && <img src={v.thumb} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" />}
+      <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-black/40">
+        <VideoOff className="h-6 w-6" aria-hidden="true" />
+      </span>
+      {v.title && <p className="relative line-clamp-4 break-words text-sm font-semibold">{v.title}</p>}
+      <p className="relative rounded-full bg-black/45 px-3 py-1 text-xs font-semibold">{t("Video demo — tiada fail sebenar")}</p>
     </div>
   );
 }
@@ -166,7 +175,7 @@ function Stage({ v, autoplay, on }: { v: PlayableVideo; autoplay: boolean; on: b
     // With sound when the browser allows it, else muted (the controls can unmute).
     el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
   }, [st, playing]);
-  if (v.demo) return <Unavailable demo />;
+  if (v.demo) return <DemoStage v={v} />;
   if (v.playable === false || st.s === "none") return <OpenOnTikTok v={v} />;
   const cover = (st.s === "ok" ? st.cover : null) ?? v.thumb ?? null;
   // Stored cover: show it straight away; a click plays as soon as the preview URL is in.

@@ -3,6 +3,8 @@ import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 import { TikTokError, decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { adsWriteMode, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
+import { protectionDays } from "@/lib/roiProtection";
+import { NO_COUNTS, protectionStatus, type ProtStatus } from "@/lib/roiProtectionRules";
 
 /**
  * Read side of "Run Iklan GMV": the brand's ad accounts (balance, days of spend left, exclusive
@@ -34,6 +36,10 @@ export type GmvCampaign = {
   last_change: { at: string; action: string; who: string; mode: string } | null;
   modify_time: string | null; roi_changes_today: number;
   from_tiktok: boolean;
+  /** SKU orders today (for the ROI-protection credit estimate). */
+  orders_today: number;
+  /** TikTok ROI protection today, from our audit log (see lib/roiProtectionRules.ts). */
+  protection: ProtStatus | null;
 };
 export type GmvPayload = {
   demo: boolean; mode: ReturnType<typeof adsWriteMode>; gate: Gate;
@@ -245,7 +251,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
               roas_bid::float8 AS roas_bid, target_roi_budget::float8 AS trb, max_delivery_budget::float8 AS mdb,
               (raw->>'target_roi_budget')::float8 AS trb_raw, (raw->>'max_delivery_budget')::float8 AS mdb_raw,
               tt_account_name, COALESCE(currency, 'MYR') AS currency, to_char(stat_date, 'YYYY-MM-DD') AS d,
-              cost::float8 AS cost, gross_revenue::float8 AS gmv
+              cost::float8 AS cost, gross_revenue::float8 AS gmv, COALESCE(orders, 0)::float8 AS orders
          FROM tiktok_gmv_campaign_daily
         WHERE brand_user_id = ? AND demo = ? AND stat_date >= ?::date - 23
         ORDER BY campaign_id, stat_date DESC`
@@ -266,12 +272,12 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
         bid_type: r.bid_type, roas_bid: r.roas_bid, budget: raw ?? budgetRm ?? null, budget_rm: budgetRm ?? null, currency: r.currency,
         tt_account_name: r.tt_account_name, last_seen: r.d,
         today: metric(0, 0), yesterday: metric(0, 0), d7: metric(0, 0),
-        last_change: null, modify_time: null, roi_changes_today: 0, from_tiktok: false,
+        last_change: null, modify_time: null, roi_changes_today: 0, from_tiktok: false, orders_today: 0, protection: null,
       };
       byCamp.set(r.campaign_id, c);
     }
     const cost = Number(r.cost) || 0, gmv = Number(r.gmv) || 0;
-    if (r.d === today) c.today = metric(c.today.spend + cost, c.today.gmv + gmv);
+    if (r.d === today) { c.today = metric(c.today.spend + cost, c.today.gmv + gmv); c.orders_today += Number(r.orders) || 0; }
     if (r.d === yday) c.yesterday = metric(c.yesterday.spend + cost, c.yesterday.gmv + gmv);
     if (r.d >= from7) {
       c.d7 = metric(c.d7.spend + cost, c.d7.gmv + gmv);
@@ -298,7 +304,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
             status: t.operation_status, secondary_status: t.secondary_status, bid_type: null, roas_bid: null, budget: null,
             budget_rm: null, currency: l.currency, tt_account_name: null, last_seen: today,
             today: metric(0, 0), yesterday: metric(0, 0), d7: metric(0, 0), last_change: null, modify_time: t.modify_time,
-            roi_changes_today: 0, from_tiktok: true,
+            roi_changes_today: 0, from_tiktok: true, orders_today: 0, protection: null,
           });
         }
       }
@@ -318,8 +324,18 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     const c = byCamp.get(a.object_id);
     if (c) c.last_change = { at: a.at, action: a.action, who: a.actor_name, mode: a.mode };
   }
-  const roiToday = await roiChangesToday(bid, null);
-  for (const [id, n] of roiToday) { const c = byCamp.get(id); if (c) c.roi_changes_today = n; }
+  // ROI protection today (account time zone) from our audit log.
+  const prot = await protectionDays(bid, null);
+  for (const c of byCamp.values()) {
+    const d = prot.days.get(c.campaign_id);
+    c.roi_changes_today = d?.counts.changes ?? 0;
+    c.protection = protectionStatus({
+      type: c.type, bidType: c.bid_type, status: c.status, roasBid: c.roas_bid,
+      counts: d?.counts ?? NO_COUNTS, lastRoiChange: d?.lastRoiChange ?? null, calmUntil: d?.calmUntil ?? null,
+      rehearsal: prot.rehearsal, tz: d?.tz ?? prot.tzOf(c.advertiser_id),
+      today: { cost: c.today.spend, gmv: c.today.gmv, orders: c.orders_today },
+    });
+  }
 
   const accounts = await buildAccounts(bid, conn, links, spend7ByAdv);
 
@@ -330,18 +346,3 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
   return { demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
 }
 
-/** ROI target changes made today (MYT) per campaign, from our audit (live writes, or rehearsals in dry_run). */
-export async function roiChangesToday(bid: number, campaignId: string | null): Promise<Map<string, number>> {
-  const mode = adsWriteMode();
-  const rows = await db
-    .prepare(
-      `SELECT object_id, COUNT(*)::int AS n FROM ads_write_audit
-        WHERE brand_user_id = ? AND platform = 'gmv_max' AND action = 'budget_roi'
-          AND (after->>'roas_bid') IS NOT NULL AND (after->>'roas_bid') IS DISTINCT FROM (before->>'roas_bid')
-          AND status = ? AND (at AT TIME ZONE 'Asia/Kuala_Lumpur')::date = (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
-          AND (?::text IS NULL OR object_id = ?::text)
-        GROUP BY object_id`
-    )
-    .all<{ object_id: string; n: number }>(bid, mode === "live" ? "ok" : "dry_run", campaignId, campaignId);
-  return new Map(rows.map((r) => [r.object_id, Number(r.n)]));
-}

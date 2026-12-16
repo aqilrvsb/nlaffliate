@@ -67,7 +67,7 @@ const nOrNull = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(
 const str = (v: unknown) => (v == null ? "" : String(v));
 
 const metric = (spend: number, impressions: number, clicks: number, reach: number, results: number): SpMetric => ({
-  spend, impressions, clicks, reach, results,
+  spend: Math.round(spend * 100) / 100, impressions, clicks, reach, results,
   cpr: results > 0 ? spend / results : null, ctr: impressions > 0 ? clicks / impressions : null,
 });
 const ZERO = metric(0, 0, 0, 0, 0);

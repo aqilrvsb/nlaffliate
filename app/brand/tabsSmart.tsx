@@ -181,7 +181,7 @@ function AdgroupBlock({ g, c, per, can, ads, changes, onAct, onReview }: {
   const base = { adv: c.advertiser_id, currency: c.currency };
   const ownBudget = !c.cbo && g.budget != null;
   return (
-    <div className="rounded-lg border border-line bg-slate-50/70 p-3">
+    <div className="rounded-lg border border-line bg-slate-50/70 p-2.5 sm:p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-56">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">Ad group</p>
@@ -226,7 +226,7 @@ function AdBlock({ a, c, can, change, onAct, onReview }: {
   const base = { adv: c.advertiser_id, currency: c.currency, level: "ad" as const, id: a.ad_id, name: a.name };
   const enabled = a.creatives.filter((x) => x.status === "ENABLE").length;
   return (
-    <div className="rounded-lg border border-line bg-white p-3">
+    <div className="rounded-lg border border-line bg-white p-2.5 sm:p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-56">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Iklan")}</p>
@@ -260,8 +260,8 @@ function AdBlock({ a, c, can, change, onAct, onReview }: {
               return (
                 <li key={cr.material_id || cr.label} className="flex flex-wrap items-center gap-2 rounded-md bg-slate-50 px-2 py-1.5 text-xs">
                   <span className={`chip ${on ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>{on ? t("Hidup") : t("Mati")}</span>
-                  <span className="pv min-w-0 flex-1 break-words text-ink">{cr.label}</span>
-                  <button type="button" className={`${BTN} !py-1`} disabled={!can || !cr.material_id || last}
+                  <span className="pv min-w-[8rem] flex-1 break-words text-ink">{cr.label}</span>
+                  <button type="button" className={`${BTN} ml-auto !py-1`} disabled={!can || !cr.material_id || last}
                     title={last ? t("Sekurang-kurangnya satu kreatif mesti kekal hidup dalam iklan ini.") : undefined}
                     onClick={() => onAct({ ...base, action: "creative_status", current: { creative: cr.label },
                       value: { material_id: cr.material_id, operation_status: on ? "DISABLE" : "ENABLE" } })}>

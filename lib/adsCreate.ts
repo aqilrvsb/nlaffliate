@@ -1,0 +1,408 @@
+import db from "@/lib/db";
+import { decryptToken, identityRef, ttFetch, type GmvIdentity } from "@/lib/tiktokAds";
+import { withTtContext } from "@/lib/ttLimit";
+import { scopeOk } from "@/lib/adsWrite";
+import { accountTz, localToDate } from "@/lib/adsSession";
+import { localParts } from "@/lib/roiProtection";
+
+/**
+ * "Kempen baharu" wizard for GMV Max (LIVE or Product). Reads what TikTok allows for one ad account
+ * (shops, identities, products, recommendation) and builds the POST /campaign/gmv_max/create/ request.
+ * lib/adsWrite.ts runs it (dry_run = audited only). Every read is triggered by a person opening a
+ * step of the wizard. Demo brands get the same shapes from their own sample data.
+ *
+ * TikTok rules applied before a request is built (v1.3 docs):
+ *   - shop: is_gmv_max_available and exclusively authorised to this ad account (store/list);
+ *     store_id + store_authorized_bc_id always from the same store/list entry;
+ *   - LIVE: exactly one identity with live_gmv_max_available (else OCCUPIED / UNAUTHORIZED);
+ *   - Product: "Semua produk" only when shop_ad_usage_check says promote_all_products_allowed;
+ *     chosen products must be AVAILABLE and UNOCCUPIED (max 50); 0–20 identities with
+ *     product_gmv_max_available as video sources (none = product images);
+ *   - ROI target with one decimal (deep_bid_type VO_MIN_ROAS); request_id is a 64-bit integer string.
+ */
+
+export type CreateType = "LIVE" | "PRODUCT";
+export type StoreReason = "not_available" | "no_exclusive" | "other_exclusive" | null;
+export type StoreOpt = {
+  store_id: string; store_name: string; bc_id: string | null; thumbnail: string | null;
+  usable: boolean; reason: StoreReason; exclusive_name: string | null;
+};
+export type IdentityOpt = {
+  identity_id: string; identity_type: string; user_name: string | null; display_name: string | null; avatar: string | null;
+  product_ok: boolean; live_ok: boolean; live_reason: "OCCUPIED" | "UNAUTHORIZED" | null; shop_ads: boolean;
+};
+export type ProductOpt = {
+  spu: string; title: string; image: string | null; price: string | null; currency: string | null; sales: number | null;
+  usable: boolean; reason: "NOT_AVAILABLE" | "OCCUPIED" | null; shop_ads: boolean;
+};
+export type Usage = { promote_all: boolean | null; shop_ads: boolean | null };
+export type Recommend = { roas_bid: number | null; budget: number | null } | null;
+export type CreateCtx = {
+  source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string;
+};
+
+const ID_RX = /^(\d{5,25}|DEMO-[A-Z0-9-]+)$/;
+const LOCAL_RX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const NAME_MAX = 512;
+
+type Conn = { demo: boolean; token: string | null };
+
+/** The brand's selected ad account + how we can read it. Null when the account is not the brand's. */
+export async function createContext(bid: number, adv: string): Promise<{ ctx: CreateCtx; conn: Conn; link: { store_id: string | null; store_name: string | null } } | null> {
+  if (!ID_RX.test(adv)) return null;
+  const c = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!c) return null;
+  const link = await db
+    .prepare(
+      `SELECT advertiser_name, store_id, store_name, COALESCE(currency, 'MYR') AS currency FROM tiktok_ads_links
+        WHERE brand_user_id = ? AND advertiser_id = ? AND selected`
+    )
+    .get<{ advertiser_name: string | null; store_id: string | null; store_name: string | null; currency: string }>(bid, adv);
+  if (!link) return null;
+  const tz = await accountTz(bid, adv);
+  const base = { currency: link.currency, tz, advertiser_name: link.advertiser_name ?? adv };
+  const ln = { store_id: link.store_id, store_name: link.store_name };
+  if (c.demo) return { ctx: { ...base, source: "demo", note: null }, conn: { demo: true, token: null }, link: ln };
+  if (!c.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok)
+    return { ctx: { ...base, source: "none", note: "Sambung semula akaun iklan TikTok untuk mencipta kempen GMV Max." }, conn: { demo: false, token: null }, link: ln };
+  return { ctx: { ...base, source: "tiktok", note: null }, conn: { demo: false, token: decryptToken(c.access_token_enc) }, link: ln };
+}
+
+const tt = <T,>(bid: number, fn: () => Promise<T>) => withTtContext(bid, "ui", 20_000, fn);
+
+/* ── Shops ──────────────────────────────────────────────────────── */
+
+export async function listStores(bid: number, adv: string, conn: Conn, link: { store_id: string | null; store_name: string | null }): Promise<StoreOpt[]> {
+  if (conn.demo) {
+    return [
+      { store_id: link.store_id ?? "DEMO-STORE-001", store_name: link.store_name ?? "Demo Store (Sample)", bc_id: "DEMO-BC-1", thumbnail: null,
+        usable: true, reason: null, exclusive_name: null },
+      { store_id: "DEMO-STORE-002", store_name: "Kedai Rakan (Sample)", bc_id: "DEMO-BC-2", thumbnail: null,
+        usable: false, reason: "other_exclusive", exclusive_name: "Agensi Lain (Sample)" },
+    ];
+  }
+  if (!conn.token) return [];
+  const d = await tt(bid, () => ttFetch("/gmv_max/store/list/", { token: conn.token!, bigIntSafe: true, query: { advertiser_id: adv } }));
+  return (d.store_list ?? []).map((s: any): StoreOpt => {
+    const ex = s.exclusive_authorized_advertiser_info;
+    const exId = ex?.advertiser_id ? String(ex.advertiser_id) : null;
+    const reason: StoreReason = s.is_gmv_max_available === false ? "not_available" : !exId ? "no_exclusive" : exId !== adv ? "other_exclusive" : null;
+    return {
+      store_id: String(s.store_id), store_name: String(s.store_name ?? s.store_id),
+      bc_id: s.store_authorized_bc_id ? String(s.store_authorized_bc_id) : null,
+      thumbnail: s.thumbnail_url ? String(s.thumbnail_url) : null,
+      usable: !reason && !!s.store_authorized_bc_id, reason: reason ?? (s.store_authorized_bc_id ? null : "not_available"),
+      exclusive_name: reason === "other_exclusive" ? String(ex?.advertiser_name ?? exId) : null,
+    };
+  });
+}
+
+/* ── Identities ─────────────────────────────────────────────────── */
+
+type RawIdentity = GmvIdentity & { live_gmv_max_available?: boolean; unavailable_reason?: string; is_running_custom_shop_ads?: boolean; store_id?: string };
+
+const toOpt = (i: RawIdentity): IdentityOpt => ({
+  identity_id: String(i.identity_id), identity_type: String(i.identity_type),
+  user_name: i.user_name ? String(i.user_name) : null, display_name: i.display_name ? String(i.display_name) : null,
+  avatar: i.profile_image ? String(i.profile_image) : null,
+  product_ok: i.product_gmv_max_available === true, live_ok: i.live_gmv_max_available === true,
+  live_reason: i.live_gmv_max_available === true ? null
+    : i.unavailable_reason === "OCCUPIED" ? "OCCUPIED" : i.unavailable_reason === "UNAUTHORIZED" ? "UNAUTHORIZED" : null,
+  shop_ads: i.is_running_custom_shop_ads === true,
+});
+
+async function demoIdentities(bid: number): Promise<RawIdentity[]> {
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT ON (tt_account_name) tt_account_name AS u, stat_date::text AS d, operation_status AS s
+         FROM tiktok_gmv_campaign_daily
+        WHERE brand_user_id = ? AND demo AND promotion_type = 'LIVE' AND tt_account_name IS NOT NULL
+        ORDER BY tt_account_name, stat_date DESC`
+    )
+    .all<{ u: string; d: string; s: string }>(bid);
+  const recent = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+  const out: RawIdentity[] = [{
+    identity_id: "DEMO-ID-0", identity_type: "TTS_TT", user_name: "demo.official", display_name: "Demo Official (Sample)",
+    product_gmv_max_available: true, live_gmv_max_available: true,
+  }];
+  rows.forEach((r, i) => {
+    const occupied = r.s === "ENABLE" && r.d >= recent;
+    const unauthorized = !occupied && r.u.endsWith("10");
+    out.push({
+      identity_id: `DEMO-ID-${i + 1}`, identity_type: "BC_AUTH_TT", identity_authorized_bc_id: "DEMO-BC-1",
+      user_name: r.u, display_name: r.u, product_gmv_max_available: true,
+      live_gmv_max_available: !occupied && !unauthorized,
+      unavailable_reason: occupied ? "OCCUPIED" : unauthorized ? "UNAUTHORIZED" : undefined,
+      is_running_custom_shop_ads: r.u.endsWith("05"),
+    });
+  });
+  return out;
+}
+
+async function rawIdentities(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<RawIdentity[]> {
+  if (conn.demo) return demoIdentities(bid);
+  if (!conn.token) return [];
+  const d = await tt(bid, () => ttFetch("/gmv_max/identity/get/", {
+    token: conn.token!, bigIntSafe: true, query: { advertiser_id: adv, store_id: store.store_id, store_authorized_bc_id: store.bc_id ?? undefined },
+  }));
+  return (d.identity_list ?? []) as RawIdentity[];
+}
+
+/* ── Products ───────────────────────────────────────────────────── */
+
+const toProduct = (p: any): ProductOpt => {
+  const reason = p.status === "NOT_AVAILABLE" ? "NOT_AVAILABLE" : p.gmv_max_ads_status === "OCCUPIED" ? "OCCUPIED" : null;
+  return {
+    spu: String(p.item_group_id), title: String(p.title ?? p.item_group_id),
+    image: p.product_image_url ? String(p.product_image_url) : null,
+    price: p.min_price == null ? null : p.max_price != null && String(p.max_price) !== String(p.min_price) ? `${p.min_price}–${p.max_price}` : String(p.min_price),
+    currency: p.currency ? String(p.currency) : null, sales: p.historical_sales == null ? null : Number(p.historical_sales),
+    usable: !reason, reason, shop_ads: p.is_running_custom_shop_ads === true,
+  };
+};
+
+async function demoProducts(bid: number): Promise<ProductOpt[]> {
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT ON (p.item_group_id) p.item_group_id AS spu, p.product_name AS title, p.product_image_url AS image,
+              COALESCE(p.currency, 'MYR') AS currency
+         FROM tiktok_gmv_product_daily p
+        WHERE p.brand_user_id = ? AND p.demo
+        ORDER BY p.item_group_id, p.stat_date DESC`
+    )
+    .all<{ spu: string; title: string | null; image: string | null; currency: string }>(bid);
+  const list: ProductOpt[] = rows.map((r) => ({
+    spu: r.spu, title: r.title ?? r.spu, image: r.image, price: null, currency: r.currency, sales: null,
+    usable: false, reason: "OCCUPIED", shop_ads: false,
+  }));
+  list.push(
+    { spu: "DEMO-SPU-1005", title: "Sample Serum 30ml", image: null, price: "59", currency: "MYR", sales: 120, usable: true, reason: null, shop_ads: false },
+    { spu: "DEMO-SPU-1006", title: "Sample Mist 100ml", image: null, price: "29", currency: "MYR", sales: 64, usable: true, reason: null, shop_ads: true },
+    { spu: "DEMO-SPU-1007", title: "Sample Cleanser 100ml", image: null, price: "35", currency: "MYR", sales: 8, usable: false, reason: "NOT_AVAILABLE", shop_ads: false },
+  );
+  return list;
+}
+
+/** Up to 300 GMV Max-eligible products of the shop, best sellers first. */
+export async function listProducts(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<ProductOpt[]> {
+  if (conn.demo) return demoProducts(bid);
+  if (!conn.token || !store.bc_id) return [];
+  const out: ProductOpt[] = [];
+  await tt(bid, async () => {
+    for (let page = 1; page <= 3; page++) {
+      const d = await ttFetch("/store/product/get/", {
+        token: conn.token!, bigIntSafe: true,
+        query: { advertiser_id: adv, bc_id: store.bc_id, store_id: store.store_id, filtering: { ad_creation_eligible: "GMV_MAX" },
+          sort_field: "historical_sales", sort_type: "DESC", page, page_size: 100 },
+      });
+      for (const p of d.store_products ?? []) out.push(toProduct(p));
+      if (Number(d.page_info?.total_page ?? 1) <= page) break;
+    }
+  });
+  return out;
+}
+
+/** The chosen products, read fresh (10 SPUs per request, the endpoint's limit). */
+async function productsById(bid: number, adv: string, conn: Conn, store: StoreOpt, spus: string[]): Promise<Map<string, ProductOpt>> {
+  const m = new Map<string, ProductOpt>();
+  if (conn.demo) {
+    for (const p of await demoProducts(bid)) if (spus.includes(p.spu)) m.set(p.spu, p);
+    return m;
+  }
+  if (!conn.token || !store.bc_id) return m;
+  await tt(bid, async () => {
+    for (let i = 0; i < spus.length; i += 10) {
+      const d = await ttFetch("/store/product/get/", {
+        token: conn.token!, bigIntSafe: true,
+        query: { advertiser_id: adv, bc_id: store.bc_id, store_id: store.store_id,
+          filtering: { ad_creation_eligible: "GMV_MAX", item_group_ids: spus.slice(i, i + 10) }, page_size: 10 },
+      });
+      for (const p of d.store_products ?? []) m.set(String(p.item_group_id), toProduct(p));
+    }
+  });
+  return m;
+}
+
+export async function shopUsage(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<Usage> {
+  if (conn.demo) return { promote_all: false, shop_ads: false };
+  if (!conn.token) return { promote_all: null, shop_ads: null };
+  const d = await tt(bid, () => ttFetch("/gmv_max/store/shop_ad_usage_check/", { token: conn.token!, query: { advertiser_id: adv, store_id: store.store_id } }));
+  return {
+    promote_all: typeof d.promote_all_products_allowed === "boolean" ? d.promote_all_products_allowed : null,
+    shop_ads: typeof d.is_running_custom_shop_ads === "boolean" ? d.is_running_custom_shop_ads : null,
+  };
+}
+
+export async function recommendNew(bid: number, adv: string, conn: Conn, store: StoreOpt, type: CreateType, identityId: string | null, spus: string[]): Promise<Recommend> {
+  if (type === "LIVE" && !identityId) return null;
+  if (conn.demo) return type === "LIVE" ? { roas_bid: 4, budget: 300 } : { roas_bid: 3.5, budget: 200 };
+  if (!conn.token) return null;
+  try {
+    const d = await tt(bid, () => ttFetch("/gmv_max/bid/recommend/", {
+      token: conn.token!,
+      query: { advertiser_id: adv, store_id: store.store_id, shopping_ads_type: type, optimization_goal: "VALUE",
+        identity_id: type === "LIVE" ? identityId : undefined,
+        item_group_ids: type === "PRODUCT" && spus.length ? spus.slice(0, 50) : undefined },
+    }));
+    return { roas_bid: d.roas_bid == null ? null : Number(d.roas_bid), budget: d.budget == null ? null : Number(d.budget) };
+  } catch {
+    return null;
+  }
+}
+
+/** Identities as the wizard shows them (fresh read). */
+export async function listIdentities(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<IdentityOpt[]> {
+  return (await rawIdentities(bid, adv, conn, store)).map(toOpt);
+}
+
+/* ── The request ────────────────────────────────────────────────── */
+
+export type CreatePlan = {
+  before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
+  path: string; body: Record<string, unknown>; objectName: string; ctx: CreateCtx; recommend: Recommend;
+};
+
+const utcString = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** A fresh idempotency key: a positive 64-bit integer as a string. */
+export const newRequestId = () => `${Date.now()}${String(Math.floor(Math.random() * 1e5)).padStart(5, "0")}`;
+
+/** Validate the wizard's answers against TikTok's current state and build the create request. Throws Error(message). */
+export async function planCreate(bid: number, v: any): Promise<CreatePlan> {
+  const adv = String(v?.advertiser_id ?? "");
+  const got = await createContext(bid, adv);
+  if (!got) throw new Error("Akaun iklan tidak dijumpai untuk brand ini.");
+  const { ctx, conn, link } = got;
+  if (ctx.source === "none") throw new Error("Sambung semula akaun iklan TikTok untuk mencipta kempen GMV Max.");
+  const type: CreateType | null = v?.type === "LIVE" ? "LIVE" : v?.type === "PRODUCT" ? "PRODUCT" : null;
+  if (!type) throw new Error("Permintaan tidak sah.");
+
+  const name = String(v?.campaign_name ?? "").trim();
+  if (!name) throw new Error("Nama kempen diperlukan.");
+  if (name.length > NAME_MAX) throw new Error("Nama kempen terlalu panjang.");
+  const budget = round2(Number(v?.budget));
+  if (!(budget > 0)) throw new Error("Bajet harian mesti lebih daripada 0.");
+  const roas = round1(Number(v?.roas_bid));
+  if (!(roas > 0)) throw new Error("ROI target mesti lebih daripada 0.");
+
+  // Shop: the same store/list entry gives store_id and store_authorized_bc_id.
+  const stores = await listStores(bid, adv, conn, link);
+  const store = stores.find((s) => s.store_id === String(v?.store_id ?? ""));
+  if (!store) throw new Error("Kedai tidak dijumpai untuk akaun iklan ini.");
+  if (store.reason === "not_available") throw new Error("Kedai ini tidak layak untuk GMV Max.");
+  if (store.reason === "no_exclusive" || store.reason === "other_exclusive")
+    throw new Error("Akaun iklan ini tiada kebenaran eksklusif GMV Max untuk kedai ini — urus di TikTok Ads Manager.");
+  if (!store.usable || !store.bc_id) throw new Error("Kedai ini tidak layak untuk GMV Max.");
+
+  // Schedule, in the ad account's time zone.
+  const now = Date.now();
+  const startLocal = typeof v?.start_local === "string" && v.start_local.trim() ? v.start_local.trim() : null;
+  const endLocal = typeof v?.end_local === "string" && v.end_local.trim() ? v.end_local.trim() : null;
+  if ((startLocal && !LOCAL_RX.test(startLocal)) || (endLocal && !LOCAL_RX.test(endLocal))) throw new Error("Masa tidak sah.");
+  const start = startLocal ? localToDate(startLocal, ctx.tz) : new Date(now);
+  if (startLocal && start.getTime() < now - 5 * 60_000) throw new Error("Masa mula sudah lepas.");
+  if (start.getTime() >= Date.UTC(2028, 0, 1)) throw new Error("Masa mula terlalu jauh.");
+  const end = endLocal ? localToDate(endLocal, ctx.tz) : null;
+  if (end && (end.getTime() < Math.max(now, start.getTime()) + 60 * 60_000)) throw new Error("Masa tamat mesti sekurang-kurangnya 1 jam selepas masa mula.");
+  if (end && end.getTime() >= Date.UTC(2038, 0, 1)) throw new Error("Masa tamat terlalu jauh.");
+
+  const warnings: string[] = [];
+  const raw = await rawIdentities(bid, adv, conn, store);
+  const byId = new Map(raw.map((i) => [String(i.identity_id), i]));
+  const ids: string[] = Array.isArray(v?.identity_ids) ? [...new Set<string>(v.identity_ids.map((x: unknown) => String(x)))] : [];
+
+  const body: Record<string, unknown> = {
+    advertiser_id: adv,
+    request_id: /^\d{10,19}$/.test(String(v?.request_id ?? "")) ? String(v.request_id) : newRequestId(),
+    store_id: store.store_id, store_authorized_bc_id: store.bc_id,
+    shopping_ads_type: type, optimization_goal: "VALUE", deep_bid_type: "VO_MIN_ROAS",
+    roas_bid: roas, budget, campaign_name: name,
+    schedule_type: end ? "SCHEDULE_START_END" : "SCHEDULE_FROM_NOW",
+    schedule_start_time: utcString(start),
+    ...(end ? { schedule_end_time: utcString(end) } : {}),
+  };
+  const after: Record<string, unknown> = { campaign_name: name, type, store: store.store_name };
+  let spus: string[] = [];
+  let identityForRec: string | null = null;
+
+  if (type === "LIVE") {
+    if (ids.length !== 1) throw new Error("Pilih satu akaun TikTok untuk LIVE.");
+    const i = byId.get(ids[0]);
+    if (!i) throw new Error("Akaun TikTok tidak dijumpai untuk kedai ini.");
+    const o = toOpt(i);
+    if (!o.live_ok)
+      throw new Error(o.live_reason === "OCCUPIED" ? "Akaun TikTok ini sudah digunakan oleh kempen LIVE GMV Max lain yang aktif."
+        : o.live_reason === "UNAUTHORIZED" ? "Akaun TikTok ini belum dibenarkan untuk LIVE GMV Max."
+        : "Akaun TikTok ini tidak tersedia untuk LIVE GMV Max.");
+    if (o.shop_ads) warnings.push("Akaun TikTok ini juga digunakan oleh Shopping Ads lain yang aktif — semak di TikTok Ads Manager.");
+    body.identity_list = [identityRef(i, store.store_id)];
+    after.identities = [o.user_name ?? o.display_name ?? o.identity_id];
+    identityForRec = o.identity_id;
+  } else {
+    const mode = v?.product_mode === "ALL" ? "ALL" : v?.product_mode === "CUSTOM" ? "CUSTOM" : null;
+    if (!mode) throw new Error("Pilih produk untuk dipromosi.");
+    if (mode === "ALL") {
+      const u = await shopUsage(bid, adv, conn, store);
+      if (u.promote_all !== true) throw new Error("TikTok tidak membenarkan \"Semua produk\" untuk kedai ini sekarang — pilih produk tertentu.");
+      if (u.shop_ads) warnings.push("Kedai ini juga digunakan oleh Shopping Ads lain yang aktif — semak di TikTok Ads Manager.");
+      body.product_specific_type = "ALL";
+      after.products = "ALL";
+    } else {
+      spus = Array.isArray(v?.spus) ? [...new Set<string>(v.spus.map((x: unknown) => String(x)))] : [];
+      if (!spus.length) throw new Error("Pilih sekurang-kurangnya satu produk.");
+      if (spus.length > 50) throw new Error("Maksimum 50 produk dalam satu kempen.");
+      const found = await productsById(bid, adv, conn, store, spus);
+      const list = spus.map((s) => found.get(s));
+      if (list.some((p) => !p)) throw new Error("Produk tidak dijumpai dalam kedai ini.");
+      if (list.some((p) => p!.reason === "OCCUPIED")) throw new Error("Produk yang dipilih sudah digunakan oleh kempen GMV Max lain yang aktif.");
+      if (list.some((p) => !p!.usable)) throw new Error("Produk yang dipilih tidak tersedia untuk iklan.");
+      if (list.some((p) => p!.shop_ads)) warnings.push("Sebahagian produk yang dipilih juga digunakan oleh Shopping Ads lain yang aktif — semak di TikTok Ads Manager.");
+      body.product_specific_type = "CUSTOMIZED_PRODUCTS";
+      body.item_group_ids = spus;
+      after.products = list.map((p) => p!.title);
+    }
+    if (ids.length > 20) throw new Error("Maksimum 20 akaun TikTok untuk video.");
+    const chosen = ids.map((id) => byId.get(id));
+    if (chosen.some((i) => !i)) throw new Error("Akaun TikTok tidak dijumpai untuk kedai ini.");
+    if (chosen.some((i) => i!.product_gmv_max_available !== true)) throw new Error("Akaun TikTok yang dipilih tidak tersedia untuk Product GMV Max.");
+    body.product_video_specific_type = "AUTO_SELECTION";
+    if (chosen.length) body.identity_list = chosen.map((i) => identityRef(i!, store.store_id));
+    else warnings.push("Tiada akaun TikTok dipilih — TikTok akan guna gambar produk sebagai iklan.");
+    const aff = v?.affiliate_posts !== false;
+    body.affiliate_posts_enabled = aff;
+    after.identities = chosen.map((i) => i!.user_name ?? i!.display_name ?? String(i!.identity_id));
+    after.affiliate_posts = aff;
+  }
+
+  after.budget = budget;
+  after.roas_bid = roas;
+  const sp = localParts(start, ctx.tz);
+  after.start = startLocal ? `${sp.day} ${sp.time}` : "NOW";
+  if (end) { const ep = localParts(end, ctx.tz); after.end_local = `${ep.day} ${ep.time}`; } else after.end_local = "SCHEDULE_FROM_NOW";
+
+  const recommend = await recommendNew(bid, adv, conn, store, type, identityForRec, spus);
+  if (recommend?.budget && budget < recommend.budget * 0.5)
+    warnings.push("Bajet jauh lebih rendah daripada cadangan TikTok — kempen mungkin lambat belajar.");
+  if (recommend?.roas_bid && roas > recommend.roas_bid * 1.5)
+    warnings.push("ROI target jauh lebih tinggi daripada cadangan TikTok — kempen mungkin sukar berbelanja.");
+  warnings.push(startLocal ? "Kempen akan mula pada masa yang dipilih dan terus berbelanja." : "Kempen akan aktif serta-merta selepas disahkan dan mula berbelanja.");
+  warnings.push("Kempen baharu perlu masa untuk belajar — elak ubah ROI target dalam 3 hari pertama.");
+
+  return { before: {}, after, warnings, path: "/campaign/gmv_max/create/", body, objectName: name, ctx, recommend };
+}
+
+/** After a real create: TikTok's campaign as it now stands. */
+export async function verifyCreate(token: string, adv: string, data: any): Promise<unknown> {
+  const cid = data?.campaign_id ? String(data.campaign_id) : null;
+  if (!cid) return { error: "Tiada campaign_id dalam jawapan TikTok." };
+  const d = await ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } });
+  return {
+    campaign_id: cid, campaign_name: d.campaign_name ?? null, operation_status: d.operation_status ?? null,
+    budget: d.budget ?? null, roas_bid: d.roas_bid ?? null, shopping_ads_type: d.shopping_ads_type ?? null,
+    roi_protection_enabled: d.roi_protection_enabled ?? null,
+  };
+}

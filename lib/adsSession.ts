@@ -33,7 +33,7 @@ const BAD_CREATIVE = new Set(["AUTHORIZATION_NEEDED", "EXCLUDED", "REJECTED", "U
 const ID_RX = /^(\d{5,25}|DEMO-[A-Z]+-\d+)$/;
 const LOCAL_RX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
-async function accountTz(bid: number, adv: string): Promise<string> {
+export async function accountTz(bid: number, adv: string): Promise<string> {
   const r = await db.prepare("SELECT timezone FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ?")
     .get<{ timezone: string | null }>(bid, adv);
   return validTz(r?.timezone);

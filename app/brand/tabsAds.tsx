@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug,
+  AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
 } from "lucide-react";
 import Link from "next/link";
@@ -13,6 +13,7 @@ import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsContr
 import { ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
 import { alertDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
+import { CreateWizard } from "./gmvCreate";
 import { lostReasons, protectionHint, protectionImpact, type ProtCounts, type ProtStatus } from "@/lib/roiProtectionRules";
 
 /**
@@ -217,7 +218,7 @@ export function actionLabel(a: string, t: TFn) {
     : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "control_toggle" ? t("Suis kawalan iklan")
     : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan")
     : a === "creative" ? t("Video kempen") : a === "session_create" ? t("Mula boost") : a === "session_update" ? t("Ubah boost")
-    : a === "session_delete" ? t("Tamat boost") : a;
+    : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu") : a;
 }
 
 function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSession }: {
@@ -313,6 +314,7 @@ const FIELD: Record<string, string> = {
   operation_status: "Status", budget: "Bajet harian", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet",
   adgroup_name: "Nama ad group", creative: "Kreatif", appeal_reason: "Sebab rayuan", review: "Semakan",
   creative_status: "Status video", boost: "Boost", product: "Produk", end_local: "Tamat",
+  type: "Jenis", store: "Kedai", products: "Produk", identities: "Akaun TikTok", start: "Mula", affiliate_posts: "Video affiliate",
 };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
 const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local"]);
@@ -321,7 +323,10 @@ const CREATIVE_STATUS: Record<string, string> = {
   NOT_ACTIVE: "Tidak aktif", AUTHORIZATION_NEEDED: "Perlu kebenaran", EXCLUDED: "Dibuang", UNAVAILABLE: "Tidak tersedia",
   REJECTED: "Ditolak", RESTORED: "Dipulihkan (menunggu TikTok)",
 };
-const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative", "product"]);
+const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative", "product", "store", "products", "identities"]);
+/** "a, b, c +2 lagi" */
+const shortList = (xs: string[], t: TFn) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} ${t("+{n} lagi", { n: xs.length - 3 })}` : xs.join(", "));
+const dmhm = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)} ${v.slice(11, 16)}`;
 function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (v == null || v === "—") return "—";
   if (k === "operation_status") return statusLabel(String(v), t);
@@ -330,7 +335,12 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "review") return v === "rejected" ? t("Ditolak") : String(v);
   if (k === "creative_status") return CREATIVE_STATUS[String(v)] ? t(CREATIVE_STATUS[String(v)]) : String(v);
   if (k === "boost") return v === "MAX_DELIVERY" ? t("Max delivery") : v === "CREATIVE_BOOST" ? t("Creative boost") : v === "ENDED" ? t("Ditamatkan") : String(v);
-  if (k === "end_local") return v === "SCHEDULE_FROM_NOW" ? t("Berterusan") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? `${String(v).slice(8, 10)}/${String(v).slice(5, 7)} ${String(v).slice(11, 16)}` : String(v);
+  if (k === "end_local") return v === "SCHEDULE_FROM_NOW" ? t("Berterusan") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
+  if (k === "start") return v === "NOW" ? t("Serta-merta") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
+  if (k === "type") return v === "LIVE" ? "LIVE" : "Product";
+  if (k === "products") return v === "ALL" ? t("Semua produk") : Array.isArray(v) ? shortList(v.map(String), t) : String(v);
+  if (k === "identities") return Array.isArray(v) ? (v.length ? shortList(v.map((x) => `@${x}`), t) : t("Tiada (gambar produk)")) : String(v);
+  if (k === "affiliate_posts") return v ? t("Ya") : t("Tidak");
   if (k === "auto_budget" && typeof v === "object") {
     const a = v as { auto_budget_enabled?: boolean; budget_increase_percentage?: number; increase_limit?: number };
     return a.auto_budget_enabled
@@ -500,6 +510,15 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
   const sessionReady = action === "session_create" ? Number(sBudget) > 0 && !!spu && (!untilOn || !!until)
     : action === "session_update" ? (sBudget.trim() !== "" || untilOn !== !!session?.session?.end_local || (untilOn && until !== (session?.session?.end_local ?? "").replace(" ", "T").slice(0, 16))) && (!untilOn || !!until)
     : true;
+  // Why "Semak perubahan" is greyed — shown under the button (beginner hint).
+  const blockMsg = phase !== "form" || busy || noForm ? ""
+    : action === "budget_roi" && rec && budget.trim() === "" && roiT.trim() === "" ? t("Isi bajet harian baharu atau ROI target baharu untuk teruskan.")
+    : action === "session_create" && !spu ? t("Pilih produk untuk teruskan.")
+    : (action === "session_create" || action === "session_update") && untilOn && !until ? t("Pilih masa tamat, atau pilih Berterusan.")
+    : action === "session_create" && !(Number(sBudget) > 0) ? t("Isi bajet harian sesi untuk teruskan.")
+    : action === "session_update" && !sessionReady ? t("Ubah bajet harian atau masa tamat untuk teruskan.")
+    : action === "rename" && !name.trim() ? t("Isi nama kempen untuk teruskan.")
+    : "";
   const recommend = rec?.recommend ?? null;
   // Live ROI-protection check while typing a new ROI target.
   const roiNum = roiT.trim() === "" ? null : Number(roiT);
@@ -798,10 +817,11 @@ function ActionModal({ c, action, creative, session, onClose, onDone }: {
             <>
               <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
               {!noForm && (
-                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget") && !rec) || (sessionForm && !sessionReady)} onClick={submitForm}>
+                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget") && !rec) || (sessionForm && !sessionReady) || !!blockMsg} onClick={submitForm}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Semak perubahan")}
                 </button>
               )}
+              {blockMsg && <p className="w-full text-right text-xs text-muted-fg">{blockMsg}</p>}
             </>
           )}
         </div>
@@ -886,6 +906,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   const [showAll, setShowAll] = useState(false);
   const [modal, setModal] = useState<{ c: GmvCampaign; a: Action; creative?: CreativePick; session?: SessionPick } | null>(null);
   const [histKey, setHistKey] = useState(0);
+  const [creating, setCreating] = useState(false);
 
   // Default: campaigns that are on or spent in the last 7 days (old paused ones behind "Tunjuk semua").
   const { campaigns, hidden } = useMemo(() => {
@@ -932,6 +953,10 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
             <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={reload} disabled={loading}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
             </button>
+            <button type="button" className="btn !px-3 !py-1.5 text-xs" onClick={() => setCreating(true)} disabled={!can}
+              title={!can ? t("Kawalan iklan dikunci") : t("Cipta kempen GMV Max baharu")}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Kempen baharu")}
+            </button>
           </div>
 
           {(hidden > 0 || showAll) && (
@@ -973,6 +998,10 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
 
       <HistorySection reloadKey={histKey} />
 
+      {creating && (
+        <CreateWizard accounts={data.accounts} onClose={() => setCreating(false)}
+          onDone={() => { reload(); setHistKey((k) => k + 1); }} />
+      )}
       {modal && (
         <ActionModal c={modal.c} action={modal.a} creative={modal.creative} session={modal.session} onClose={() => setModal(null)}
           onDone={() => { reload(); setHistKey((k) => k + 1); }} />

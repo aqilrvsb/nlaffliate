@@ -142,8 +142,9 @@ export type WriteInput = {
   action: string; before: unknown; after: unknown; warnings?: string[];
   /** The exact TikTok request (POST). */
   path: string; body: Record<string, unknown>;
-  /** Live only: re-read the object after the write; its result is stored on the audit row. */
-  verify?: (token: string) => Promise<unknown>;
+  /** Live only: re-read the object after the write; its result is stored on the audit row.
+   *  data = TikTok's response data (e.g. the new campaign_id of a create). */
+  verify?: (token: string, data: any) => Promise<unknown>;
 };
 export type WriteResult = {
   auditId: number; mode: WriteMode; status: "dry_run" | "ok" | "error" | "blocked";
@@ -225,10 +226,12 @@ export async function runWrite(w: WriteInput): Promise<WriteResult> {
   }
   let status: WriteResult["status"] = "ok";
   let code: number | null = 0, message: string | null = "OK", requestId: string | null = null;
+  let respData: any = null;
   try {
     const r = await withTtContext(w.bid, "ui", 25_000, () =>
       ttFetchMeta(w.path, { token, method: "POST", body: w.body, timeoutMs: 20_000, bigIntSafe: true }));
     requestId = r.requestId;
+    respData = r.data;
   } catch (e: any) {
     status = "error";
     code = e instanceof TikTokError ? e.code : null;
@@ -241,7 +244,7 @@ export async function runWrite(w: WriteInput): Promise<WriteResult> {
   let verified: unknown = null;
   if (status === "ok" && w.verify) {
     await sleep(1500);
-    verified = await withTtContext(w.bid, "ui", 15_000, () => w.verify!(token)).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }));
+    verified = await withTtContext(w.bid, "ui", 15_000, () => w.verify!(token, respData)).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }));
     await db.prepare("UPDATE ads_write_audit SET verified = ?::text::jsonb WHERE id = ?").run(JSON.stringify(verified ?? null), id).catch(() => null);
   }
   return { auditId: id, mode: "live", status, code, message, requestId, verified, request };

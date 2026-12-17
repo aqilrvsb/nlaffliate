@@ -183,7 +183,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Cari nama atau ID kempen": "Search campaign name or ID",
   "Belanja": "Spend",
   "Hasil": "Revenue",
-  "{n} kempen dipilih": "{n} campaigns selected",
+  "{n} kempen dipilih": "Selected: {n}",
   "Sasaran ROAS": "ROAS target",
   "Kosongkan pilihan": "Clear selection",
   "Pilih semua di halaman ini": "Select all on this page",
@@ -216,7 +216,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Padam tidak boleh dibuat asal. Taip PADAM untuk mengesahkan.": "Delete cannot be undone. Type DELETE to confirm.",
   "Taip PADAM untuk mengesahkan padam.": "Type DELETE to confirm the delete.",
   "{a} akan diubah · {b} dilangkau. Setiap kempen dijalankan satu demi satu; kemajuan ada di Tugasan & Log → Tugasan Batch.": "{a} will change · {b} skipped. Campaigns run one at a time; progress is in Tasks & Logs → Batch Tasks.",
-  "Sahkan untuk {n} kempen": "Confirm for {n} campaigns",
+  "Sahkan untuk {n} kempen": "Confirm ({n})",
   "Bina semula kempen Produk yang merosot: kempen baharu dengan tetapan yang sama dicipta, dan kempen sumber dijeda dahulu.": "Rebuild a declining Product campaign: a new campaign with the same settings is created, and the source campaign is paused first.",
   "Hari perlindungan": "Protection days",
   "Kempen baharu ini tidak boleh dibina semula lagi (secara manual atau oleh peraturan) selama bilangan hari ini, supaya ia sempat belajar.": "The new campaign cannot be rebuilt again (by hand or by a rule) for this many days, so it has time to learn.",
@@ -289,4 +289,5 @@ export const EN_IKLAN: Record<string, string> = {
   "ID Akaun Iklan": "Ad Account ID",
   "{n} dilangkau": "{n} skipped",
   "Jadual kempen": "Schedule",
+  "Tindakan pukal": "Bulk actions",
 };

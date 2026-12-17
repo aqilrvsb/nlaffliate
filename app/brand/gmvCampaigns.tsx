@@ -222,7 +222,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
             </div>
 
             {brandOnly && sel.size > 0 && (
-              <div className="glass sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border-primary/40 p-3">
+              <div className="glass flex flex-wrap items-center gap-2 rounded-2xl border-primary/40 p-3" role="toolbar" aria-label={t("Tindakan pukal")}>
                 <span className="text-sm font-semibold text-ink">{t("{n} kempen dipilih", { n: sel.size })}</span>
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("enable")}><Play className="h-3.5 w-3.5" aria-hidden="true" />{t("Hidupkan")}</button>
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Jeda")}</button>

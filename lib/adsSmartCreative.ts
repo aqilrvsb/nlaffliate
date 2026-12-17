@@ -48,7 +48,11 @@ export const BASE_METRICS = ["spend", "impressions", "clicks", "ctr"];
 const str = (v: unknown) => (v == null ? "" : String(v));
 const num = (v: unknown) => (v == null || v === "" || v === "-" ? 0 : Number(v) || 0);
 const numOrNull = (v: unknown) => (v == null || v === "" || v === "-" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-export const httpsOrNull = (v: unknown) => (typeof v === "string" && /^https:\/\//i.test(v) ? v : null);
+/** TikTok CDN hosts that also serve https (Asset Library covers come back as http://p19-common-sign.tiktokcdn.com/…). */
+const TT_CDN_HTTP = /^http:\/\/[a-z0-9.-]+\.(?:tiktokcdn(?:-[a-z]+)?\.com|byteimg\.com|ibyteimg\.com)\//i;
+/** An https URL, or null. A TikTok-CDN http:// URL is upgraded to https:// (same host and signed path), never dropped. */
+export const httpsOrNull = (v: unknown) =>
+  typeof v !== "string" ? null : /^https:\/\//i.test(v) ? v : TT_CDN_HTTP.test(v) ? `https://${v.slice(7)}` : null;
 const chunks = <T,>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 export function metricRow(adId: string, materialId: string, type: string | null, x: any): SpCrMetric {

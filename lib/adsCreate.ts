@@ -5,6 +5,7 @@ import { scopeOk } from "@/lib/adsWrite";
 import { accountTz, localToDate } from "@/lib/adsSession";
 import { localParts } from "@/lib/roiProtection";
 import { buildPromoDays } from "@/lib/adsGmv";
+import { httpsOrNull } from "@/lib/adsSmartCreative";
 
 /**
  * "Kempen baharu" wizard for GMV Max (LIVE or Product). Reads what TikTok allows for one ad account
@@ -321,7 +322,6 @@ async function rawPosts(bid: number, adv: string, conn: Conn, store: StoreOpt, s
   return [...out.values()];
 }
 
-const httpsOrNull = (v: unknown) => (typeof v === "string" && v.startsWith("https://") ? v : null);
 const toPost = (p: any): PostOpt => ({
   item_id: String(p.item_id), text: p.text ? String(p.text).slice(0, 200) : null,
   cover: httpsOrNull(p.video_info?.video_cover_url),

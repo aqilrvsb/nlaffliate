@@ -6,6 +6,7 @@ import {
   VIDEO_IDENTITY_TYPES, decryptToken, getGmvMaxIdentities, identityRef, listGmvMaxStores, ttFetch, type GmvIdentity,
 } from "@/lib/tiktokAds";
 import { saveCover } from "@/lib/videoCovers";
+import { httpsOrNull } from "@/lib/adsSmartCreative";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -74,7 +75,7 @@ async function preview(bid: number, id: string): Promise<Preview | Miss> {
   const item = ((d?.item_list ?? []) as any[]).find((x) => String(x?.item_id) === id);
   const vi = item?.video_info;
   if (!isUrl(vi?.preview_url)) return { ok: false, reason: "no_preview" };
-  const cover = isUrl(vi.video_cover_url) ? vi.video_cover_url : null;
+  const cover = httpsOrNull(vi.video_cover_url);
   // Keep a copy of the cover (once per video) so galleries show the thumbnail without asking
   // TikTok again; waits at most 3 s so the player never stalls on it.
   if (cover) await Promise.race([saveCover(id, cover), new Promise((r) => setTimeout(r, 3000))]);

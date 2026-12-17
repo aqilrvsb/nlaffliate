@@ -78,6 +78,14 @@ export async function GET(req: Request) {
     const d = await run("video_search", "/file/video/ad/search/", { advertiser_id: adv2, page: 1, page_size: 3 });
     const list: any[] = Array.isArray(d?.list) ? d.list : [];
     out.search_items = list.map(pick);
+    // Does the cover host also serve https? (status + type only; the signed URL itself is not returned)
+    const cover = typeof list[0]?.video_cover_url === "string" ? String(list[0].video_cover_url) : "";
+    if (cover) {
+      const up = cover.replace(/^http:\/\//i, "https://");
+      out.cover_https = await fetch(up, { method: "GET", signal: AbortSignal.timeout(10_000) })
+        .then((r) => ({ status: r.status, type: r.headers.get("content-type") }))
+        .catch((e: any) => ({ error: String(e?.message || e).slice(0, 120) }));
+    }
     const ids = list.map((v) => String(v?.video_id ?? "")).filter(Boolean);
     if (ids.length) {
       const i = await run("video_info", "/file/video/ad/info/", { advertiser_id: adv2, video_ids: ids });

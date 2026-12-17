@@ -5,7 +5,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { adsWriteMode, adsWriteModeFor, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
 import {
   NO_SCOPE, ZERO, addDays, cacheGet, cachePut, demoAll, demoMetric, getConn, hash, lastChanges, mytToday, nOrNull, pages,
-  parseCampaignRaw, planSmartAction, reportBy, smartAccounts, smartState, str, verifySmart,
+  parseAd, parseCampaignRaw, planSmartAction, reportBy, reviewOf, smartAccounts, smartState, str, verifySmart,
   type SpChange, type SpMetric, type SpPlan, type SpState,
 } from "@/lib/adsSmart";
 
@@ -30,7 +30,10 @@ export type AdsCampaign = {
   /** MYT "YYYY-MM-DD HH:MM" (TikTok gives UTC). */
   created: string | null;
   today: SpMetric; d7: SpMetric; last_change: SpChange | null;
+  /** Enabled campaigns: TikTok's review of their enabled ads (as Ads Manager rolls it up). Absent = not read. */
+  ads?: AdsRollup | null;
 };
+export type AdsRollup = { total: number; review: number; rejected: number };
 export type AdsAccount = {
   advertiser_id: string; advertiser_name: string; currency: string; per_myr: number | null; error: string | null;
 };
@@ -98,9 +101,15 @@ async function demoCampaigns(bid: number, advs: string[], today: string): Promis
     budget: t.campaign.budget, budget_mode: t.campaign.budget_mode, cbo: t.campaign.cbo, currency: t.campaign.currency,
     created: t.campaign.create_time ? t.campaign.create_time.slice(0, 16) : null,
     today: t.campaign.today, d7: t.campaign.d7, last_change: null,
+    ...(t.campaign.status === "ENABLE" ? { ads: demoRollup(t.ads) } : {}),
   }));
   const manual = advs.flatMap((a) => demoManual(a, order.get(a) ?? 9, today));
   return [...smart.filter((c) => advs.includes(c.advertiser_id)), ...manual];
+}
+
+function demoRollup(ads: { status: string; review: ReturnType<typeof reviewOf> }[]): AdsRollup {
+  const on = ads.filter((x) => x.status === "ENABLE");
+  return { total: on.length, review: on.filter((x) => x.review === "review").length, rejected: on.filter((x) => x.review === "rejected").length };
 }
 
 /* ── One account (real) ─────────────────────────────────────────── */
@@ -134,11 +143,12 @@ async function accountRead(bid: number, token: string, a: { advertiser_id: strin
         .map(parseManual).filter((c) => c.status !== "DELETE" && c.campaign_id && !smartIds.has(c.campaign_id) && !gmv.has(c.campaign_id));
       const rep = smart.length || manual.length ? await reportBy(token, a.advertiser_id, "campaign", today)
         : { today: new Map<string, SpMetric>(), d7: new Map<string, SpMetric>() };
+      const roll = await adsRollup(token, a.advertiser_id, manual, smart);
       const row = (c: RawManual | ReturnType<typeof parseCampaignRaw>, ctype: AdsCtype): AdsCampaign => ({
         advertiser_id: a.advertiser_id, campaign_id: c.campaign_id, name: c.name, ctype, objective: c.objective, status: c.status,
         secondary_status: c.secondary_status, budget: c.budget, budget_mode: c.budget_mode, cbo: c.cbo, currency: a.currency,
         created: toMyt(c.create_time ?? null), today: rep.today.get(c.campaign_id) ?? ZERO, d7: rep.d7.get(c.campaign_id) ?? ZERO,
-        last_change: null,
+        last_change: null, ...(c.status === "ENABLE" ? { ads: roll.get(c.campaign_id) ?? (roll.has("") ? { total: 0, review: 0, rejected: 0 } : null) } : {}),
       });
       return { campaigns: [...smart.map((c) => row(c, "SMART")), ...manual.map((c) => row(c, "MANUAL"))], error: null };
     });
@@ -146,6 +156,38 @@ async function accountRead(bid: number, token: string, a: { advertiser_id: strin
     return { campaigns: [], error: String(e?.message || e).slice(0, 200) };
   }
   await cachePut(bid, key, out);
+  return out;
+}
+
+/**
+ * The review state of every enabled ad under the enabled campaigns (Manual: /ad/get/, Smart+: /smart_plus/ad/get/),
+ * so the list can say "Dalam semakan" / "N iklan ditolak" / "Tidak ditayang" like Ads Manager. A hint only: if TikTok
+ * doesn't answer, the list shows no rollup. The key "" marks a read that succeeded (so 0 ads = no enabled ads).
+ */
+async function adsRollup(token: string, adv: string, manual: { campaign_id: string; status: string }[], smart: { campaign_id: string; status: string }[]) {
+  const out = new Map<string, AdsRollup>();
+  const add = (cid: string, r: ReturnType<typeof reviewOf>) => {
+    const x = out.get(cid) ?? { total: 0, review: 0, rejected: 0 };
+    x.total++;
+    if (r === "review") x.review++;
+    if (r === "rejected") x.rejected++;
+    out.set(cid, x);
+  };
+  const on = (xs: { campaign_id: string; status: string }[]) => xs.filter((c) => c.status === "ENABLE").map((c) => c.campaign_id).slice(0, 100);
+  try {
+    const m = on(manual), sp = on(smart);
+    if (m.length)
+      for (const x of await pages("/ad/get/", token, {
+        advertiser_id: adv, filtering: { campaign_ids: m }, fields: ["ad_id", "campaign_id", "operation_status", "secondary_status"],
+      }, 1000, 2))
+        if (str(x.operation_status) === "ENABLE") add(str(x.campaign_id), reviewOf(x.secondary_status ? str(x.secondary_status) : null));
+    if (sp.length)
+      for (const x of await pages("/smart_plus/ad/get/", token, { advertiser_id: adv, filtering: { campaign_ids: sp }, include_effective_status: true }, 100, 3))
+        { const ad = parseAd(x); if (ad.status === "ENABLE") add(ad.campaign_id, ad.review); }
+    out.set("", { total: 0, review: 0, rejected: 0 });
+  } catch {
+    return new Map<string, AdsRollup>();
+  }
   return out;
 }
 

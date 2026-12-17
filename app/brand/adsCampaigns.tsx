@@ -141,6 +141,27 @@ function SecondaryChip({ s }: { s: string | null }) {
   return <span className="mt-1 block"><span className={`chip ${hit ? hit[1] : "bg-slate-100 text-slate-700"}`}>{label}</span></span>;
 }
 
+/**
+ * The delivery state Ads Manager rolls up from the enabled ads of an enabled campaign: every ad still in review,
+ * some ads rejected, or nothing delivering. Nothing is shown while some ads are approved and none rejected.
+ */
+function reviewRollup(c: AdsCampaign): { label: string; n?: number; tone: string; review?: boolean } | null {
+  const r = c.ads;
+  if (!r || c.status !== "ENABLE") return null;
+  if (r.total > 0 && r.review === r.total) return { label: "Dalam semakan", tone: "bg-amber-100 text-amber-900", review: true };
+  if (r.rejected > 0) return { label: "{n} iklan ditolak", n: r.rejected, tone: "bg-red-100 text-red-800" };
+  if (r.total === 0 && c.secondary_status !== "CAMPAIGN_STATUS_NOT_DELIVERY") return { label: "Tidak ditayang", tone: "bg-amber-100 text-amber-900" };
+  return null;
+}
+const REVIEW_HINT = "TikTok sedang menyemak iklan (biasanya < 24 jam). Belanja bermula selepas lulus.";
+function RollupChip({ c, block }: { c: AdsCampaign; block?: boolean }) {
+  const t = useT();
+  const r = reviewRollup(c);
+  if (!r) return null;
+  const chip = <span className={`chip ${r.tone}`} title={r.review ? t(REVIEW_HINT) : undefined}>{t(r.label, { n: r.n ?? 0 })}</span>;
+  return block ? <span className="mt-1 block">{chip}</span> : chip;
+}
+
 function StatusSwitch({ c, disabled, onClick }: { c: AdsCampaign; disabled: boolean; onClick: () => void }) {
   const t = useT();
   const on = c.status === "ENABLE";
@@ -459,6 +480,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                           <StatusSwitch c={c} disabled={!can}
                             onClick={() => act(c, { action: "status", value: { operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" } })} />
                           {c.status === "ENABLE" && <SecondaryChip s={c.secondary_status} />}
+                          <RollupChip c={c} block />
                         </td>
                         <td className="px-3 py-3">
                           <BudgetCell c={c} per={a?.per_myr ?? null} can={can}
@@ -538,8 +560,9 @@ function AdsDrawer({ c, per, accName, can, reloadKey, onClose, onAct, onCampaign
           <div className="min-w-0">
             <p className="pv break-words font-extrabold text-ink">{c.name}</p>
             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
-              <TypeChip c={c} /><StatusChip s={c.status} /><span>ID {c.campaign_id}</span>
+              <TypeChip c={c} /><StatusChip s={c.status} /><RollupChip c={c} /><span>ID {c.campaign_id}</span>
             </p>
+            {reviewRollup(c)?.review && <p className="mt-1 text-xs text-amber-900">{t(REVIEW_HINT)}</p>}
             <p className="pv mt-0.5 text-xs text-muted-fg">{acctLabel({ id: c.advertiser_id, name: accName })} · {c.currency}</p>
           </div>
           <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>

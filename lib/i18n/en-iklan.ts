@@ -1267,4 +1267,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Salinan video/imej/CTA ke akaun ini gagal.": "Copying videos/images/CTAs to this account failed.",
   "Ad group ini gagal dicipta.": "This ad group could not be created.",
   "Kempen salinan ini sudah dipadam kerana tiada iklan — salin semula dari Salin Iklan.": "This copy's campaign was already deleted because it had no ads — copy again from Ad Copy.",
+  "{n} iklan ditolak": "{n} ads rejected",
+  "TikTok sedang menyemak iklan (biasanya < 24 jam). Belanja bermula selepas lulus.": "TikTok is reviewing the ads (usually < 24 hours). Spend starts once they're approved.",
 };

@@ -35,25 +35,32 @@ type Link = {
 
 const REASONS = new Set(["other_shop", "no_store", "no_shop", "no_rate", "unknown"]);
 
+type Stored = { advertiser_id: string; source: string; enabled: boolean };
+
+/** The brand's ad-account links and its stored subscription rows (two queries; lib/db gates concurrency). */
+async function linksAndRows(bid: number): Promise<[Link[], Stored[]]> {
+  return Promise.all([
+    db
+      .prepare(
+        `SELECT advertiser_id, advertiser_name, store_id, store_name, selected, link_status, to_char(last_polled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS polled
+           FROM tiktok_ads_links WHERE brand_user_id = ?`
+      )
+      .all<Link>(bid),
+    db.prepare("SELECT advertiser_id, source, enabled FROM ads_report_subs WHERE brand_user_id = ?").all<Stored>(bid),
+  ]);
+}
+
 export async function loadSubs(bid: number): Promise<SubsState> {
-  const links = await db
-    .prepare(
-      `SELECT advertiser_id, advertiser_name, store_id, store_name, selected, link_status, to_char(last_polled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS polled
-         FROM tiktok_ads_links WHERE brand_user_id = ?`
-    )
-    .all<Link>(bid);
-  const rows = await db
-    .prepare("SELECT advertiser_id, source, enabled FROM ads_report_subs WHERE brand_user_id = ?")
-    .all<{ advertiser_id: string; source: string; enabled: boolean }>(bid);
-  const pref = await db
-    .prepare("SELECT auto_subscribe FROM ads_report_prefs WHERE brand_user_id = ?")
-    .get<{ auto_subscribe: boolean }>(bid);
-  const synced = await db
-    .prepare(
-      `SELECT advertiser_id, to_char(MAX(synced_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at FROM tiktok_gmv_campaign_daily
-        WHERE brand_user_id = ? AND stat_date >= current_date - 7 GROUP BY advertiser_id`
-    )
-    .all<{ advertiser_id: string; at: string | null }>(bid);
+  const [links, rows] = await linksAndRows(bid);
+  const [pref, synced] = await Promise.all([
+    db.prepare("SELECT auto_subscribe FROM ads_report_prefs WHERE brand_user_id = ?").get<{ auto_subscribe: boolean }>(bid),
+    db
+      .prepare(
+        `SELECT advertiser_id, to_char(MAX(synced_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND stat_date >= current_date - 7 GROUP BY advertiser_id`
+      )
+      .all<{ advertiser_id: string; at: string | null }>(bid),
+  ]);
   const syncedAt = new Map(synced.map((r) => [r.advertiser_id, r.at]));
 
   // One entry per ad account (a link row is per ad account × store).
@@ -102,8 +109,20 @@ export async function loadSubs(bid: number): Promise<SubsState> {
   return { auto_subscribe: pref ? !!pref.auto_subscribe : true, items, candidates };
 }
 
-/** Ad accounts whose data goes into the report: subscribed, switched on, and synced (valid). */
-export async function reportAdvertisers(bid: number): Promise<string[]> {
-  const s = await loadSubs(bid);
-  return s.items.filter((i) => i.enabled && i.valid).map((i) => i.advertiser_id);
+/**
+ * What the report reads: ad accounts that are subscribed, switched on and synced (valid) — the same rule as
+ * loadSubs (valid = has a selected link; a manual subscription is only valid once linked) — plus the store
+ * and ad-account names from the same link rows.
+ */
+export async function reportScope(bid: number) {
+  const [links, rows] = await linksAndRows(bid);
+  const off = new Set(rows.filter((r) => !r.enabled).map((r) => r.advertiser_id));
+  const advs = Array.from(new Set(links.filter((l) => l.selected && !off.has(l.advertiser_id)).map((l) => l.advertiser_id)));
+  const storeNames = new Map<string, string | null>();
+  const advNames = new Map<string, string | null>();
+  for (const l of links) {
+    if (l.selected && l.store_id && !storeNames.get(l.store_id)) storeNames.set(l.store_id, l.store_name);
+    if (!advNames.get(l.advertiser_id)) advNames.set(l.advertiser_id, l.advertiser_name);
+  }
+  return { advs, storeNames, advNames };
 }

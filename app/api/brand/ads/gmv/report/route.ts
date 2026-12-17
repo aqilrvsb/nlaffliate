@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { serverT } from "@/lib/i18nServer";
-import { reportAdvertisers } from "@/lib/adsReport";
+import { reportScope } from "@/lib/adsReport";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,28 +35,20 @@ export async function GET(req: Request) {
   const conn = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
   if (!conn) return NextResponse.json({ connected: false, stores: [], daily: [], campaigns: [], accounts: 0 }, { headers });
   const demo = !!conn.demo;
-  const advs = await reportAdvertisers(bid);
+  const { advs, storeNames, advNames } = await reportScope(bid);
   if (!advs.length) return NextResponse.json({ connected: true, stores: [], daily: [], campaigns: [], accounts: 0 }, { headers });
   const advList = advs.join(",");
 
-  const names = await db
-    .prepare("SELECT store_id, MAX(store_name) AS name FROM tiktok_ads_links WHERE brand_user_id = ? AND selected AND store_id <> '' GROUP BY store_id")
-    .all<{ store_id: string; name: string | null }>(bid);
-  const advNames = await db
-    .prepare("SELECT advertiser_id, MAX(advertiser_name) AS name FROM tiktok_ads_links WHERE brand_user_id = ? GROUP BY advertiser_id")
-    .all<{ advertiser_id: string; name: string | null }>(bid);
-
   const where = `brand_user_id = ? AND demo = ? AND advertiser_id = ANY(string_to_array(?, ','))
                  AND stat_date BETWEEN ?::date AND ?::date`;
-  const daily = await db
+  const [daily, camps] = await Promise.all([db
     .prepare(
       `SELECT store_id AS s, stat_date::text AS d, SUM(cost)::float8 AS cost, SUM(COALESCE(net_cost, cost))::float8 AS net,
               SUM(COALESCE(orders, 0))::float8 AS orders, SUM(gross_revenue)::float8 AS gmv
          FROM tiktok_gmv_campaign_daily WHERE ${where}
         GROUP BY store_id, stat_date ORDER BY stat_date`
     )
-    .all<any>(bid, demo, advList, from, to);
-  const camps = await db
+    .all<any>(bid, demo, advList, from, to), db
     .prepare(
       `SELECT store_id AS s, campaign_id AS id, advertiser_id AS adv,
               (ARRAY_AGG(campaign_name ORDER BY stat_date DESC))[1] AS name,
@@ -66,12 +58,10 @@ export async function GET(req: Request) {
          FROM tiktok_gmv_campaign_daily WHERE ${where}
         GROUP BY store_id, campaign_id, advertiser_id`
     )
-    .all<any>(bid, demo, advList, from, to);
+    .all<any>(bid, demo, advList, from, to)]);
 
-  const nameOf = new Map(names.map((n) => [n.store_id, n.name]));
-  const advName = new Map(advNames.map((n) => [n.advertiser_id, n.name]));
-  const storeIds = new Set<string>([...names.map((n) => n.store_id), ...daily.map((r) => r.s as string)]);
-  const stores = Array.from(storeIds).map((id) => ({ store_id: id, store_name: nameOf.get(id) ?? null }))
+  const storeIds = new Set<string>([...storeNames.keys(), ...daily.map((r) => r.s as string)]);
+  const stores = Array.from(storeIds).map((id) => ({ store_id: id, store_name: storeNames.get(id) ?? null }))
     .sort((a, b) => (a.store_name ?? a.store_id).localeCompare(b.store_name ?? b.store_id));
   const m = (r: any) => ({ spend: r2(r.cost), net: r2(r.net), orders: Math.round(Number(r.orders) || 0), gmv: r2(r.gmv) });
 
@@ -81,7 +71,7 @@ export async function GET(req: Request) {
     stores,
     daily: daily.map((r) => ({ s: r.s, d: r.d, ...m(r) })),
     campaigns: camps.map((r) => ({
-      s: r.s, id: r.id, name: r.name, type: r.type, adv: r.adv, adv_name: advName.get(r.adv) ?? null, ...m(r),
+      s: r.s, id: r.id, name: r.name, type: r.type, adv: r.adv, adv_name: advNames.get(r.adv) ?? null, ...m(r),
     })),
   }, { headers });
 }

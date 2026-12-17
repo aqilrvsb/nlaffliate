@@ -36,7 +36,8 @@ type Col = [string, string];
 
 async function bulkUpsert(
   table: string, key: string[], cols: Col[], bid: number, demo: boolean, rows: Row[],
-  onConflict: "update" | "nothing" | "keepmax" = "update"
+  onConflict: "update" | "nothing" | "keepmax" = "update",
+  alwaysWrite?: string
 ): Promise<number> {
   if (!rows.length) return 0;
   // Postgres refuses to update the same row twice in one statement.
@@ -47,7 +48,8 @@ async function bulkUpsert(
   // keepmax (a window that saw only part of the row's period, e.g. a LIVE room that started before
   // it): additive numbers never go down — each keeps the larger of stored / new; roi follows cost.
   const numeric = new Set(cols.filter(([, t]) => t === "numeric" || t === "int").map(([n]) => n));
-  const upd = names.filter((n) => !key.includes(n)).map((n) =>
+  const setCols = names.filter((n) => !key.includes(n));
+  const upd = setCols.map((n) =>
     onConflict !== "keepmax" || !numeric.has(n) ? `${n} = EXCLUDED.${n}`
       : n === "roi" && numeric.has("cost")
         ? `roi = CASE WHEN EXCLUDED.cost > ${table}.cost THEN EXCLUDED.roi ELSE ${table}.roi END`
@@ -55,12 +57,31 @@ async function bulkUpsert(
   const action = onConflict === "nothing"
     ? "DO NOTHING"
     : `DO UPDATE SET ${[...upd, "demo = EXCLUDED.demo", "synced_at = now()"].join(", ")}`;
+  // Skip rows the UPDATE above would leave exactly as stored: no write, no row lock, no WAL.
+  // (ON CONFLICT … DO UPDATE still locks — and so dirties — every conflicting row; re-pulling
+  // unchanged history that way was the database's largest writer.) `alwaysWrite` (SQL over x)
+  // keeps the rows whose synced_at readers rely on, e.g. LIVEs still on air. Same expressions as
+  // the UPDATE, so a skipped row is one the UPDATE could not have changed (bar synced_at).
+  const after = (n: string) =>
+    onConflict !== "keepmax" || !numeric.has(n) ? `x.${n}`
+      : n === "roi" && numeric.has("cost") ? `CASE WHEN x.cost > o.cost THEN x.roi ELSE o.roi END`
+        : `GREATEST(o.${n}, x.${n})`;
+  const skipSame = alwaysWrite !== undefined && onConflict !== "nothing";
+  const same = skipSame
+    ? `WHERE (${alwaysWrite}) OR NOT EXISTS (
+         SELECT 1 FROM ${table} o
+          WHERE o.brand_user_id = ? ${key.map((k) => `AND o.${k} = x.${k}`).join(" ")}
+            AND (o.demo, ${setCols.map((n) => `o.${n}`).join(", ")})
+                IS NOT DISTINCT FROM (?::boolean, ${setCols.map(after).join(", ")}))`
+    : "";
   const sql = `INSERT INTO ${table} (brand_user_id, demo, synced_at, ${names.join(", ")})
     SELECT ?, ?, now(), ${names.map((n) => `x.${n}`).join(", ")}
       FROM jsonb_to_recordset((?::text)::jsonb) AS x(${cols.map(([n, t]) => `${n} ${t}`).join(", ")})
+    ${same}
     ON CONFLICT (brand_user_id, ${key.join(", ")}) ${action}`;
   for (let i = 0; i < list.length; i += 500) {
-    await db.prepare(sql).run(bid, demo, JSON.stringify(list.slice(i, i + 500)));
+    const chunk = JSON.stringify(list.slice(i, i + 500));
+    await db.prepare(sql).run(...(skipSame ? [bid, demo, chunk, bid, demo] : [bid, demo, chunk]));
   }
   return list.length;
 }
@@ -131,9 +152,24 @@ const T = {
   },
 };
 type TKey = keyof typeof T;
+/**
+ * Tables whose unchanged rows are skipped on re-pull (see bulkUpsert), with the rows that are
+ * still always written because something reads their synced_at:
+ *  - rooms: a LIVE still on air (every "on air now" read is ONGOING + synced in the last 45 min);
+ *  - camp:  today and yesterday (late attribution still moves them; "data at HH:MM" labels);
+ *  - cre:   nothing reads its synced_at.
+ * Not here on purpose: attr (tiktok_gmv_creatives) and pday — their synced_at schedules the
+ * next TikTok check ("checked today" / "fresh"), so they must keep moving.
+ */
+const SKIP_SAME: Partial<Record<TKey, string>> = {
+  rooms: "x.live_status = 'ONGOING' OR x.ended_at IS NULL",
+  camp: "x.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1",
+  cre: "false",
+};
 const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo,
-    MONEY[T[t].table] ? rows.map((r) => (r.currency ? r : { ...r, currency: HOME_CURRENCY, raw: null })) : rows, mode);
+    MONEY[T[t].table] ? rows.map((r) => (r.currency ? r : { ...r, currency: HOME_CURRENCY, raw: null })) : rows, mode,
+    SKIP_SAME[t]);
 /** Real sync: rows of ONE ad account, converted to RM when it bills in another currency. */
 const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);

@@ -63,9 +63,13 @@ function client(): postgres.Sql {
     // queries into a black hole.
     keep_alive: 10,
     connection: {
-      // Server-side backstop, kept under the 20s function limit so a runaway
-      // query aborts here (releasing the pooled connection) instead of being
-      // guillotined mid-flight by the platform.
+      // NOTE: Supavisor's transaction mode (port 6543) drops these startup
+      // parameters — the server never sees them. The real server-side backstop
+      // is the role default (ALTER ROLE postgres SET statement_timeout = '30s',
+      // idle_in_transaction_session_timeout = '60s'), which caps a query the
+      // client has already given up on (QUERY_TIMEOUT_MS) instead of letting it
+      // hold a pooled connection for the 2-minute server default. Kept here for
+      // direct / session-mode connections, where they do apply.
       statement_timeout: 12_000,
       idle_in_transaction_session_timeout: 12_000,
     } as Record<string, number>,

@@ -25,11 +25,16 @@ const CHUNK = 400;
 
 export type AggResult = { built: boolean; reason?: string; ms: number; lives?: number; changed?: number };
 
-/** Each derived table: rebuild from source, writing only rows that changed (all `?` = brand id). */
+/**
+ * Each derived table: rebuild from source, writing only rows that changed (all `?` = brand id).
+ * The NOT EXISTS filter drops rows already stored as-is BEFORE the insert: ON CONFLICT … DO UPDATE
+ * … WHERE would skip them too, but only after locking each one — a WAL record and a dirtied page
+ * per row, every rebuild. That made no-op rebuilds a third of all database writes.
+ */
 const DERIVED: { sql: string; params: number }[] = [
   {
     // REPORT Affiliate: shop-video GMV + SKU orders per creator per day.
-    params: 3,
+    params: 4,
     sql: `
       WITH src AS (
         SELECT shop_id, stat_date, lower(creator_username) AS k, MAX(creator_username) AS username,
@@ -41,6 +46,10 @@ const DERIVED: { sql: string; params: number }[] = [
            AND NOT EXISTS (SELECT 1 FROM src WHERE src.shop_id = d.shop_id AND src.stat_date = d.stat_date AND src.k = d.k))
       INSERT INTO brand_creator_video_daily AS t (brand_user_id, shop_id, stat_date, k, username, author_type, gmv, orders)
       SELECT ?, shop_id, stat_date, k, username, author_type, gmv, orders FROM src
+       WHERE NOT EXISTS (SELECT 1 FROM brand_creator_video_daily o
+                          WHERE o.brand_user_id = ? AND o.shop_id = src.shop_id AND o.stat_date = src.stat_date AND o.k = src.k
+                            AND (o.username, o.author_type, o.gmv, o.orders)
+                                IS NOT DISTINCT FROM (src.username, src.author_type, src.gmv, src.orders))
       ON CONFLICT (brand_user_id, shop_id, stat_date, k) DO UPDATE
          SET username = EXCLUDED.username, author_type = EXCLUDED.author_type, gmv = EXCLUDED.gmv, orders = EXCLUDED.orders
        WHERE (t.username, t.author_type, t.gmv, t.orders)
@@ -48,7 +57,7 @@ const DERIVED: { sql: string; params: number }[] = [
   },
   {
     // REPORT Affiliate: videos by posting day (content = DISTINCT videos posted in range).
-    params: 3,
+    params: 4,
     sql: `
       WITH src AS (
         SELECT shop_id, posted_at::date AS post_day, lower(creator_username) AS k, video_id,
@@ -62,13 +71,17 @@ const DERIVED: { sql: string; params: number }[] = [
                                                AND src.k = d.k AND src.video_id = d.video_id))
       INSERT INTO brand_creator_posts AS t (brand_user_id, shop_id, post_day, k, video_id, username, author_type)
       SELECT ?, shop_id, post_day, k, video_id, username, author_type FROM src
+       WHERE NOT EXISTS (SELECT 1 FROM brand_creator_posts o
+                          WHERE o.brand_user_id = ? AND o.shop_id = src.shop_id AND o.post_day = src.post_day
+                            AND o.k = src.k AND o.video_id = src.video_id
+                            AND (o.username, o.author_type) IS NOT DISTINCT FROM (src.username, src.author_type))
       ON CONFLICT (brand_user_id, shop_id, post_day, k, video_id) DO UPDATE
          SET username = EXCLUDED.username, author_type = EXCLUDED.author_type
        WHERE (t.username, t.author_type) IS DISTINCT FROM (EXCLUDED.username, EXCLUDED.author_type)`,
   },
   {
     // Sambungan: GMV Max LIVE rooms per ad-account + shop pair (a NULL shop never matches a pair).
-    params: 3,
+    params: 4,
     sql: `
       WITH src AS (
         SELECT advertiser_id, store_id, COUNT(*)::int AS rooms,
@@ -79,13 +92,16 @@ const DERIVED: { sql: string; params: number }[] = [
            AND NOT EXISTS (SELECT 1 FROM src WHERE src.advertiser_id = d.advertiser_id AND src.store_id = d.store_id))
       INSERT INTO brand_pair_stats AS t (brand_user_id, advertiser_id, store_id, rooms, last_row)
       SELECT ?, advertiser_id, store_id, rooms, last_row FROM src
+       WHERE NOT EXISTS (SELECT 1 FROM brand_pair_stats o
+                          WHERE o.brand_user_id = ? AND o.advertiser_id = src.advertiser_id AND o.store_id = src.store_id
+                            AND (o.rooms, o.last_row) IS NOT DISTINCT FROM (src.rooms, src.last_row))
       ON CONFLICT (brand_user_id, advertiser_id, store_id) DO UPDATE
          SET rooms = EXCLUDED.rooms, last_row = EXCLUDED.last_row
        WHERE (t.rooms, t.last_row) IS DISTINCT FROM (EXCLUDED.rooms, EXCLUDED.last_row)`,
   },
   {
     // Sambungan: GMV Max spend per pair per day (the 30-day window is applied at read time).
-    params: 3,
+    params: 4,
     sql: `
       WITH src AS (
         SELECT advertiser_id, store_id, stat_date, SUM(cost) AS cost, COALESCE(bool_or(cost > 0), false) AS has_spend
@@ -96,13 +112,17 @@ const DERIVED: { sql: string; params: number }[] = [
                                                AND src.stat_date = d.stat_date))
       INSERT INTO brand_pair_cost_daily AS t (brand_user_id, advertiser_id, store_id, stat_date, cost, has_spend)
       SELECT ?, advertiser_id, store_id, stat_date, cost, has_spend FROM src
+       WHERE NOT EXISTS (SELECT 1 FROM brand_pair_cost_daily o
+                          WHERE o.brand_user_id = ? AND o.advertiser_id = src.advertiser_id AND o.store_id = src.store_id
+                            AND o.stat_date = src.stat_date
+                            AND (o.cost, o.has_spend) IS NOT DISTINCT FROM (src.cost, src.has_spend))
       ON CONFLICT (brand_user_id, advertiser_id, store_id, stat_date) DO UPDATE
          SET cost = EXCLUDED.cost, has_spend = EXCLUDED.has_spend
        WHERE (t.cost, t.has_spend) IS DISTINCT FROM (EXCLUDED.cost, EXCLUDED.has_spend)`,
   },
   {
     // Report LIVE: TikTok Target ROI per LIVE account per day — same pick order as the live query.
-    params: 3,
+    params: 4,
     sql: `
       WITH src AS (
         SELECT DISTINCT ON (tt_account_name, stat_date) tt_account_name, stat_date, roas_bid
@@ -114,6 +134,9 @@ const DERIVED: { sql: string; params: number }[] = [
            AND NOT EXISTS (SELECT 1 FROM src WHERE src.tt_account_name = d.tt_account_name AND src.stat_date = d.stat_date))
       INSERT INTO brand_live_targets AS t (brand_user_id, tt_account_name, stat_date, roas_bid)
       SELECT ?, tt_account_name, stat_date, roas_bid FROM src
+       WHERE NOT EXISTS (SELECT 1 FROM brand_live_targets o
+                          WHERE o.brand_user_id = ? AND o.tt_account_name = src.tt_account_name AND o.stat_date = src.stat_date
+                            AND o.roas_bid IS NOT DISTINCT FROM src.roas_bid)
       ON CONFLICT (brand_user_id, tt_account_name, stat_date) DO UPDATE
          SET roas_bid = EXCLUDED.roas_bid
        WHERE t.roas_bid IS DISTINCT FROM EXCLUDED.roas_bid`,

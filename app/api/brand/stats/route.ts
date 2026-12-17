@@ -7,6 +7,7 @@ import { shopActions } from "@/lib/shopActions";
 import { serverLang, serverT, serverText } from "@/lib/i18nServer";
 import { brandCached, memoBrand } from "@/lib/brandCache";
 import type { TFn } from "@/lib/i18n";
+import { netCostSql } from "@/lib/adsReport";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -118,7 +119,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       const rows = await db
         .prepare(
           `SELECT to_char(stat_date, 'YYYY-MM-DD') AS date, COUNT(*)::int AS campaigns,
-                  SUM(cost)::float8 AS cost, SUM(net_cost)::float8 AS net_cost, COUNT(net_cost)::int AS net_n,
+                  SUM(cost)::float8 AS cost, SUM(${netCostSql()})::float8 AS net_cost, COUNT(${netCostSql()})::int AS net_n,
                   SUM(gross_revenue)::float8 AS gmv, SUM(orders)::int AS orders,
                   SUM(live_views)::float8 AS live_views,
                   SUM(CASE WHEN operation_status = 'ENABLE' THEN ${BUDGET} ELSE 0 END)::float8 AS budget
@@ -138,7 +139,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                   COALESCE(adv.advertiser_name, d.advertiser_id) AS advertiser_name,
                   d.campaign_id, d.campaign_name, d.operation_status, d.tt_account_name, d.bid_type,
                   d.roas_bid::float8 AS roas_bid, ${BUDGET}::float8 AS budget,
-                  d.cost::float8 AS cost, d.net_cost::float8 AS net_cost, d.gross_revenue::float8 AS gmv,
+                  d.cost::float8 AS cost, ${netCostSql("d.")}::float8 AS net_cost, d.gross_revenue::float8 AS gmv,
                   d.orders, d.roi::float8 AS roi, d.live_views::float8 AS live_views
              FROM tiktok_gmv_campaign_daily d LEFT JOIN adv USING (advertiser_id)
             WHERE d.brand_user_id = ? AND d.promotion_type = ? AND d.stat_date BETWEEN ?::date AND ?::date

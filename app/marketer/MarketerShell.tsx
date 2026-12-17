@@ -2798,7 +2798,6 @@ function SalesLiveTab({ rows: all }: { rows: SalesLive[] }) {
   }
 
   const cost = rows.reduce((s, r) => s + (r.cost || 0), 0);
-  const netCost = rows.reduce((s, r) => s + (r.net_cost || 0), 0);
   const orders = rows.reduce((s, r) => s + (r.sku_orders || 0), 0);
   const gross = rows.reduce((s, r) => s + (r.gross_revenue || 0), 0);
   const views = rows.reduce((s, r) => s + (r.live_views || 0), 0);
@@ -2936,7 +2935,6 @@ function SalesProductTab({ rows: rawAll, cards }: { rows: SalesProduct[]; cards:
   }
 
   const cost = rows.reduce((s, r) => s + (r.cost || 0), 0);
-  const netCost = rows.reduce((s, r) => s + (r.net_cost || 0), 0);
   const orders = rows.reduce((s, r) => s + (r.sku_orders || 0), 0);
   const gross = rows.reduce((s, r) => s + (r.gross_revenue || 0), 0);
   const roi = cost > 0 ? Math.round((gross / cost) * 100) / 100 : null;

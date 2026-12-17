@@ -5,10 +5,13 @@ import db from "@/lib/db";
  * TikTok finalises net_cost T+1 (up to ~11 h after the day ends, in the account's time zone): for today it
  * reports 0 and for yesterday a partial figure, while cost keeps rising. Until final, net = cost (net is
  * never above cost, so this never shows a net that is lower only because it is stale). Today and yesterday
- * (MYT) count as not final.
+ * (MYT) count as not final. Applied only when reading: the raw TikTok net_cost stays in storage, so the
+ * final T+1 value takes over by itself. `t` is an optional table alias with its dot, e.g. "d.".
  */
-export const NET_SQL =
-  "(CASE WHEN stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1 THEN cost ELSE COALESCE(net_cost, cost) END)";
+export function netCostSql(t = ""): string {
+  return `(CASE WHEN ${t}stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1 THEN ${t}cost ELSE COALESCE(${t}net_cost, ${t}cost) END)`;
+}
+export const NET_SQL = netCostSql();
 
 /**
  * GMV Max → Laporan: which ad accounts feed the store report ("report subscriptions", as AdRate calls them).

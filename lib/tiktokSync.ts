@@ -1108,6 +1108,7 @@ export async function purgeBrandTikTok(brandUserId: number) {
   await purgeBrandData(brandUserId);
   await db.prepare("DELETE FROM tiktok_ads_links WHERE brand_user_id = ?").run(brandUserId);
   await db.prepare("DELETE FROM tiktok_account_map WHERE brand_user_id = ?").run(brandUserId);
+  await db.prepare("DELETE FROM ads_report_subs WHERE brand_user_id = ?").run(brandUserId);
   await db.prepare("DELETE FROM tiktok_ads_connections WHERE brand_user_id = ?").run(brandUserId);
 }
 

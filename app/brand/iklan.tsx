@@ -342,7 +342,6 @@ export function ScopeEmpty({ stores = true }: { stores?: boolean }) {
 /* ── Pages of a later phase ─────────────────────────────────────── */
 
 const NEXT: Record<string, { phase: string; text: string; alt?: { label: string; tab: string } }> = {
-  "gmv-reports": { phase: "P1", text: "Laporan harian ikut kedai: pilih beberapa kedai, lihat trend dan pecahan setiap kempen.", alt: { label: "Buka Sales · Product Campaign", tab: "sales-product-campaign" } },
   "gmv-create": { phase: "P1", text: "Cipta satu kempen GMV Max (Produk atau LIVE) dengan semua tetapan dalam satu halaman.", alt: { label: "Buat masa ini: GMV Max → Kempen → Cipta kempen", tab: "run-gmv" } },
   "gmv-batch": { phase: "P1", text: "Cipta banyak kempen GMV Max sekali gus: satu pelan bagi setiap produk, dengan bajet dan ROI sendiri." },
   "gmv-rules": { phase: "P2", text: "Peraturan automatik untuk kempen, produk, kreatif dan bilik LIVE GMV Max." },

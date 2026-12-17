@@ -139,14 +139,21 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
   const lives = (await joinedLives(cfg.brand_user_id, yest, today))
     .filter((l) => want.has(accKey(l.creator_username)) || want.has(accKey(l.creator_nickname)));
   // GMV Max rooms on air (near real time; the shop list lags a few minutes and its GMV more).
+  // One row per LIVE: TikTok reports a room once per campaign / ad account running on it (often an
+  // idle RM0 row beside the one that spends), so spend / gross are summed and the spending
+  // campaign names the product — otherwise whichever row came first decided the report.
   const rooms = await db
     .prepare(
-      `SELECT room_id, tt_account_name, campaign_name, live_name,
-              to_char(launched_at, 'YYYY-MM-DD HH24:MI:SS') AS start,
-              live_views::float8 AS views, cost::float8 AS cost, gross_revenue::float8 AS gross
+      `SELECT room_id,
+              (array_agg(tt_account_name ORDER BY cost DESC NULLS LAST))[1] AS tt_account_name,
+              (array_agg(campaign_name ORDER BY cost DESC NULLS LAST))[1] AS campaign_name,
+              (array_agg(live_name ORDER BY cost DESC NULLS LAST))[1] AS live_name,
+              to_char(MIN(launched_at), 'YYYY-MM-DD HH24:MI:SS') AS start,
+              MAX(live_views)::float8 AS views, SUM(cost)::float8 AS cost, SUM(gross_revenue)::float8 AS gross
          FROM tiktok_live_rooms
         WHERE brand_user_id = ? AND NOT demo AND live_status = 'ONGOING'
-          AND synced_at > now() - interval '45 minutes'`
+          AND synced_at > now() - interval '45 minutes'
+        GROUP BY room_id`
     )
     .all<{ room_id: string; tt_account_name: string | null; campaign_name: string | null; live_name: string | null; start: string | null; views: number; cost: number; gross: number }>(cfg.brand_user_id);
   // Names a listed account goes by (GMV Max rooms use the display name).

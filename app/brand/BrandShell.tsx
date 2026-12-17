@@ -575,9 +575,49 @@ type WallCard = {
   gmv: number; views: number; viewers: number | null; orders: number; items: number | null;
   /** GMV Max room for this LIVE (spend / ROAS); null = no ad room matched. */
   room: Room | null; product: string; updated: string | null; demo: boolean;
+  /** The campaign rows merged into `room` (one LIVE can run under several campaigns / ad accounts). */
+  camps: Room[];
   /** "Name (AFL-…)" of the registered affiliate linked to this account (display only). */
   aff: string | null;
 };
+
+/**
+ * One LIVE can run under several GMV Max campaigns (or ad accounts) at once; TikTok then reports
+ * the same room once per campaign, often with an idle RM0 row next to the one that spends. Merge
+ * them into one room per LIVE (same room id, or same account starting within 15 min): spend / GMV /
+ * orders summed, views the largest, ROAS = total GMV ÷ total spend, "last spend change" from the
+ * campaigns that spend. The campaign that spent most leads (its name and pacing chips).
+ */
+function mergeRooms(rooms: Room[]): { room: Room; camps: Room[] }[] {
+  const groups: Room[][] = [];
+  const near = (a: string | null, b: string | null) => !!a && !!b && Math.abs(wallMs(a) - wallMs(b)) <= 15 * 60_000;
+  for (const r of rooms) {
+    const g = groups.find((x) => x.some((y) => (r.room_id && y.room_id === r.room_id)
+      || (!!accKey(r.tt_account_name) && accKey(y.tt_account_name) === accKey(r.tt_account_name) && near(y.launched_at, r.launched_at))));
+    if (g) g.push(r);
+    else groups.push([r]);
+  }
+  const latest = (xs: (string | null | undefined)[]) => (xs.filter(Boolean) as string[]).sort().pop() ?? null;
+  return groups.map((parts) => {
+    if (parts.length === 1) return { room: parts[0], camps: parts };
+    const lead = [...parts].sort((a, b) => b.cost - a.cost || b.live_views - a.live_views)[0];
+    const cents = (f: (r: Room) => number) => Math.round(parts.reduce((a, r) => a + (Number(f(r)) || 0), 0) * 100) / 100;
+    const cost = cents((r) => r.cost), gross = cents((r) => r.gross_revenue);
+    const spending = parts.filter((r) => r.cost > 0);
+    return {
+      room: {
+        ...lead, cost, gross_revenue: gross, roi: cost > 0 ? gross / cost : 0,
+        orders: parts.reduce((a, r) => a + (Number(r.orders) || 0), 0),
+        live_views: Math.max(...parts.map((r) => Number(r.live_views) || 0)),
+        launched_at: (parts.map((r) => r.launched_at).filter(Boolean) as string[]).sort()[0] ?? lead.launched_at,
+        ended_at: parts.every((r) => r.ended_at) ? latest(parts.map((r) => r.ended_at)) : null,
+        synced_at: latest(parts.map((r) => r.synced_at)),
+        cost_changed_at: latest((spending.length ? spending : parts).map((r) => r.cost_changed_at)),
+      },
+      camps: parts,
+    };
+  });
+}
 
 /** Re-renders every `ms` so the running timers move. */
 function useTick(ms: number) {
@@ -660,7 +700,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     const used = new Set<string>();
     const near = (a: string | null, b: string | null) => !!a && !!b && Math.abs(wallMs(a) - wallMs(b)) <= 15 * 60_000;
     const out: WallCard[] = [];
-    for (const r of rooms) {
+    for (const { room: r, camps } of mergeRooms(rooms)) {
       // Same LIVE: the GMV Max room id IS the shop LIVE id; else account (GMV Max uses the display
       // name, the shop the @username — either) + start within 15 min.
       const s = lives.find((x) => !used.has(x.live_id) && x.live_id === r.room_id)
@@ -679,7 +719,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         // Seller Center has no row for this LIVE yet.
         gmv: s ? s.gmv : r.gross_revenue, views: Math.max(r.live_views, s?.views ?? 0),
         viewers: s ? s.viewers : null, orders: Math.max(r.orders, s?.orders ?? 0), items: s ? s.items_sold : null,
-        room: r, product: productOf(r, catalogue), updated: upd, demo: r.demo, aff: s?.aff ?? r.aff ?? null,
+        room: r, product: productOf(r, catalogue), updated: upd, demo: r.demo, aff: s?.aff ?? r.aff ?? null, camps,
       });
     }
     for (const s of lives) {
@@ -689,7 +729,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         key: `l${s.live_id}`, account: s.creator_username || "—", nickname: s.creator_nickname ?? null,
         username: s.creator_username ?? null, type: s.account_type,
         started: wallT(s.started_at)!, gmv: s.gmv, views: s.views, viewers: s.viewers, orders: s.orders, items: s.items_sold,
-        room: null, product: "—", updated: wallT(s.synced_at), demo: !!shop?.shop?.demo, aff: s.aff ?? null,
+        room: null, product: "—", updated: wallT(s.synced_at), demo: !!shop?.shop?.demo, aff: s.aff ?? null, camps: [],
       });
     }
     out.sort((a, b) => b.gmv - a.gmv);
@@ -712,10 +752,20 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
   }, [acts.data]);
   const cardActs = (c: WallCard) => {
     const out: Action[] = [];
+    // The ROI badges come from the account's campaigns today; on a card they must also hold for THIS
+    // LIVE's own ad numbers: never on a RM0 card, and "scale" only while its ROAS meets the target.
+    const r = c.room;
+    const target = r ? pace.byCamp.get(r.campaign_id)?.target ?? null : null;
+    const spent = !!r && r.cost > 0;
     // "gap" (an earlier finished hour with no spend) is left to the actions list: the card shows the
     // live spend state instead (Iklan berjalan / Iklan berhenti, from the last 10 minutes).
     for (const k of new Set([c.username, c.account, c.nickname, c.room?.tt_account_name].map(accKey).filter(Boolean)))
-      for (const a of badges.get(k) ?? []) if (a.badge !== "gap" && !out.some((x) => x.badge === a.badge)) out.push(a);
+      for (const a of badges.get(k) ?? []) {
+        if (a.badge === "gap" || out.some((x) => x.badge === a.badge)) continue;
+        if ((a.badge === "scale" || a.badge === "low_roas") && !spent) continue;
+        if (a.badge === "scale" && !(target && target > 0 && r!.roi >= target)) continue;
+        out.push(a);
+      }
     return out;
   };
 
@@ -823,6 +873,10 @@ function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
   const [tip, setTip] = useState<string | null>(null);
   const secs = (wallMs(nowWall()) - wallMs(c.started)) / 1000;
   const r = c.room;
+  // Several campaigns spending on this one LIVE: a chip with the per-campaign split.
+  const spendCamps = c.camps.filter((x) => x.cost > 0).sort((a, b) => b.cost - a.cost);
+  const campLine = (x: Room) => t("{c}: spend {s} · ROAS {r}",
+    { c: x.campaign_name || x.campaign_id, s: fmtRM(x.cost), r: fmtRoas(x.cost > 0 ? x.gross_revenue / x.cost : 0) });
   // Ad spend state: running while the spend rose in the last 10 min, stopped once it hasn't for 10 min.
   // Judged only on fresh data (synced in the last 8 min) so a stalled sync doesn't read as "stopped".
   const ad = (() => {
@@ -861,6 +915,13 @@ function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
         {withAds && (r
           ? <span className="chip bg-sky-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-sky-800" title={r.campaign_name ?? ""}>{t("Iklan GMV Max")}</span>
           : <span className="chip bg-yellow-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-yellow-800">{t("Tiada iklan")}</span>)}
+        {withAds && spendCamps.length > 1 && (
+          <button type="button" onClick={() => setTip((v) => (v === "camps" ? null : "camps"))} aria-expanded={tip === "camps"}
+            title={spendCamps.map(campLine).join("\n")}
+            className="chip cursor-pointer bg-sky-100 !px-1.5 !py-0 text-xs lg:text-[10px] font-semibold text-sky-800">
+            {t("{n} kempen", { n: spendCamps.length })}
+          </button>
+        )}
         {c.demo && <span className="chip bg-amber-100 !px-1.5 !py-0 text-xs lg:text-[10px] text-amber-800">{t("DEMO")}</span>}
       </div>
       {(acts.length > 0 || ad || pace.length > 0) && (
@@ -888,6 +949,11 @@ function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
         </div>
       )}
       {tip === "ad" && ad && <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink">{ad.tip}</p>}
+      {tip === "camps" && (
+        <ul className="mt-1 space-y-0.5 rounded-lg bg-white/80 p-1.5 text-xs text-ink">
+          {spendCamps.map((x) => <li key={`${x.advertiser_id}|${x.campaign_id}`} className="break-words">{campLine(x)}</li>)}
+        </ul>
+      )}
       {tip?.startsWith("p-") && (() => {
         const p = pace.find((x) => `p-${x.key}` === tip);
         return p ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink">{p.tip}</p> : null;

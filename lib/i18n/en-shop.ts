@@ -427,6 +427,7 @@ export const EN_SHOP: Record<string, string> = {
     "LIVE status (ONGOING/END), spend & ROAS come straight from TikTok's GMV Max report.",
   "Halaman ini dimuat semula setiap 60 saat.": "This page refreshes every 60 seconds.",
   "Iklan GMV Max": "GMV Max ads",
+  "{c}: spend {s} · ROAS {r}": "{c}: spend {s} · ROAS {r}",
   "Tiada iklan": "No ads",
   "Tempoh setakat ini": "Duration so far",
   "Item": "Items",

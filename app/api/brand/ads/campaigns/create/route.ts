@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
-import { serverT } from "@/lib/i18nServer";
+import { serverT, serverText } from "@/lib/i18nServer";
 import { writeGate } from "@/lib/adsWrite";
 import { decideAccess } from "@/lib/adsAccess";
 import { createTtamCreateJob, runJob } from "@/lib/adsBatch";
@@ -81,7 +81,7 @@ export async function POST(req: Request) {
     // The preview confirms identity, post and name with TikTok; the commit re-checks the same (a person may wait a while).
     plan = await planTtamCreate(bid, b?.value ?? {}, { check: true });
   } catch (e: any) {
-    return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
+    return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
   const gate = await writeGate(bid, "smart_plus");
   const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {

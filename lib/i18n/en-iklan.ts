@@ -586,4 +586,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Sahkan & cipta di TikTok": "Confirm & create at TikTok",
   "Sahkan (mod ujian)": "Confirm (test mode)",
   "Siaran TikTok": "TikTok post",
+  // IKLAN → Cipta kempen: minimum daily budget
+  "Minimum TikTok: melebihi {c} {n} sehari (anggaran setara USD 20).": "TikTok minimum: more than {c} {n} a day (about USD 20).",
+  "Minimum TikTok: melebihi {c} {n} sehari (setara USD 20).": "TikTok minimum: more than {c} {n} a day (USD 20 equivalent).",
+  "Bajet ini di bawah minimum TikTok — ad group akan ditolak.": "This budget is below TikTok's minimum — the ad group would be refused.",
 };

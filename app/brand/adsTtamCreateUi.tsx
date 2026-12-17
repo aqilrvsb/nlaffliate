@@ -15,7 +15,7 @@ import { BeforeAfter, ModeBanner, money } from "./tabsAds";
 
 type Ctx = {
   source: "demo" | "tiktok"; advertiser_name: string | null; currency: string; identities: TtamIdentity[]; error: string | null;
-  gate: Gate; rid: { campaign: string; adgroup: string };
+  gate: Gate; rid: { campaign: string; adgroup: string }; min_budget: { amount: number; approx: boolean } | null;
 };
 type Preview = {
   after: Record<string, unknown>; warnings: string[]; access: { decision: string; reason: string | null }; gate: Gate;
@@ -67,6 +67,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
   const c = ctx.data;
   const ident = c?.identities.find((i) => `${i.identity_type}:${i.identity_id}` === identKey) ?? null;
   const cur = c?.currency ?? accounts.find((a) => a.id === adv)?.currency ?? "MYR";
+  const minB = c?.min_budget ?? null;
 
   // A new account → start the form's account-specific parts again.
   useEffect(() => { setIdentKey(""); setPosts([]); setPost(null); setPreview(null); setErr(""); }, [adv]);
@@ -169,7 +170,13 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
                   {t("Bajet harian ({c})", { c: cur })}
                   <input className="input min-h-[40px] !py-1.5 text-sm tabular-nums" inputMode="decimal" placeholder="100" value={budget}
                     onChange={(e) => setBudget(e.target.value.replace(/[^\d.,]/g, ""))} />
-                  <span className="font-normal">{t("Minimum TikTok: melebihi USD 20 sehari (atau nilai setara).")}</span>
+                  <span className="font-normal">{minB
+                    ? t(minB.approx ? "Minimum TikTok: melebihi {c} {n} sehari (anggaran setara USD 20)." : "Minimum TikTok: melebihi {c} {n} sehari (setara USD 20).",
+                      { c: cur, n: minB.amount.toLocaleString("en-US", { maximumFractionDigits: 2 }) })
+                    : t("Minimum TikTok: melebihi USD 20 sehari (atau nilai setara).")}</span>
+                  {minB && Number(budget.replace(",", ".")) > 0 && Number(budget.replace(",", ".")) <= minB.amount && (
+                    <span className="font-semibold text-red-700">{t("Bajet ini di bawah minimum TikTok — ad group akan ditolak.")}</span>
+                  )}
                 </label>
                 <div className={lab}>
                   {t("Matlamat")}

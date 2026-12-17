@@ -248,6 +248,9 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  // Cipta kempen: minimum ad group daily budget (lib/adsTtamCreate.ts)
+  [/^Bajet harian ad group mesti melebihi (\S+) (\S+) \(anggaran setara USD 20, minimum TikTok\)\.$/, "The ad group daily budget must be more than $1 $2 (about USD 20, TikTok's minimum)."],
+  [/^Bajet harian ad group mesti melebihi (\S+) (\S+) \(setara USD 20, minimum TikTok\)\.$/, "The ad group daily budget must be more than $1 $2 (USD 20 equivalent, TikTok's minimum)."],
   // Auto Rules: Copy & Rebuild protection days (lib/adsRuleEngine.ts)
   [/^Hari perlindungan Salin & Bina Semula sehingga (\S+)\.$/, "Copy & Rebuild protection days until $1."],
   // Copy & Rebuild protection days (lib/adsBatch.ts)

@@ -70,6 +70,23 @@ export async function GET(req: Request) {
     }
   };
 
+  // ?set=video: the Asset Library video fields (names + URL scheme/host only) from /file/video/ad/search/ and /info/. READ only.
+  if (url.searchParams.get("set") === "video") {
+    const urlish = (v: unknown) => (typeof v === "string" && /^[a-z]+:\/\//i.test(v) ? v.replace(/^([a-z]+:\/\/[^/?#]+).*$/i, "$1/…") : v);
+    const pick = (x: any) => Object.fromEntries(Object.entries(x ?? {}).map(([k, v]) => [k, typeof v === "string" ? urlish(v) : Array.isArray(v) ? `[${v.length}]` : v && typeof v === "object" ? "{…}" : v]));
+    const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
+    const d = await run("video_search", "/file/video/ad/search/", { advertiser_id: adv2, page: 1, page_size: 3 });
+    const list: any[] = Array.isArray(d?.list) ? d.list : [];
+    out.search_items = list.map(pick);
+    const ids = list.map((v) => String(v?.video_id ?? "")).filter(Boolean);
+    if (ids.length) {
+      const i = await run("video_info", "/file/video/ad/info/", { advertiser_id: adv2, video_ids: ids });
+      out.info_items = (Array.isArray(i?.list) ? i.list : Array.isArray(i) ? i : []).map(pick);
+    }
+    out.advertiser_id = adv2;
+    return NextResponse.json(out);
+  }
+
   // ?set=create: what a first TTAM ad needs (account state, identities, Spark posts, pixels, balance reads). READ only.
   if (url.searchParams.get("set") === "create") {
     const bc = /^\d{5,25}$/.test(url.searchParams.get("bc") ?? "") ? String(url.searchParams.get("bc")) : null;

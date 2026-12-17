@@ -1075,4 +1075,6 @@ export const EN_IKLAN: Record<string, string> = {
   "ID siaran mesti nombor sahaja: {ids}": "Post IDs must be numbers only: {ids}",
   "Maksimum {n} siaran.": "Up to {n} posts.",
   "Maksimum 50 siaran.": "Up to 50 posts.",
+  "{n} permintaan": "{n} requests",
+  "Token pautan disembunyikan (***) dalam log audit. Nama fail ditambah cap masa kerana TikTok tidak membenarkan nama sama dalam satu akaun iklan.": "The link token is masked (***) in the audit log. A timestamp is added to the file name because TikTok doesn't allow duplicate names in one ad account.",
 };

@@ -242,6 +242,11 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
               <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100"><Film className="h-6 w-6 text-muted-fg" aria-hidden="true" /></span>
               <p className="text-sm font-semibold text-ink">{d.videos.length ? t("Tiada video sepadan dengan penapis") : t("Tiada aset video")}</p>
               {!d.videos.length && <p className="max-w-md text-xs text-muted-fg">{t("Muat naik video, kemudian tolak ke akaun iklan untuk digunakan semasa Cipta Iklan.")}</p>}
+              {!d.videos.length && (
+                <button type="button" className="btn mt-1" disabled={uploading || full} onClick={() => file.current?.click()}>
+                  <Upload className="h-4 w-4" aria-hidden="true" />{t("Muat Naik Video")}
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -446,6 +451,24 @@ function PushModal({ data, videos, goTab, onClose, onDone, onLog }: {
               </ul>
             )}
             <p className="mt-2 text-[11px] text-muted-fg">{t("TikTok memuat turun video dari pautan sementara (15 minit). Video besar mungkin gagal — TikTok mengesyorkan fail 10 MB ke bawah untuk muat naik melalui pautan.")}</p>
+            <details className="mt-2 rounded-xl border border-line bg-slate-50 px-3 py-2 text-xs">
+              <summary className="cursor-pointer font-semibold text-ink">{t("Permintaan tepat ke TikTok")} <span className="font-normal text-muted-fg">· {t("{n} permintaan", { n: videos.length * Math.max(1, accs.size) })}</span></summary>
+              {(accs.size ? [...accs] : [data.accounts[0]?.advertiser_id ?? "ADVERTISER_ID"]).flatMap((adv) => videos.map((v) => {
+                const ext = ({ "video/mp4": "mp4", "video/quicktime": "mov", "video/mpeg": "mpeg" } as Record<string, string>)[v.mime] ?? (v.mime.includes("avi") ? "avi" : "mp4");
+                const body = {
+                  advertiser_id: adv, upload_type: "UPLOAD_BY_URL",
+                  video_url: "https://<storan>/storage/v1/object/sign/ad-videos/<fail>?token=***",
+                  file_name: `${v.name.replace(/\.[a-z0-9]{2,5}$/i, "").slice(0, 90)}_<cap masa>.${ext}`,
+                };
+                return (
+                  <div key={`${adv}-${v.id}`} className="mt-2">
+                    <p className="font-mono text-[11px] text-ink">POST /file/video/ad/upload/</p>
+                    <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-white p-2 font-mono text-[11px] text-ink">{JSON.stringify(body, null, 2)}</pre>
+                  </div>
+                );
+              }))}
+              <p className="mt-2 text-[11px] text-muted-fg">{t("Token pautan disembunyikan (***) dalam log audit. Nama fail ditambah cap masa kerana TikTok tidak membenarkan nama sama dalam satu akaun iklan.")}</p>
+            </details>
           </div>
         )}
         {err && <p className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{err}</p>}

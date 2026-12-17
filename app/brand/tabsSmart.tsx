@@ -241,12 +241,15 @@ function AdBlock({ a, c, per, can, change, extra, onAct, onReview }: {
               <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "rename", current: { name: a.name } })}>
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
               </button>
-              <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "ad_edit", current: {
-                text: a.texts?.[0] ?? "", cta: a.ctas?.[0] ?? "", ctaDynamic: !!a.cta_dynamic, landing: a.landing?.[0] ?? "",
-                spark: !!a.creatives[0]?.tiktok_item_id,
-              } })}>
-                <FilePenLine className="h-3.5 w-3.5" aria-hidden="true" />{t("Edit iklan")}
-              </button>
+              {/* A Spark post with no CTA and no landing page has nothing editable (its caption belongs to the post). */}
+              {(!a.creatives[0]?.tiktok_item_id || !!a.ctas?.length || !!a.cta_dynamic || !!a.landing?.length) && (
+                <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "ad_edit", current: {
+                  text: a.texts?.[0] ?? "", cta: a.ctas?.[0] ?? "", ctaDynamic: !!a.cta_dynamic, landing: a.landing?.[0] ?? "",
+                  spark: !!a.creatives[0]?.tiktok_item_id,
+                } })}>
+                  <FilePenLine className="h-3.5 w-3.5" aria-hidden="true" />{t("Edit iklan")}
+                </button>
+              )}
             </>
           )}
         </div>

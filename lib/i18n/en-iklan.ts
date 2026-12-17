@@ -648,4 +648,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Pada masa tamat, kempen berhenti menghantar iklan dengan sendirinya. Untuk sambung selepas itu, tetapkan masa tamat baharu atau pilih Berterusan.": "At the end time the campaign stops delivering on its own. To continue after that, set a new end time or choose Continuous.",
   "Kempen ini sedang dijeda — masa tamat hanya berkesan selepas ia diaktifkan.": "This campaign is paused — the end time only matters once it is enabled.",
   "Membuang masa tamat kempen perlu kelulusan brand — ia akan dihantar sebagai cadangan.": "Removing a campaign's end time needs the brand's approval — it will be sent as a proposal.",
+  "Format iklan ini tidak dapat dibaca dari TikTok — ia tidak dikemas kini (cuba lagi sebentar).": "This ad's format could not be read from TikTok — it was not updated (try again shortly).",
+  "Identiti iklan ini tidak dapat dibaca dari TikTok — ia tidak dikemas kini (cuba lagi sebentar).": "This ad's identity could not be read from TikTok — it was not updated (try again shortly).",
 };

@@ -248,6 +248,8 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  // Edit iklan: a patch_update body with a field TikTok refuses in patch mode (lib/adsManualEdit.ts)
+  [/^Permintaan kemas kini iklan tidak sah \(medan tidak dibenarkan dalam mod patch: (.+)\)\. Tiada apa dihantar\.$/, "Invalid ad update request (fields not allowed in patch mode: $1). Nothing was sent."],
   // Cipta kempen: minimum ad group daily budget (lib/adsTtamCreate.ts)
   [/^Bajet minimum TikTok ialah (.+) sehari\.$/, "TikTok's minimum budget is $1 a day."],
   [/^Bajet sepanjang hayat minimum TikTok untuk (\d+) hari ialah (.+) \((.+) × (\d+)\)\.$/, "TikTok's minimum lifetime budget for $1 days is $2 ($3 × $4)."],

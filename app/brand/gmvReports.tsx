@@ -163,7 +163,12 @@ export function GmvReportsTab({ goTab }: { goTab: (k: string) => void }) {
                     style={on ? { borderColor: m.color } : undefined}
                     title={blocked ? t("Carta boleh tunjuk dua unit sahaja (RM, pesanan, ROI) — nyahtanda satu dahulu.") : undefined}>
                     <span className="flex items-start justify-between gap-2">
-                      <span className="text-sm font-semibold text-ink">{label}{m.unit === "rm" ? " (RM)" : ""}</span>
+                      <span className="flex items-center gap-1 text-sm font-semibold text-ink">
+                        {label}{m.unit === "rm" ? " (RM)" : ""}
+                        {m.k === "net" && (
+                          <InfoTip label={label} text={t("TikTok memuktamadkan kos bersih T+1 (lewat sehingga 11 jam). Untuk hari ini dan semalam, Kos bersih dikira sama dengan Kos sehingga muktamad.")} />
+                        )}
+                      </span>
                       <input type="checkbox" className="h-4 w-4 accent-primary" checked={on} disabled={blocked} onChange={() => toggle(m.k)}
                         aria-label={t("Tunjuk {m} dalam carta", { m: label })} />
                     </span>
@@ -197,7 +202,7 @@ export function GmvReportsTab({ goTab }: { goTab: (k: string) => void }) {
 
             <StoreTable data={data} storeName={storeName} byStore={byStore} inScope={inScope} />
 
-            <Note>{t("Semua jumlah dalam RM (akaun bermata wang lain ditukar pada kadar di Profil). Kos bersih = kos selepas kredit iklan; ROI = Hasil ÷ Kos. Tarikh ikut zon waktu setiap akaun iklan.")}</Note>
+            <Note>{t("Semua jumlah dalam RM (akaun bermata wang lain ditukar pada kadar di Profil). Kos bersih = kos selepas kredit iklan, muktamad T+1 (hari ini dan semalam = Kos); ROI = Hasil ÷ Kos. Tarikh ikut zon waktu setiap akaun iklan.")}</Note>
           </>
         ) : null}
 

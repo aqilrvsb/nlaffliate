@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { serverT } from "@/lib/i18nServer";
+import { NET_SQL } from "@/lib/adsReport";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ export async function GET(req: Request) {
   if (!cid) {
     const rows = await db
       .prepare(
-        `SELECT campaign_id, SUM(cost)::float8 AS cost, SUM(COALESCE(net_cost, cost))::float8 AS net,
+        `SELECT campaign_id, SUM(cost)::float8 AS cost, SUM(${NET_SQL})::float8 AS net,
                 SUM(COALESCE(orders, 0))::float8 AS orders, SUM(gross_revenue)::float8 AS gmv
            FROM tiktok_gmv_campaign_daily
           WHERE brand_user_id = ? AND demo = ? AND advertiser_id = ? AND (?::text IS NULL OR store_id = ?::text)
@@ -78,7 +79,7 @@ export async function GET(req: Request) {
   const where = "brand_user_id = ? AND demo = ? AND advertiser_id = ? AND campaign_id = ? AND stat_date BETWEEN ?::date AND ?::date";
   const daily = await db
     .prepare(
-      `SELECT to_char(stat_date, 'YYYY-MM-DD') AS d, SUM(cost)::float8 AS cost, SUM(COALESCE(net_cost, cost))::float8 AS net,
+      `SELECT to_char(stat_date, 'YYYY-MM-DD') AS d, SUM(cost)::float8 AS cost, SUM(${NET_SQL})::float8 AS net,
               SUM(COALESCE(orders, 0))::float8 AS orders, SUM(gross_revenue)::float8 AS gmv
          FROM tiktok_gmv_campaign_daily WHERE ${where} GROUP BY 1 ORDER BY 1`
     )

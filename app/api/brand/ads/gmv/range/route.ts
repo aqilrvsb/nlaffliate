@@ -5,7 +5,7 @@ import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const ADV_RX = /^(\d{5,25}|DEMO-\d+)$/;
 const ID_RX = /^[\w-]{1,40}$/;

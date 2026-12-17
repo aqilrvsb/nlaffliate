@@ -6,7 +6,7 @@ import { reportScope } from "@/lib/adsReport";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const DATE_RX = /^\d{4}-\d{2}-\d{2}$/;
 const r2 = (n: unknown) => Math.round((Number(n) || 0) * 100) / 100;

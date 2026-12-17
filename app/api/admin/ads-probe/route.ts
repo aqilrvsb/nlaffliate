@@ -48,8 +48,13 @@ export async function GET(req: Request) {
                      AND d.stat_date >= CURRENT_DATE - 7) DESC LIMIT 1`
     )
     .get<{ advertiser_id: string; store_id: string }>(bid);
-  if (!link) return NextResponse.json({ error: "No linked ad account." }, { status: 404 });
-  const adv = link.advertiser_id, store = link.store_id;
+  // No shop-matched account (e.g. a TTAM-only brand): probe its TTAM-only / first listed account;
+  // the store-bound reads are skipped.
+  const any = link ?? await db
+    .prepare("SELECT advertiser_id, '' AS store_id FROM tiktok_ads_links WHERE brand_user_id = ? ORDER BY ttam_linked DESC, advertiser_id LIMIT 1")
+    .get<{ advertiser_id: string; store_id: string }>(bid);
+  if (!any) return NextResponse.json({ error: "No linked ad account." }, { status: 404 });
+  const adv = any.advertiser_id, store = any.store_id;
 
   const out: Record<string, unknown> = { advertiser_id: adv, store_id: store };
   const run = async (name: string, path: string, query: Record<string, unknown>) => {
@@ -74,7 +79,7 @@ export async function GET(req: Request) {
       out.store_values = s ? { exclusive_authorized_advertiser_info: s.exclusive_authorized_advertiser_info ?? null,
         is_gmv_max_available: s.is_gmv_max_available, store_role: s.store_role ?? null } : null;
     }
-    await run("exclusive_auth", "/gmv_max/exclusive_authorization/get/", { advertiser_id: adv, store_id: store });
+    if (store) await run("exclusive_auth", "/gmv_max/exclusive_authorization/get/", { advertiser_id: adv, store_id: store });
     const camps = await run("campaign_get_live", "/gmv_max/campaign/get/", {
       advertiser_id: adv, filtering: { gmv_max_promotion_types: ["LIVE_GMV_MAX"] }, page_size: 5,
     });
@@ -93,10 +98,14 @@ export async function GET(req: Request) {
       await run("changelog", "/gmv_max/campaign/changelog/get/", { advertiser_id: adv, campaign_id: String(first), page_size: 5 });
       await run("session_list", "/campaign/gmv_max/session/list/", { advertiser_id: adv, campaign_id: String(first) });
     }
-    await run("bid_recommend_product", "/gmv_max/bid/recommend/", {
-      advertiser_id: adv, store_id: store, shopping_ads_type: "PRODUCT", optimization_goal: "VALUE",
-    });
-    await run("identity_get", "/gmv_max/identity/get/", { advertiser_id: adv, store_id: store });
+    if (store) {
+      await run("bid_recommend_product", "/gmv_max/bid/recommend/", {
+        advertiser_id: adv, store_id: store, shopping_ads_type: "PRODUCT", optimization_goal: "VALUE",
+      });
+      await run("identity_get", "/gmv_max/identity/get/", { advertiser_id: adv, store_id: store });
+    }
+    // Auction (TTAM) reads: campaign list + the BASIC report the TTAM sync uses.
+    await run("campaign_get_auction", "/campaign/get/", { advertiser_id: adv, page_size: 5 });
     await run("smart_plus_campaign_get", "/smart_plus/campaign/get/", { advertiser_id: adv, page_size: 5 });
     await run("bc_get", "/bc/get/", { page_size: 5 });
   });

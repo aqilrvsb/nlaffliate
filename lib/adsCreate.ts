@@ -271,8 +271,10 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 /** A fresh idempotency key: a positive 64-bit integer as a string. */
 export const newRequestId = () => `${Date.now()}${String(Math.floor(Math.random() * 1e5)).padStart(5, "0")}`;
 
-/** Validate the wizard's answers against TikTok's current state and build the create request. Throws Error(message). */
-export async function planCreate(bid: number, v: any): Promise<CreatePlan> {
+/** Validate the wizard's answers against TikTok's current state and build the create request. Throws Error(message).
+ *  opts.copyOf: Copy & Rebuild of that campaign — its own products are still occupied by it (it is paused just
+ *  before the create), so "occupied" is accepted for them; TikTok still validates the create itself. */
+export async function planCreate(bid: number, v: any, opts: { copyOf?: string } = {}): Promise<CreatePlan> {
   const adv = String(v?.advertiser_id ?? "");
   const got = await createContext(bid, adv);
   if (!got) throw new Error("Akaun iklan tidak dijumpai untuk brand ini.");
@@ -347,7 +349,10 @@ export async function planCreate(bid: number, v: any): Promise<CreatePlan> {
     if (!mode) throw new Error("Pilih produk untuk dipromosi.");
     if (mode === "ALL") {
       const u = await shopUsage(bid, adv, conn, store);
-      if (u.promote_all !== true) throw new Error("TikTok tidak membenarkan \"Semua produk\" untuk kedai ini sekarang — pilih produk tertentu.");
+      if (u.promote_all !== true && !(opts.copyOf && u.promote_all === false))
+        throw new Error("TikTok tidak membenarkan \"Semua produk\" untuk kedai ini sekarang — pilih produk tertentu.");
+      if (opts.copyOf && u.promote_all === false)
+        warnings.push("Semua produk kini digunakan oleh kempen sumber — kempen sumber dijeda dahulu sebelum salinan dicipta.");
       if (u.shop_ads) warnings.push("Kedai ini juga digunakan oleh Shopping Ads lain yang aktif — semak di TikTok Ads Manager.");
       body.product_specific_type = "ALL";
       after.products = "ALL";
@@ -358,8 +363,11 @@ export async function planCreate(bid: number, v: any): Promise<CreatePlan> {
       const found = await productsById(bid, adv, conn, store, spus);
       const list = spus.map((s) => found.get(s));
       if (list.some((p) => !p)) throw new Error("Produk tidak dijumpai dalam kedai ini.");
-      if (list.some((p) => p!.reason === "OCCUPIED")) throw new Error("Produk yang dipilih sudah digunakan oleh kempen GMV Max lain yang aktif.");
-      if (list.some((p) => !p!.usable)) throw new Error("Produk yang dipilih tidak tersedia untuk iklan.");
+      const occ = (p: ProductOpt) => p.reason === "OCCUPIED";
+      if (!opts.copyOf && list.some((p) => occ(p!))) throw new Error("Produk yang dipilih sudah digunakan oleh kempen GMV Max lain yang aktif.");
+      if (list.some((p) => !p!.usable && !(opts.copyOf && occ(p!)))) throw new Error("Produk yang dipilih tidak tersedia untuk iklan.");
+      if (opts.copyOf && list.some((p) => occ(p!)))
+        warnings.push("Produk ini kini digunakan oleh kempen sumber — kempen sumber dijeda dahulu sebelum salinan dicipta.");
       if (list.some((p) => p!.shop_ads)) warnings.push("Sebahagian produk yang dipilih juga digunakan oleh Shopping Ads lain yang aktif — semak di TikTok Ads Manager.");
       body.product_specific_type = "CUSTOMIZED_PRODUCTS";
       body.item_group_ids = spus;

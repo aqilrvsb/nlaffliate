@@ -244,6 +244,8 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  // Copy & Rebuild protection days (lib/adsBatch.ts)
+  [/^Kempen ini hasil Salin & Bina Semula dan dilindungi sehingga (\S+)\.$/, "This campaign was made by Copy & Rebuild and is protected until $1."],
   // TikTok Shop refresh-token refusal (reauth_reason)
   [/^Token TikTok Shop ditolak semasa dibaharu: (.*) \(kod (-?\d+)\)$/, "TikTok Shop refused the token while refreshing it: $1 (code $2)"],
   [/^Token TikTok Shop ditolak semasa dibaharu: /, "TikTok Shop refused the token while refreshing it: "],

@@ -5,15 +5,201 @@
  * wording and design). This file: the scope cascade (ScopeBar), the "next phase" placeholder and
  * Tasks & Logs. Every write still goes through lib/adsWrite.ts.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Search, RefreshCw, Zap, Layers, Copy, History, Inbox, Package, X, Hourglass, ArrowRight, CalendarRange,
+  ChevronLeft, ChevronRight, Info, Play, Ban, RotateCcw, Undo2, Loader2,
 } from "lucide-react";
-import { useT, useText } from "@/lib/lang";
+import { useLang, useT, useText } from "@/lib/lang";
 import { Loading, ErrorBox, addDays, todayMY, useJson } from "./kit";
 import { BeforeAfter, HistorySection } from "./tabsAds";
 import { GMV_RULE_ACTIONS, GMV_RULE_SCOPES, RULE_RESULTS } from "@/lib/gmvRuleActions";
+import { confirmDialog } from "@/lib/swal";
+
+/* ── Date range button: one button, a two-month calendar (one month on phones), MYT dates ── */
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+/** "YYYY-MM" + n months. */
+const addMonths = (ym: string, n: number) => {
+  const d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}`;
+};
+/** 6 weeks × 7 days of a month, weeks starting Monday; null = outside the month. */
+function monthCells(ym: string): (string | null)[] {
+  const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1;
+  const first = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7;
+  const days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const out: (string | null)[] = [];
+  for (let i = 0; i < 42; i++) {
+    const d = i - first + 1;
+    out.push(d >= 1 && d <= days ? `${ym}-${pad2(d)}` : null);
+  }
+  while (out.length > 35 && out.slice(-7).every((x) => x == null)) out.splice(-7);
+  return out;
+}
+
+/**
+ * One "date range" button that opens a calendar: click the start day, then the end day. Two months side by
+ * side on a wide screen, one on a phone. Dates are MYT calendar days ("YYYY-MM-DD"); `max` (default today MYT)
+ * greys out later days. With `clearable`, an empty range is allowed (shows the placeholder).
+ */
+export function DateRangeButton({ from, to, onChange, placeholder, max, clearable = false, label }: {
+  from: string; to: string; onChange: (from: string, to: string) => void;
+  placeholder?: string; max?: string | null; clearable?: boolean; label?: string;
+}) {
+  const t = useT();
+  const lang = useLang();
+  const [open, setOpen] = useState(false);
+  const [pick, setPick] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const [view, setView] = useState(() => (from || todayMY()).slice(0, 7));
+  const [alignRight, setAlignRight] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const limit = max === undefined ? todayMY() : max;
+  const loc = lang === "en" ? "en-GB" : "ms-MY";
+  const monthName = (ym: string) =>
+    new Intl.DateTimeFormat(loc, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${ym}-01T00:00:00Z`));
+  // 1 Jan 2024 was a Monday.
+  const weekdays = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(loc, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + i)))),
+    [loc]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) { setOpen(false); setPick(null); } };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); setPick(null); } };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
+  }, [open]);
+
+  function toggle() {
+    if (!open) {
+      setView((from || to || todayMY()).slice(0, 7));
+      const r = wrap.current?.getBoundingClientRect();
+      setAlignRight(!!r && r.left + (window.innerWidth >= 640 ? 600 : 300) > window.innerWidth);
+    }
+    setPick(null);
+    setOpen((v) => !v);
+  }
+  function choose(d: string) {
+    if (!pick) { setPick(d); return; }
+    const [a, b] = pick <= d ? [pick, d] : [d, pick];
+    setPick(null);
+    setOpen(false);
+    onChange(a, b);
+  }
+  // While picking: the range from the first click to the hovered day.
+  const lo = pick ? (hover && hover < pick ? hover : pick) : from;
+  const hi = pick ? (hover && hover > pick ? hover : pick) : to;
+  const text = from && to ? `${dmy(from)} – ${dmy(to)}` : placeholder ?? t("Julat tarikh");
+  const aria = label ?? placeholder ?? t("Julat tarikh");
+
+  const month = (ym: string, extra = "") => (
+    <div className={extra}>
+      <div className="grid grid-cols-7 gap-y-0.5 text-center">
+        {weekdays.map((w) => <span key={w} className="py-1 text-[11px] font-semibold text-muted-fg">{w}</span>)}
+        {monthCells(ym).map((d, i) => {
+          if (!d) return <span key={i} />;
+          const off = !!limit && d > limit;
+          const edge = d === lo || d === hi;
+          const inside = !!lo && !!hi && d > lo && d < hi;
+          return (
+            <button key={d} type="button" disabled={off} onClick={() => choose(d)} onMouseEnter={() => setHover(d)}
+              aria-label={dmy(d)} aria-pressed={edge}
+              className={`mx-auto h-9 w-9 rounded-lg text-xs tabular-nums transition-colors ${
+                edge ? "bg-primary font-bold text-primary-fg" : inside ? "bg-primary/10 text-ink" : "text-ink hover:bg-slate-100"
+              } ${d === todayMY() && !edge ? "ring-1 ring-primary/50" : ""} disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent`}>
+              {Number(d.slice(8, 10))}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return (
+    <div ref={wrap} className="relative">
+      <span className="flex items-center gap-1">
+        <button type="button" onClick={toggle} aria-expanded={open} aria-haspopup="dialog" aria-label={aria}
+          className={`input flex min-h-[40px] !w-auto items-center gap-2 !py-1.5 text-left text-sm ${from && to ? "text-ink" : "text-muted-fg"}`}>
+          <CalendarRange className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <span className="whitespace-nowrap tabular-nums">{text}</span>
+        </button>
+        {clearable && from && to && (
+          <button type="button" className="btn-ghost !p-1.5" onClick={() => onChange("", "")} aria-label={t("Kosongkan tarikh")}>
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </span>
+      {open && (
+        <div role="dialog" aria-label={aria}
+          className={`absolute top-full z-40 mt-1 rounded-2xl border border-line bg-white p-3 shadow-xl ${alignRight ? "right-0" : "left-0"}`}
+          onMouseLeave={() => setHover(null)}>
+          <div className="mb-1 flex items-center gap-1">
+            <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={() => setView((v) => addMonths(v, -1))} aria-label={t("Bulan sebelumnya")}>
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <div className="flex flex-1 justify-around gap-6">
+              <p className="text-center text-sm font-bold text-ink">{monthName(view)}</p>
+              <p className="hidden text-center text-sm font-bold text-ink sm:block">{monthName(addMonths(view, 1))}</p>
+            </div>
+            <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={() => setView((v) => addMonths(v, 1))} aria-label={t("Bulan seterusnya")}>
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="flex gap-6">
+            {month(view, "w-[252px]")}
+            {month(addMonths(view, 1), "hidden w-[252px] sm:block")}
+          </div>
+          <p className="mt-2 text-center text-xs text-muted-fg">
+            {pick ? t("Pilih tarikh akhir") : t("Pilih tarikh mula")} · {t("Waktu Malaysia (MYT)")}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** ⓘ next to a label: a short explanation on hover, focus or tap (rendered on <body>, so tables never clip it). */
+export function InfoTip({ text, label }: { text: ReactNode; label: string }) {
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const show = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const w = Math.min(288, window.innerWidth - 16);
+    setPos({ left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)), top: r.bottom + 6 });
+  };
+  useEffect(() => {
+    if (!pos) return;
+    const hide = () => setPos(null);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => { window.removeEventListener("scroll", hide, true); window.removeEventListener("resize", hide); };
+  }, [pos]);
+  return (
+    <>
+      <button ref={btn} type="button" aria-label={label} aria-expanded={!!pos}
+        onMouseEnter={show} onMouseLeave={() => setPos(null)} onFocus={show} onBlur={() => setPos(null)}
+        onClick={() => (pos ? setPos(null) : show())}
+        className="inline-flex cursor-help rounded-full p-0.5 align-middle text-muted-fg hover:text-ink">
+        <Info className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      {pos && typeof document !== "undefined" && createPortal(
+        <span role="tooltip" style={{ left: pos.left, top: pos.top, width: Math.min(288, window.innerWidth - 16) }}
+          className="pointer-events-none fixed z-[70] block rounded-xl bg-slate-900 px-3 py-2 text-left text-xs font-normal normal-case leading-relaxed text-white shadow-lg">
+          {text}
+        </span>,
+        document.body
+      )}
+    </>
+  );
+}
 
 /* ── Scope cascade: Authorization → Ad Account → Store → date → Search ── */
 
@@ -121,14 +307,7 @@ export function ScopeBar({ stores = "linked", dates = true, busy = false, onSear
           </select>
         )}
         {dates && (
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <CalendarRange className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={from} max={to}
-              onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label={t("Dari tarikh")} />
-            <span className="text-xs text-muted-fg">–</span>
-            <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={to} min={from}
-              onChange={(e) => e.target.value && setTo(e.target.value)} aria-label={t("Hingga tarikh")} />
-          </span>
+          <DateRangeButton from={from} to={to} label={t("Julat tarikh")} onChange={(a, b) => { setFrom(a); setTo(b); }} />
         )}
         <button type="button" className="btn min-h-[40px]" onClick={search} disabled={!ready || busy}>
           <Search className="h-4 w-4" aria-hidden="true" />{t("Cari")}
@@ -210,7 +389,34 @@ type Job = {
   created_at: string; finished_at: string | null;
   first_object_id: string | null; first_object_name: string | null; first_advertiser_id: string | null;
   first_result: { campaign_id?: string; campaign_name?: string } | null;
+  config?: { new_name?: string; new_campaign_id?: string | null; source_name?: string; protect_until?: string; not_copied?: string[] } | null;
 };
+export type JobDetail = { job: Job & { undone_by?: number | null }; items: Item[] };
+
+/** POST /api/brand/ads/tasks — run / cancel / retry / undo one job. */
+export async function postTask(body: { op: "run" | "cancel" | "retry" | "undo"; job: number; item?: number }): Promise<JobDetail & { undo_job?: number }> {
+  const r = await fetch("/api/brand/ads/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+  return j;
+}
+const isOpen = (s: string) => s === "pending" || s === "processing";
+
+/**
+ * Work a job through: each call runs items for ~20 s on the server; repeat until nothing is pending.
+ * Stops when `alive()` turns false (dialog closed). Another tab holding the item → wait 3 s and look again.
+ */
+export async function driveJob(id: number, onUpdate: (d: JobDetail) => void, alive: () => boolean = () => true): Promise<JobDetail | null> {
+  let last: JobDetail | null = null;
+  for (let i = 0; i < 120 && alive(); i++) {
+    const d = await postTask({ op: "run", job: id });
+    if (alive()) onUpdate(d);
+    if (!isOpen(d.job.status)) return d;
+    if (last && last.job.done === d.job.done && last.job.failed === d.job.failed) await new Promise((r) => setTimeout(r, 3000));
+    last = d;
+  }
+  return last;
+}
 type JobStatus = "pending" | "processing" | "completed" | "partial" | "failed" | "cancelled";
 type Item = {
   id: number; seq: number; advertiser_id: string | null; object_type: string | null; object_id: string | null; object_name: string | null;
@@ -301,11 +507,29 @@ function RuleExecPanel() {
   const blank = { adv: "", scope: "", status: "", action: "", target: "", from: "", to: "" };
   const [f, setF] = useState(blank);
   const set = (k: keyof typeof blank) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const sel = "input min-h-[40px] w-full !py-1.5 text-sm sm:!w-48";
+  const sel = "input min-h-[40px] w-full min-w-0 !py-1.5 text-sm";
   const actions = GMV_RULE_ACTIONS.filter((a) => !f.scope || a.scopes.includes(f.scope as never));
+  const heads: { h: string; tip?: ReactNode }[] = [
+    { h: "Nama Peraturan" }, { h: "Akaun Iklan" }, { h: "Skop" }, { h: "Sasaran" }, { h: "Tindakan" },
+    {
+      h: "Keputusan",
+      tip: (
+        <>
+          <b>{t("Berjaya")}</b>: {t("tindakan dihantar dan TikTok menerimanya.")}<br />
+          <b>{t("Gagal")}</b>: {t("TikTok menolak, atau semakan keselamatan kami menghalangnya. Sebabnya ada di Butiran.")}<br />
+          <b>{t("Berjaya sebahagian")}</b>: {t("sebahagian sasaran berubah, selebihnya gagal.")}<br />
+          <b>{t("Dilangkau")}</b>: {t("syarat dipenuhi tetapi tiada perubahan dibuat (contohnya had harian dicapai atau nilai sudah sama).")}<br />
+          <b>{t("Belum diluluskan")}</b>: {t("menunggu anda luluskan sebelum dihantar.")}<br />
+          <b>{t("Tamat tempoh")}</b>: {t("tidak diluluskan dalam masa yang ditetapkan, jadi tiada perubahan dibuat.")}
+        </>
+      ),
+    },
+    { h: "Masa Dilaksana", tip: t("Masa peraturan dijalankan, dalam waktu Malaysia (MYT, UTC+8).") },
+    { h: "Butiran" },
+  ];
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <select className={sel} disabled aria-label={t("Pilih peraturan")}><option>{t("Pilih peraturan")}</option></select>
         <input className={sel} value={f.adv} onChange={set("adv")} placeholder={t("Tapis ikut ID Akaun Iklan")} inputMode="numeric" />
         <select className={sel} value={f.scope} onChange={(e) => setF((x) => ({ ...x, scope: e.target.value, action: "" }))} aria-label={t("Skop")}>
@@ -322,15 +546,9 @@ function RuleExecPanel() {
         </select>
         <input className={sel} value={f.target} onChange={set("target")} placeholder={t("Cari ikut ID sasaran")} />
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="flex flex-wrap items-center gap-1.5" title={t("Julat tarikh pelaksanaan")}>
-          <CalendarRange className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={f.from} max={f.to || undefined}
-            onChange={set("from")} aria-label={t("Dari tarikh")} />
-          <span className="text-xs text-muted-fg">–</span>
-          <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={f.to} min={f.from || undefined}
-            onChange={set("to")} aria-label={t("Hingga tarikh")} />
-        </span>
+      <div className="relative z-20 flex flex-wrap items-center gap-2">
+        <DateRangeButton from={f.from} to={f.to} clearable placeholder={t("Julat tarikh pelaksanaan")}
+          onChange={(a, b) => setF((x) => ({ ...x, from: a, to: b }))} />
         <button type="button" className="btn-ghost" onClick={() => setF(blank)}>{t("Set semula")}</button>
       </div>
       {/* The empty state sits under the (scrollable) header so a phone sees it without scrolling sideways. */}
@@ -339,8 +557,10 @@ function RuleExecPanel() {
           <table className="w-full min-w-[760px] text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold text-muted-fg">
               <tr>
-                {["Nama Peraturan", "Akaun Iklan", "Skop", "Sasaran", "Tindakan", "Keputusan", "Masa Dilaksana", "Butiran"].map((h) => (
-                  <th key={h} className="px-3 py-3">{t(h)}</th>
+                {heads.map(({ h, tip }) => (
+                  <th key={h} className="px-3 py-3">
+                    <span className="inline-flex items-center gap-1">{t(h)}{tip && <InfoTip text={tip} label={t("Maksud {h}", { h: t(h) })} />}</span>
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -367,6 +587,7 @@ function Empty({ icon: Icon, text, sub }: { icon: typeof Inbox; text: string; su
 /** Batch Tasks / Copy Tasks: one row per job; View opens every item. */
 function JobsPanel({ platform, list, reloadKey }: { platform: "gmv_max" | "smart_plus"; list: "batch" | "copy"; reloadKey: number }) {
   const t = useT();
+  const tx = useText();
   const { data, loading, error, reload } = useJson<{ jobs: Job[] }>(`/api/brand/ads/tasks?platform=${platform}&list=${list}&k=${reloadKey}`);
   const [open, setOpen] = useState<number | null>(null);
   // Jobs still running: refresh every 5 s.
@@ -406,12 +627,16 @@ function JobsPanel({ platform, list, reloadKey }: { platform: "gmv_max" | "smart
                 {list === "copy" ? (
                   <>
                     <td className="pv px-3 py-2.5">{j.first_object_name || j.first_object_id || "—"}</td>
-                    <td className="pv px-3 py-2.5">{j.first_result?.campaign_name || j.first_result?.campaign_id || "—"}</td>
+                    <td className="pv px-3 py-2.5">
+                      {j.config?.new_name || j.first_result?.campaign_name || "—"}
+                      {j.config?.new_campaign_id && <span className="block font-mono text-xs text-muted-fg">{j.config.new_campaign_id}</span>}
+                      <span className="mt-0.5 flex"><DryRunChip mode={j.mode} /></span>
+                    </td>
                   </>
                 ) : (
                   <td className="px-3 py-2.5">
                     <span className="flex flex-wrap items-center gap-1.5">{t(JOB_KIND[j.kind] ?? j.kind)}<DryRunChip mode={j.mode} /></span>
-                    {j.title && <span className="pv block text-xs text-muted-fg">{j.title}</span>}
+                    {j.title && <span className="pv block text-xs text-muted-fg">{tx(j.title)}</span>}
                   </td>
                 )}
                 <td className="whitespace-nowrap px-3 py-2.5 text-xs">{j.created_at}</td>
@@ -430,28 +655,86 @@ function JobsPanel({ platform, list, reloadKey }: { platform: "gmv_max" | "smart
           </tbody>
         </table>
       </div>
-      {open != null && <JobDrawer id={open} onClose={() => setOpen(null)} />}
+      {open != null && <JobDrawer id={open} onClose={() => { setOpen(null); reload(); }} onOpen={setOpen} />}
     </>
   );
 }
 
-/** One job: every item with before → after, TikTok result or error. Refreshes while the job runs. */
-function JobDrawer({ id, onClose }: { id: number; onClose: () => void }) {
+/**
+ * One job: every item with before → after, TikTok result or error. While it runs this panel keeps it going
+ * ("run" calls) and refreshes; Batal stops the rest, Cuba semula re-runs failed items, "Buat asal batch" makes
+ * a new job that puts back the earlier status / budget / ROI target (bulk edits only).
+ */
+export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
+  id: number; onClose: () => void; onOpen?: (id: number) => void; autoRun?: boolean;
+}) {
   const t = useT();
   const tx = useText();
-  const { data, loading, error, reload } = useJson<{ job: Job & { config: unknown }; items: Item[] }>(`/api/brand/ads/tasks?job=${id}`);
-  const running = data?.job.status === "pending" || data?.job.status === "processing";
+  const { data: fetched, loading, error, reload } = useJson<JobDetail>(`/api/brand/ads/tasks?job=${id}`);
+  const [live, setLive] = useState<JobDetail | null>(null);
+  const [busy, setBusy] = useState<"" | "run" | "cancel" | "retry" | "undo">("");
+  const [err, setErr] = useState("");
+  const alive = useRef(true);
+  const data = live && live.job.id === id ? live : fetched;
+  const running = !!data && isOpen(data.job.status);
+
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => { setLive(null); setErr(""); }, [id]);
+
+  const drive = useCallback(async () => {
+    setBusy("run"); setErr("");
+    try { await driveJob(id, (d) => setLive(d), () => alive.current); } catch (e: any) { if (alive.current) setErr(String(e?.message || e)); }
+    if (alive.current) setBusy("");
+  }, [id]);
+
+  // Opened right after a confirm (or a job still running): keep it going.
+  const started = useRef(false);
   useEffect(() => {
-    if (!running) return;
-    const iv = setInterval(reload, 3000);
-    return () => clearInterval(iv);
-  }, [running, reload]);
+    if (!fetched || started.current) return;
+    if (isOpen(fetched.job.status) && (autoRun || fetched.job.status === "processing" || fetched.job.status === "pending")) {
+      started.current = true;
+      void drive();
+    }
+  }, [fetched, autoRun, drive]);
+
+  async function act(op: "cancel" | "retry" | "undo") {
+    if (op === "undo") {
+      const ok = await confirmDialog({
+        title: t("Buat asal batch?"),
+        text: t("Satu tugasan baharu akan memulihkan status, bajet dan ROI target sebelum batch ini. Kempen yang dipadam tidak boleh dipulihkan."),
+        confirmText: t("Buat asal"), cancelText: t("Batal"),
+      });
+      if (!ok) return;
+    }
+    if (op === "cancel") {
+      const ok = await confirmDialog({ title: t("Batalkan tugasan ini?"), text: t("Item yang belum dijalankan tidak akan dihantar. Item yang sudah siap kekal."), confirmText: t("Batalkan"), cancelText: t("Tutup"), danger: true });
+      if (!ok) return;
+    }
+    setBusy(op); setErr("");
+    try {
+      const d = await postTask({ op, job: id });
+      if (op === "undo" && d.undo_job) {
+        setBusy("");
+        onOpen?.(d.undo_job);
+        return;
+      }
+      setLive(d);
+      setBusy("");
+      if (op === "retry") await drive();
+    } catch (e: any) {
+      setErr(String(e?.message || e));
+      setBusy("");
+    }
+  }
+
   const onKey = useCallback((e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }, [onClose]);
   useEffect(() => {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onKey]);
   const title = t("Tugasan #{id}", { id });
+  const j = data?.job;
+  const pct = j && j.total ? Math.round(((j.done + j.failed) / j.total) * 100) : 0;
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
@@ -459,20 +742,64 @@ function JobDrawer({ id, onClose }: { id: number; onClose: () => void }) {
         <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
           <div className="min-w-0">
             <p className="font-extrabold text-ink">{title}</p>
-            {data && (
+            {j && (
               <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
-                {t(JOB_KIND[data.job.kind] ?? data.job.kind)} · {data.job.created_at} · <span className="pv">{data.job.actor_name}</span>
-                <Chip m={JOB_STATUS} s={data.job.status} /><DryRunChip mode={data.job.mode} />
+                {t(JOB_KIND[j.kind] ?? j.kind)} · {j.created_at} · <span className="pv">{j.actor_name}</span>
+                <Chip m={JOB_STATUS} s={j.status} /><DryRunChip mode={j.mode} />
               </p>
             )}
+            {j?.kind === "undo" && j.undo_of != null && <p className="mt-0.5 text-xs text-muted-fg">{t("Buat asal untuk tugasan #{id}", { id: j.undo_of })}</p>}
           </div>
           <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} aria-label={t("Tutup")}>
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
+        {j && (
+          <div className="space-y-2 border-b border-line px-4 py-3">
+            <div className="flex items-center gap-2 text-xs">
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                <div className={`h-full rounded-full ${j.failed ? "bg-amber-500" : "bg-primary"}`} style={{ width: `${pct}%` }} />
+              </div>
+              <span className="shrink-0 tabular-nums text-muted-fg">{t("{d} siap · {f} gagal · {n} jumlah", { d: j.done, f: j.failed, n: j.total })}</span>
+            </div>
+            {j.mode === "dry_run" && (
+              <p className="text-xs text-amber-900">{t("Mod ujian (dry run): tiada perubahan dihantar ke TikTok. Setiap item hanya direkod dalam log audit.")}</p>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              {running && (
+                <button type="button" className="btn !px-3 !py-1.5 text-xs" onClick={() => void drive()} disabled={!!busy}>
+                  {busy === "run" ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {busy === "run" ? t("Sedang dijalankan…") : t("Teruskan")}
+                </button>
+              )}
+              {running && (
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs !text-red-700" onClick={() => void act("cancel")} disabled={busy === "cancel"}>
+                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />{t("Batal")}
+                </button>
+              )}
+              {!running && j.failed > 0 && j.kind !== "copy" && j.status !== "cancelled" && (
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void act("retry")} disabled={!!busy}>
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Cuba semula yang gagal")}
+                </button>
+              )}
+              {!running && j.kind === "bulk" && j.done > 0 && (
+                j.undone_by ? (
+                  <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => onOpen?.(j.undone_by!)}>
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Lihat tugasan buat asal #{id}", { id: j.undone_by })}
+                  </button>
+                ) : (
+                  <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void act("undo")} disabled={!!busy}>
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Buat asal batch")}
+                  </button>
+                )
+              )}
+            </div>
+            {err && <p className="text-xs text-red-700">{tx(err)}</p>}
+          </div>
+        )}
         <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3 text-sm">
           {loading && !data && <Loading />}
-          {error && <ErrorBox text={error} retry={reload} />}
+          {error && !data && <ErrorBox text={error} retry={reload} />}
           {data?.items.map((i) => (
             <div key={i.id} className="rounded-xl border border-line p-3">
               <p className="flex flex-wrap items-center gap-1.5">
@@ -480,7 +807,7 @@ function JobDrawer({ id, onClose }: { id: number; onClose: () => void }) {
                 <b className="pv text-ink">{i.object_name || i.object_id || "—"}</b>
                 <Chip m={ITEM_STATUS} s={i.status} />
               </p>
-              {i.advertiser_id && <p className="pv mt-0.5 font-mono text-xs text-muted-fg">{i.advertiser_id}</p>}
+              {i.object_id && i.object_name && <p className="pv mt-0.5 font-mono text-xs text-muted-fg">{i.object_id}</p>}
               {i.after && Object.keys(i.after).length > 0 && (
                 <div className="mt-2"><BeforeAfter before={i.before ?? {}} after={i.after} cur={String((i.after as { currency?: string }).currency ?? "MYR")} /></div>
               )}

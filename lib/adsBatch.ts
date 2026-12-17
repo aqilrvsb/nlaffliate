@@ -1,0 +1,430 @@
+import db from "@/lib/db";
+import { runWrite, writeGate, type Actor, type WriteMode } from "@/lib/adsWrite";
+import { campaignInfoRaw, campaignState, planGmvAction, verifyCampaign, type CampaignState, type GmvAction } from "@/lib/adsGmv";
+import { dropCampaignCache } from "@/lib/adsControl";
+import { newRequestId, planCreate, verifyCreate } from "@/lib/adsCreate";
+
+/**
+ * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
+ * "Buat asal batch". A job is created only from a human-confirmed preview; its items then run ONE AT A
+ * TIME, each re-planned fresh (planGmvAction / planCreate, every guard) and written through runWrite
+ * (lib/adsWrite.ts) with the job's batch_id on the audit row. The page drives the run (POST "run",
+ * ~20 s per call) so no request is held open; an item is leased while it runs, so two tabs never
+ * run the same item.
+ */
+
+export type BulkMode = "set" | "inc$" | "dec$" | "inc%" | "dec%";
+export type BulkOp =
+  | { kind: "status"; value: "ENABLE" | "DISABLE" }
+  | { kind: "delete" }
+  | { kind: "budget" | "roas"; mode: BulkMode; value: number };
+
+/** One item's work. gmv_action = planGmvAction; gmv_create = planCreate (copyOf for Copy & Rebuild). */
+type Payload =
+  | { kind: "gmv_action"; action: GmvAction; value: any; step?: "pause_source" | "reenable_source" }
+  /** Bulk bar: the value is worked out from the campaign as it is when the item runs (as in the preview). */
+  | { kind: "gmv_bulk"; op: BulkOp }
+  | { kind: "gmv_create"; value: any; copyOf?: string; step?: "create_copy" };
+
+export const MAX_BULK = 50;
+const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const obj = <T,>(v: unknown): T => (typeof v === "string" ? JSON.parse(v) : v) as T;
+
+export function parseBulkOp(raw: any): BulkOp | null {
+  if (raw?.kind === "status" && (raw.value === "ENABLE" || raw.value === "DISABLE")) return { kind: "status", value: raw.value };
+  if (raw?.kind === "delete") return { kind: "delete" };
+  if ((raw?.kind === "budget" || raw?.kind === "roas") && MODES.includes(raw.mode)) {
+    const v = Number(raw.value);
+    if (!Number.isFinite(v) || v <= 0 || v > 1e9) return null;
+    if ((raw.mode === "inc%" || raw.mode === "dec%") && v > 1000) return null;
+    return { kind: raw.kind, mode: raw.mode, value: v };
+  }
+  return null;
+}
+
+/** The new value from the current one: set / ± fixed / ± %. */
+function apply(mode: BulkMode, cur: number | null, v: number): number {
+  if (mode === "set") return v;
+  if (cur == null) throw new Error("Nilai semasa tidak diketahui — guna \"Tetapkan kepada\".");
+  if (mode === "inc$") return cur + v;
+  if (mode === "dec$") return cur - v;
+  if (mode === "inc%") return cur * (1 + v / 100);
+  return cur * (1 - v / 100);
+}
+
+/** The single-action planner's (action, value) for one campaign under a bulk op. */
+export function bulkValue(op: BulkOp, s: CampaignState): { action: GmvAction; value: any } {
+  if (op.kind === "status") return { action: "status", value: { operation_status: op.value } };
+  // The bulk dialog's typed confirmation stands in for typing each campaign's name.
+  if (op.kind === "delete") return { action: "delete", value: { confirm_name: s.name } };
+  if (op.kind === "budget") {
+    const b = round2(apply(op.mode, s.budget, op.value));
+    if (!(b > 0)) throw new Error("Bajet baharu mesti lebih daripada 0.");
+    return { action: "budget_roi", value: { budget: b } };
+  }
+  if (s.bid_type === "NO_BID") throw new Error("Kempen Max Delivery tiada ROI target.");
+  const r = round1(apply(op.mode, s.roas_bid, op.value));
+  if (!(r > 0)) throw new Error("ROI target baharu mesti lebih daripada 0.");
+  return { action: "budget_roi", value: { roas_bid: r } };
+}
+
+export type PreviewRow = {
+  campaign_id: string; name: string; action: GmvAction | null; value: any;
+  before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[]; error: string | null;
+};
+
+/** Plan every campaign (read fresh, all guards); nothing is written. Errors are per row. */
+export async function previewBulk(bid: number, adv: string, cids: string[], op: BulkOp): Promise<PreviewRow[]> {
+  const rows: PreviewRow[] = [];
+  for (const cid of cids) {
+    let name = cid;
+    try {
+      const s = await campaignState(bid, adv, cid);
+      if (!s) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
+      name = s.name;
+      const { action, value } = bulkValue(op, s);
+      const plan = await planGmvAction(bid, adv, cid, action, value, s);
+      rows.push({ campaign_id: cid, name, action, value, before: plan.before, after: plan.after, warnings: plan.warnings, error: null });
+    } catch (e: any) {
+      rows.push({ campaign_id: cid, name, action: null, value: null, before: null, after: null, warnings: [], error: String(e?.message || e) });
+    }
+  }
+  return rows;
+}
+
+type NewItem = {
+  advertiser_id: string; object_type: string; object_id: string | null; object_name: string | null; action: string;
+  payload: Payload; before?: unknown; after?: unknown; warnings?: string[];
+};
+
+export async function createJob(bid: number, actor: Actor, j: {
+  platform: "gmv_max" | "smart_plus"; kind: "create" | "bulk" | "copy" | "undo"; title: string | null;
+  config?: unknown; undoOf?: number | null; items: NewItem[];
+}): Promise<number> {
+  const gate = await writeGate(bid, j.platform);
+  const job = await db
+    .prepare(
+      `INSERT INTO ads_batch_jobs (brand_user_id, platform, kind, title, actor_user_id, actor_name, actor_role, status, mode, total, config, undo_of)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?::text::jsonb, ?) RETURNING id`
+    )
+    .get<{ id: number }>(bid, j.platform, j.kind, j.title, actor.id, actor.name, actor.role, gate.mode, j.items.length,
+      JSON.stringify(j.config ?? null), j.undoOf ?? null);
+  const id = Number(job!.id);
+  let seq = 0;
+  for (const it of j.items) {
+    seq++;
+    await db
+      .prepare(
+        `INSERT INTO ads_batch_items (job_id, brand_user_id, seq, advertiser_id, object_type, object_id, object_name, action, payload, before, after, warnings)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb)`
+      )
+      .run(id, bid, seq, it.advertiser_id, it.object_type, it.object_id, it.object_name, it.action,
+        JSON.stringify(it.payload), JSON.stringify(it.before ?? null), JSON.stringify(it.after ?? null), JSON.stringify(it.warnings ?? []));
+  }
+  return id;
+}
+
+type ItemRow = {
+  id: number; seq: number; advertiser_id: string; object_id: string | null; object_name: string | null; action: string;
+  payload: unknown; attempts: number;
+};
+type JobRow = { id: number; kind: string; status: string; platform: "gmv_max" | "smart_plus"; mode: WriteMode | null; config: unknown; undo_of: number | null };
+
+/** Run one item: re-plan fresh, then write through runWrite. */
+async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor): Promise<{ ok: boolean; result: unknown; error: string | null; auditId: number | null; action?: string; before?: unknown; after?: unknown; warnings?: string[] }> {
+  const p = obj<Payload>(it.payload);
+  try {
+    if (p.kind === "gmv_action" || p.kind === "gmv_bulk") {
+      const cid = String(it.object_id);
+      let action: GmvAction, value: any, pre: CampaignState | null = null;
+      if (p.kind === "gmv_bulk") {
+        pre = await campaignState(bid, it.advertiser_id, cid);
+        if (!pre) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
+        ({ action, value } = bulkValue(p.op, pre));
+      } else {
+        action = p.action; value = p.value;
+      }
+      const plan = await planGmvAction(bid, it.advertiser_id, cid, action, value, pre);
+      const r = await runWrite({
+        bid, platform: "gmv_max", actor, advertiserId: it.advertiser_id, objectType: "campaign", objectId: cid, objectName: plan.objectName,
+        action, before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body,
+        verify: (token) => verifyCampaign(token, it.advertiser_id, cid, action), batchId: job.id,
+      });
+      if (r.status === "ok") await dropCampaignCache(bid, it.advertiser_id);
+      const ok = r.status === "ok" || r.status === "dry_run";
+      return { ok, result: { status: r.status, verified: r.verified }, error: ok ? null : r.message || r.status, auditId: r.auditId,
+        action, before: plan.before, after: plan.after, warnings: plan.warnings };
+    }
+    const plan = await planCreate(bid, p.value, p.copyOf ? { copyOf: p.copyOf } : {});
+    const r = await runWrite({
+      bid, platform: "gmv_max", actor, advertiserId: it.advertiser_id, objectType: "campaign", objectId: "new", objectName: plan.objectName,
+      action: "create", before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body,
+      verify: (token, data) => verifyCreate(token, it.advertiser_id, data), batchId: job.id,
+    });
+    if (r.status === "ok") await dropCampaignCache(bid, it.advertiser_id);
+    const ok = r.status === "ok" || r.status === "dry_run";
+    const v = (r.verified ?? {}) as { campaign_id?: string };
+    return { ok, result: { status: r.status, campaign_id: v.campaign_id ?? null, campaign_name: plan.objectName }, error: ok ? null : r.message || r.status,
+      auditId: r.auditId, before: plan.before, after: plan.after, warnings: plan.warnings };
+  } catch (e: any) {
+    return { ok: false, result: null, error: String(e?.message || e), auditId: null };
+  }
+}
+
+/** Recount a job and set its status (pending/processing left = still processing). */
+async function settle(jobId: number) {
+  const c = await db
+    .prepare(
+      `SELECT COUNT(*) FILTER (WHERE status = 'success')::int AS done, COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+              COUNT(*) FILTER (WHERE status IN ('pending', 'processing'))::int AS open, COUNT(*)::int AS total
+         FROM ads_batch_items WHERE job_id = ?`
+    )
+    .get<{ done: number; failed: number; open: number; total: number }>(jobId);
+  if (!c) return;
+  const status = c.open > 0 ? "processing" : c.failed > 0 ? (c.done > 0 ? "partial" : "failed") : "completed";
+  await db
+    .prepare(
+      `UPDATE ads_batch_jobs SET done = ?, failed = ?, total = ?,
+              status = CASE WHEN status = 'cancelled' THEN status ELSE ? END,
+              finished_at = CASE WHEN ? = 0 THEN COALESCE(finished_at, now()) ELSE NULL END
+        WHERE id = ?`
+    )
+    .run(c.done, c.failed, c.total, status, c.open, jobId);
+}
+
+/**
+ * Run a job's pending items for up to `budgetMs`, one at a time. Copy & Rebuild is a chain: a failed step
+ * cancels the rest, and when the create fails after the source was paused, a "re-enable source" step is
+ * added and run.
+ */
+export async function runJob(bid: number, jobId: number, actor: Actor, budgetMs = 20_000) {
+  const job = await db
+    .prepare("SELECT id, kind, status, platform, mode, config, undo_of FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?")
+    .get<JobRow>(jobId, bid);
+  if (!job) throw new Error("Tugasan tidak dijumpai.");
+  if (job.status === "cancelled" || job.status === "completed" || job.status === "failed" || job.status === "partial") return;
+  await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', started_at = COALESCE(started_at, now()) WHERE id = ?").run(jobId);
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    const it = await db
+      .prepare(
+        `UPDATE ads_batch_items SET status = 'processing', lease_until = now() + interval '2 minutes', attempts = attempts + 1,
+                started_at = now(), error = NULL
+          WHERE id = (SELECT id FROM ads_batch_items
+                       WHERE job_id = ? AND (status = 'pending' OR (status = 'processing' AND lease_until < now()))
+                       ORDER BY seq LIMIT 1 FOR UPDATE SKIP LOCKED)
+          RETURNING id, seq, advertiser_id, object_id, object_name, action, payload, attempts`
+      )
+      .get<ItemRow>(jobId);
+    if (!it) break;
+    const r = await runItem(bid, job, it, actor);
+    await db
+      .prepare(
+        `UPDATE ads_batch_items SET status = ?, result = ?::text::jsonb, error = ?, audit_id = ?, finished_at = now(), lease_until = NULL,
+                action = COALESCE(?, action),
+                before = COALESCE(?::text::jsonb, before), after = COALESCE(?::text::jsonb, after), warnings = COALESCE(?::text::jsonb, warnings)
+          WHERE id = ?`
+      )
+      .run(r.ok ? "success" : "failed", JSON.stringify(r.result ?? null), r.error?.slice(0, 500) ?? null, r.auditId, r.action ?? null,
+        r.before === undefined ? null : JSON.stringify(r.before), r.after === undefined ? null : JSON.stringify(r.after),
+        r.warnings === undefined ? null : JSON.stringify(r.warnings), it.id);
+
+    if (job.kind === "copy") {
+      const p = obj<Payload>(it.payload);
+      if (r.ok && p.kind === "gmv_create") {
+        const res = (r.result ?? {}) as { campaign_id?: string | null };
+        const cfg = obj<Record<string, unknown>>(job.config) ?? {};
+        await db.prepare("UPDATE ads_batch_jobs SET config = ?::text::jsonb WHERE id = ?")
+          .run(JSON.stringify({ ...cfg, new_campaign_id: res.campaign_id ?? null }), jobId);
+      }
+      if (!r.ok) {
+        // Stop the chain; if the source was already paused and the copy failed, turn the source back on.
+        await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'")
+          .run("Langkah sebelumnya gagal.", jobId);
+        if (p.kind === "gmv_create") {
+          const paused = await db
+            .prepare("SELECT 1 AS x FROM ads_batch_items WHERE job_id = ? AND status = 'success' AND payload->>'step' = 'pause_source'")
+            .get(jobId);
+          const cfg = obj<{ source_id: string; source_name: string }>(job.config);
+          if (paused && cfg?.source_id) {
+            await db
+              .prepare(
+                `INSERT INTO ads_batch_items (job_id, brand_user_id, seq, advertiser_id, object_type, object_id, object_name, action, payload)
+                 VALUES (?, ?, ?, ?, 'campaign', ?, ?, 'status', ?::text::jsonb)`
+              )
+              .run(jobId, bid, it.seq + 1, it.advertiser_id, cfg.source_id, cfg.source_name,
+                JSON.stringify({ kind: "gmv_action", action: "status", value: { operation_status: "ENABLE" }, step: "reenable_source" }));
+          }
+        }
+      }
+    }
+    await settle(jobId);
+  }
+  await settle(jobId);
+}
+
+export async function cancelJob(bid: number, jobId: number) {
+  const n = await db.prepare("UPDATE ads_batch_jobs SET status = 'cancelled', finished_at = now() WHERE id = ? AND brand_user_id = ? AND status IN ('pending', 'processing') RETURNING id").get(jobId, bid);
+  if (!n) throw new Error("Tugasan ini sudah selesai.");
+  await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'").run("Dibatalkan.", jobId);
+  await settle(jobId);
+}
+
+/** Put failed items (or one) back to pending. Copy & Rebuild is a chain — start a new one instead. */
+export async function retryJob(bid: number, jobId: number, itemId: number | null) {
+  const job = await db.prepare("SELECT kind, status FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ kind: string; status: string }>(jobId, bid);
+  if (!job) throw new Error("Tugasan tidak dijumpai.");
+  if (job.kind === "copy") throw new Error("Salin & Bina Semula tidak boleh dicuba semula — mulakan semula dari senarai kempen.");
+  const r = await db
+    .prepare(`UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'failed' AND (?::bigint IS NULL OR id = ?::bigint) RETURNING id`)
+    .all(jobId, itemId, itemId);
+  if (!r.length) throw new Error("Tiada item gagal untuk dicuba semula.");
+  await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', finished_at = NULL WHERE id = ?").run(jobId);
+}
+
+/**
+ * "Buat asal batch": a new job that puts back the "before" status / budget / ROI target of every item that
+ * succeeded. Delete cannot be undone. A rehearsal (dry run) changed nothing, so its undo items are skipped.
+ */
+export async function undoJob(bid: number, jobId: number, actor: Actor): Promise<number> {
+  const job = await db
+    .prepare("SELECT id, kind, status, mode, platform FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?")
+    .get<{ id: number; kind: string; status: string; mode: string | null; platform: "gmv_max" | "smart_plus" }>(jobId, bid);
+  if (!job) throw new Error("Tugasan tidak dijumpai.");
+  if (job.kind !== "bulk") throw new Error("Hanya edit pukal boleh dibuat asal.");
+  if (job.status === "pending" || job.status === "processing") throw new Error("Tunggu tugasan selesai dahulu.");
+  const done = await db.prepare("SELECT id FROM ads_batch_jobs WHERE undo_of = ? AND brand_user_id = ?").get(jobId, bid);
+  if (done) throw new Error("Batch ini sudah dibuat asal.");
+  const items = await db
+    .prepare("SELECT advertiser_id, object_id, object_name, action, before, after FROM ads_batch_items WHERE job_id = ? AND status = 'success' ORDER BY seq")
+    .all<{ advertiser_id: string; object_id: string; object_name: string | null; action: string; before: unknown; after: unknown }>(jobId);
+  const out: NewItem[] = [];
+  for (const i of items) {
+    const before = obj<Record<string, any>>(i.before) ?? {};
+    const after = obj<Record<string, any>>(i.after) ?? {};
+    if (i.action === "status" && (before.operation_status === "ENABLE" || before.operation_status === "DISABLE")) {
+      out.push({ advertiser_id: i.advertiser_id, object_type: "campaign", object_id: i.object_id, object_name: i.object_name, action: "status",
+        payload: { kind: "gmv_action", action: "status", value: { operation_status: before.operation_status } },
+        before: after, after: { operation_status: before.operation_status } });
+    } else if (i.action === "budget_roi") {
+      const value: Record<string, number> = {};
+      if ("budget" in after && before.budget != null) value.budget = Number(before.budget);
+      if ("roas_bid" in after && before.roas_bid != null) value.roas_bid = Number(before.roas_bid);
+      if (Object.keys(value).length)
+        out.push({ advertiser_id: i.advertiser_id, object_type: "campaign", object_id: i.object_id, object_name: i.object_name, action: "budget_roi",
+          payload: { kind: "gmv_action", action: "budget_roi", value }, before: after, after: value });
+    }
+  }
+  if (!out.length) throw new Error("Tiada perubahan yang boleh dibuat asal (padam tidak boleh dibuat asal).");
+  const id = await createJob(bid, actor, { platform: job.platform, kind: "undo", title: `#${jobId}`, undoOf: jobId, items: out });
+  if (job.mode !== "live") {
+    await db.prepare("UPDATE ads_batch_items SET status = 'skipped', error = ? WHERE job_id = ?")
+      .run("Batch asal hanya latihan (dry run) — tiada perubahan sebenar untuk dibuat asal.", id);
+    await settle(id);
+  }
+  return id;
+}
+
+/** The bulk bar's job: one item per campaign; each is planned when it runs (as the preview showed). */
+export async function createBulkJob(bid: number, actor: Actor, adv: string, items: { campaign_id: string; name: string | null }[], op: BulkOp, title: string): Promise<number> {
+  return createJob(bid, actor, {
+    platform: "gmv_max", kind: "bulk", title, config: { op, advertiser_id: adv },
+    items: items.map((c) => ({
+      advertiser_id: adv, object_type: "campaign", object_id: c.campaign_id, object_name: c.name,
+      action: op.kind === "status" ? "status" : op.kind === "delete" ? "delete" : "budget_roi",
+      payload: { kind: "gmv_bulk", op } as Payload,
+    })),
+  });
+}
+
+/* ── Copy & Rebuild ─────────────────────────────────────────────── */
+
+export type CopyPlan = {
+  source: { campaign_id: string; name: string; status: string };
+  create: any; after: Record<string, unknown>; warnings: string[]; notCopied: string[];
+};
+
+/** Protection days: a campaign made by Copy & Rebuild cannot itself be rebuilt until this date (MYT). */
+export async function copyProtectedUntil(bid: number, cid: string): Promise<string | null> {
+  const r = await db
+    .prepare(
+      `SELECT config->>'protect_until' AS until FROM ads_batch_jobs
+        WHERE brand_user_id = ? AND kind = 'copy' AND config->>'new_campaign_id' = ?
+          AND (config->>'protect_until')::date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
+        ORDER BY created_at DESC LIMIT 1`
+    )
+    .get<{ until: string }>(bid, cid);
+  return r?.until ?? null;
+}
+
+/** Build the copy: every setting of the source we can send to /campaign/gmv_max/create/ (Product only). */
+export async function planCopy(bid: number, adv: string, cid: string, newName: string): Promise<CopyPlan> {
+  const s = await campaignState(bid, adv, cid);
+  if (!s) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
+  if (s.status === "DELETE") throw new Error("Kempen ini sudah dipadam.");
+  if (s.type !== "PRODUCT") throw new Error("Salin & Bina Semula hanya untuk kempen Produk.");
+  if (s.bid_type === "NO_BID") throw new Error("Salin & Bina Semula hanya untuk kempen dengan ROI target (bukan max delivery).");
+  if (!s.store_id) throw new Error("Kedai kempen ini tidak diketahui.");
+  const until = await copyProtectedUntil(bid, cid);
+  if (until) throw new Error(`Kempen ini hasil Salin & Bina Semula dan dilindungi sehingga ${until.split("-").reverse().join("-")}.`);
+  const name = newName.trim();
+  if (!name) throw new Error("Nama kempen diperlukan.");
+
+  const raw = await campaignInfoRaw(bid, adv, cid);
+  const notCopied: string[] = [];
+  let product_mode: "ALL" | "CUSTOM";
+  let spus: string[] = [];
+  let identity_ids: string[] = [];
+  let affiliate_posts = true;
+  if (raw) {
+    product_mode = String(raw.product_specific_type ?? "") === "CUSTOMIZED_PRODUCTS" ? "CUSTOM" : "ALL";
+    spus = Array.isArray(raw.item_group_ids) ? raw.item_group_ids.map(String) : [];
+    identity_ids = Array.isArray(raw.identity_list) ? raw.identity_list.map((i: any) => String(i.identity_id)).filter(Boolean) : [];
+    affiliate_posts = raw.affiliate_posts_enabled !== false;
+    if (String(raw.product_video_specific_type ?? "") === "CUSTOM_SELECTION") notCopied.push("Video pilihan manual (salinan guna pemilihan video automatik)");
+  } else {
+    const demo = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
+    if (!demo?.demo) throw new Error("Tidak dapat membaca tetapan penuh kempen dari TikTok — sambung semula akaun iklan, kemudian cuba lagi.");
+    // Demo: the products the source campaign advertised.
+    const rows = await db
+      .prepare(
+        `SELECT DISTINCT item_group_id FROM tiktok_gmv_product_daily
+          WHERE brand_user_id = ? AND advertiser_id = ? AND campaign_id = ? AND item_group_id NOT IN ('', '-1') LIMIT 50`
+      )
+      .all<{ item_group_id: string }>(bid, adv, cid);
+    spus = rows.map((r) => r.item_group_id);
+    product_mode = spus.length ? "CUSTOM" : "ALL";
+  }
+  if (s.auto_budget?.auto_budget_enabled) notCopied.push("Bajet automatik (hidupkan semula pada salinan selepas dicipta)");
+  if (s.promotion_days?.is_enabled) notCopied.push("Hari promosi (tetapkan semula pada salinan selepas dicipta)");
+
+  const create = {
+    advertiser_id: adv, type: "PRODUCT", campaign_name: name, budget: s.budget, roas_bid: s.roas_bid, store_id: s.store_id,
+    product_mode, spus, identity_ids, affiliate_posts, request_id: newRequestId(),
+  };
+  const plan = await planCreate(bid, create, { copyOf: cid });
+  return { source: { campaign_id: cid, name: s.name, status: s.status }, create, after: plan.after, warnings: plan.warnings, notCopied };
+}
+
+/** Copy & Rebuild as a 2-step chain: pause the source, then create the copy (TikTok starts it active). */
+export async function createCopyJob(bid: number, actor: Actor, adv: string, plan: CopyPlan, protectDays: number): Promise<number> {
+  const today = new Date(Date.now() + 8 * 3600_000);
+  today.setUTCDate(today.getUTCDate() + protectDays);
+  const items: NewItem[] = [];
+  if (plan.source.status === "ENABLE") {
+    items.push({ advertiser_id: adv, object_type: "campaign", object_id: plan.source.campaign_id, object_name: plan.source.name, action: "status",
+      payload: { kind: "gmv_action", action: "status", value: { operation_status: "DISABLE" }, step: "pause_source" },
+      before: { operation_status: "ENABLE" }, after: { operation_status: "DISABLE" } });
+  }
+  items.push({ advertiser_id: adv, object_type: "campaign", object_id: null, object_name: plan.create.campaign_name, action: "create",
+    payload: { kind: "gmv_create", value: plan.create, copyOf: plan.source.campaign_id, step: "create_copy" },
+    before: {}, after: plan.after, warnings: plan.warnings });
+  return createJob(bid, actor, {
+    platform: "gmv_max", kind: "copy", title: plan.create.campaign_name,
+    config: { source_id: plan.source.campaign_id, source_name: plan.source.name, new_name: plan.create.campaign_name,
+      protect_days: protectDays, protect_until: today.toISOString().slice(0, 10), not_copied: plan.notCopied },
+    items,
+  });
+}

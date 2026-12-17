@@ -1,0 +1,967 @@
+"use client";
+
+/**
+ * IKLAN → GMV Max → Kempen, laid out like AdRate's GMV Max Campaigns page (fields and flow only; our own
+ * wording and design): Product / LIVE tabs, the scope bar (authorization → ad account → store → date range →
+ * Search), a campaign table with an inline status switch, a bulk bar (enable / pause / delete / budget /
+ * ROAS target with a per-campaign preview), Copy & Rebuild, and a right-hand drawer per campaign
+ * (configuration, data overview, daily trend, quick edit, products, creative types, the full controls).
+ * Every write: confirm modal → lib/adsWrite.ts (single actions) or a batch job of human-confirmed items.
+ */
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Plug, Plus, RefreshCw, Search, Pencil, Trash2, CopyPlus, Play, Pause, X, SlidersHorizontal, ChevronLeft, ChevronRight,
+  ChevronDown, Loader2, AlertTriangle, Package, Film, LayoutGrid, CircleHelp,
+} from "lucide-react";
+import { fmtRM, fmtNum } from "@/lib/format";
+import { useT, useText } from "@/lib/lang";
+import type { TFn } from "@/lib/i18n";
+import type { GmvAccount, GmvCampaign, GmvPayload } from "@/lib/adsControl";
+import { Beginner, ErrorBox, Loading, Note, useJson } from "./kit";
+import {
+  AccountHeader, ActionModal, BeforeAfter, CampaignRow, ChangelogNote, GateCard, HistorySection, MarginCtx, ModeBanner, NextSteps, SelfChangeBanner,
+  StatusChip, TypeChip, money, useChangelogSync, type Action, type CreativePick, type Prefill,
+} from "./tabsAds";
+import { MY_FEES } from "@/lib/margin";
+import type { SessionPick } from "./gmvDetail";
+import { CreateWizard } from "./gmvCreate";
+import { ProposalsPanel, useAdsRole } from "./adsAccessUi";
+import { InfoTip, JobDrawer, ScopeBar, ScopeEmpty, type IklanScope } from "./iklan";
+
+type Sum = { spend: number; net: number; orders: number; gmv: number };
+type RangeList = { campaigns: Record<string, Sum>; total: Sum };
+type RangeOne = {
+  total: Sum; daily: (Sum & { d: string })[];
+  products: { spu: string; name: string | null; image: string | null; status: string | null; total: Sum; daily: (Sum & { d: string })[] }[];
+  creatives: (Sum & { kind: "VIDEO" | "PRODUCT_CARD" | "OTHER"; items: number })[];
+};
+type Config = {
+  source: "tiktok" | "synced" | "demo"; name: string; status: string; type: "LIVE" | "PRODUCT"; currency: string;
+  store_id: string | null; store_name: string | null; budget: number | null; roas_bid: number | null; bid_type: string | null;
+  auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
+  promotion_days: { is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[] } | null;
+  schedule_start: string | null; schedule_end: string | null;
+  product_scope: { mode: "ALL" | "CUSTOM"; count: number | null } | null;
+  affiliate_posts: boolean | null; identities: number | null; video_manual: boolean | null; protected_until: string | null;
+};
+
+const ZERO: Sum = { spend: 0, net: 0, orders: 0, gmv: 0 };
+const roiOf = (s: Sum) => (s.spend > 0 ? s.gmv / s.spend : null);
+const fmtRoi = (n: number | null) => (n == null ? "—" : n.toFixed(2));
+const cpo = (s: Sum) => (s.orders > 0 ? s.spend / s.orders : null);
+const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+const PAGE = 20;
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+  return j as T;
+}
+
+/** Budget in the account's currency, with ≈ RM for other currencies. */
+function Budget({ c }: { c: GmvCampaign }) {
+  return (
+    <>
+      <span className="tabular-nums">{money(c.budget, c.currency)}</span>
+      {c.currency !== "MYR" && c.budget_rm != null && <span className="block text-xs tabular-nums text-muted-fg">≈ {fmtRM(c.budget_rm)}</span>}
+    </>
+  );
+}
+
+/** The inline on/off switch: opens the usual confirm modal (before → after), nothing is sent on the click itself. */
+function StatusSwitch({ c, disabled, onClick }: { c: GmvCampaign; disabled: boolean; onClick: () => void }) {
+  const t = useT();
+  const on = c.status === "ENABLE";
+  return (
+    <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={(e) => { e.stopPropagation(); onClick(); }}
+      aria-label={on ? t("Jeda kempen {n}", { n: c.name }) : t("Hidupkan kempen {n}", { n: c.name })}
+      className="group inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
+      <span className={`relative inline-block h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+      </span>
+      <span className="text-xs text-ink">{on ? t("Aktif") : t("Dijeda")}</span>
+    </button>
+  );
+}
+
+/* ── Page ───────────────────────────────────────────────────────── */
+
+type Modal = { c: GmvCampaign; a: Action; creative?: CreativePick; session?: SessionPick; prefill?: Prefill };
+type BulkKind = "enable" | "pause" | "delete" | "budget" | "roas";
+
+export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
+  const t = useT();
+  const role = useAdsRole();
+  const { data, loading, error, reload } = useJson<GmvPayload>("/api/brand/ads/gmv");
+  const [scope, setScope] = useState<IklanScope | null>(null);
+  const [type, setType] = useState<"PRODUCT" | "LIVE">("PRODUCT");
+  const [status, setStatus] = useState<"" | "ENABLE" | "DISABLE">("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(0);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [modal, setModal] = useState<Modal | null>(null);
+  const [bulk, setBulk] = useState<BulkKind | null>(null);
+  const [copy, setCopy] = useState<GmvCampaign | null>(null);
+  const [drawer, setDrawer] = useState<string | null>(null);
+  const [job, setJob] = useState<number | null>(null);
+  const [histKey, setHistKey] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [createType, setCreateType] = useState<"LIVE" | "PRODUCT" | undefined>(undefined);
+  const prefs = useContext(Beginner);
+  const clog = useChangelogSync(() => { reload(); setHistKey((k) => k + 1); });
+  const rangeUrl = scope
+    ? `/api/brand/ads/gmv/range?advertiser_id=${encodeURIComponent(scope.adv)}${scope.store ? `&store_id=${encodeURIComponent(scope.store)}` : ""}&from=${scope.from}&to=${scope.to}&k=${histKey}`
+    : null;
+  const range = useJson<RangeList>(rangeUrl);
+  const brandOnly = role !== "marketer";
+
+  const refresh = () => { reload(); setHistKey((k) => k + 1); };
+  useEffect(() => { setPage(0); setSel(new Set()); }, [scope, type, status, q]);
+
+  const list = useMemo(() => {
+    if (!data || !scope) return [];
+    const s = q.trim().toLowerCase();
+    const m = range.data?.campaigns ?? {};
+    return data.campaigns
+      .filter((c) => c.advertiser_id === scope.adv && (!scope.store || !c.store_id || c.store_id === scope.store)
+        && c.type === type && c.status !== "DELETE" && (!status || c.status === status)
+        && (!s || c.name.toLowerCase().includes(s) || c.campaign_id.includes(s)))
+      .sort((a, b) => (m[b.campaign_id]?.spend ?? 0) - (m[a.campaign_id]?.spend ?? 0) || a.name.localeCompare(b.name));
+  }, [data, scope, type, status, q, range.data]);
+
+  if (loading && !data) return <Loading />;
+  if (error && !data) return <ErrorBox text={error} retry={reload} />;
+  if (!data) return null;
+
+  const can = data.gate.allowed;
+  const margin = data.margin ?? null;
+  const account: GmvAccount | undefined = scope ? data.accounts.find((a) => a.advertiser_id === scope.adv) : undefined;
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const shown = list.slice(page * PAGE, page * PAGE + PAGE);
+  const m = range.data?.campaigns ?? {};
+  const tot = list.reduce((a, c) => {
+    const s = m[c.campaign_id] ?? ZERO;
+    return { spend: a.spend + s.spend, net: a.net + s.net, orders: a.orders + s.orders, gmv: a.gmv + s.gmv };
+  }, ZERO);
+  const allOnPage = shown.length > 0 && shown.every((c) => sel.has(c.campaign_id));
+  const picked = list.filter((c) => sel.has(c.campaign_id));
+  const drawerC = drawer ? data.campaigns.find((c) => c.campaign_id === drawer) ?? null : null;
+  const th = "px-3 py-3 font-semibold";
+
+  return (
+    <MarginCtx.Provider value={margin}>
+      <div className="space-y-4">
+        <ModeBanner mode={data.mode} demo={data.demo} />
+        {role === "marketer" && (
+          <p className="text-xs text-muted-fg">{prefs.beginner ? t("Mod pemula: hidup (tetapan brand)") : t("Mod pemula: mati (tetapan brand)")}</p>
+        )}
+        <NextSteps data={data} margin={margin} can={can} goTab={goTab} onCreate={(ty) => { setCreateType(ty); setCreating(true); }} />
+        <GateCard gate={data.gate} goTab={goTab} />
+        <SelfChangeBanner reloadKey={histKey} />
+        <ProposalsPanel platform="gmv_max" onChanged={refresh} />
+
+        <div role="tablist" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
+          {(["PRODUCT", "LIVE"] as const).map((k) => (
+            <button key={k} type="button" role="tab" aria-selected={type === k} onClick={() => setType(k)}
+              className={`flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors duration-200 ${
+                type === k ? "border-primary text-primary" : "border-transparent text-muted-fg hover:text-ink"}`}>
+              {k === "PRODUCT" ? t("Produk") : "LIVE"}
+            </button>
+          ))}
+        </div>
+
+        <ScopeBar stores="linked" busy={range.loading && !!scope} onSearch={(s) => { setScope(s); if (scope) refresh(); }} goTab={goTab} />
+
+        {!data.accounts.length ? (
+          <div className="glass rounded-2xl p-8 text-center">
+            <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
+            <p className="font-semibold text-ink">{t("Tiada akaun iklan GMV Max dipilih")}</p>
+            <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Sambung dan pilih akaun iklan TikTok yang dipautkan ke kedai di tab Sambungan.")}</p>
+            <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}</button>
+          </div>
+        ) : !scope ? (
+          <ScopeEmpty />
+        ) : (
+          <>
+            {account && <section className="glass rounded-2xl p-4"><AccountHeader a={account} count={list.length} /></section>}
+
+            <div className="glass flex flex-wrap items-center gap-2 rounded-2xl p-3">
+              <select className="input min-h-[40px] w-full !py-1.5 text-sm sm:!w-44" value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label={t("Status")}>
+                <option value="">{t("Semua status")}</option>
+                <option value="ENABLE">{t("Aktif")}</option>
+                <option value="DISABLE">{t("Dijeda")}</option>
+              </select>
+              <label className="relative min-w-0 flex-1 basis-48">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
+                <input className="input min-h-[40px] !py-1.5 !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Cari nama atau ID kempen")} aria-label={t("Cari nama atau ID kempen")} />
+              </label>
+              <button type="button" className="btn-ghost min-h-[40px]" onClick={refresh} disabled={loading || range.loading}>
+                <RefreshCw className={`h-4 w-4 ${loading || range.loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
+              </button>
+              <button type="button" className="btn min-h-[40px]" onClick={() => { setCreateType(type); setCreating(true); }} disabled={!can}
+                title={!can ? t("Kawalan iklan dikunci") : t("Cipta kempen GMV Max baharu")}>
+                <Plus className="h-4 w-4" aria-hidden="true" />{t("Kempen baharu")}
+              </button>
+            </div>
+
+            {!data.demo && !data.scope.ok && (
+              <Note>{t("Senarai kempen dari data kemas kini terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.")}</Note>
+            )}
+            {range.error && <ErrorBox text={range.error} retry={range.reload} />}
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                [t("Belanja"), fmtRM(tot.spend)], [t("Pesanan"), fmtNum(tot.orders)], [t("Hasil"), fmtRM(tot.gmv)], ["ROI", fmtRoi(roiOf(tot))],
+              ].map(([k, v]) => (
+                <div key={k} className="glass rounded-2xl px-4 py-3">
+                  <p className="text-xs font-semibold text-muted-fg">{k}</p>
+                  <p className="text-lg font-extrabold tabular-nums text-ink">{range.loading && !range.data ? "…" : v}</p>
+                </div>
+              ))}
+            </div>
+
+            {brandOnly && sel.size > 0 && (
+              <div className="glass sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border-primary/40 p-3">
+                <span className="text-sm font-semibold text-ink">{t("{n} kempen dipilih", { n: sel.size })}</span>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("enable")}><Play className="h-3.5 w-3.5" aria-hidden="true" />{t("Hidupkan")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Jeda")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("budget")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("roas")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Sasaran ROAS")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs !text-red-700" disabled={!can} onClick={() => setBulk("delete")}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}</button>
+                <button type="button" className="btn-ghost ml-auto !px-3 !py-1.5 text-xs" onClick={() => setSel(new Set())}><X className="h-3.5 w-3.5" aria-hidden="true" />{t("Kosongkan pilihan")}</button>
+              </div>
+            )}
+
+            <div className="glass overflow-hidden rounded-2xl">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[980px] text-sm">
+                  <thead className="bg-slate-50 text-left text-xs text-muted-fg">
+                    <tr>
+                      {brandOnly && (
+                        <th className="w-10 px-3 py-3">
+                          <input type="checkbox" className="h-4 w-4 cursor-pointer accent-primary" checked={allOnPage} aria-label={t("Pilih semua di halaman ini")}
+                            onChange={() => setSel((s) => {
+                              const n = new Set(s);
+                              shown.forEach((c) => (allOnPage ? n.delete(c.campaign_id) : n.add(c.campaign_id)));
+                              return n;
+                            })} />
+                        </th>
+                      )}
+                      <th className={th}>{t("Nama kempen")}</th>
+                      <th className={th}>{t("Status")}</th>
+                      <th className={th}>{t("Bajet")}</th>
+                      <th className={th}>{t("Sasaran ROAS")}</th>
+                      <th className={`${th} text-right`}>{t("Belanja")}</th>
+                      <th className={`${th} text-right`}>{t("Pesanan")}</th>
+                      <th className={`${th} text-right`}>{t("Hasil")}</th>
+                      <th className={`${th} text-right`}>
+                        <span className="inline-flex items-center gap-1">ROI<InfoTip label={t("Maksud {h}", { h: "ROI" })} text={t("Hasil ÷ Belanja untuk julat tarikh yang dipilih (dari data GMV Max, dalam RM).")} /></span>
+                      </th>
+                      <th className={th}>{t("Tindakan")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {shown.map((c) => {
+                      const s = m[c.campaign_id] ?? ZERO;
+                      const off = !can || c.status === "DELETE";
+                      const copyable = c.type === "PRODUCT" && c.bid_type !== "NO_BID";
+                      return (
+                        <tr key={c.campaign_id} className="cursor-pointer align-top hover:bg-slate-50/70" onClick={() => setDrawer(c.campaign_id)}>
+                          {brandOnly && (
+                            <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                              <input type="checkbox" className="h-4 w-4 cursor-pointer accent-primary" checked={sel.has(c.campaign_id)} aria-label={t("Pilih {n}", { n: c.name })}
+                                onChange={() => setSel((x) => { const n = new Set(x); if (n.has(c.campaign_id)) n.delete(c.campaign_id); else n.add(c.campaign_id); return n; })} />
+                            </td>
+                          )}
+                          <td className="max-w-[18rem] px-3 py-3">
+                            <button type="button" className="pv break-words text-left font-semibold text-ink hover:text-primary hover:underline" onClick={(e) => { e.stopPropagation(); setDrawer(c.campaign_id); }}>{c.name}</button>
+                            <span className="block font-mono text-xs text-muted-fg">{c.campaign_id}</span>
+                          </td>
+                          <td className="px-3 py-3"><StatusSwitch c={c} disabled={off} onClick={() => setModal({ c, a: "status" })} /></td>
+                          <td className="px-3 py-3"><Budget c={c} /></td>
+                          <td className="px-3 py-3 tabular-nums">{c.bid_type === "NO_BID" ? <span className="text-muted-fg">{t("Max Delivery")}</span> : c.roas_bid ?? "—"}</td>
+                          <td className="px-3 py-3 text-right tabular-nums">{fmtRM(s.spend)}</td>
+                          <td className="px-3 py-3 text-right tabular-nums">{fmtNum(s.orders)}</td>
+                          <td className="px-3 py-3 text-right tabular-nums">{fmtRM(s.gmv)}</td>
+                          <td className="px-3 py-3 text-right font-semibold tabular-nums">{fmtRoi(roiOf(s))}</td>
+                          <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex flex-wrap gap-1">
+                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" disabled={off} onClick={() => setModal({ c, a: "budget_roi" })}>
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Edit")}
+                              </button>
+                              {brandOnly && (
+                                <button type="button" className="btn-ghost !px-2 !py-1 text-xs" disabled={off || !copyable} onClick={() => setCopy(c)}
+                                  title={!copyable ? t("Salin & Bina Semula hanya untuk kempen Produk dengan ROI target.") : undefined}>
+                                  <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin & Bina Semula")}
+                                </button>
+                              )}
+                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs !text-red-700" disabled={off} onClick={() => setModal({ c, a: "delete" })}>
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {!shown.length && (
+                <div className="flex flex-col items-center gap-2 px-4 py-14 text-center">
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100"><Package className="h-6 w-6 text-muted-fg" aria-hidden="true" /></span>
+                  <p className="text-sm font-semibold text-ink">{type === "PRODUCT" ? t("Tiada kempen Produk GMV Max") : t("Tiada kempen LIVE GMV Max")}</p>
+                  <p className="max-w-md text-xs text-muted-fg">{t("Untuk akaun dan kedai ini dalam 30 hari lalu. Tukar tab, status atau kata carian.")}</p>
+                </div>
+              )}
+              {list.length > PAGE && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2 text-xs text-muted-fg">
+                  <span>{t("{a}–{b} daripada {n}", { a: page * PAGE + 1, b: Math.min(list.length, page * PAGE + PAGE), n: list.length })}</span>
+                  <span className="flex items-center gap-1">
+                    <button type="button" className="btn-ghost !p-1.5" disabled={page === 0} onClick={() => setPage((p) => p - 1)} aria-label={t("Halaman sebelumnya")}><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
+                    <span className="tabular-nums">{page + 1} / {pages}</span>
+                    <button type="button" className="btn-ghost !p-1.5" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)} aria-label={t("Halaman seterusnya")}><ChevronRight className="h-4 w-4" aria-hidden="true" /></button>
+                  </span>
+                </div>
+              )}
+            </div>
+            <Note>{t("Belanja, Pesanan, Hasil dan ROI untuk {a} – {b} dari data GMV Max yang disegerak (dalam RM). Bajet ikut mata wang akaun iklan. Klik nama kempen untuk butiran.", { a: dm(scope.from), b: dm(scope.to) })}</Note>
+            {margin ? (
+              <Note>
+                {t("Pulang modal & untung anggaran = anggaran: margin kasar {m}%{a}, yuran TikTok Shop MY (komisen ~{c}%, transaksi ~{x}%, RM{p} + SST setiap pesanan; disemak {d}). GMV Max ikut harga sebelum diskaun, jadi untung sebenar mungkin lebih rendah.", {
+                  m: margin.margin_pct,
+                  a: margin.affiliate_pct > 0 ? t(", komisen affiliate {v}%", { v: margin.affiliate_pct }) : "",
+                  c: MY_FEES.commission_pct, x: MY_FEES.transaction_pct, p: MY_FEES.platform_fee_base_rm.toFixed(2),
+                  d: MY_FEES.reviewed.split("-").reverse().join("/"),
+                })}{" "}
+                <a href="/profile#margin" className="underline">{t("Ubah di Profil")}</a>
+              </Note>
+            ) : role === "brand" ? (
+              <Note>
+                {t("Isi margin kasar di Profil untuk lihat ROI pulang modal & untung anggaran setiap kempen.")}{" "}
+                <a href="/profile#margin" className="underline">{t("Tetapkan margin")}</a>
+              </Note>
+            ) : null}
+            {clog && <ChangelogNote s={clog} />}
+          </>
+        )}
+
+        <HistorySection reloadKey={histKey} />
+
+        {creating && (
+          <CreateWizard accounts={data.accounts} initialType={createType} onClose={() => setCreating(false)} onDone={refresh} />
+        )}
+        {drawerC && scope && (
+          <CampaignDrawer c={drawerC} account={account} can={can} scope={scope} reloadKey={histKey} brandOnly={brandOnly}
+            onClose={() => setDrawer(null)} onAction={(c, a, prefill) => setModal({ c, a, prefill })}
+            onCreative={(c, item) => setModal({ c, a: "creative", creative: item })}
+            onSession={(c, p) => setModal({ c, a: p.op === "create" ? "session_create" : p.op === "update" ? "session_update" : "session_delete", session: p })}
+            onCopy={(c) => setCopy(c)} />
+        )}
+        {bulk && scope && (
+          <BulkDialog kind={bulk} adv={scope.adv} campaigns={picked} currency={account?.currency ?? picked[0]?.currency ?? "MYR"}
+            onClose={() => setBulk(null)} onJob={(id) => { setBulk(null); setSel(new Set()); setJob(id); }} />
+        )}
+        {copy && (
+          <CopyDialog c={copy} onClose={() => setCopy(null)} onJob={(id) => { setCopy(null); setDrawer(null); setJob(id); }} />
+        )}
+        {modal && (
+          <ActionModal c={modal.c} action={modal.a} creative={modal.creative} session={modal.session} prefill={modal.prefill}
+            onClose={() => setModal(null)} onDone={refresh} />
+        )}
+        {job != null && <JobDrawer id={job} autoRun onClose={() => { setJob(null); refresh(); }} onOpen={setJob} />}
+      </div>
+    </MarginCtx.Provider>
+  );
+}
+
+/* ── Bulk bar dialog: preview every campaign → confirm → batch job ── */
+
+type PreviewRow = { campaign_id: string; name: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[]; error: string | null };
+const MODES = [
+  ["set", "Tetapkan kepada"], ["inc$", "Naikkan (nilai tetap)"], ["dec$", "Turunkan (nilai tetap)"], ["inc%", "Naikkan (%)"], ["dec%", "Turunkan (%)"],
+] as const;
+
+function bulkTitle(kind: BulkKind, t: TFn) {
+  return kind === "enable" ? t("Hidupkan kempen") : kind === "pause" ? t("Jeda kempen") : kind === "delete" ? t("Padam kempen")
+    : kind === "budget" ? t("Ubah bajet") : t("Ubah sasaran ROAS");
+}
+
+function BulkDialog({ kind, adv, campaigns, currency, onClose, onJob }: {
+  kind: BulkKind; adv: string; campaigns: GmvCampaign[]; currency: string; onClose: () => void; onJob: (id: number) => void;
+}) {
+  const t = useT();
+  const tx = useText();
+  const valued = kind === "budget" || kind === "roas";
+  const [mode, setMode] = useState<(typeof MODES)[number][0]>("set");
+  const [value, setValue] = useState("");
+  const [rows, setRows] = useState<PreviewRow[] | null>(null);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState<"" | "preview" | "commit">("");
+  const [err, setErr] = useState("");
+  const op = kind === "enable" ? { kind: "status", value: "ENABLE" } : kind === "pause" ? { kind: "status", value: "DISABLE" }
+    : kind === "delete" ? { kind: "delete" } : { kind, mode, value: Number(value) };
+  const body = { advertiser_id: adv, campaign_ids: campaigns.map((c) => c.campaign_id), op };
+
+  async function preview() {
+    setBusy("preview"); setErr(""); setRows(null);
+    try { setRows((await postJson<{ rows: PreviewRow[] }>("/api/brand/ads/gmv/bulk", { step: "preview", ...body })).rows); }
+    catch (e: any) { setErr(String(e?.message || e)); }
+    setBusy("");
+  }
+  async function commit() {
+    if (!rows) return;
+    setBusy("commit"); setErr("");
+    try {
+      const r = await postJson<{ job_id: number }>("/api/brand/ads/gmv/bulk", {
+        step: "commit", ...body, keep: rows.filter((x) => !x.error).map((x) => x.campaign_id), confirm: typed,
+      });
+      onJob(r.job_id);
+    } catch (e: any) { setErr(String(e?.message || e)); setBusy(""); }
+  }
+  // Enable / pause / delete: straight to the preview.
+  const once = useRef(false);
+  useEffect(() => { if (!valued && !once.current) { once.current = true; void preview(); } });
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [busy, onClose]);
+
+  const ok = rows?.filter((r) => !r.error) ?? [];
+  const pct = mode === "inc%" || mode === "dec%";
+  const canPreview = !valued || (Number(value) > 0 && Number.isFinite(Number(value)));
+  const canCommit = ok.length > 0 && (kind !== "delete" || ["PADAM", "DELETE"].includes(typed.trim().toUpperCase()));
+  const title = bulkTitle(kind, t);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-3" onClick={() => !busy && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
+        <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
+          <div>
+            <p className="font-extrabold text-ink">{title}</p>
+            <p className="text-xs text-muted-fg">{t("{n} kempen dipilih", { n: campaigns.length })}</p>
+          </div>
+          <button type="button" className="btn-ghost !p-1.5" onClick={onClose} disabled={!!busy} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 text-sm">
+          {valued && (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-muted-fg">
+                {t("Cara")}
+                <select className="input min-h-[40px] !py-1.5 text-sm" value={mode} onChange={(e) => { setMode(e.target.value as typeof mode); setRows(null); }}>
+                  {MODES.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-semibold text-muted-fg">
+                {pct ? t("Peratus (%)") : kind === "budget" ? t("Nilai ({c})", { c: currency }) : t("Nilai ROAS")}
+                <input className="input min-h-[40px] !w-36 !py-1.5 text-sm tabular-nums" inputMode="decimal" value={value}
+                  onChange={(e) => { setValue(e.target.value.replace(",", ".")); setRows(null); }} />
+              </label>
+              <button type="button" className="btn min-h-[40px]" disabled={!canPreview || busy === "preview"} onClick={() => void preview()}>
+                {busy === "preview" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}{t("Pratonton")}
+              </button>
+            </div>
+          )}
+          {busy === "preview" && <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Menyemak setiap kempen…")}</p>}
+          {rows && (
+            <div className="overflow-x-auto rounded-xl border border-line">
+              <table className="w-full min-w-[620px] text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold text-muted-fg">
+                  <tr><th className="px-3 py-2">{t("Kempen")}</th><th className="px-3 py-2">{t("Sebelum → selepas")}</th><th className="px-3 py-2">{t("Amaran")}</th></tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {rows.map((r) => (
+                    <tr key={r.campaign_id} className={`align-top ${r.error ? "bg-slate-50 text-muted-fg" : ""}`}>
+                      <td className="max-w-[14rem] px-3 py-2"><span className="pv break-words font-semibold">{r.name}</span><span className="block font-mono text-xs text-muted-fg">{r.campaign_id}</span></td>
+                      <td className="px-3 py-2">
+                        {r.error ? <span className="text-xs text-red-700">{t("Dilangkau")}: {tx(r.error)}</span>
+                          : r.after ? <BeforeAfter before={r.before ?? {}} after={r.after} cur={currency} /> : "—"}
+                      </td>
+                      <td className="px-3 py-2 text-xs text-amber-900">
+                        {r.warnings.length ? <ul className="list-disc space-y-0.5 pl-4">{r.warnings.map((w) => <li key={w}>{tx(w)}</li>)}</ul> : <span className="text-muted-fg">—</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {rows && kind === "delete" && ok.length > 0 && (
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-red-700">{t("Padam tidak boleh dibuat asal. Taip PADAM untuk mengesahkan.")}</span>
+              <input className="input min-h-[40px] !w-48 !py-1.5" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="PADAM" aria-label={t("Taip PADAM untuk mengesahkan padam.")} />
+            </label>
+          )}
+          {rows && <p className="text-xs text-muted-fg">{t("{a} akan diubah · {b} dilangkau. Setiap kempen dijalankan satu demi satu; kemajuan ada di Tugasan & Log → Tugasan Batch.", { a: ok.length, b: rows.length - ok.length })}</p>}
+          {err && <p className="text-xs text-red-700">{tx(err)}</p>}
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3">
+          <button type="button" className="btn-ghost" onClick={onClose} disabled={!!busy}>{t("Batal")}</button>
+          <button type="button" className={kind === "delete" ? "btn !bg-red-600" : "btn"} disabled={!canCommit || !!busy} onClick={() => void commit()}>
+            {busy === "commit" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Sahkan untuk {n} kempen", { n: ok.length })}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Copy & Rebuild ─────────────────────────────────────────────── */
+
+type CopyPreview = { source: { campaign_id: string; name: string; status: string }; after: Record<string, unknown>; warnings: string[]; not_copied: string[] };
+
+function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void; onJob: (id: number) => void }) {
+  const t = useT();
+  const tx = useText();
+  const [name, setName] = useState(`${c.name} - R1`);
+  const [days, setDays] = useState("3");
+  const [pv, setPv] = useState<CopyPreview | null>(null);
+  const [busy, setBusy] = useState<"" | "preview" | "commit">("");
+  const [err, setErr] = useState("");
+  const daysOk = /^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 365;
+  const body = () => ({ advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, new_name: name, protect_days: Number(days) });
+
+  async function preview() {
+    setBusy("preview"); setErr(""); setPv(null);
+    try { setPv(await postJson<CopyPreview>("/api/brand/ads/gmv/copy", { step: "preview", ...body() })); }
+    catch (e: any) { setErr(String(e?.message || e)); }
+    setBusy("");
+  }
+  async function commit() {
+    setBusy("commit"); setErr("");
+    try { onJob((await postJson<{ job_id: number }>("/api/brand/ads/gmv/copy", { step: "commit", ...body() })).job_id); }
+    catch (e: any) { setErr(String(e?.message || e)); setBusy(""); }
+  }
+  const once = useRef(false);
+  useEffect(() => { if (!once.current) { once.current = true; void preview(); } });
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [busy, onClose]);
+  const title = t("Salin & Bina Semula");
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-3" onClick={() => !busy && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
+        <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
+          <div className="min-w-0">
+            <p className="font-extrabold text-ink">{title}</p>
+            <p className="pv truncate text-xs text-muted-fg">{t("Sumber")}: {c.name} · {c.campaign_id}</p>
+          </div>
+          <button type="button" className="btn-ghost !p-1.5" onClick={onClose} disabled={!!busy} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 text-sm">
+          <p className="text-xs text-muted-fg">{t("Bina semula kempen Produk yang merosot: kempen baharu dengan tetapan yang sama dicipta, dan kempen sumber dijeda dahulu.")}</p>
+          <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted-fg">
+              {t("Nama kempen baharu")}
+              <input className="input min-h-[40px] !py-1.5 text-sm" value={name} maxLength={512} onChange={(e) => { setName(e.target.value); setPv(null); }} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted-fg">
+              <span className="inline-flex items-center gap-1">{t("Hari perlindungan")}
+                <InfoTip label={t("Maksud {h}", { h: t("Hari perlindungan") })} text={t("Kempen baharu ini tidak boleh dibina semula lagi (secara manual atau oleh peraturan) selama bilangan hari ini, supaya ia sempat belajar.")} />
+              </span>
+              <input className="input min-h-[40px] !w-28 !py-1.5 text-sm tabular-nums" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
+            </label>
+          </div>
+          {!pv && (
+            <button type="button" className="btn-ghost" disabled={busy === "preview" || !name.trim() || !daysOk} onClick={() => void preview()}>
+              {busy === "preview" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}{t("Pratonton tetapan")}
+            </button>
+          )}
+          {pv && (
+            <>
+              <div className="rounded-xl border border-line p-3">
+                <p className="mb-2 text-xs font-semibold text-muted-fg">{t("Tetapan salinan")}</p>
+                <BeforeAfter before={{}} after={pv.after} cur={c.currency} />
+              </div>
+              <ol className="list-decimal space-y-1 pl-5 text-xs text-ink">
+                {pv.source.status === "ENABLE" && <li>{t("Jeda kempen sumber.")}</li>}
+                <li>{t("Cipta kempen baharu dengan tetapan di atas (TikTok terus menghidupkannya).")}</li>
+                <li>{t("Jika cipta gagal, kempen sumber dihidupkan semula secara automatik.")}</li>
+              </ol>
+              {pv.not_copied.length > 0 && (
+                <div className="rounded-xl bg-slate-50 p-3 text-xs">
+                  <p className="font-semibold text-ink">{t("Tidak disalin")}</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-fg">{pv.not_copied.map((w) => <li key={w}>{tx(w)}</li>)}</ul>
+                </div>
+              )}
+              {pv.warnings.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-xs text-amber-900">{pv.warnings.map((w) => <li key={w}>{tx(w)}</li>)}</ul>}
+              {pv.source.status === "ENABLE" && (
+                <p className="flex items-start gap-1.5 rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {t("Menjeda kempen sumber membatalkan perlindungan ROI TikTok untuk kempen itu hari ini.")}
+                </p>
+              )}
+            </>
+          )}
+          {err && <p className="text-xs text-red-700">{tx(err)}</p>}
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3">
+          <button type="button" className="btn-ghost" onClick={onClose} disabled={!!busy}>{t("Batal")}</button>
+          <button type="button" className="btn" disabled={!pv || !daysOk || !name.trim() || !!busy} onClick={() => void commit()}>
+            {busy === "commit" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Sahkan Salin & Bina Semula")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Campaign drawer ────────────────────────────────────────────── */
+
+function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose, onAction, onCreative, onSession, onCopy }: {
+  c: GmvCampaign; account: GmvAccount | undefined; can: boolean; scope: IklanScope; reloadKey: number; brandOnly: boolean;
+  onClose: () => void; onAction: (c: GmvCampaign, a: Action, prefill?: Prefill) => void;
+  onCreative: (c: GmvCampaign, item: CreativePick) => void; onSession: (c: GmvCampaign, p: SessionPick) => void;
+  onCopy: (c: GmvCampaign) => void;
+}) {
+  const t = useT();
+  const cfg = useJson<Config>(`/api/brand/ads/gmv/config?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`);
+  const one = useJson<RangeOne>(`/api/brand/ads/gmv/range?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&from=${scope.from}&to=${scope.to}&k=${reloadKey}`);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("[role=dialog][aria-modal=\"true\"]")) onClose(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const off = !can || c.status === "DELETE";
+  const tot = one.data?.total ?? ZERO;
+  const btn = "btn-ghost !px-2.5 !py-1.5 text-xs";
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={onClose}>
+      <div role="dialog" aria-label={c.name} onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-3xl flex-col overflow-hidden bg-slate-50 shadow-2xl">
+        <div className="flex items-start justify-between gap-2 border-b border-line bg-white px-4 py-3">
+          <div className="min-w-0">
+            <p className="pv break-words font-extrabold text-ink">{c.name}</p>
+            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
+              <TypeChip type={c.type} /><StatusChip s={c.status} /><span className="font-mono">{c.campaign_id}</span>
+              {c.tt_account_name && <span className="pv">· @{c.tt_account_name}</span>}
+            </p>
+          </div>
+          <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>
+        </div>
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
+          {/* Quick edit */}
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "status")}>
+              {c.status === "ENABLE" ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
+              {c.status === "ENABLE" ? t("Jeda") : t("Aktifkan")}
+            </button>
+            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}</button>
+            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "budget_roi")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROAS")}</button>
+            {brandOnly && c.type === "PRODUCT" && c.bid_type !== "NO_BID" && (
+              <button type="button" className={btn} disabled={off} onClick={() => onCopy(c)}><CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin & Bina Semula")}</button>
+            )}
+          </div>
+
+          {/* Configuration */}
+          <section className="glass rounded-2xl p-4">
+            <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-fg">{t("Konfigurasi")}</h3>
+            {cfg.loading && !cfg.data ? <Loading /> : cfg.error && !cfg.data ? <ErrorBox text={cfg.error} retry={cfg.reload} /> : cfg.data && (
+              <ConfigGrid d={cfg.data} />
+            )}
+          </section>
+
+          {/* Data overview + trend */}
+          <section className="glass rounded-2xl p-4">
+            <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-fg">{t("Gambaran data")} · {dm(scope.from)} – {dm(scope.to)}</h3>
+            {one.error && !one.data ? <ErrorBox text={one.error} retry={one.reload} /> : (
+              <>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {[
+                    [t("Belanja"), fmtRM(tot.spend)], [t("Pesanan"), fmtNum(tot.orders)], [t("Kos / pesanan"), cpo(tot) == null ? "—" : fmtRM(cpo(tot))],
+                    [t("Hasil"), fmtRM(tot.gmv)], ["ROI", fmtRoi(roiOf(tot))],
+                  ].map(([k, v]) => (
+                    <div key={k} className="rounded-xl bg-white/70 px-3 py-2">
+                      <p className="text-[11px] font-semibold text-muted-fg">{k}</p>
+                      <p className="font-extrabold tabular-nums text-ink">{one.loading && !one.data ? "…" : v}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3">
+                  {one.data && one.data.daily.length ? <TrendChart rows={one.data.daily} /> : !one.loading && <p className="text-xs text-muted-fg">{t("Tiada data harian dalam julat ini.")}</p>}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* Products */}
+          {c.type === "PRODUCT" && (
+            <section className="glass rounded-2xl p-4">
+              <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-fg"><Package className="h-3.5 w-3.5" aria-hidden="true" />{t("Produk")}</h3>
+              {one.data ? <ProductTable rows={one.data.products} /> : <Loading />}
+            </section>
+          )}
+
+          {/* Creatives by type */}
+          <section className="glass rounded-2xl p-4">
+            <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-fg"><Film className="h-3.5 w-3.5" aria-hidden="true" />{t("Analisis kreatif")}</h3>
+            {one.data ? <CreativeMix rows={one.data.creatives} /> : <Loading />}
+          </section>
+
+          {/* The full controls (videos, LIVE sessions, "Kenapa tak spend?") */}
+          <section>
+            <button type="button" className="btn-ghost w-full justify-between" aria-expanded={full} onClick={() => setFull((v) => !v)}>
+              <span className="flex items-center gap-1.5"><LayoutGrid className="h-4 w-4" aria-hidden="true" />{t("Kawalan penuh: video, sesi boost, diagnosis")}</span>
+              <ChevronDown className={`h-4 w-4 transition-transform ${full ? "rotate-180" : ""}`} aria-hidden="true" />
+            </button>
+            {full && (
+              <div className="mt-2">
+                <CampaignRow c={c} account={account} can={can} reloadKey={reloadKey} onAction={onAction} onCreative={onCreative} onSession={onSession} />
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConfigGrid({ d }: { d: Config }) {
+  const t = useT();
+  const yes = (b: boolean | null | undefined) => (b == null ? "—" : b ? t("Ya") : t("Tidak"));
+  const sched = d.schedule_start
+    ? `${d.schedule_start}${d.schedule_end ? ` → ${d.schedule_end}` : ` → ${t("tiada tarikh tamat")}`} MYT`
+    : "—";
+  const promo = !d.promotion_days ? "—" : d.promotion_days.is_enabled
+    ? (d.promotion_days.auto_schedule_enabled ? t("Hidup (jadual automatik)") : t("Hidup ({n} julat)", { n: d.promotion_days.custom.length }))
+    : t("Mati");
+  const scope = !d.product_scope ? "—" : d.product_scope.mode === "ALL" ? t("Semua produk kedai")
+    : d.product_scope.count != null ? t("Produk pilihan ({n})", { n: d.product_scope.count }) : t("Produk pilihan");
+  const rows: [string, string][] = [
+    [t("Kedai"), d.store_name || d.store_id || "—"],
+    [t("Jenis promosi"), d.type === "PRODUCT" ? t("Produk") : "LIVE"],
+    [t("Jadual"), sched],
+    [t("Hari promosi"), promo],
+    [t("Bajet harian"), money(d.budget, d.currency)],
+    [t("Sasaran ROAS"), d.bid_type === "NO_BID" ? t("Max Delivery") : d.roas_bid == null ? "—" : String(d.roas_bid)],
+    [t("Auto bajet"), d.auto_budget ? (d.auto_budget.auto_budget_enabled ? t("Hidup") : t("Mati")) : "—"],
+    ...(d.type === "PRODUCT" ? [[t("Skop produk"), scope] as [string, string], [t("Post affiliate"), yes(d.affiliate_posts)] as [string, string]] : []),
+    ...(d.identities != null ? [[t("Identiti TikTok"), String(d.identities)] as [string, string]] : []),
+    ...(d.protected_until ? [[t("Dilindungi (Salin & Bina Semula) sehingga"), d.protected_until.split("-").reverse().join("/")] as [string, string]] : []),
+  ];
+  return (
+    <>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3 border-b border-line/60 py-1">
+            <dt className="text-xs text-muted-fg">{k}</dt><dd className="pv text-right text-xs font-semibold text-ink">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {d.source !== "tiktok" && (
+        <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-fg">
+          <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {d.source === "demo" ? t("Data demo.") : t("Dari data kemas kini terakhir — jadual, skop produk dan post affiliate hanya boleh dibaca terus dari TikTok selepas akaun iklan disambung semula.")}
+        </p>
+      )}
+    </>
+  );
+}
+
+function ProductTable({ rows }: { rows: RangeOne["products"] }) {
+  const t = useT();
+  const [open, setOpen] = useState<string | null>(null);
+  if (!rows.length) return <p className="text-xs text-muted-fg">{t("Tiada data produk dalam julat ini.")}</p>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[640px] text-sm">
+        <thead className="text-left text-xs text-muted-fg">
+          <tr>
+            <th className="px-2 py-2 font-semibold">{t("Produk")}</th><th className="px-2 py-2 font-semibold">{t("Status")}</th>
+            <th className="px-2 py-2 text-right font-semibold">{t("Belanja")}</th><th className="px-2 py-2 text-right font-semibold">{t("Pesanan")}</th>
+            <th className="px-2 py-2 text-right font-semibold">{t("Kos / pesanan")}</th><th className="px-2 py-2 text-right font-semibold">{t("Hasil")}</th>
+            <th className="px-2 py-2 text-right font-semibold">ROI</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {rows.map((p) => (
+            <ProductRow key={p.spu} p={p} open={open === p.spu} onToggle={() => setOpen((o) => (o === p.spu ? null : p.spu))} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ProductRow({ p, open, onToggle }: { p: RangeOne["products"][number]; open: boolean; onToggle: () => void }) {
+  const t = useT();
+  const c = cpo(p.total);
+  return (
+    <>
+      <tr className="cursor-pointer align-middle hover:bg-slate-50/70" onClick={onToggle}>
+        <td className="px-2 py-2">
+          <span className="flex items-center gap-2">
+            <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-muted-fg transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+            {p.image ? <img src={p.image} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" /> : <span className="h-9 w-9 shrink-0 rounded-lg bg-slate-100" />}
+            <span className="min-w-0">
+              <button type="button" className="pv line-clamp-2 text-left text-xs font-semibold text-ink" aria-expanded={open}>{p.name || p.spu}</button>
+              <span className="block font-mono text-[11px] text-muted-fg">{p.spu}</span>
+            </span>
+          </span>
+        </td>
+        <td className="px-2 py-2 text-xs">{p.status ? t(p.status === "AVAILABLE" || p.status === "ENABLE" ? "Aktif" : p.status === "UNAVAILABLE" ? "Tidak tersedia" : p.status) : "—"}</td>
+        <td className="px-2 py-2 text-right tabular-nums">{fmtRM(p.total.spend)}</td>
+        <td className="px-2 py-2 text-right tabular-nums">{fmtNum(p.total.orders)}</td>
+        <td className="px-2 py-2 text-right tabular-nums">{c == null ? "—" : fmtRM(c)}</td>
+        <td className="px-2 py-2 text-right tabular-nums">{fmtRM(p.total.gmv)}</td>
+        <td className="px-2 py-2 text-right font-semibold tabular-nums">{fmtRoi(roiOf(p.total))}</td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={7} className="bg-slate-50/70 px-2 py-2">
+            {p.daily.length > 1 && <TrendChart rows={p.daily} small />}
+            <table className="mt-1 w-full text-xs">
+              <thead className="text-left text-muted-fg">
+                <tr><th className="px-2 py-1 font-semibold">{t("Tarikh")}</th><th className="px-2 py-1 text-right font-semibold">{t("Belanja")}</th><th className="px-2 py-1 text-right font-semibold">{t("Pesanan")}</th><th className="px-2 py-1 text-right font-semibold">{t("Hasil")}</th><th className="px-2 py-1 text-right font-semibold">ROI</th></tr>
+              </thead>
+              <tbody>
+                {[...p.daily].reverse().map((d) => (
+                  <tr key={d.d}>
+                    <td className="px-2 py-0.5 tabular-nums">{dm(d.d)}</td><td className="px-2 py-0.5 text-right tabular-nums">{fmtRM(d.spend)}</td>
+                    <td className="px-2 py-0.5 text-right tabular-nums">{fmtNum(d.orders)}</td><td className="px-2 py-0.5 text-right tabular-nums">{fmtRM(d.gmv)}</td>
+                    <td className="px-2 py-0.5 text-right tabular-nums">{fmtRoi(roiOf(d))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = { VIDEO: "Iklan video", PRODUCT_CARD: "Kad produk", OTHER: "Lain-lain" };
+
+function CreativeMix({ rows }: { rows: RangeOne["creatives"] }) {
+  const t = useT();
+  const spend = rows.reduce((a, r) => a + r.spend, 0);
+  const orders = rows.reduce((a, r) => a + r.orders, 0);
+  if (!spend && !orders) return <p className="text-xs text-muted-fg">{t("Tiada data kreatif dalam julat ini.")}</p>;
+  const share = (v: number, of: number) => (of > 0 ? Math.round((v / of) * 1000) / 10 : 0);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[560px] text-sm">
+        <thead className="text-left text-xs text-muted-fg">
+          <tr>
+            <th className="px-2 py-2 font-semibold">{t("Jenis kreatif")}</th>
+            <th className="px-2 py-2 font-semibold">{t("Bahagian belanja")}</th>
+            <th className="px-2 py-2 text-right font-semibold">{t("Bahagian pesanan")}</th>
+            <th className="px-2 py-2 text-right font-semibold">{t("Belanja")}</th>
+            <th className="px-2 py-2 text-right font-semibold">ROI</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {rows.filter((r) => r.spend > 0 || r.orders > 0).map((r) => (
+            <tr key={r.kind}>
+              <td className="px-2 py-2">{t(KIND_LABEL[r.kind] ?? r.kind)}{r.items > 0 && <span className="text-xs text-muted-fg"> · {t("{n} kreatif", { n: r.items })}</span>}</td>
+              <td className="px-2 py-2">
+                <span className="flex items-center gap-2">
+                  <span className="h-2 w-28 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-primary" style={{ width: `${share(r.spend, spend)}%` }} /></span>
+                  <span className="text-xs tabular-nums">{share(r.spend, spend)}%</span>
+                </span>
+              </td>
+              <td className="px-2 py-2 text-right text-xs tabular-nums">{share(r.orders, orders)}%</td>
+              <td className="px-2 py-2 text-right tabular-nums">{fmtRM(r.spend)}</td>
+              <td className="px-2 py-2 text-right font-semibold tabular-nums">{fmtRoi(roiOf(r))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* ── Daily trend: Spend and Revenue on one RM axis (no second axis) ── */
+
+const SPEND_C = "#2563eb";
+const GMV_C = "#d97706";
+
+function niceMax(v: number) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  const n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+
+function TrendChart({ rows, small = false }: { rows: (Sum & { d: string })[]; small?: boolean }) {
+  const t = useT();
+  const box = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(600);
+  const [hi, setHi] = useState<number | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(260, Math.floor(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const H = small ? 140 : 210;
+  const pad = { l: 56, r: 12, t: 12, b: 26 };
+  const iw = w - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const max = niceMax(Math.max(...rows.map((r) => Math.max(r.spend, r.gmv)), 0));
+  const x = (i: number) => pad.l + (rows.length === 1 ? iw / 2 : (i / (rows.length - 1)) * iw);
+  const y = (v: number) => pad.t + ih - (v / max) * ih;
+  const path = (k: "spend" | "gmv") => rows.map((r, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(r[k]).toFixed(1)}`).join("");
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
+  const xs = rows.length <= 2 ? rows.map((_, i) => i) : [0, Math.floor((rows.length - 1) / 2), rows.length - 1];
+  function move(e: React.MouseEvent<SVGSVGElement>) {
+    const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
+    const px = e.clientX - r.left;
+    let best = 0;
+    rows.forEach((_, i) => { if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i; });
+    setHi(best);
+  }
+  const h = hi != null ? rows[hi] : null;
+  return (
+    <div ref={box} className="relative">
+      <div className="mb-1 flex flex-wrap items-center gap-4 text-xs text-ink">
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: SPEND_C }} />{t("Belanja")} (RM)</span>
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: GMV_C }} />{t("Hasil")} (RM)</span>
+      </div>
+      <svg width={w} height={H} role="img" aria-label={t("Trend harian belanja dan hasil")} onMouseMove={move} onMouseLeave={() => setHi(null)} className="block touch-none">
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={pad.l} x2={w - pad.r} y1={y(v)} y2={y(v)} stroke="currentColor" className="text-slate-200" strokeWidth={1} />
+            <text x={pad.l - 6} y={y(v) + 3} textAnchor="end" className="fill-slate-500 text-[10px] tabular-nums">{v >= 1000 ? `${Math.round(v / 100) / 10}k` : Math.round(v)}</text>
+          </g>
+        ))}
+        {xs.map((i) => (
+          <text key={i} x={x(i)} y={H - 8} textAnchor={i === 0 && rows.length > 1 ? "start" : i === rows.length - 1 && rows.length > 1 ? "end" : "middle"} className="fill-slate-500 text-[10px] tabular-nums">{dm(rows[i].d)}</text>
+        ))}
+        {h && <line x1={x(hi!)} x2={x(hi!)} y1={pad.t} y2={pad.t + ih} stroke="currentColor" className="text-slate-300" strokeWidth={1} />}
+        <path d={path("spend")} fill="none" stroke={SPEND_C} strokeWidth={2} strokeLinejoin="round" />
+        <path d={path("gmv")} fill="none" stroke={GMV_C} strokeWidth={2} strokeLinejoin="round" />
+        {rows.length === 1 && (
+          <>
+            <circle cx={x(0)} cy={y(rows[0].spend)} r={4} fill={SPEND_C} />
+            <circle cx={x(0)} cy={y(rows[0].gmv)} r={4} fill={GMV_C} />
+          </>
+        )}
+        {h && (
+          <>
+            <circle cx={x(hi!)} cy={y(h.spend)} r={4.5} fill={SPEND_C} stroke="white" strokeWidth={2} />
+            <circle cx={x(hi!)} cy={y(h.gmv)} r={4.5} fill={GMV_C} stroke="white" strokeWidth={2} />
+          </>
+        )}
+      </svg>
+      {h && (
+        <div className="pointer-events-none absolute top-6 z-10 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-white shadow-lg"
+          style={{ left: Math.min(Math.max(x(hi!) - 70, 0), w - 150) }}>
+          <p className="font-semibold">{dm(h.d)}</p>
+          <p className="tabular-nums">{t("Belanja")}: {fmtRM(h.spend)}</p>
+          <p className="tabular-nums">{t("Hasil")}: {fmtRM(h.gmv)}</p>
+          <p className="tabular-nums">{t("Pesanan")}: {fmtNum(h.orders)} · ROI {fmtRoi(roiOf(h))}</p>
+        </div>
+      )}
+    </div>
+  );
+}

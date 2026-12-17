@@ -40,12 +40,12 @@ function plus2hLocal(tz?: string): string {
   return p.year + "-" + p.month + "-" + p.day + "T" + p.hour + ":" + p.minute;
 }
 
-type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "promotion_days" | "creative" | "session_create" | "session_update" | "session_delete";
+export type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "promotion_days" | "creative" | "session_create" | "session_update" | "session_delete";
 type PromoDays = {
   is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[];
   roas_bid_multiplier: number | null; budget_increase_percentage: number | null; increase_limit: number | null;
 };
-type CreativePick = { item_id: string; title: string | null; op: "REMOVE" | "ADD" };
+export type CreativePick = { item_id: string; title: string | null; op: "REMOVE" | "ADD" };
 type Gate = GmvPayload["gate"];
 
 export const money = (n: number | null | undefined, cur: string) =>
@@ -53,7 +53,7 @@ export const money = (n: number | null | undefined, cur: string) =>
 const roi1 = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(Number(n) * 100) / 100));
 
 /** The brand's margin (Profile) — set: break-even ROI + estimated profit show; unset / marketer: hidden. */
-const MarginCtx = createContext<Margin | null>(null);
+export const MarginCtx = createContext<Margin | null>(null);
 /** Break-even ROI from the campaign's 7-day order value, and its 7-day estimated profit. */
 function campMargin(m: Margin, c: GmvCampaign) {
   const be = breakEvenRoi(m, aovOf(c.d7.gmv, c.orders_d7));
@@ -92,7 +92,7 @@ export function StatusChip({ s }: { s: string }) {
   const tone = s === "ENABLE" ? "bg-emerald-100 text-emerald-800" : s === "DELETE" ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700";
   return <span className={`chip ${tone}`}>{statusLabel(s, t)}</span>;
 }
-function TypeChip({ type }: { type: "LIVE" | "PRODUCT" }) {
+export function TypeChip({ type }: { type: "LIVE" | "PRODUCT" }) {
   return <span className={`chip ${type === "LIVE" ? "bg-rose-100 text-rose-800" : "bg-sky-100 text-sky-800"}`}>{type === "LIVE" ? "LIVE" : "Product"}</span>;
 }
 
@@ -201,7 +201,7 @@ export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => vo
 
 /* ── Account header ─────────────────────────────────────────────── */
 
-function AccountHeader({ a, count }: { a: GmvAccount; count: number }) {
+export function AccountHeader({ a, count }: { a: GmvAccount; count: number }) {
   const t = useT();
   return (
     <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
@@ -278,7 +278,7 @@ export function actionLabel(a: string, t: TFn) {
     : a === "marketer_grant" ? t("Akses marketer diberi") : a === "marketer_revoke" ? t("Akses marketer ditarik balik") : a === "guardrails" ? t("Had marketer") : a;
 }
 
-function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSession }: {
+export function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSession }: {
   c: GmvCampaign; account: GmvAccount | undefined; can: boolean; reloadKey: number;
   onAction: (c: GmvCampaign, a: Action, prefill?: Prefill) => void; onCreative: (c: GmvCampaign, item: CreativePick) => void;
   onSession: (c: GmvCampaign, p: SessionPick) => void;
@@ -544,7 +544,7 @@ function AdviceBox({ c, margin, off, low, onAct }: {
 
 /* ── H6 "Kenapa tak spend?" ─────────────────────────────────────── */
 
-type Prefill = { roas_bid: number | null; budget: number | null };
+export type Prefill = { roas_bid: number | null; budget: number | null };
 const DIAG_TITLE: Record<DiagKey, string> = {
   status: "Status kempen", program: "Jeda oleh TikTok", live: "LIVE sedang berjalan?", roi: "ROI target", budget: "Bajet harian",
   creatives: "Video kempen", learning: "Fasa belajar", balance: "Baki akaun", currency: "Mata wang",
@@ -662,7 +662,7 @@ function DiagnosePanel({ c, off, onFix, onClose }: {
 const STEPS_KEY = "nl-gmv-steps-hidden";
 
 /** Beginner checklist at the top of Run Iklan GMV, from real state. Hidden when all done or "Sembunyi". */
-function NextSteps({ data, margin, can, goTab, onCreate }: {
+export function NextSteps({ data, margin, can, goTab, onCreate }: {
   data: GmvPayload; margin: Margin | null; can: boolean; goTab: (k: string) => void; onCreate: (type: "PRODUCT") => void;
 }) {
   const t = useT();
@@ -752,7 +752,7 @@ async function postAction(body: Record<string, unknown>) {
   return { ok: r.ok, d };
 }
 
-function ActionModal({ c, action, creative, session, prefill, onClose, onDone }: {
+export function ActionModal({ c, action, creative, session, prefill, onClose, onDone }: {
   c: GmvCampaign; action: Action; creative?: CreativePick; session?: SessionPick;
   /** "Kenapa tak spend?" → Bajet & ROI starts from these values (raised to break-even + 10 % if needed). */
   prefill?: Prefill;
@@ -1501,7 +1501,7 @@ export function HistorySection({ reloadKey, platform = "gmv_max", inline = false
 type ClSync = { state: "fresh" | "pending" | "done" | "none" | "error"; note: string | null; updated_at: string | null; added: number };
 
 /** On open: ask the server to bring TikTok's change log up to date; while TikTok prepares the file, ask again (max ~40 s). */
-function useChangelogSync(onNew: () => void): ClSync | null {
+export function useChangelogSync(onNew: () => void): ClSync | null {
   const [s, setS] = useState<ClSync | null>(null);
   useEffect(() => {
     let stop = false;
@@ -1526,7 +1526,7 @@ function useChangelogSync(onNew: () => void): ClSync | null {
   return s;
 }
 
-function ChangelogNote({ s }: { s: ClSync }) {
+export function ChangelogNote({ s }: { s: ClSync }) {
   const t = useT();
   if (s.state === "pending") return <Note>{t("Membaca log perubahan TikTok…")}</Note>;
   if (s.note) return <Note>{s.note}</Note>;
@@ -1543,7 +1543,7 @@ function readSeen(): string[] {
   try { const v = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
-function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
+export function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
   const t = useT();
   const [items, setItems] = useState<SelfChange[] | null>(null);
   const [seen, setSeen] = useState<string[]>([]);

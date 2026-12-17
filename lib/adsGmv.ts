@@ -71,8 +71,25 @@ export type CampaignState = {
   schedule_end?: string | null;
 };
 
-/** The campaign as TikTok has it now (scope allowing), else our latest synced row. */
-export async function campaignState(bid: number, adv: string, cid: string): Promise<CampaignState | null> {
+/** TikTok's full /campaign/gmv_max/info/ answer (products, identities, schedule…) — null for demo or when the
+ *  token cannot read GMV Max campaigns. Used by Copy & Rebuild to copy every setting. */
+export async function campaignInfoRaw(bid: number, adv: string, cid: string): Promise<any | null> {
+  const conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!conn || conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return null;
+  try {
+    const token = decryptToken(conn.access_token_enc);
+    return await withTtContext(bid, "ui", 15_000, () =>
+      ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } }));
+  } catch {
+    return null;
+  }
+}
+
+/** The campaign as TikTok has it now (scope allowing), else our latest synced row. keep.raw = TikTok's full
+ *  /campaign/gmv_max/info/ answer when it was read (the campaign drawer shows its configuration from it). */
+export async function campaignState(bid: number, adv: string, cid: string, keep?: { raw?: any }): Promise<CampaignState | null> {
   const conn = await db
     .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
@@ -108,6 +125,7 @@ export async function campaignState(bid: number, adv: string, cid: string): Prom
     const token = decryptToken(conn.access_token_enc);
     const d = await withTtContext(bid, "ui", 15_000, () =>
       ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } }));
+    if (keep) keep.raw = d;
     const ab = d.auto_budget ?? null;
     return {
       campaign_id: cid, advertiser_id: adv, store_id: d.store_id ? String(d.store_id) : synced?.store_id ?? null,
@@ -198,9 +216,10 @@ export type Plan = {
   protection: { loses: boolean; already: boolean; reason: string | null; counts: ProtCounts; rehearsal: boolean };
 };
 
-/** Validate one action and build its request. Throws Error(message) on invalid input (shown to the user). */
-export async function planGmvAction(bid: number, adv: string, cid: string, action: GmvAction, value: any): Promise<Plan> {
-  const s = await campaignState(bid, adv, cid);
+/** Validate one action and build its request. Throws Error(message) on invalid input (shown to the user).
+ *  pre: the campaign state the caller has just read (bulk preview), so it is not read twice. */
+export async function planGmvAction(bid: number, adv: string, cid: string, action: GmvAction, value: any, pre?: CampaignState | null): Promise<Plan> {
+  const s = pre ?? await campaignState(bid, adv, cid);
   if (!s) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
   if (s.status === "DELETE") throw new Error("Kempen ini sudah dipadam.");
   const prot = await protectionDays(bid, cid);

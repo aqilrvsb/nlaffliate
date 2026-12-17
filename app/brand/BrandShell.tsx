@@ -27,7 +27,8 @@ import {
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
-import { AdsBalanceChips, ReconnectAdsButton, RunGmvTab } from "./tabsAds";
+import { AdsBalanceChips, ReconnectAdsButton } from "./tabsAds";
+import { GmvCampaignsTab } from "./gmvCampaigns";
 import { AdsControlBlock } from "./adsControlBlock";
 import { RunSmartTab } from "./tabsSmart";
 import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
@@ -511,7 +512,7 @@ export default function BrandShell({
           {active.key === "overall" && <OverallTab goTab={goTab} />}
           {active.key === "ttam" && <TtamTab goTab={goTab} />}
           {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
-          {active.key === "run-gmv" && <RunGmvTab goTab={goTab} />}
+          {active.key === "run-gmv" && <GmvCampaignsTab goTab={goTab} />}
           {active.key === "run-smart" && <RunSmartTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}

@@ -669,7 +669,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Bahasa": "Language",
   "Bajet Ad Group": "Ad Group Budget",
   "Bajet diurus di peringkat kempen — tiada bajet ad group.": "Budget is managed at campaign level — no ad group budget.",
-  "Bajet harian minimum akaun ini: {n} {c}": "This account's minimum daily budget: {n} {c}",
   "Bajet sepanjang hayat perlukan tarikh mula dan tamat.": "A lifetime budget needs a start and end date.",
   "Bawah 18 dikecualikan secara lalai.": "Under-18 excluded by default.",
   "Belum ada sasaran disimpan. Klik Simpan Sasaran di langkah Ad Group.": "No saved targeting yet. Click Save Targeting in the Ad Group step.",
@@ -994,4 +993,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Peraturan ini belum ada sasaran — ia tidak akan berjalan. Simpan juga?": "This rule has no targets yet — it won't run. Save anyway?",
   "Simpan juga": "Save anyway",
   "Pilih sasaran dahulu": "Choose targets first",
+  "Padam templat \"{n}\"?": "Delete template \"{n}\"?",
+  "Templat ini akan dipadam untuk semua pengguna brand ini.": "This template will be deleted for everyone on this brand.",
+  "Siaran/video tidak disimpan dalam templat — pilih semula di langkah 4.": "Posts/videos aren't saved in templates — pick them again in step 4.",
+  "Bajet harian minimum akaun ini: {m}": "This account's minimum daily budget: {m}",
 };

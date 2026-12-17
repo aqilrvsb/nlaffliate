@@ -31,6 +31,8 @@ import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAcces
 import { InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { Switch } from "./gmvCreatePage";
 import { getJson } from "./gmvCreate";
+import { confirmDialog } from "@/lib/swal";
+import { dailyBudgetError, lifetimeBudgetError, money, scheduleDays } from "@/lib/adsBudgetMin";
 
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
 type Ctx = WizContext & { gate: Gate; rid: { campaign: string; adgroup: string } };
@@ -632,7 +634,13 @@ function TemplatesModal({ kind, onLoad, onClose }: { kind: "full" | "targeting";
   const list = useJson<{ templates: Tpl[] }>(`${API}?part=templates&kind=${kind}`);
   const [busy, setBusy] = useState(0);
   const [err, setErr] = useState("");
-  async function del(id: number) {
+  async function del(id: number, name: string) {
+    const ok = await confirmDialog({
+      title: t("Padam templat \"{n}\"?", { n: name }),
+      text: t("Templat ini akan dipadam untuk semua pengguna brand ini."),
+      confirmText: t("Padam"), cancelText: t("Batal"),
+    });
+    if (!ok) return;
     setBusy(id); setErr("");
     try { await postJson({ step: "delete_template", id }); await list.reload(); } catch (e: any) { setErr(tx(String(e?.message || e))); }
     setBusy(0);
@@ -640,6 +648,7 @@ function TemplatesModal({ kind, onLoad, onClose }: { kind: "full" | "targeting";
   return (
     <Modal title={kind === "full" ? t("Import Templat") : t("Import Sasaran")} sub={kind === "full" ? t("Isi semua langkah dari templat yang disimpan") : t("Isi wilayah dan audiens dari sasaran yang disimpan")} onClose={onClose}>
       {err && <p className="mb-2 rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{err}</p>}
+      {kind === "full" && <p className="mb-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-muted-fg">{t("Siaran/video tidak disimpan dalam templat — pilih semula di langkah 4.")}</p>}
       {list.loading && !list.data ? <Loading /> : list.error ? <ErrorBox text={list.error} retry={list.reload} /> : !list.data?.templates.length ? (
         <p className="py-8 text-center text-xs text-muted-fg">{kind === "full" ? t("Belum ada templat. Simpan satu selepas mencipta iklan.") : t("Belum ada sasaran disimpan. Klik Simpan Sasaran di langkah Ad Group.")}</p>
       ) : (
@@ -652,7 +661,7 @@ function TemplatesModal({ kind, onLoad, onClose }: { kind: "full" | "targeting";
                 <span className="block text-[11px] text-muted-fg">{[x.created_by_name, dmy(x.created_at)].filter(Boolean).join(" · ")}</span>
               </span>
               <button type="button" className="btn !py-1 text-xs" onClick={() => { onLoad(x); onClose(); }}>{t("Guna")}</button>
-              <button type="button" className="btn-ghost !p-1.5" disabled={busy === x.id} onClick={() => del(x.id)} aria-label={t("Padam")}>
+              <button type="button" className="btn-ghost !p-1.5" disabled={busy === x.id} onClick={() => void del(x.id, x.name)} aria-label={t("Padam")}>
                 {busy === x.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
               </button>
             </li>
@@ -804,6 +813,14 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const smart = v?.ad_type === "SMART_PLUS";
   const o = v ? OBJ[v.objective] : null;
   const cbo = v ? cboOf(v) : false;
+  /** TikTok's ad group budget minimum, same rule as the server planner (lib/adsBudgetMin) — caught on step 3, not step 5. */
+  const agLow = v && !cbo && v.adgroup.budget != null && v.adgroup.budget > 0
+    ? (v.adgroup.budget_mode === "BUDGET_MODE_TOTAL"
+      ? lifetimeBudgetError(cur, v.adgroup.budget, scheduleDays(
+          v.adgroup.start ? v.adgroup.start.replace("T", " ") + ":00" : new Date().toISOString().slice(0, 19).replace("T", " "),
+          v.adgroup.end ? v.adgroup.end.replace("T", " ") + ":00" : null))
+      : dailyBudgetError(cur, v.adgroup.budget))
+    : null;
   const goals = v ? goalOptions(v.objective, v.adgroup.landing, v.ad_type) : [];
   const goal = goals.find((g) => g.goal === v?.adgroup.goal) ?? goals[0];
   const pixel = ctx?.pixels.find((p) => p.pixel_id === v?.adgroup.pixel_id) ?? null;
@@ -851,6 +868,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
       if (g.price_min != null && g.price_max != null && g.price_min >= g.price_max) out.push(t("Harga peranti minimum mesti lebih rendah daripada maksimum."));
       if (g.aud_include.some((a) => g.aud_exclude.includes(a))) out.push(t("Audiens yang sama tidak boleh disertakan dan dikecualikan."));
       if (!cbo && !(g.budget != null && g.budget > 0)) out.push(t("Masukkan bajet ad group."));
+      if (agLow) out.push(tx(agLow));
       if (g.schedule === "SCHEDULE_START_END" && !g.end) out.push(t("Pilih masa tamat."));
       if (g.budget_mode === "BUDGET_MODE_TOTAL" && !cbo && g.schedule !== "SCHEDULE_START_END") out.push(t("Bajet sepanjang hayat perlukan tarikh mula dan tamat."));
       if (g.dayparting && !g.hours.includes("1")) out.push(t("Pilih sekurang-kurangnya satu slot waktu tayangan."));
@@ -1166,7 +1184,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
                 </div>
               </>
             )}
-            {ctx.min_budget && <p className="text-[11px] text-muted-fg">{t("Bajet harian minimum akaun ini: {n} {c}", { n: ctx.min_budget.amount, c: ctx.min_budget.currency })}</p>}
+            {ctx.min_budget && <p className="text-[11px] text-muted-fg">{t("Bajet harian minimum akaun ini: {m}", { m: money(ctx.min_budget.currency, ctx.min_budget.amount) })}</p>}
           </Card>
           <section className="glass rounded-2xl p-4">
             <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setSpecial((x) => !x)} aria-expanded={special}>
@@ -1387,6 +1405,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
                   </Field>
                   <Field label={t("Jumlah Bajet")} req hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
                     <NumInput value={v.adgroup.budget} onChange={(n) => setG({ budget: n })} placeholder={String(AG_BUDGET_DEFAULT)} label={t("Jumlah Bajet")} />
+                    {agLow && <p className="mt-1 text-xs font-semibold text-danger" role="alert">{tx(agLow)}</p>}
                   </Field>
                 </div>
               )}
@@ -1680,7 +1699,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
                   ["Jenis Iklan", smart ? "Smart+" : "Manual"],
                   ["Objektif", t(OBJ[v.objective].label)],
                   ["Nama Kempen", v.campaign.name],
-                  ["Bajet", cbo ? `${v.campaign.budget ?? "—"} ${cur} · ${t("kempen")}` : `${v.adgroup.budget ?? "—"} ${cur} · ${t("ad group")}`],
+                  ["Bajet", cbo ? `${v.campaign.budget != null ? money(cur, v.campaign.budget) : "—"} · ${t("kempen")}` : `${v.adgroup.budget != null ? money(cur, v.adgroup.budget) : "—"} · ${t("ad group")}`],
                   ["Nama Ad Group", v.adgroup.name],
                   ["Matlamat Pengoptimuman", goal ? `${t(goal.label)} (${goal.goal})` : "—"],
                   ["Wilayah", v.adgroup.locations.map((id) => regions?.rows.find((r) => r.id === id)?.name ?? id).join(", ")],

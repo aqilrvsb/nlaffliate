@@ -10,6 +10,7 @@ import type { GmvAccount } from "@/lib/adsControl";
 import type { CreateType, IdentityOpt, ProductOpt, Recommend, StoreOpt, Usage } from "@/lib/adsCreate";
 import { BeforeAfter, money } from "./tabsAds";
 import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
+import { useEscClose } from "./kit";
 
 /**
  * "Kempen baharu" — GMV Max create wizard: 1 jenis + akaun + kedai → 2 apa dipromosi →
@@ -116,11 +117,7 @@ export function CreateWizard({ accounts, onClose, onDone, initialType }: {
     return () => { gone = true; };
   }, [adv, t, tx]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  useEscClose(onClose, busy);
 
   const goStep2 = async () => {
     setBusy(true); setErr("");

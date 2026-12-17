@@ -10,7 +10,7 @@ import { Check, ChevronDown, Film, Loader2, Plus, Search, X } from "lucide-react
 import { useT, useText } from "@/lib/lang";
 import type { Gate } from "@/lib/adsWrite";
 import type { TtamIdentity, TtamPost } from "@/lib/adsTtamCreate";
-import { Loading, useJson } from "./kit";
+import { Loading, useJson, useEscClose } from "./kit";
 import { BeforeAfter, ModeBanner, money } from "./tabsAds";
 
 type Ctx = {
@@ -102,11 +102,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
   }
   useEffect(() => { setPosts([]); setPost(null); setPreview(null); if (ident) void loadPosts(null); }, [identKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [busy, onClose]);
+  useEscClose(onClose, !!busy);
 
   const b = Number(budget.replace(",", "."));
   const value = c && ident && post ? {

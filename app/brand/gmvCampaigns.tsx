@@ -17,7 +17,7 @@ import { fmtRM, fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload } from "@/lib/adsControl";
-import { Beginner, ErrorBox, Loading, Note, useJson } from "./kit";
+import { Beginner, ErrorBox, Loading, Note, useJson, useEscClose } from "./kit";
 import {
   AccountHeader, ActionModal, BeforeAfter, CampaignRow, ChangelogNote, GateCard, HistorySection, MarginCtx, ModeBanner, NextSteps, SelfChangeBanner,
   StatusChip, TypeChip, money, useChangelogSync, type Action, type CreativePick, type Prefill,
@@ -420,11 +420,7 @@ function BulkDialog({ kind, adv, campaigns, currency, onClose, onJob }: {
   // Enable / pause / delete: straight to the preview.
   const once = useRef(false);
   useEffect(() => { if (!valued && !once.current) { once.current = true; void preview(); } });
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [busy, onClose]);
+  useEscClose(onClose, !!busy);
 
   const ok = rows?.filter((r) => !r.error) ?? [];
   const pct = mode === "inc%" || mode === "dec%";
@@ -534,11 +530,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
   }
   const once = useRef(false);
   useEffect(() => { if (!once.current) { once.current = true; void preview(); } });
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [busy, onClose]);
+  useEscClose(onClose, !!busy);
   const title = t("Salin & Bina Semula");
 
   return (
@@ -622,11 +614,7 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
   const cfg = useJson<Config>(`/api/brand/ads/gmv/config?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`);
   const one = useJson<RangeOne>(`/api/brand/ads/gmv/range?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&from=${scope.from}&to=${scope.to}&k=${reloadKey}`);
   const [full, setFull] = useState(false);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("[role=dialog][aria-modal=\"true\"]")) onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscClose(onClose);
   const off = !can || c.status === "DELETE";
   const lockTip = !can ? t("Kawalan iklan dikunci") : undefined;
   const tot = one.data?.total ?? ZERO;

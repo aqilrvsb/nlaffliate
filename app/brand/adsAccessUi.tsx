@@ -7,6 +7,7 @@ import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import { confirmDialog, toast } from "@/lib/swal";
 import { BeforeAfter, actionLabel } from "./tabsAds";
+import { useEscClose } from "./kit";
 
 /**
  * Marketer access in the brand's ads tabs (lib/adsAccess.ts decides on the server):
@@ -259,11 +260,7 @@ function ReviewModal({ p, onClose, onDone }: { p: Proposal; onClose: () => void;
     return () => { gone = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  useEscClose(onClose, busy);
 
   const approve = async () => {
     setBusy(true); setErr("");

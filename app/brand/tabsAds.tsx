@@ -14,7 +14,7 @@ import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsContr
 import { MY_FEES, aovOf, breakEvenRoi, estProfit, type Margin } from "@/lib/margin";
 import type { SelfChange } from "@/lib/adsSelfChange";
 import { CTA_LABEL } from "@/lib/adsCtas";
-import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson } from "./kit";
+import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson, useEscClose } from "./kit";
 import { Help } from "./help";
 import { advise, fmtMyt, isLearning, lowSpend, noLive7, safeRoi, type Advice } from "./beginner";
 import type { DiagFix, DiagKey, DiagResult, DiagRow } from "@/lib/adsDiagnose";
@@ -899,11 +899,7 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  useEscClose(onClose, busy);
 
   const commit = async () => {
     setBusy(true); setErr("");

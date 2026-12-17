@@ -15,6 +15,7 @@ import { Copy, ExternalLink, Loader2, Play, X, VideoOff } from "lucide-react";
 import { useT } from "@/lib/lang";
 import { toast } from "@/lib/swal";
 import { createPortal } from "react-dom";
+import { useEscClose } from "./kit";
 
 export type PlayableVideo = {
   id: string; creator: string | null; title: string | null; duration_secs: number | null;
@@ -277,10 +278,8 @@ export function VideoModal({ v, onClose, children, note }: {
   useEffect(() => {
     if (!v) return;
     closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [v, onClose]);
+  }, [v]);
+  useEscClose(onClose, false, !!v);
   if (!v || typeof document === "undefined") return null;
   const url = linkOf(v);
   // Portalled to <body>: a .glass card's backdrop-filter makes it the containing block of

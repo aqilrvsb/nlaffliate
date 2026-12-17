@@ -18,7 +18,7 @@ import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { AdsCampaign, AdsPayload } from "@/lib/adsCampaigns";
 import type { SpCampaign } from "@/lib/adsSmart";
-import { ErrorBox, Loading, Note, useJson } from "./kit";
+import { ErrorBox, Loading, Note, useJson, useEscClose } from "./kit";
 import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, money } from "./tabsAds";
 import { CampaignDetail, LastChange, MetricBlock, OBJECTIVE, ReviewModal, SmartModal, type ReviewTarget, type Target } from "./tabsSmart";
 import { TtamLink } from "./smartCreatives";
@@ -501,11 +501,7 @@ function AdsDrawer({ c, per, accName, can, reloadKey, onClose, onAct, onCampaign
   onAct: (x: Target) => void; onCampaign: (x: Pick<Target, "action"> & Partial<Target>) => void; onReview: (adv: string, ad: ReviewTarget) => void;
 }) {
   const t = useT();
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscClose(onClose);
   // CampaignDetail (ad groups / ads / creatives of either type) takes the Smart+ campaign shape.
   const sp: SpCampaign = {
     advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, name: c.name, objective: c.objective, status: c.status,
@@ -610,11 +606,7 @@ function AdsBulkDialog({ kind, campaigns, onClose, onJob }: {
   }
   const once = useRef(false);
   useEffect(() => { if (!valued && !once.current) { once.current = true; void preview(); } });
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [busy, onClose]);
+  useEscClose(onClose, !!busy);
 
   const ok = rows?.filter((r) => !r.error) ?? [];
   const pct = mode === "inc%" || mode === "dec%";

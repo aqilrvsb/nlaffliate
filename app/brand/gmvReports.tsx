@@ -14,7 +14,7 @@ import { fmtNum, fmtRM } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
-import { ErrorBox, Loading, Note, addDays, todayMY, useJson } from "./kit";
+import { ErrorBox, Loading, Note, addDays, todayMY, useJson, useEscClose } from "./kit";
 import { TypeChip } from "./tabsAds";
 import { DateRangeButton, InfoTip } from "./iklan";
 
@@ -521,11 +521,7 @@ function SubsDialog({ onClose, onChanged }: { onClose: () => void; onChanged: ()
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => { if (data) setState(data); }, [data]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !document.querySelector(".swal2-container")) onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [busy, onClose]);
+  useEscClose(onClose, !!busy);
   const s = state;
   const edit = !!s?.can_edit;
 

@@ -324,6 +324,36 @@ export function WindowBar() {
 
 /* ── Fetching ───────────────────────────────────────────────────── */
 
+/**
+ * Escape closes only the top-most open dialog. Each dialog joins a stack when it opens (mount order = open order, so a
+ * modal opened from a drawer is above it); on Escape only the top one reacts — and does nothing while it is busy or a
+ * SweetAlert is open, so the dialog underneath never closes by mistake.
+ */
+const escStack: number[] = [];
+let escSeq = 0;
+export function useEscClose(onClose: () => void, blocked = false, active = true) {
+  const fn = useRef(onClose);
+  fn.current = onClose;
+  const blk = useRef(blocked);
+  blk.current = blocked;
+  useEffect(() => {
+    if (!active) return;
+    const id = ++escSeq;
+    escStack.push(id);
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || escStack[escStack.length - 1] !== id) return;
+      if (blk.current || document.querySelector(".swal2-container")) return;
+      fn.current();
+    };
+    window.addEventListener("keydown", k);
+    return () => {
+      window.removeEventListener("keydown", k);
+      const i = escStack.indexOf(id);
+      if (i >= 0) escStack.splice(i, 1);
+    };
+  }, [active]);
+}
+
 export function useJson<T>(url: string | null) {
   const t = useT();
   const tx = useText();

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import type { CreateType, IdentityOpt, PostOpt, ProductOpt, Recommend, StoreOpt, Usage } from "@/lib/adsCreate";
-import { ErrorBox, Loading, Note, useJson } from "./kit";
+import { ErrorBox, Loading, Note, useJson, useEscClose } from "./kit";
 import { BeforeAfter, money } from "./tabsAds";
 import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
@@ -377,12 +377,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
   };
 
   const closeModal = () => { if (!busy) { setPv(null); setDone(null); } };
-  useEffect(() => {
-    if (!pv) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeModal(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  useEscClose(closeModal, false, !!pv);
 
   const prods = useMemo(() => {
     const s = q.trim().toLowerCase();

@@ -13,7 +13,7 @@ import {
   ChevronLeft, ChevronRight, Info, Play, Ban, RotateCcw, Undo2, Loader2, Plug,
 } from "lucide-react";
 import { useLang, useT, useText } from "@/lib/lang";
-import { Loading, ErrorBox, addDays, todayMY, useJson } from "./kit";
+import { Loading, ErrorBox, addDays, todayMY, useJson, useEscClose } from "./kit";
 import { BeforeAfter, HistorySection } from "./tabsAds";
 import { confirmDialog } from "@/lib/swal";
 import { RuleExecPanel } from "./gmvRules";
@@ -676,11 +676,7 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
     }
   }
 
-  const onKey = useCallback((e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }, [onClose]);
-  useEffect(() => {
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onKey]);
+  useEscClose(onClose);
   const title = t("Tugasan #{id}", { id });
   const j = data?.job;
   // Finished = anything no longer pending / processing (skipped and cancelled items count as finished).

@@ -14,7 +14,7 @@ import {
   AlertTriangle, ShieldCheck, Bell, Check, Ban, Zap, Info, Inbox, Search, ChevronLeft, ChevronRight, Copy as CopyIcon,
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
-import { Loading, ErrorBox, useJson } from "./kit";
+import { Loading, ErrorBox, useJson, useEscClose } from "./kit";
 import { Section, Switch, Choice } from "./gmvCreatePage";
 import { BeforeAfter } from "./tabsAds";
 import { DateRangeButton, InfoTip } from "./iklan";
@@ -68,11 +68,7 @@ const fmtNum = (v: unknown) => {
 
 function Dialog({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
   const t = useT();
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscClose(onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
@@ -1453,11 +1449,7 @@ export function RuleExecPanel({ reloadKey = 0 }: { reloadKey?: number }) {
 function ExecDrawer({ e, onClose }: { e: Exec; onClose: () => void }) {
   const t = useT();
   const tx = useText();
-  useEffect(() => {
-    const k = (ev: KeyboardEvent) => { if (ev.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscClose(onClose);
   const snaps: Snap[] = Array.isArray(e.conditions) ? e.conditions : [];
   const title = t("Pelaksanaan #{id}", { id: e.id });
   const row = (label: string, v: ReactNode) => (

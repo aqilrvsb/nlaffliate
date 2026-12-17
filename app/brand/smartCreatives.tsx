@@ -11,6 +11,7 @@ import type { SpCrMetric, SpCreativeExtra } from "@/lib/adsSmartCreative";
 import { VideoModal, VideoStats, mmss, type PlayableVideo } from "./videoPlayer";
 import { money } from "./tabsAds";
 import { CTA_LABEL } from "@/lib/adsCtas";
+import { useEscClose } from "./kit";
 
 /**
  * Run Iklan TTAM: what an ad actually shows — creatives you can play (uploaded videos via
@@ -237,12 +238,8 @@ type Opened = { v: PlayableVideo; m: SpCrMetric | undefined; note: string } | { 
 function ImageModal({ images, title, onClose, children }: { images: string[]; title: string; onClose: () => void; children?: ReactNode }) {
   const t = useT();
   const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useEffect(() => { closeRef.current?.focus(); }, []);
+  useEscClose(onClose);
   if (typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={onClose}>

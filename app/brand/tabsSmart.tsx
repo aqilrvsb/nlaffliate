@@ -11,7 +11,7 @@ import { useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { SpAd, SpAdgroup, SpCampaign, SpChange, SpDetail, SpMetric, SpPayload, SpReview } from "@/lib/adsSmart";
 import type { SpCreativeExtra } from "@/lib/adsSmartCreative";
-import { ErrorBox, Loading, useJson } from "./kit";
+import { ErrorBox, Loading, useJson, useEscClose } from "./kit";
 import { BeforeAfter, StatusChip, actionLabel, money } from "./tabsAds";
 import { AdCreatives, TtamLink } from "./smartCreatives";
 import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
@@ -333,11 +333,7 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
     if (instant) preview(x.value ?? {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  useEscClose(onClose, busy);
 
   const commit = async () => {
     setBusy(true); setErr("");
@@ -566,11 +562,7 @@ export function ReviewModal({ adv, ad, onClose }: { adv: string; ad: ReviewTarge
   const obj = "ad_id" in ad ? `ad_id=${encodeURIComponent(ad.ad_id)}${ad.manual ? "&ctype=MANUAL" : ""}` : `adgroup_id=${encodeURIComponent(ad.adgroup_id)}&ctype=MANUAL`;
   const { data, loading, error, reload } = useJson<{ reasons: string[]; suggestions: string[]; source: string }>(
     `/api/brand/ads/smart/review?advertiser_id=${encodeURIComponent(adv)}&${obj}&lang=${lang === "en" ? "en" : "ms"}`);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useEscClose(onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-3" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={t("Sebab ditolak")}

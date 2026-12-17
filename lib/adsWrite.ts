@@ -197,6 +197,11 @@ export type WriteResult = {
   code: number | null; message: string | null; requestId: string | null; verified: unknown; request: { path: string; body: unknown };
 };
 
+/** TikTok "too many concurrent updates" on a Smart+ update: wait, then one retry of the same request. */
+const RETRY_CODE = 41021;
+const RETRY_PATH = /^\/smart_plus\/.*update\/$/;
+const RETRY_WAIT_MS = 3000;
+
 /** Keys that must never be stored or echoed. */
 const SECRET_KEY = /token|secret|password|auth_code|sign/i;
 const clean = (v: unknown): unknown => {
@@ -275,10 +280,20 @@ export async function runWrite(w: WriteInput): Promise<WriteResult> {
   let code: number | null = 0, message: string | null = "OK", requestId: string | null = null;
   let respData: any = null;
   try {
-    const r = await withTtContext(w.bid, "ui", 25_000, () =>
-      ttFetchMeta(w.path, { token, method: "POST", body: w.body, timeoutMs: 20_000, bigIntSafe: true }));
-    requestId = r.requestId;
-    respData = r.data;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await withTtContext(w.bid, "ui", 25_000, () =>
+          ttFetchMeta(w.path, { token, method: "POST", body: w.body, timeoutMs: 20_000, bigIntSafe: true }));
+        requestId = r.requestId;
+        respData = r.data;
+        if (attempt > 1) message = "OK (dicuba semula sekali selepas kod 41021)";
+        break;
+      } catch (e: any) {
+        // 41021 = too many concurrent updates on this Smart+ object: TikTok asks to wait, then retry (once, same body).
+        if (attempt === 1 && e instanceof TikTokError && e.code === RETRY_CODE && RETRY_PATH.test(w.path)) { await sleep(RETRY_WAIT_MS); continue; }
+        throw e;
+      }
+    }
   } catch (e: any) {
     status = "error";
     code = e instanceof TikTokError ? e.code : null;

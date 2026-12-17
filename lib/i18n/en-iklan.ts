@@ -631,4 +631,7 @@ export const EN_IKLAN: Record<string, string> = {
   "TikTok menerima satu rayuan bagi setiap penolakan; semakan semula mengambil masa — semak status kemudian.": "TikTok accepts one appeal per rejection; the re-review takes time — check the status later.",
   "Ad group tidak dijumpai.": "Ad group not found.",
   "Tiada perubahan.": "No changes.",
+  // IKLAN → Smart+ ad name
+  "TikTok menyemak semula seluruh tetapan iklan setiap kali ia dikemas kini — jika ada tetapan lama yang tidak sah lagi (contohnya siaran Spark yang sudah tiada), TikTok menolak perubahan ini dan menyatakan sebabnya.": "TikTok re-checks all of the ad's settings on every update — if an old setting is no longer valid (for example a Spark post that is gone), TikTok refuses this change and says why.",
+  "OK (dicuba semula sekali selepas kod 41021)": "OK (retried once after code 41021)",
 };

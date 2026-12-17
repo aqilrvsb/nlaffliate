@@ -17,7 +17,7 @@ import { brandLinks } from "@/lib/adsControl";
  * Writes (human click → preview → confirm):
  *   status           /smart_plus/{campaign|adgroup|ad}/status/update/   ENABLE / DISABLE
  *   budget           /smart_plus/campaign/update/ (campaign budget)  ·  /smart_plus/adgroup/budget/update/
- *   rename           /smart_plus/campaign/update/  ·  /smart_plus/adgroup/update/
+ *   rename           /smart_plus/campaign/update/  ·  /smart_plus/adgroup/update/  ·  /smart_plus/ad/update/ (ad_name only)
  *   creative_status  /smart_plus/ad/material_status/update/
  *   appeal           /smart_plus/ad/appeal/
  * No lead (PII) download anywhere here.
@@ -572,7 +572,6 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
   }
 
   if (action === "rename") {
-    if (level === "ad") throw new Error("Nama iklan Smart+ belum boleh diubah di sini — guna TikTok Ads Manager.");
     const n = String(value?.name ?? "").trim();
     if (!n) throw new Error("Nama tidak boleh kosong.");
     if (n.length > 512) throw new Error("Nama terlalu panjang (maksimum 512 aksara).");
@@ -581,8 +580,13 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
     if (level === "campaign")
       return { before: { campaign_name: name }, after: { campaign_name: n }, warnings, path: "/smart_plus/campaign/update/",
         body: { advertiser_id: adv, campaign_id: id, campaign_name: n }, ...base };
-    return { before: { adgroup_name: name }, after: { adgroup_name: n }, warnings, path: "/smart_plus/adgroup/update/",
-      body: { advertiser_id: adv, adgroup_id: id, adgroup_name: n }, ...base };
+    if (level === "adgroup")
+      return { before: { adgroup_name: name }, after: { adgroup_name: n }, warnings, path: "/smart_plus/adgroup/update/",
+        body: { advertiser_id: adv, adgroup_id: id, adgroup_name: n }, ...base };
+    // An ad: ad_name alone is an incremental update (creatives / product info are not sent, so they are not replaced).
+    warnings.push("TikTok menyemak semula seluruh tetapan iklan setiap kali ia dikemas kini — jika ada tetapan lama yang tidak sah lagi (contohnya siaran Spark yang sudah tiada), TikTok menolak perubahan ini dan menyatakan sebabnya.");
+    return { before: { ad_name: name }, after: { ad_name: n }, warnings, path: "/smart_plus/ad/update/",
+      body: { advertiser_id: adv, smart_plus_ad_id: id, ad_name: n }, ...base };
   }
 
   if (action === "budget") {
@@ -651,7 +655,8 @@ export async function verifySmart(token: string, adv: string, level: SpLevel, id
   if (!a) return { found: false };
   return action === "creative_status"
     ? { creatives: a.creatives.map((c) => ({ material_id: c.material_id, status: c.status })) }
-    : { operation_status: a.status, secondary_status: a.secondary_status, review: a.review };
+    : { operation_status: a.status, ad_name: a.name, secondary_status: a.secondary_status, review: a.review,
+        creatives: a.creatives.length };
 }
 
 /* ── Why was an ad rejected (read) ──────────────────────────────── */

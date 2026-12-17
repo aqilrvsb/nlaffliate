@@ -3,6 +3,8 @@ import { runWrite, writeGate, type Actor, type WriteMode } from "@/lib/adsWrite"
 import { campaignInfoRaw, campaignState, planGmvAction, verifyCampaign, type CampaignState, type GmvAction } from "@/lib/adsGmv";
 import { dropCampaignCache } from "@/lib/adsControl";
 import { newRequestId, planCreate, verifyCreate } from "@/lib/adsCreate";
+import { adsCampaignState, planAdsAction, verifyAdsCampaign, type AdsAction, type AdsCtype } from "@/lib/adsCampaigns";
+import { dropSmartCache, type SpState } from "@/lib/adsSmart";
 
 /**
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
@@ -26,7 +28,11 @@ type Payload =
   /** Bulk bar: the value is worked out from the campaign as it is when the item runs (as in the preview). */
   | { kind: "gmv_bulk"; op: BulkOp }
   /** batch_plan: one plan of Batch Create (fails alone; a start time that passed while earlier plans ran = start now). */
-  | { kind: "gmv_create"; value: any; copyOf?: string; step?: "create_copy" | "batch_plan" };
+  | { kind: "gmv_create"; value: any; copyOf?: string; step?: "create_copy" | "batch_plan" }
+  /** Ads → Campaigns bulk bar (Manual or Smart+ campaign; status / budget), planned when the item runs. */
+  | { kind: "ads_bulk"; op: BulkOp; ctype: AdsCtype }
+  /** One Ads campaign action with a fixed value (the undo of an Ads bulk edit). */
+  | { kind: "ads_action"; ctype: AdsCtype; action: AdsAction; value: any };
 
 export const MAX_BULK = 50;
 const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
@@ -138,6 +144,26 @@ type JobRow = { id: number; kind: string; status: string; platform: "gmv_max" | 
 async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor): Promise<{ ok: boolean; result: unknown; error: string | null; auditId: number | null; action?: string; before?: unknown; after?: unknown; warnings?: string[] }> {
   const p = obj<Payload>(it.payload);
   try {
+    if (p.kind === "ads_bulk" || p.kind === "ads_action") {
+      const cid = String(it.object_id);
+      let action: AdsAction, value: any, pre: Extract<SpState, { level: "campaign" }> | undefined;
+      if (p.kind === "ads_bulk") {
+        pre = await adsCampaignState(bid, it.advertiser_id, p.ctype, cid);
+        ({ action, value } = adsBulkValue(p.op, pre.c.budget));
+      } else {
+        action = p.action; value = p.value;
+      }
+      const plan = await planAdsAction(bid, it.advertiser_id, p.ctype, cid, action, value, pre);
+      const r = await runWrite({
+        bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: "campaign", objectId: cid, objectName: plan.objectName,
+        action, before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body,
+        verify: (token) => verifyAdsCampaign(token, it.advertiser_id, p.ctype, cid, action), batchId: job.id,
+      });
+      if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);
+      const ok = r.status === "ok" || r.status === "dry_run";
+      return { ok, result: { status: r.status, verified: r.verified }, error: ok ? null : r.message || r.status, auditId: r.auditId,
+        action, before: plan.before, after: plan.after, warnings: plan.warnings };
+    }
     if (p.kind === "gmv_action" || p.kind === "gmv_bulk") {
       const cid = String(it.object_id);
       let action: GmvAction, value: any, pre: CampaignState | null = null;
@@ -364,12 +390,24 @@ export async function undoJob(bid: number, jobId: number, actor: Actor): Promise
   const done = await db.prepare("SELECT id FROM ads_batch_jobs WHERE undo_of = ? AND brand_user_id = ?").get(jobId, bid);
   if (done) throw new Error("Batch ini sudah dibuat asal.");
   const items = await db
-    .prepare("SELECT advertiser_id, object_id, object_name, action, before, after FROM ads_batch_items WHERE job_id = ? AND status = 'success' ORDER BY seq")
-    .all<{ advertiser_id: string; object_id: string; object_name: string | null; action: string; before: unknown; after: unknown }>(jobId);
+    .prepare("SELECT advertiser_id, object_id, object_name, action, before, after, payload FROM ads_batch_items WHERE job_id = ? AND status = 'success' ORDER BY seq")
+    .all<{ advertiser_id: string; object_id: string; object_name: string | null; action: string; before: unknown; after: unknown; payload: unknown }>(jobId);
   const out: NewItem[] = [];
   for (const i of items) {
     const before = obj<Record<string, any>>(i.before) ?? {};
     const after = obj<Record<string, any>>(i.after) ?? {};
+    const pl = obj<Payload>(i.payload);
+    if (pl?.kind === "ads_bulk" || pl?.kind === "ads_action") {
+      const base = { advertiser_id: i.advertiser_id, object_type: "campaign", object_id: i.object_id, object_name: i.object_name };
+      if (i.action === "status" && (before.operation_status === "ENABLE" || before.operation_status === "DISABLE")) {
+        const value = { operation_status: before.operation_status };
+        out.push({ ...base, action: "status", payload: { kind: "ads_action", ctype: pl.ctype, action: "status", value }, before: after, after: value });
+      } else if (i.action === "budget" && before.budget != null) {
+        const value = { budget: Number(before.budget) };
+        out.push({ ...base, action: "budget", payload: { kind: "ads_action", ctype: pl.ctype, action: "budget", value }, before: after, after: value });
+      }
+      continue;
+    }
     if (i.action === "status" && (before.operation_status === "ENABLE" || before.operation_status === "DISABLE")) {
       out.push({ advertiser_id: i.advertiser_id, object_type: "campaign", object_id: i.object_id, object_name: i.object_name, action: "status",
         payload: { kind: "gmv_action", action: "status", value: { operation_status: before.operation_status } },
@@ -555,5 +593,55 @@ export async function createCopyJob(bid: number, actor: Actor, adv: string, plan
     config: { source_id: plan.source.campaign_id, source_name: plan.source.name, new_name: plan.create.campaign_name,
       protect_days: protectDays, protect_until: today.toISOString().slice(0, 10), not_copied: plan.notCopied },
     items,
+  });
+}
+
+/* ── Ads → Campaigns bulk bar (Manual + Smart+, across accounts) ── */
+
+export type AdsBulkItem = { advertiser_id: string; campaign_id: string; ctype: AdsCtype };
+
+/** The single-action planner's (action, value) for one Ads campaign under a bulk op (status / budget only). */
+export function adsBulkValue(op: BulkOp, budgetNow: number | null): { action: AdsAction; value: any } {
+  if (op.kind === "status") return { action: "status", value: { operation_status: op.value } };
+  if (op.kind !== "budget") throw new Error("Tindakan pukal ini tiada untuk kempen Ads.");
+  if (budgetNow == null) throw new Error("Bajet kempen ini ditetapkan di peringkat ad group.");
+  const b = round2(apply(op.mode, budgetNow, op.value));
+  if (!(b > 0)) throw new Error("Bajet baharu mesti lebih daripada 0.");
+  return { action: "budget", value: { budget: b } };
+}
+
+export type AdsPreviewRow = {
+  advertiser_id: string; campaign_id: string; ctype: AdsCtype; name: string; currency: string | null; action: AdsAction | null;
+  before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[]; error: string | null;
+};
+
+/** Plan every campaign fresh with all guards; nothing is written. Errors are per row. */
+export async function previewAdsBulk(bid: number, items: AdsBulkItem[], op: BulkOp): Promise<AdsPreviewRow[]> {
+  const rows: AdsPreviewRow[] = [];
+  for (const x of items) {
+    let name = x.campaign_id, currency: string | null = null;
+    try {
+      const s = await adsCampaignState(bid, x.advertiser_id, x.ctype, x.campaign_id);
+      name = s.c.name; currency = s.currency;
+      const { action, value } = adsBulkValue(op, s.c.budget);
+      const plan = await planAdsAction(bid, x.advertiser_id, x.ctype, x.campaign_id, action, value, s);
+      rows.push({ ...x, name, currency, action, before: plan.before, after: plan.after, warnings: plan.warnings, error: null });
+    } catch (e: any) {
+      rows.push({ ...x, name, currency, action: null, before: null, after: null, warnings: [], error: String(e?.message || e) });
+    }
+  }
+  return rows;
+}
+
+/** The Ads bulk bar's job: one item per campaign (any of the chosen accounts), each re-planned when it runs. */
+export async function createAdsBulkJob(bid: number, actor: Actor, items: (AdsBulkItem & { name: string | null })[], op: BulkOp, title: string): Promise<number> {
+  return createJob(bid, actor, {
+    platform: "smart_plus", kind: "bulk", title,
+    config: { op, accounts: [...new Set(items.map((i) => i.advertiser_id))] },
+    items: items.map((c) => ({
+      advertiser_id: c.advertiser_id, object_type: "campaign", object_id: c.campaign_id, object_name: c.name,
+      action: op.kind === "status" ? "status" : "budget",
+      payload: { kind: "ads_bulk", op, ctype: c.ctype } as Payload,
+    })),
   });
 }

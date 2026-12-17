@@ -55,6 +55,8 @@ export type SpCampaign = {
   /** Campaign budget (budget optimisation on); null = budgets sit on the ad groups. */
   budget: number | null; budget_mode: string | null; cbo: boolean; currency: string;
   modify_time: string | null; today: SpMetric; d7: SpMetric; last_change: SpChange | null;
+  /** TikTok's create_time (UTC, "YYYY-MM-DD HH:MM:SS"); absent in lists cached before it was read. */
+  create_time?: string | null;
 };
 export type SpAccount = { advertiser_id: string; advertiser_name: string; currency: string; per_myr: number | null; error: string | null };
 export type SpPayload = {
@@ -71,15 +73,15 @@ export const addDays = (d: string, n: number) => {
   return t.toISOString().slice(0, 10);
 };
 const obj = <T,>(v: unknown): T => (typeof v === "string" ? JSON.parse(v) : v) as T;
-const num = (v: unknown) => (v == null || v === "" || v === "-" ? 0 : Number(v) || 0);
-const nOrNull = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-const str = (v: unknown) => (v == null ? "" : String(v));
+export const num = (v: unknown) => (v == null || v === "" || v === "-" ? 0 : Number(v) || 0);
+export const nOrNull = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+export const str = (v: unknown) => (v == null ? "" : String(v));
 
-const metric = (spend: number, impressions: number, clicks: number, reach: number, results: number): SpMetric => ({
+export const metric = (spend: number, impressions: number, clicks: number, reach: number, results: number): SpMetric => ({
   spend: Math.round(spend * 100) / 100, impressions, clicks, reach, results,
   cpr: results > 0 ? spend / results : null, ctr: impressions > 0 ? clicks / impressions : null,
 });
-const ZERO = metric(0, 0, 0, 0, 0);
+export const ZERO = metric(0, 0, 0, 0, 0);
 
 /** Review state from TikTok's ad secondary / effective status. */
 export function reviewOf(secondary: string | null, effective?: string | null): SpReview {
@@ -129,8 +131,10 @@ const parseCampaign = (x: any): RawCampaign => {
     campaign_id: str(x.campaign_id), name: str(x.campaign_name) || str(x.campaign_id), objective: str(x.objective_type) || "—",
     status: str(x.operation_status) || "UNKNOWN", secondary_status: x.secondary_status ? str(x.secondary_status) : null,
     budget: cbo ? budget : null, budget_mode: mode, cbo, modify_time: x.modify_time ? str(x.modify_time) : null,
+    create_time: x.create_time ? str(x.create_time) : null,
   };
 };
+export const parseCampaignRaw = parseCampaign;
 const parseAdgroup = (x: any): Omit<SpAdgroup, "today" | "d7"> => ({
   adgroup_id: str(x.adgroup_id), campaign_id: str(x.campaign_id), name: str(x.adgroup_name) || str(x.adgroup_id),
   status: str(x.operation_status) || "UNKNOWN", secondary_status: x.secondary_status ? str(x.secondary_status) : null,
@@ -172,7 +176,7 @@ export const parseAd = (x: any): SpAd => {
   };
 };
 
-async function pages(path: string, token: string, query: Record<string, unknown>, size: number, max: number): Promise<any[]> {
+export async function pages(path: string, token: string, query: Record<string, unknown>, size: number, max: number): Promise<any[]> {
   const out: any[] = [];
   for (let page = 1; page <= max; page++) {
     const d = await ttFetch(path, { token, bigIntSafe: true, query: { ...query, page, page_size: size } });
@@ -185,7 +189,7 @@ async function pages(path: string, token: string, query: Record<string, unknown>
 const REPORT_METRICS = ["spend", "impressions", "clicks", "reach", "result"];
 
 /** Today + 7-day metrics per campaign or ad group of one account (BASIC auction report). */
-async function reportBy(token: string, adv: string, level: "campaign" | "adgroup", today: string) {
+export async function reportBy(token: string, adv: string, level: "campaign" | "adgroup", today: string) {
   const key = level === "campaign" ? "campaign_id" : "adgroup_id";
   const q = (from: string) => ({
     advertiser_id: adv, report_type: "BASIC", service_type: "AUCTION",
@@ -214,7 +218,7 @@ const DEMO_CAMPAIGNS = [
   { obj: "REACH", name: "Reach — Kesedaran Jenama Lembah Klang", budget: 80, status: "ENABLE" },
   { obj: "ENGAGEMENT", name: "Interaksi — Follow & Komen LIVE", budget: null, status: "ENABLE" },
 ];
-function demoMetric(id: string, days: number, on: boolean, objective: string): SpMetric {
+export function demoMetric(id: string, days: number, on: boolean, objective: string): SpMetric {
   if (!on && days === 1) return ZERO;
   const h = hash(id);
   const spend = Math.round((25 + (h % 90)) * days * (on ? 1 : 0.4) * 100) / 100;
@@ -277,6 +281,7 @@ function demoTrees(adv: string, idx: number, today: string): DemoTree[] {
       advertiser_id: adv, campaign_id: cid, name: p.name, objective: p.obj, status: p.status, secondary_status: null,
       budget: p.budget, budget_mode: cbo ? "BUDGET_MODE_DAY" : "BUDGET_MODE_INFINITE", cbo, currency: "MYR",
       modify_time: `${addDays(today, -(i + 2))} 10:1${i}:00`, today: sum("today"), d7: sum("d7"), last_change: null,
+      create_time: `${addDays(today, -(12 + i * 9 + idx * 4))} 01:2${i}:00`,
     };
     return { campaign, adgroups, ads };
   });
@@ -295,7 +300,7 @@ export const getConn = (bid: number): Promise<Conn> =>
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
 
 /** The brand's ad accounts (once each — an account linked to two shops is one account here), TTAM-only ones included. */
-async function smartAccounts(bid: number, demo: boolean): Promise<Omit<SpAccount, "per_myr" | "error">[]> {
+export async function smartAccounts(bid: number, demo: boolean): Promise<Omit<SpAccount, "per_myr" | "error">[]> {
   if (demo) {
     const links = await brandLinks(bid, true);
     const seen = new Map<string, Omit<SpAccount, "per_myr" | "error">>();
@@ -315,7 +320,7 @@ export async function ownsAccount(bid: number, adv: string, demo: boolean): Prom
   return (await smartAccounts(bid, demo)).some((a) => a.advertiser_id === adv);
 }
 
-async function lastChanges(bid: number): Promise<Map<string, SpChange>> {
+export async function lastChanges(bid: number): Promise<Map<string, SpChange>> {
   const rows = await db
     .prepare(
       `SELECT DISTINCT ON (object_id) object_id, action, actor_name, mode,
@@ -429,7 +434,7 @@ export type SpState =
   | { level: "adgroup"; source: "tiktok" | "demo"; currency: string; g: Omit<SpAdgroup, "today" | "d7">; campaign: RawCampaign | null }
   | { level: "ad"; source: "tiktok" | "demo"; currency: string; a: SpAd };
 
-const NO_SCOPE = "Token TikTok ini belum ada kebenaran Smart+ — sila sambung semula akaun iklan TikTok.";
+export const NO_SCOPE = "Token TikTok ini belum ada kebenaran Smart+ — sila sambung semula akaun iklan TikTok.";
 
 async function readCampaign(token: string, adv: string, cid: string): Promise<RawCampaign | null> {
   const d = await ttFetch("/smart_plus/campaign/get/", { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { campaign_ids: [cid] }, page_size: 1 } });
@@ -511,8 +516,8 @@ const ALREADY: Record<SpLevel, [string, string]> = {
 };
 
 /** Validate one action and build its exact request. Throws Error(message) on invalid input (shown to the user). */
-export async function planSmartAction(bid: number, adv: string, level: SpLevel, id: string, action: SpAction, value: any): Promise<SpPlan> {
-  const s = await smartState(bid, adv, level, id);
+export async function planSmartAction(bid: number, adv: string, level: SpLevel, id: string, action: SpAction, value: any, pre?: SpState): Promise<SpPlan> {
+  const s = pre && pre.level === level ? pre : await smartState(bid, adv, level, id);
   const name = nameOf(s);
   const status = statusOf(s);
   if (status === "DELETE") throw new Error("Objek ini sudah dipadam.");

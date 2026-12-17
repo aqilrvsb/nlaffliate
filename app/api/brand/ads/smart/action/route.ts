@@ -5,6 +5,7 @@ import { serverT } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
 import { createProposal, decideAccess } from "@/lib/adsAccess";
 import { SP_ACTIONS, SP_LEVELS, dropSmartCache, planSmartAction, verifySmart, type SpAction, type SpLevel } from "@/lib/adsSmart";
+import { ADS_ACTIONS, planAdsAction, verifyAdsCampaign, type AdsAction, type AdsCtype } from "@/lib/adsCampaigns";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,8 @@ export const maxDuration = 60;
  *   step "preview" — read the object fresh, validate, return before → after, warnings and the exact
  *                    TikTok request. Nothing is written.
  *   step "commit"  — the same plan through lib/adsWrite.ts (dry_run = audited only).
- * Body: { step, advertiser_id, level: campaign|adgroup|ad, object_id, action, value }.
+ * Body: { step, advertiser_id, level: campaign|adgroup|ad, object_id, action, value, ctype? }.
+ * ctype (Ads → Campaigns rows): MANUAL = a regular campaign (/campaign/…), SMART = Smart+; campaign level only.
  */
 export async function POST(req: Request) {
   const t = serverT();
@@ -27,13 +29,17 @@ export async function POST(req: Request) {
   const id = String(b?.object_id ?? "");
   const level = String(b?.level ?? "") as SpLevel;
   const action = String(b?.action ?? "") as SpAction;
+  const ctype: AdsCtype | null = b?.ctype === "MANUAL" ? "MANUAL" : b?.ctype === "SMART" ? "SMART" : null;
   if (!adv || !id || !SP_LEVELS.includes(level) || !SP_ACTIONS.includes(action))
+    return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
+  if (ctype && (level !== "campaign" || !ADS_ACTIONS.includes(action as AdsAction)))
     return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
   const bid = ctx.brandUserId;
 
   let plan;
   try {
-    plan = await planSmartAction(bid, adv, level, id, action, b?.value ?? {});
+    plan = ctype ? await planAdsAction(bid, adv, ctype, id, action as AdsAction, b?.value ?? {})
+      : await planSmartAction(bid, adv, level, id, action, b?.value ?? {});
   } catch (e: any) {
     return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
   }
@@ -59,7 +65,7 @@ export async function POST(req: Request) {
   if (access.decision === "proposal") {
     const pid = await createProposal({
       bid, marketer: { id: me.id, name: me.name }, platform: "smart_plus", advertiserId: adv, objectType: plan.objectType, objectId: id,
-      objectName: plan.objectName, level, action, value: b?.value ?? {}, before: plan.before, after: plan.after, warnings: plan.warnings,
+      objectName: plan.objectName, level: ctype === "MANUAL" ? "manual" : level, action, value: b?.value ?? {}, before: plan.before, after: plan.after, warnings: plan.warnings,
       reason: access.reason, currency: plan.state.currency,
     });
     return NextResponse.json({ result: { status: "proposed", proposal_id: pid }, before: plan.before, after: plan.after, warnings });
@@ -71,7 +77,7 @@ export async function POST(req: Request) {
     advertiserId: adv, objectType: plan.objectType, objectId: id, objectName: plan.objectName,
     action, before: plan.before, after: plan.after, warnings: plan.warnings,
     path: plan.path, body: plan.body,
-    verify: (token) => verifySmart(token, adv, level, id, action),
+    verify: (token) => (ctype ? verifyAdsCampaign(token, adv, ctype, id, action as AdsAction) : verifySmart(token, adv, level, id, action)),
   });
   if (result.status === "ok") await dropSmartCache(bid, adv);
   return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },

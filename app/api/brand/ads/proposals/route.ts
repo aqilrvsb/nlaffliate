@@ -8,6 +8,7 @@ import { planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
 import { dropCampaignCache } from "@/lib/adsControl";
 import { planCreate, verifyCreate } from "@/lib/adsCreate";
 import { dropSmartCache, planSmartAction, verifySmart, type SpAction, type SpLevel } from "@/lib/adsSmart";
+import { planAdsAction, verifyAdsCampaign, type AdsAction } from "@/lib/adsCampaigns";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -84,6 +85,15 @@ async function replan(bid: number, p: Row) {
     };
   }
   const id = String(p.object_id ?? "");
+  if (p.level === "manual") {
+    // A regular (Manual) campaign from Ads → Campaigns.
+    const plan = await planAdsAction(bid, p.advertiser_id, "MANUAL", id, p.action as AdsAction, p.value ?? {});
+    return {
+      before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body, objectName: plan.objectName,
+      currency: plan.state.currency, adv: p.advertiser_id, objectType: "campaign", objectId: id,
+      verify: (token: string) => verifyAdsCampaign(token, p.advertiser_id, "MANUAL", id, p.action as AdsAction), drop: () => dropSmartCache(bid, p.advertiser_id),
+    };
+  }
   const level = (p.level ?? "campaign") as SpLevel;
   const plan = await planSmartAction(bid, p.advertiser_id, level, id, p.action as SpAction, p.value ?? {});
   return {

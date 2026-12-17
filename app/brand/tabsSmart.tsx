@@ -1,19 +1,19 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Info, Loader2, Lock, Pause, Pencil, Play, Plug,
-  RefreshCw, Search, Send, SlidersHorizontal, X, XCircle, Zap,
+  AlertTriangle, CheckCircle2, FlaskConical, Info, Loader2, Lock, Pause, Pencil, Play,
+  Send, SlidersHorizontal, X, XCircle, Zap,
 } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
-import type { SpAccount, SpAd, SpAdgroup, SpCampaign, SpChange, SpDetail, SpMetric, SpPayload, SpReview } from "@/lib/adsSmart";
+import type { SpAd, SpAdgroup, SpCampaign, SpChange, SpDetail, SpMetric, SpPayload, SpReview } from "@/lib/adsSmart";
 import type { SpCreativeExtra } from "@/lib/adsSmartCreative";
-import { Beginner, ErrorBox, Loading, Note, useJson } from "./kit";
-import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, actionLabel, money } from "./tabsAds";
+import { ErrorBox, Loading, useJson } from "./kit";
+import { BeforeAfter, StatusChip, actionLabel, money } from "./tabsAds";
 import { AdCreatives, TtamLink } from "./smartCreatives";
-import { AccessNote, ProposedNote, ProposalsPanel, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
+import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 
 /** The campaign's creative extras (playable videos, identities, forms, per-creative metrics). */
 type Extra = { data: SpCreativeExtra | null; loading: boolean };
@@ -27,14 +27,16 @@ type Extra = { data: SpCreativeExtra | null; loading: boolean };
 
 type Level = "campaign" | "adgroup" | "ad";
 type Action = "status" | "budget" | "rename" | "creative_status" | "appeal";
-type Target = {
+export type Target = {
   adv: string; level: Level; id: string; name: string; action: Action; currency: string;
+  /** Ads → Campaigns rows: MANUAL = regular campaign, SMART = Smart+ (campaign level). Absent = Smart+ drill-down. */
+  ctype?: "MANUAL" | "SMART";
   /** status / creative_status: the change to preview straight away. */
   value?: Record<string, unknown>;
   current?: { budget?: number | null; name?: string; creative?: string };
 };
 
-const OBJECTIVE: Record<string, [string, string]> = {
+export const OBJECTIVE: Record<string, [string, string]> = {
   LEAD_GENERATION: ["Leads", "bg-violet-100 text-violet-800"],
   TRAFFIC: ["Traffic", "bg-sky-100 text-sky-800"],
   ENGAGEMENT: ["Interaksi komuniti", "bg-pink-100 text-pink-800"],
@@ -44,7 +46,7 @@ const OBJECTIVE: Record<string, [string, string]> = {
   APP_PROMOTION: ["Promosi aplikasi", "bg-slate-100 text-slate-700"],
   PRODUCT_SALES: ["Jualan produk", "bg-slate-100 text-slate-700"],
 };
-function ObjectiveChip({ o }: { o: string }) {
+export function ObjectiveChip({ o }: { o: string }) {
   const t = useT();
   const [label, tone] = OBJECTIVE[o] ?? [o, "bg-slate-100 text-slate-700"];
   return <span className={`chip ${tone}`}>{t(label)}</span>;
@@ -66,7 +68,7 @@ function ReviewChip({ r }: { r: SpReview }) {
 const pct = (v: number | null) => (v == null ? "—" : `${fmtNum(v * 100, 2)}%`);
 const rmOf = (n: number, per: number | null, cur: string) => (cur === "MYR" || !per ? null : n / per);
 
-function MetricBlock({ label, m, cur, per }: { label: string; m: SpMetric; cur: string; per: number | null }) {
+export function MetricBlock({ label, m, cur, per }: { label: string; m: SpMetric; cur: string; per: number | null }) {
   const t = useT();
   const rm = rmOf(m.spend, per, cur);
   return (
@@ -79,7 +81,7 @@ function MetricBlock({ label, m, cur, per }: { label: string; m: SpMetric; cur: 
   );
 }
 
-function LastChange({ c }: { c: SpChange | null | undefined }) {
+export function LastChange({ c }: { c: SpChange | null | undefined }) {
   const t = useT();
   if (!c) return null;
   return (
@@ -102,74 +104,9 @@ function StatusButton({ status, can, onClick }: { status: string; can: boolean; 
   );
 }
 
-/* ── Campaign card + its ad groups / ads (loaded when opened) ───── */
+/* ── A Smart+ campaign's ad groups / ads (loaded when opened; Ads → Kempen drawer) ── */
 
-function CampaignCard({ c, acc, can, reloadKey, onAct, onReview }: {
-  c: SpCampaign; acc: SpAccount | undefined; can: boolean; reloadKey: number;
-  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const { beginner } = useContext(Beginner);
-  const [adv, setAdv] = useState(false);
-  const per = acc?.per_myr ?? null;
-  const base = { adv: c.advertiser_id, currency: c.currency };
-  const rename = (
-    <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "campaign", id: c.campaign_id, name: c.name, action: "rename", current: { name: c.name } })}>
-      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
-    </button>
-  );
-  return (
-    <div className="rounded-xl border border-line bg-white/60 p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 basis-64">
-          <p className="pv break-words font-semibold text-ink">{c.name}</p>
-          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
-            <ObjectiveChip o={c.objective} /><StatusChip s={c.status} />
-            <span>ID {c.campaign_id}</span>
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          <StatusButton status={c.status} can={can} onClick={() => onAct({ ...base, level: "campaign", id: c.campaign_id, name: c.name, action: "status",
-            value: { operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" } })} />
-          {c.cbo && (
-            <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "campaign", id: c.campaign_id, name: c.name, action: "budget", current: { budget: c.budget } })}>
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}
-            </button>
-          )}
-          {beginner ? (
-            <button type="button" className={BTN} aria-expanded={adv} onClick={() => setAdv((v) => !v)}>
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${adv ? "rotate-180" : ""}`} aria-hidden="true" />{t("Tetapan lanjutan")}
-            </button>
-          ) : rename}
-        </div>
-      </div>
-      {beginner && adv && <div className="mt-2 flex flex-wrap justify-end gap-1.5 border-t border-line/60 pt-2">{rename}</div>}
-      <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{t("Bajet")}</p>
-          <p className="tabular-nums text-ink">{c.cbo ? money(c.budget, c.currency) : t("Di peringkat ad group")}</p>
-          {c.cbo && c.budget != null && rmOf(c.budget, per, c.currency) != null && <p className="tabular-nums text-muted-fg">≈ {fmtRM(rmOf(c.budget, per, c.currency)!)}</p>}
-        </div>
-        <MetricBlock label={t("Hari ini")} m={c.today} cur={c.currency} per={per} />
-        <MetricBlock label={t("7 hari")} m={c.d7} cur={c.currency} per={per} />
-      </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-col gap-1">
-          <LastChange c={c.last_change} />
-          <TtamLink adv={c.advertiser_id} />
-        </div>
-        <button type="button" className="btn-ghost !px-2.5 !py-1 text-xs" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
-          {open ? t("Sembunyi ad group & iklan") : t("Lihat ad group & iklan")}
-        </button>
-      </div>
-      {open && <CampaignDetail c={c} per={per} can={can} reloadKey={reloadKey} onAct={onAct} onReview={onReview} />}
-    </div>
-  );
-}
-
-function CampaignDetail({ c, per, can, reloadKey, onAct, onReview }: {
+export function CampaignDetail({ c, per, can, reloadKey, onAct, onReview }: {
   c: SpCampaign; per: number | null; can: boolean; reloadKey: number;
   onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
 }) {
@@ -313,7 +250,7 @@ function titleOf(x: Target, t: TFn) {
   return x.level === "campaign" ? t("Nama kempen") : t("Nama ad group");
 }
 
-function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; onDone: () => void }) {
+export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const tx = useText();
   const gateText = useGateText();
@@ -326,8 +263,9 @@ function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; on
   const [budget, setBudget] = useState("");
   const [name, setName] = useState(x.current?.name ?? x.name);
   const [reason, setReason] = useState("");
-  const ids = { advertiser_id: x.adv, level: x.level, object_id: x.id, action: x.action };
-  const instant = x.action === "status" || x.action === "creative_status";
+  const ids = { advertiser_id: x.adv, level: x.level, object_id: x.id, action: x.action, ...(x.ctype ? { ctype: x.ctype } : {}) };
+  // Status switches and an inline budget edit (value given) go straight to the review.
+  const instant = x.action === "status" || x.action === "creative_status" || (x.action === "budget" && x.value?.budget != null);
 
   const preview = useCallback(async (v: Record<string, unknown>) => {
     setBusy(true); setErr("");
@@ -521,7 +459,7 @@ function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; on
 
 /* ── Why rejected (read only) ───────────────────────────────────── */
 
-function ReviewModal({ adv, ad, onClose }: { adv: string; ad: SpAd; onClose: () => void }) {
+export function ReviewModal({ adv, ad, onClose }: { adv: string; ad: SpAd; onClose: () => void }) {
   const t = useT();
   const tx = useText();
   const lang = useLang();
@@ -569,126 +507,3 @@ function ReviewModal({ adv, ad, onClose }: { adv: string; ad: SpAd; onClose: () 
   );
 }
 
-/* ── The tab ────────────────────────────────────────────────────── */
-
-export function RunSmartTab({ goTab }: { goTab: (k: string) => void }) {
-  const t = useT();
-  const tx = useText();
-  const { data, loading, error, reload } = useJson<SpPayload>("/api/brand/ads/smart");
-  const [obj, setObj] = useState("ALL");
-  const [q, setQ] = useState("");
-  const [showAll, setShowAll] = useState(false);
-  const [modal, setModal] = useState<Target | null>(null);
-  const [review, setReview] = useState<{ adv: string; ad: SpAd } | null>(null);
-  const [histKey, setHistKey] = useState(0);
-
-  const objectives = useMemo(() => [...new Set((data?.campaigns ?? []).map((c) => c.objective))], [data]);
-  const { campaigns, hidden } = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    const match = (data?.campaigns ?? []).filter((c) => (obj === "ALL" || c.objective === obj)
-      && (!s || c.name.toLowerCase().includes(s) || c.campaign_id.includes(s)));
-    const recent = match.filter((c) => c.status === "ENABLE" || c.d7.spend > 0);
-    return { campaigns: showAll || s ? match : recent, hidden: showAll || s ? 0 : match.length - recent.length };
-  }, [data, obj, q, showAll]);
-
-  if (loading && !data) return <Loading />;
-  if (error && !data) return <ErrorBox text={error} retry={reload} />;
-  if (!data) return null;
-
-  const can = data.gate.allowed;
-  const locked = !data.demo && !data.scope.ok;
-  return (
-    <div className="space-y-4">
-      <p className="text-sm font-semibold text-muted-fg">{t("Iklan TikTok Ads Manager (Smart+) — Leads, Traffic, Interaksi, Tontonan video, Capaian")}</p>
-      <ModeBanner mode={data.mode} demo={data.demo} />
-      <div className="flex items-start gap-2 rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
-        <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <p>{t("Iklan TTAM di sini ialah kempen Smart+ bukan-Shop. Ia tidak boleh menjual produk TikTok Shop — untuk jualan Shop guna Kempen GMV Max.")}</p>
-      </div>
-      <GateCard gate={data.gate} goTab={goTab} />
-      <ProposalsPanel platform="smart_plus" onChanged={reload} />
-
-      {!data.accounts.length ? (
-        <div className="glass rounded-2xl p-8 text-center">
-          <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-          <p className="font-semibold text-ink">{t("Tiada akaun iklan dipilih")}</p>
-          <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Sambung dan pilih akaun iklan TikTok di tab Sambungan.")}</p>
-          <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}</button>
-        </div>
-      ) : locked ? (
-        <div className="glass rounded-2xl p-6 text-center">
-          <Lock className="mx-auto mb-3 h-8 w-8 text-amber-600" aria-hidden="true" />
-          <p className="font-semibold text-ink">{t("Kempen TTAM belum boleh dibaca")}</p>
-          <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Token TikTok akaun iklan ini dibuat sebelum kebenaran Smart+ diluluskan. Sambung semula akaun iklan TikTok untuk melihat dan mengurus kempen TTAM.")}</p>
-          <div className="flex justify-center"><ReconnectAdsButton /></div>
-          <p className="mt-2 text-xs text-muted-fg">{t("Semua data dan sejarah dikekalkan — hanya token ditukar.")}</p>
-        </div>
-      ) : (
-        <>
-          <div className="glass flex flex-wrap items-center gap-2 rounded-2xl p-3">
-            {objectives.length > 1 && (
-              <div className="flex flex-wrap rounded-xl border border-line bg-white/70 p-0.5" role="group" aria-label={t("Objektif")}>
-                {["ALL", ...objectives].map((k) => (
-                  <button key={k} type="button" aria-pressed={obj === k}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${obj === k ? "bg-primary text-primary-fg" : "text-ink"}`}
-                    onClick={() => setObj(k)}>
-                    {k === "ALL" ? t("Semua") : t(OBJECTIVE[k]?.[0] ?? k)}
-                  </button>
-                ))}
-              </div>
-            )}
-            <label className="relative min-w-0 flex-1 basis-48">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
-              <input className="input !py-1.5 !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Cari kempen atau ID")} aria-label={t("Cari kempen atau ID")} />
-            </label>
-            <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={reload} disabled={loading}>
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
-            </button>
-          </div>
-
-          {(hidden > 0 || showAll) && (
-            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-fg">
-              <span>{showAll ? t("Semua kempen TTAM ditunjukkan.") : t("Ditunjukkan: kempen aktif atau berbelanja dalam 7 hari. {n} kempen lain disembunyikan.", { n: hidden })}</span>
-              <button type="button" className="btn-ghost !px-3 !py-1 text-xs" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? t("Aktif / 7 hari sahaja") : t("Tunjuk {n} kempen lain", { n: hidden })}
-              </button>
-            </div>
-          )}
-
-          {data.accounts.map((a) => {
-            const list = campaigns.filter((c) => c.advertiser_id === a.advertiser_id);
-            const total = data.campaigns.filter((c) => c.advertiser_id === a.advertiser_id).length;
-            if (!total && !a.error) return null;
-            return (
-              <section key={a.advertiser_id} className="glass space-y-3 rounded-2xl p-4">
-                <div>
-                  <p className="pv break-words text-base font-extrabold text-ink">{a.advertiser_name}</p>
-                  <p className="text-xs text-muted-fg">ID {a.advertiser_id} · {a.currency} · {t("{n} kempen TTAM", { n: total })}</p>
-                </div>
-                {a.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{t("Tidak dapat membaca akaun ini")}: {tx(a.error)}</p>}
-                {list.length > 0 && (
-                  <div className="space-y-2">
-                    {list.map((c) => (
-                      <CampaignCard key={c.campaign_id} c={c} acc={a} can={can} reloadKey={histKey}
-                        onAct={setModal} onReview={(adv, ad) => setReview({ adv, ad })} />
-                    ))}
-                  </div>
-                )}
-                {!list.length && total > 0 && <p className="text-sm text-muted-fg">{t("Tiada kempen yang sepadan dengan penapis.")}</p>}
-              </section>
-            );
-          })}
-          {!data.campaigns.length && !data.accounts.some((a) => a.error) && (
-            <div className="glass rounded-2xl p-6 text-center text-sm text-muted-fg">{t("Tiada kempen TTAM dalam akaun iklan yang dipilih.")}</div>
-          )}
-          <Note>{t("Spend, hasil, tera dan klik dari laporan TikTok Ads (BASIC). Hasil ikut objektif kempen (contoh: leads, klik, tontonan). Data dibaca terus dari TikTok dan disimpan sementara 3 minit.")}</Note>
-        </>
-      )}
-
-      <HistorySection reloadKey={histKey} platform="smart_plus" />
-
-      {modal && <SmartModal x={modal} onClose={() => setModal(null)} onDone={() => { reload(); setHistKey((k) => k + 1); }} />}
-      {review && <ReviewModal adv={review.adv} ad={review.ad} onClose={() => setReview(null)} />}
-    </div>
-  );
-}

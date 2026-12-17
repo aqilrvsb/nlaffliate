@@ -807,7 +807,7 @@ function ProductRow({ p, open, onToggle }: { p: RangeOne["products"][number]; op
             </span>
           </span>
         </td>
-        <td className="px-2 py-2 text-xs">{p.status ? t(p.status === "AVAILABLE" || p.status === "ENABLE" ? "Aktif" : p.status === "UNAVAILABLE" ? "Tidak tersedia" : p.status) : "—"}</td>
+        <td className="px-2 py-2 text-xs">{p.status ? <ProductStatus s={p.status} /> : "—"}</td>
         <td className="px-2 py-2 text-right tabular-nums">{fmtRM(p.total.spend)}</td>
         <td className="px-2 py-2 text-right tabular-nums">{fmtNum(p.total.orders)}</td>
         <td className="px-2 py-2 text-right tabular-nums">{c == null ? "—" : fmtRM(c)}</td>
@@ -837,6 +837,15 @@ function ProductRow({ p, open, onToggle }: { p: RangeOne["products"][number]; op
       )}
     </>
   );
+}
+
+/** GMV Max product status: available = promoted by the campaign, excluded = left out of it. */
+function ProductStatus({ s }: { s: string }) {
+  const t = useT();
+  const k = s.toLowerCase();
+  if (k === "available") return <span className="chip bg-emerald-100 text-emerald-800">{t("Dipromosikan")}</span>;
+  if (k === "excluded") return <span className="chip bg-slate-100 text-slate-700">{t("Dikecualikan")}</span>;
+  return <span className="chip bg-slate-100 text-slate-700">{s}</span>;
 }
 
 const KIND_LABEL: Record<string, string> = { VIDEO: "Iklan video", PRODUCT_CARD: "Kad produk", OTHER: "Lain-lain" };
@@ -927,7 +936,7 @@ function TrendChart({ rows, small = false }: { rows: (Sum & { d: string })[]; sm
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: SPEND_C }} />{t("Belanja")} (RM)</span>
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: GMV_C }} />{t("Hasil")} (RM)</span>
       </div>
-      <svg width={w} height={H} role="img" aria-label={t("Trend harian belanja dan hasil")} onMouseMove={move} onMouseLeave={() => setHi(null)} className="block touch-none">
+      <svg width={w} height={H} role="img" aria-label={t("Trend harian belanja dan hasil")} onMouseMove={move} onClick={move} onMouseLeave={() => setHi(null)} className="block">
         {ticks.map((v) => (
           <g key={v}>
             <line x1={pad.l} x2={w - pad.r} y1={y(v)} y2={y(v)} stroke="currentColor" className="text-slate-200" strokeWidth={1} />

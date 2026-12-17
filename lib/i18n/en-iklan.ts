@@ -284,4 +284,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Hari promosi (tetapkan semula pada salinan selepas dicipta)": "Promotion days (set them again on the copy after it is created)",
   "Semua produk kini digunakan oleh kempen sumber — kempen sumber dijeda dahulu sebelum salinan dicipta.": "All products are used by the source campaign now — it is paused before the copy is created.",
   "Produk ini kini digunakan oleh kempen sumber — kempen sumber dijeda dahulu sebelum salinan dicipta.": "These products are used by the source campaign now — it is paused before the copy is created.",
+  "Dipromosikan": "Promoted",
+  "Dikecualikan": "Excluded",
+  "ID Akaun Iklan": "Ad Account ID",
+  "{n} dilangkau": "{n} skipped",
 };

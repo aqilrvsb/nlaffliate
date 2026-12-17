@@ -531,7 +531,7 @@ function RuleExecPanel() {
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <select className={sel} disabled aria-label={t("Pilih peraturan")}><option>{t("Pilih peraturan")}</option></select>
-        <input className={sel} value={f.adv} onChange={set("adv")} placeholder={t("Tapis ikut ID Akaun Iklan")} inputMode="numeric" />
+        <input className={sel} value={f.adv} onChange={set("adv")} placeholder={t("ID Akaun Iklan")} aria-label={t("Tapis ikut ID Akaun Iklan")} title={t("Tapis ikut ID Akaun Iklan")} inputMode="numeric" />
         <select className={sel} value={f.scope} onChange={(e) => setF((x) => ({ ...x, scope: e.target.value, action: "" }))} aria-label={t("Skop")}>
           <option value="">{t("Semua skop")}</option>
           {GMV_RULE_SCOPES.map((s) => <option key={s.key} value={s.key}>{t(s.label)}</option>)}
@@ -734,7 +734,11 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
   }, [onKey]);
   const title = t("Tugasan #{id}", { id });
   const j = data?.job;
-  const pct = j && j.total ? Math.round(((j.done + j.failed) / j.total) * 100) : 0;
+  // Finished = anything no longer pending / processing (skipped and cancelled items count as finished).
+  const items = data?.items ?? [];
+  const finished = items.filter((i) => i.status !== "pending" && i.status !== "processing").length;
+  const skipped = items.filter((i) => i.status === "skipped" || i.status === "cancelled").length;
+  const pct = items.length ? Math.round((finished / items.length) * 100) : 0;
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
@@ -760,7 +764,9 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
                 <div className={`h-full rounded-full ${j.failed ? "bg-amber-500" : "bg-primary"}`} style={{ width: `${pct}%` }} />
               </div>
-              <span className="shrink-0 tabular-nums text-muted-fg">{t("{d} siap · {f} gagal · {n} jumlah", { d: j.done, f: j.failed, n: j.total })}</span>
+              <span className="shrink-0 tabular-nums text-muted-fg">
+                {t("{d} siap · {f} gagal · {n} jumlah", { d: j.done, f: j.failed, n: j.total })}{skipped > 0 && ` · ${t("{n} dilangkau", { n: skipped })}`}
+              </span>
             </div>
             {j.mode === "dry_run" && (
               <p className="text-xs text-amber-900">{t("Mod ujian (dry run): tiada perubahan dihantar ke TikTok. Setiap item hanya direkod dalam log audit.")}</p>
@@ -814,7 +820,7 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
               {i.warnings?.length ? (
                 <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-amber-900">{i.warnings.map((w) => <li key={w}>{tx(w)}</li>)}</ul>
               ) : null}
-              {i.error && <p className="mt-2 text-xs text-red-700">{tx(i.error)}</p>}
+              {i.error && <p className={`mt-2 text-xs ${i.status === "failed" ? "text-red-700" : "text-muted-fg"}`}>{tx(i.error)}</p>}
               <p className="mt-1 text-xs text-muted-fg">
                 {i.finished_at ?? ""}{i.attempts > 1 && ` · ${t("cubaan {n}", { n: i.attempts })}`}
                 {i.audit_id != null && ` · audit #${i.audit_id}`}

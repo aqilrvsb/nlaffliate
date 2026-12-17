@@ -35,6 +35,7 @@ import { GmvBatchTab } from "./gmvBatchPage";
 import { AdsControlBlock } from "./adsControlBlock";
 import { TtamLinksBlock } from "./ttamLinks";
 import { AdsCampaignsTab } from "./adsCampaigns";
+import { AdsCreateTab } from "./adsCreatePage";
 import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
@@ -181,7 +182,7 @@ const TITLES: Record<string, string> = {
   "kedai-video": "Video Kedai · organik + iklan",
   ttam: "Laporan TTAM",
   // IKLAN: the same item name sits in two groups, so the page title names the group.
-  "run-smart": "Kempen TTAM", "ads-create": "Cipta Iklan TTAM", "ads-batch": "Batch Cipta Iklan TTAM",
+  "run-smart": "Kempen TTAM", "ads-create": "Cipta Iklan", "ads-batch": "Batch Cipta Iklan TTAM",
   "ads-copy": "Salin Iklan TTAM", "ads-rules": "Peraturan Auto Iklan TTAM", "ads-log": "Log Aktiviti Iklan TTAM",
   "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM",
   "run-gmv": "Kempen GMV Max", "gmv-reports": "Laporan GMV Max", "gmv-create": "Cipta Kempen GMV Max",
@@ -523,6 +524,7 @@ export default function BrandShell({
           {active.key === "gmv-create" && <GmvCreateTab goTab={goTab} />}
           {active.key === "gmv-batch" && <GmvBatchTab goTab={goTab} />}
           {active.key === "run-smart" && <AdsCampaignsTab goTab={goTab} />}
+          {active.key === "ads-create" && <AdsCreateTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}

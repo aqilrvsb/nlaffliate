@@ -364,7 +364,6 @@ export function ScopeEmpty({ stores = true }: { stores?: boolean }) {
 /* ── Pages of a later phase ─────────────────────────────────────── */
 
 const NEXT: Record<string, { phase: string; text: string; alt?: { label: string; tab: string } }> = {
-  "ads-create": { phase: "P3", text: "Wizard cipta iklan TTAM: kempen, kumpulan iklan dan kreatif." },
   "ads-batch": { phase: "P3", text: "Cipta banyak iklan TTAM sekali gus." },
   "ads-copy": { phase: "P3", text: "Salin kempen, kumpulan iklan atau iklan TTAM ke akaun iklan lain." },
   "ads-rules": { phase: "P3", text: "Peraturan automatik untuk kempen, kumpulan iklan dan iklan TTAM." },

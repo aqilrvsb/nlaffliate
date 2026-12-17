@@ -23,7 +23,8 @@ function shape(v: any, depth = 0): any {
  * Admin only, READ only: runs the GMV Max / Smart+ / balance read endpoints once with a brand's
  * stored ads token and reports per endpoint ok / TikTok code + message + the response SHAPE (keys
  * only), to see which reads the token's scopes allow. ?brand=112[&values=1 for the first
- * campaign's own fields: name / status / budget / ROI only]. Auth: admin session or the cron secret.
+ * campaign's own fields: name / status / budget / ROI only]. &set=create[&bc=<BC id>]: account state, identities,
+ * Spark posts, pixels and (with bc) balance reads for a first TTAM ad. Auth: admin session or the cron secret.
  */
 export async function GET(req: Request) {
   // Admin session, or the cron secret (server-side checks from the ops scripts).
@@ -68,6 +69,52 @@ export async function GET(req: Request) {
       return null;
     }
   };
+
+  // ?set=create: what a first TTAM ad needs (account state, identities, Spark posts, pixels, balance reads). READ only.
+  if (url.searchParams.get("set") === "create") {
+    const bc = /^\d{5,25}$/.test(url.searchParams.get("bc") ?? "") ? String(url.searchParams.get("bc")) : null;
+    const vals: Record<string, unknown> = {};
+    await withTtContext(bid, "ui", 55_000, async () => {
+      const info = await run("advertiser_info", "/advertiser/info/", {
+        advertiser_ids: [adv], fields: ["advertiser_id", "name", "currency", "timezone", "status", "balance", "create_time", "owner_bc_id", "role"],
+      });
+      const i0 = info?.list?.[0];
+      if (i0) vals.account = { name: i0.name, status: i0.status, balance: i0.balance, currency: i0.currency, timezone: i0.timezone,
+        create_time: i0.create_time, owner_bc_id: i0.owner_bc_id ?? null, role: i0.role ?? null };
+      const sp = await run("advertiser_special", "/advertiser/info/", { advertiser_ids: [adv], fields: ["can_use_custom_identity", "ads_only_mode"] });
+      const s0 = sp?.list?.[0];
+      if (s0) vals.special = { can_use_custom_identity: s0.can_use_custom_identity ?? null, ads_only_mode: s0.ads_only_mode ?? null };
+      const ids: unknown[] = [];
+      for (const type of ["CUSTOMIZED_USER", "AUTH_CODE", "TT_USER", "BC_AUTH_TT"]) {
+        if (type === "BC_AUTH_TT" && !bc) continue;
+        const d = await run(`identity_${type}`, "/identity/get/", {
+          advertiser_id: adv, identity_type: type, page_size: 100, ...(type === "BC_AUTH_TT" ? { identity_authorized_bc_id: bc } : {}),
+        });
+        for (const x of (d?.identity_list ?? []))
+          ids.push({ type, identity_id: x.identity_id, display_name: x.display_name ?? null, username: x.username ?? null,
+            can_pull_video: x.can_pull_video ?? null, can_push_video: x.can_push_video ?? null, available_status: x.available_status ?? null });
+      }
+      vals.identities = ids;
+      const tv = await run("tt_video_list", "/tt_video/list/", { advertiser_id: adv, page_size: 20 });
+      vals.spark_posts = (tv?.list ?? tv?.videos ?? []).map((v: any) => ({
+        item_id: v.item_id ?? v.video_info?.item_id ?? null, status: v.status ?? null,
+        auth_start: v.auth_info?.auth_start_time ?? null, auth_end: v.auth_info?.auth_end_time ?? null,
+        ad_auth_status: v.auth_info?.ad_auth_status ?? null, account: v.user_info?.identity ?? v.user_info?.display_name ?? null,
+      }));
+      const px = await run("pixel_list", "/pixel/list/", { advertiser_id: adv, page_size: 20 });
+      vals.pixels = (px?.pixels ?? px?.list ?? []).map((x: any) => ({ pixel_id: x.pixel_id, name: x.pixel_name ?? x.name ?? null, status: x.activity_status ?? x.pixel_status ?? null }));
+      if (bc) {
+        const ab = await run("advertiser_balance_get", "/advertiser/balance/get/", { bc_id: bc, page_size: 10 });
+        vals.advertiser_balance = (ab?.advertiser_account_list ?? ab?.list ?? [])
+          .filter((x: any) => String(x.advertiser_id) === adv)
+          .map((x: any) => ({ cash: x.account_balance ?? x.cash_balance ?? null, valid: x.valid_account_balance ?? null, grant: x.grant_balance ?? null,
+            currency: x.currency ?? null, budget_mode: x.budget_mode ?? null, budget: x.budget ?? null }));
+        const bb = await run("bc_balance_get", "/bc/balance/get/", { bc_id: bc });
+        if (bb) vals.bc_balance = { cash: bb.cash_balance ?? null, grant: bb.grant_balance ?? null, currency: bb.currency ?? null };
+      }
+    });
+    return NextResponse.json({ ...out, values: vals });
+  }
 
   await withTtContext(bid, "ui", 50_000, async () => {
     await run("advertiser_info", "/advertiser/info/", {

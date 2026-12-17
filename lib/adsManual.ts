@@ -8,6 +8,7 @@ import {
 } from "@/lib/adsSmart";
 import { demoManual, gmvIds, readManual, toMyt, type AdsCampaign, type RawManual } from "@/lib/adsCampaigns";
 import { CTAS, adUpdate, adgroupUpdate, cleanAdText, cleanLanding, cleanName, demoAdRaw, demoAdgroupRaw, verifyEdit, type AdChange, type Expect } from "@/lib/adsManualEdit";
+import { dailyBudgetError, lifetimeBudgetError, scheduleDays } from "@/lib/adsBudgetMin";
 import {
   BASE_METRICS, BUNDLE_TTL_MIN, FULL_METRICS, PREVIEW_TTL_MIN, demoExtra, httpsOrNull, metricRow,
   readForms, readIdentities, readImages, readVideos, type SpCreativeExtra, type SpCrMetric,
@@ -401,6 +402,11 @@ export async function planManualAction(bid: number, adv: string, level: ManualLe
     const nb = Math.round(b * 100) / 100;
     if (Math.abs(nb - cur) < 0.005) throw new Error("Bajet sama seperti sekarang.");
     const lifetime = /TOTAL/i.test(s.g.budget_mode ?? "");
+    const ccy = s.currency || "MYR";
+    const low = lifetime
+      ? lifetimeBudgetError(ccy, nb, scheduleDays(s.raw?.schedule_start_time, s.raw?.schedule_end_time))
+      : dailyBudgetError(ccy, nb);
+    if (low) throw new Error(low);
     if (nb > cur * 2) warnings.push("Bajet dinaikkan lebih daripada 2× — pastikan baki akaun mencukupi.");
     if (nb > cur * 1.5 || nb < cur * 0.5) warnings.push("Perubahan bajet yang besar boleh mengganggu fasa pembelajaran iklan.");
     const m = { budget_mode: s.g.budget_mode };

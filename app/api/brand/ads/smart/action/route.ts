@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
-import { serverT } from "@/lib/i18nServer";
+import { serverT, serverText } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
 import { createProposal, decideAccess } from "@/lib/adsAccess";
 import { SP_ACTIONS, SP_LEVELS, dropSmartCache, planSmartAction, verifySmart, type SpAction, type SpLevel } from "@/lib/adsSmart";
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       : ctype ? await planAdsAction(bid, adv, ctype, id, action as AdsAction, b?.value ?? {})
       : await planSmartAction(bid, adv, level, id, action, b?.value ?? {});
   } catch (e: any) {
-    return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
+    return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
 
   const st = plan.state;

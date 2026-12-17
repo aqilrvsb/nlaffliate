@@ -6,7 +6,7 @@ import { newRequestId } from "@/lib/adsCreate";
 import { readManual } from "@/lib/adsCampaigns";
 import { parseManualAd, parseManualAdgroup, readAdRaw, readAdgroupRaw } from "@/lib/adsManual";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
-import { rateMap } from "@/lib/fx";
+import { type MinBudget, dailyBudgetError, minDailyBudget } from "@/lib/adsBudgetMin";
 
 /**
  * IKLAN → Ads → Campaigns → "Cipta kempen": a regular (Manual) TikTok Ads Manager campaign built in-app, so nobody
@@ -41,10 +41,9 @@ export type TtamIdentity = {
 export type TtamPost = { item_id: string; text: string; poster: string | null; duration: number | null; ad_auth: string | null };
 export type TtamContext = {
   source: "demo" | "tiktok"; advertiser_name: string | null; currency: string; identities: TtamIdentity[]; error: string | null;
-  /** The daily budget must be MORE than this (TikTok: USD 20 or the same in the account's currency); null = no rate to convert. */
+  /** TikTok's ad group daily minimum in the account's own currency (20.00 passes); null = currency not verified, no block. */
   min_budget: MinBudget | null;
 };
-export type MinBudget = { amount: number; approx: boolean };
 
 export type TtamCreateValue = {
   advertiser_id: string;
@@ -169,30 +168,6 @@ async function readIdentityList(token: string, adv: string): Promise<TtamIdentit
   return out;
 }
 
-/**
- * TikTok refuses an ad group whose daily budget is not MORE than USD 20 (or the same in the account's currency).
- * The brand's fixed USD rate (Profile → Currency Convert) converts it; without one, ≈ RM4.50 per USD (marked anggaran,
- * kept on the high side so a budget that passes here is not refused at the ad group step).
- */
-const USD_MIN = 20;
-const MYR_PER_USD_FALLBACK = 4.5;
-export async function minDailyBudget(bid: number, cur: string): Promise<MinBudget | null> {
-  if (cur === "USD") return { amount: USD_MIN, approx: false };
-  const rates = await rateMap(bid); // units of a currency per 1 MYR
-  const usd = rates.get("USD");
-  const myrPerUsd = usd && usd > 0 ? 1 / usd : MYR_PER_USD_FALLBACK;
-  const perMyr = cur === "MYR" ? 1 : rates.get(cur);
-  if (!perMyr || !(perMyr > 0)) return null;
-  return { amount: Math.ceil(USD_MIN * myrPerUsd * perMyr * 100) / 100, approx: !(usd && usd > 0) };
-}
-const fmtAmount = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-function budgetTooLow(cur: string, m: MinBudget) {
-  if (cur === "USD") return "Bajet harian ad group mesti melebihi USD 20 (minimum TikTok).";
-  return m.approx
-    ? `Bajet harian ad group mesti melebihi ${cur} ${fmtAmount(m.amount)} (anggaran setara USD 20, minimum TikTok).`
-    : `Bajet harian ad group mesti melebihi ${cur} ${fmtAmount(m.amount)} (setara USD 20, minimum TikTok).`;
-}
-
 /** The dialog's first read: account, currency and the identities that can run a Spark Ad. */
 export async function ttamCreateContext(bid: number, adv: string): Promise<TtamContext | null> {
   const conn = await getConn(bid);
@@ -200,7 +175,7 @@ export async function ttamCreateContext(bid: number, adv: string): Promise<TtamC
   const demo = !!conn.demo;
   const acc = (await smartAccounts(bid, demo)).find((a) => a.advertiser_id === adv);
   if (!acc) return null;
-  const base = { advertiser_name: acc.advertiser_name ?? null, currency: acc.currency, min_budget: await minDailyBudget(bid, acc.currency || "MYR") };
+  const base = { advertiser_name: acc.advertiser_name ?? null, currency: acc.currency, min_budget: minDailyBudget(acc.currency || "MYR") };
   if (demo) return { source: "demo", ...base, identities: DEMO_IDS, error: null };
   const key = `${adv}:spi:ids`;
   const hit = await cacheGet<TtamIdentity[]>(bid, key, IDS_TTL_MIN);
@@ -282,8 +257,9 @@ export async function planTtamCreate(bid: number, raw: any, opts: { check?: bool
   const acc = (await smartAccounts(bid, demo)).find((a) => a.advertiser_id === v.advertiser_id);
   if (!acc) throw new Error("Akaun iklan ini bukan milik brand ini.");
   const cur = acc.currency || "MYR";
-  const minBudget = await minDailyBudget(bid, cur);
-  if (minBudget && v.budget <= minBudget.amount) throw new Error(budgetTooLow(cur, minBudget));
+  const minBudget = minDailyBudget(cur);
+  const low = dailyBudgetError(cur, v.budget);
+  if (low) throw new Error(low);
   if (!demo && !conn.access_token_enc) throw new Error(NO_SCOPE);
 
   if (opts.check) {
@@ -313,7 +289,8 @@ export async function planTtamCreate(bid: number, raw: any, opts: { check?: bool
     "Kempen dicipta dalam keadaan dijeda dahulu, kemudian ad group dan iklan di bawahnya. Jika mana-mana langkah gagal, rantai berhenti dan kempen kekal dijeda — tiada belanja.",
   ];
   if (!minBudget)
-    warnings.push("TikTok menetapkan bajet harian minimum untuk ad group (melebihi USD 20 sehari, atau nilai setara dalam mata wang akaun). Jika bajet terlalu rendah, TikTok menolak langkah ad group dan kempen kosong itu kekal dijeda.");
+    warnings.push("TikTok menetapkan bajet harian minimum ad group dalam mata wang akaun ini. Jika bajet terlalu rendah, TikTok menolak langkah ad group (mesej TikTok dipaparkan) dan kempen kosong itu kekal dijeda.");
+  warnings.push("TikTok boleh belanja sehingga 125% bajet harian pada hari tertentu, tetapi purata = bajet harian dan maks 7× seminggu.");
   warnings.push(v.start_now
     ? "Iklan mula berbelanja sebaik semua langkah berjaya dan TikTok meluluskan iklan."
     : "Kempen kekal dijeda selepas dicipta — hidupkan di senarai Kempen bila sedia.");

@@ -540,12 +540,10 @@ export const EN_IKLAN: Record<string, string> = {
   "Identiti Business Center tiada ID Business Center.": "The Business Center identity has no Business Center ID.",
   "Pilih siaran TikTok untuk iklan.": "Choose the TikTok post for the ad.",
   "Identiti ini tiada dalam akaun iklan ini.": "This identity is not in this ad account.",
-  "Bajet harian ad group mesti melebihi USD 20 (minimum TikTok).": "The ad group daily budget must be more than USD 20 (TikTok minimum).",
   "Akaun TikTok ini tidak membenarkan siarannya digunakan untuk iklan.": "This TikTok account does not allow its posts to be used in ads.",
   "Siaran ini tidak dijumpai di bawah akaun TikTok yang dipilih — pilih semula siaran.": "This post was not found under the chosen TikTok account — pick the post again.",
   "Nama kempen ini sudah digunakan dalam akaun iklan ini — pilih nama lain.": "This campaign name is already used in this ad account — choose another name.",
   "Kempen dicipta dalam keadaan dijeda dahulu, kemudian ad group dan iklan di bawahnya. Jika mana-mana langkah gagal, rantai berhenti dan kempen kekal dijeda — tiada belanja.": "The campaign is created paused first, then the ad group and ad under it. If any step fails, the chain stops and the campaign stays paused — no spend.",
-  "TikTok menetapkan bajet harian minimum untuk ad group (melebihi USD 20 sehari, atau nilai setara dalam mata wang akaun). Jika bajet terlalu rendah, TikTok menolak langkah ad group dan kempen kosong itu kekal dijeda.": "TikTok sets a minimum ad group daily budget (more than USD 20 a day, or the equivalent in the account currency). If the budget is too low, TikTok rejects the ad group step and the empty campaign stays paused.",
   "Iklan mula berbelanja sebaik semua langkah berjaya dan TikTok meluluskan iklan.": "The ad starts spending as soon as every step succeeds and TikTok approves the ad.",
   "Kempen kekal dijeda selepas dicipta — hidupkan di senarai Kempen bila sedia.": "The campaign stays paused after it is created — turn it on in the Campaigns list when ready.",
   "TikTok menyemak setiap iklan baharu (biasanya dalam 24 jam) sebelum ia ditayang.": "TikTok reviews every new ad (usually within 24 hours) before it runs.",
@@ -563,7 +561,6 @@ export const EN_IKLAN: Record<string, string> = {
   "2. Ad group": "2. Ad group",
   "3. Iklan": "3. Ad",
   "Kempen Manual · Tontonan video · Iklan Spark dari siaran TikTok": "Manual campaign · Video views · Spark Ad from a TikTok post",
-  "Minimum TikTok: melebihi USD 20 sehari (atau nilai setara).": "TikTok minimum: more than USD 20 a day (or the equivalent).",
   "Tontonan 6 saat": "6-second views",
   "Tontonan 15 saat": "15-second views",
   "Wanita": "Female",
@@ -587,9 +584,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Sahkan (mod ujian)": "Confirm (test mode)",
   "Siaran TikTok": "TikTok post",
   // IKLAN → Cipta kempen: minimum daily budget
-  "Minimum TikTok: melebihi {c} {n} sehari (anggaran setara USD 20).": "TikTok minimum: more than {c} {n} a day (about USD 20).",
-  "Minimum TikTok: melebihi {c} {n} sehari (setara USD 20).": "TikTok minimum: more than {c} {n} a day (USD 20 equivalent).",
-  "Bajet ini di bawah minimum TikTok — ad group akan ditolak.": "This budget is below TikTok's minimum — the ad group would be refused.",
   // IKLAN → Ads → Campaigns → Manual drill-down: name, ad text / CTA / landing, appeal (1b)
   "Dinamik (dipilih TikTok)": "Dynamic (chosen by TikTok)",
   "Edit iklan": "Edit ad",
@@ -634,4 +628,11 @@ export const EN_IKLAN: Record<string, string> = {
   // IKLAN → Smart+ ad name
   "TikTok menyemak semula seluruh tetapan iklan setiap kali ia dikemas kini — jika ada tetapan lama yang tidak sah lagi (contohnya siaran Spark yang sudah tiada), TikTok menolak perubahan ini dan menyatakan sebabnya.": "TikTok re-checks all of the ad's settings on every update — if an old setting is no longer valid (for example a Spark post that is gone), TikTok refuses this change and says why.",
   "OK (dicuba semula sekali selepas kod 41021)": "OK (retried once after code 41021)",
+  "Minimum TikTok: {m} sehari.": "TikTok minimum: {m} a day.",
+  "TikTok menetapkan bajet harian minimum dalam mata wang akaun ini — jika terlalu rendah, mesej TikTok dipaparkan.": "TikTok sets a minimum daily budget in this account's currency — if the budget is too low, TikTok's own message is shown.",
+  "Bajet minimum TikTok ialah {m} sehari.": "TikTok's minimum budget is {m} a day.",
+  "TikTok boleh belanja sehingga 125% bajet pada hari tertentu ({b} → maks {x}), tetapi purata = bajet harian dan maks 7× seminggu.": "TikTok may spend up to 125% of the budget on some days ({b} → max {x}), but the average = the daily budget and at most 7× in a week.",
+  "TikTok boleh belanja sehingga 125% bajet pada hari tertentu, tetapi purata = bajet harian dan maks 7× seminggu.": "TikTok may spend up to 125% of the budget on some days, but the average = the daily budget and at most 7× in a week.",
+  "TikTok menetapkan bajet harian minimum ad group dalam mata wang akaun ini. Jika bajet terlalu rendah, TikTok menolak langkah ad group (mesej TikTok dipaparkan) dan kempen kosong itu kekal dijeda.": "TikTok sets a minimum ad group daily budget in this account's currency. If the budget is too low, TikTok rejects the ad group step (TikTok's message is shown) and the empty campaign stays paused.",
+  "TikTok boleh belanja sehingga 125% bajet harian pada hari tertentu, tetapi purata = bajet harian dan maks 7× seminggu.": "TikTok may spend up to 125% of the daily budget on some days, but the average = the daily budget and at most 7× in a week.",
 };

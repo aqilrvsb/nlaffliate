@@ -15,7 +15,7 @@ import { BeforeAfter, ModeBanner, money } from "./tabsAds";
 
 type Ctx = {
   source: "demo" | "tiktok"; advertiser_name: string | null; currency: string; identities: TtamIdentity[]; error: string | null;
-  gate: Gate; rid: { campaign: string; adgroup: string }; min_budget: { amount: number; approx: boolean } | null;
+  gate: Gate; rid: { campaign: string; adgroup: string }; min_budget: { amount: number; currency: string } | null;
 };
 type Preview = {
   after: Record<string, unknown>; warnings: string[]; access: { decision: string; reason: string | null }; gate: Gate;
@@ -68,6 +68,8 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
   const ident = c?.identities.find((i) => `${i.identity_type}:${i.identity_id}` === identKey) ?? null;
   const cur = c?.currency ?? accounts.find((a) => a.id === adv)?.currency ?? "MYR";
   const minB = c?.min_budget ?? null;
+  const budgetNum = Number(budget.replace(",", "."));
+  const spendBase = budgetNum > 0 && Number.isFinite(budgetNum) ? budgetNum : minB?.amount ?? 0;
 
   // A new account → start the form's account-specific parts again.
   useEffect(() => { setIdentKey(""); setPosts([]); setPost(null); setPreview(null); setErr(""); }, [adv]);
@@ -171,12 +173,15 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
                   <input className="input min-h-[40px] !py-1.5 text-sm tabular-nums" inputMode="decimal" placeholder="100" value={budget}
                     onChange={(e) => setBudget(e.target.value.replace(/[^\d.,]/g, ""))} />
                   <span className="font-normal">{minB
-                    ? t(minB.approx ? "Minimum TikTok: melebihi {c} {n} sehari (anggaran setara USD 20)." : "Minimum TikTok: melebihi {c} {n} sehari (setara USD 20).",
-                      { c: cur, n: minB.amount.toLocaleString("en-US", { maximumFractionDigits: 2 }) })
-                    : t("Minimum TikTok: melebihi USD 20 sehari (atau nilai setara).")}</span>
-                  {minB && Number(budget.replace(",", ".")) > 0 && Number(budget.replace(",", ".")) <= minB.amount && (
-                    <span className="font-semibold text-red-700">{t("Bajet ini di bawah minimum TikTok — ad group akan ditolak.")}</span>
+                    ? t("Minimum TikTok: {m} sehari.", { m: money(minB.amount, cur) })
+                    : t("TikTok menetapkan bajet harian minimum dalam mata wang akaun ini — jika terlalu rendah, mesej TikTok dipaparkan.")}</span>
+                  {minB && budgetNum > 0 && budgetNum < minB.amount && (
+                    <span className="font-semibold text-red-700">{t("Bajet minimum TikTok ialah {m} sehari.", { m: money(minB.amount, cur) })}</span>
                   )}
+                  <span className="font-normal text-muted-fg">{spendBase > 0
+                    ? t("TikTok boleh belanja sehingga 125% bajet pada hari tertentu ({b} → maks {x}), tetapi purata = bajet harian dan maks 7× seminggu.",
+                      { b: money(spendBase, cur), x: money(spendBase * 1.25, cur) })
+                    : t("TikTok boleh belanja sehingga 125% bajet pada hari tertentu, tetapi purata = bajet harian dan maks 7× seminggu.")}</span>
                 </label>
                 <div className={lab}>
                   {t("Matlamat")}

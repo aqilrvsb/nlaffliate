@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { MARKETER_ADS_ACCESS, getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
-import { serverT } from "@/lib/i18nServer";
+import { serverT, serverText } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
 import { planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
 import { dropCampaignCache } from "@/lib/adsControl";
@@ -148,7 +148,7 @@ export async function POST(req: Request) {
   try {
     plan = await replan(bid, p);
   } catch (e: any) {
-    return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
+    return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
   const gate = await writeGate(bid, p.platform);
   const warnings = plan.warnings.map((w) => t(w));

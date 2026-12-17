@@ -249,8 +249,8 @@ const ADS_STEP_LABELS: [string, string][] = [
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   // Cipta kempen: minimum ad group daily budget (lib/adsTtamCreate.ts)
-  [/^Bajet harian ad group mesti melebihi (\S+) (\S+) \(anggaran setara USD 20, minimum TikTok\)\.$/, "The ad group daily budget must be more than $1 $2 (about USD 20, TikTok's minimum)."],
-  [/^Bajet harian ad group mesti melebihi (\S+) (\S+) \(setara USD 20, minimum TikTok\)\.$/, "The ad group daily budget must be more than $1 $2 (USD 20 equivalent, TikTok's minimum)."],
+  [/^Bajet minimum TikTok ialah (.+) sehari\.$/, "TikTok's minimum budget is $1 a day."],
+  [/^Bajet sepanjang hayat minimum TikTok untuk (\d+) hari ialah (.+) \((.+) × (\d+)\)\.$/, "TikTok's minimum lifetime budget for $1 days is $2 ($3 × $4)."],
   // Auto Rules: Copy & Rebuild protection days (lib/adsRuleEngine.ts)
   [/^Hari perlindungan Salin & Bina Semula sehingga (\S+)\.$/, "Copy & Rebuild protection days until $1."],
   // Copy & Rebuild protection days (lib/adsBatch.ts)

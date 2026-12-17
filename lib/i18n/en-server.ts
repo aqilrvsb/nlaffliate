@@ -248,6 +248,26 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  // Salin Iklan (lib/adsCopy.ts) — "<account> · <campaign> · <message>"; each part translates on its own
+  [/^Maksimum (\d+) kempen sekali gus\.$/, "Up to $1 campaigns at once."],
+  [/^Maksimum (\d+) akaun sasaran\.$/, "Up to $1 target accounts."],
+  [/^Maksimum (\d+) salinan sekali gus \(sekarang (\d+)\)\.$/, "Up to $1 copies at once (now $2)."],
+  [/^Maksimum (\d+) ad group\.$/, "Up to $1 ad groups."],
+  [/^Mata wang (\S+) — hanya akaun (\S+) boleh menerima salinan\.$/, "Currency $1 — only $2 accounts can receive copies."],
+  [/^Terlalu banyak langkah \((\d+)\) — kurangkan kempen, akaun atau salinan \(maksimum (\d+)\)\.$/, "Too many steps ($1) — use fewer campaigns, accounts or copies (max $2)."],
+  [/^Kempen ini ada (\d+) ad group — maksimum (\d+)\.$/, "This campaign has $1 ad groups — max $2."],
+  [/^Ad group "(.+)" ada (\d+) iklan — maksimum (\d+)\.$/, "Ad group \"$1\" has $2 ads — max $3."],
+  [/^Ad group "(.+)" tiada bajet sendiri — salin ke kempen CBO atau Kempen baharu\.$/, "Ad group \"$1\" has no budget of its own — copy it into a CBO campaign or a New campaign."],
+  [/^Ad group "(.+)" guna bajet sepanjang hayat — jadual tersuai perlukan tarikh tamat\.$/, "Ad group \"$1\" uses a lifetime budget — a custom schedule needs an end date."],
+  [/^Jadual ad group "(.+)" sudah tamat — guna Salin Tersuai dengan jadual sendiri\.$/, "Ad group \"$1\"'s schedule has ended — use Custom Copy with its own schedule."],
+  [/^Identiti "(.+)" tiada dalam akaun ini — sambungkan identiti itu dahulu\.$/, "Identity \"$1\" isn't in this account — connect that identity first."],
+  [/^Akaun ini tiada Pixel "(.+)" — sediakan Pixel dalam akaun sasaran dahulu\.$/, "This account has no Pixel \"$1\" — set up the Pixel in the target account first."],
+  [/^Tetapan (\S+) khusus akaun sumber — salin ke akaun yang sama sahaja\.$/, "Setting $1 belongs to the source account — copy to the same account only."],
+  [/^Iklan "(.+)" tiada kreatif untuk disalin\.$/, "Ad \"$1\" has no creative to copy."],
+  [/^Audiens tiada: (.+) — dibuang dari salinan\.$/, "Audiences not found: $1 — removed from the copy."],
+  [/^(\d+) ad group Smart Creative\/ACO tidak disalin \(TikTok membina iklannya sendiri\)\.$/, "$1 Smart Creative/ACO ad groups not copied (TikTok builds their ads itself)."],
+  [/^Ad group "(.+)" tiada iklan — tidak disalin\.$/, "Ad group \"$1\" has no ads — not copied."],
+  [/^(\d+) salinan$/, "$1 copies"],
   // Edit iklan: a patch_update body with a field TikTok refuses in patch mode (lib/adsManualEdit.ts)
   [/^Permintaan kemas kini iklan tidak sah \(medan tidak dibenarkan dalam mod patch: (.+)\)\. Tiada apa dihantar\.$/, "Invalid ad update request (fields not allowed in patch mode: $1). Nothing was sent."],
   // Cipta kempen: minimum ad group daily budget (lib/adsTtamCreate.ts)

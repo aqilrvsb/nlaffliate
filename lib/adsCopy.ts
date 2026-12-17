@@ -1,0 +1,891 @@
+import { decryptToken, ttFetch } from "@/lib/tiktokAds";
+import { withTtContext } from "@/lib/ttLimit";
+import { scopeOk } from "@/lib/adsWrite";
+import {
+  NO_SCOPE, addDays, cacheGet, cachePut, demoAll, getConn, mytToday, pages, smartAccounts, str,
+} from "@/lib/adsSmart";
+import { demoManual, loadAdsCampaigns, type AdsCtype } from "@/lib/adsCampaigns";
+import { loadManualDetail } from "@/lib/adsManual";
+import { demoAdRaw, demoAdgroupRaw } from "@/lib/adsManualEdit";
+import { wizardContext, type WizContext } from "@/lib/adsWizard";
+import { NAME_MAX } from "@/lib/adsWizardSpec";
+import { knownCopies, libraryTargets, type BatchAsset } from "@/lib/adsBatchCreate";
+
+/**
+ * IKLAN → Ads → Salin Iklan (key ads-copy): copy TTAM campaigns (Manual or Smart+) within or across ad accounts.
+ *   Salin Pantas    (quick)   1–20 campaigns of one account → 1–10 target accounts × 1–10 copies (random name suffix)
+ *   Salin Tersuai   (custom)  one campaign → target accounts, settings per copy (name / budget / pixel / identity / schedule)
+ *   Salin Ad Group  (adgroup) up to 20 ad groups of one campaign → a new or an existing campaign of the SAME account
+ * TikTok's own copy API (/campaign/copy/task/create/) is allowlist-only and same-account only, so — like AdRate — the
+ * source is read (campaign → ad groups → ads) and rebuilt in the target through the create endpoints, every field
+ * TikTok's create accepts copied as it is (field lists = TikTok's create schemas). Another account: identities
+ * (@username / name), pixels and audiences (name) are matched, videos / covers / carousel images are re-uploaded by
+ * URL and a dynamic CTA portfolio is re-created there first; settings that only exist in the source account (Instant
+ * Page, forms, catalog, shop …) stop that copy with a clear reason. New campaigns are made paused; the last step
+ * turns one on ("Status selepas salin" Aktif) or deletes it when none of its ads was made ("Padam jika tiada iklan").
+ * Runs as one task (lib/adsBatch.ts, payload kind "ads_copy") through lib/adsWrite.ts — dry run until live.
+ */
+
+export const COPY_LIMITS = { campaigns: 20, targets: 10, copies: 10, total: 30, adgroups: 20, ads: 50, items: 400 } as const;
+export type CopyMode = "quick" | "custom" | "adgroup";
+export type CopyStatus = "DISABLE" | "ENABLE";
+export type PerCopy = { name?: string; budget?: number | null; pixel_id?: string; identity_id?: string };
+export type CopyInput = {
+  mode: CopyMode; source_advertiser_id: string;
+  campaigns: { campaign_id: string; ctype: AdsCtype }[];
+  targets: { advertiser_id: string; copies: number }[];
+  status: CopyStatus; cleanup: boolean; base_rid: string;
+  /** Salin Tersuai: "source" keeps each ad group's schedule; "custom" = MYT "YYYY-MM-DDTHH:MM" start (+ optional end). */
+  schedule?: { mode: "source" | "custom"; start?: string; end?: string };
+  /** Salin Tersuai: per copy, key `${advertiser_id}:${n}` (n from 1). */
+  per_copy?: Record<string, PerCopy>;
+  /** Salin Ad Group: the ad groups, copies of each, and where they go ("new" or an existing campaign of the same account). */
+  adgroups?: string[]; adgroup_copies?: number; target_campaign?: string;
+};
+export type CopyStep = { step: string; kind: "campaign" | "adgroup" | "ads" | "finish"; name: string; path: string; body: Record<string, unknown>; note?: string; ads?: number };
+export type CopyUnit = {
+  copy: number; adv: string; adv_name: string; ctype: AdsCtype; source_campaign_id: string; source_name: string;
+  name: string; existing: string | null; adgroups: number; ads: number; identity: string; pixel: string | null; steps: CopyStep[];
+};
+export type CtaCopy = { adv: string; adv_name: string; src: string; src_adv: string };
+export type CopyPlan = {
+  units: CopyUnit[]; assets: BatchAsset[]; ctas: CtaCopy[]; warnings: string[]; items: number; currency: string;
+  source: { advertiser_id: string; name: string }; budget: number | null; lifetime: boolean;
+};
+
+export const NEW_CAMPAIGN = "NEW_CAMPAIGN_ID";
+export const NEW_ADGROUP = "NEW_ADGROUP_";
+export const CTA_PH = "CTACOPY_";
+const VPH = "VCOPY_";
+const IPH = "ICOPY_";
+
+/* ── TikTok create fields (from TikTok's create schemas) ─────────── */
+
+const M_CAMPAIGN = [
+  "app_id", "app_promotion_type", "budget", "budget_mode", "budget_optimize_on", "campaign_app_profile_page_state", "campaign_product_source",
+  "campaign_type", "catalog_enabled", "disable_skan_campaign", "is_advanced_dedicated_campaign", "is_search_campaign", "objective_type",
+  "po_number", "postback_window_mode", "rf_campaign_type", "rta_bid_enabled", "rta_id", "rta_product_selection_enabled", "sales_destination",
+  "special_industries", "virtual_objective_type",
+];
+const M_ADGROUP = [
+  "actions", "adgroup_app_profile_page_state", "age_groups", "app_config", "app_id", "attribution_event_count", "audience_rule", "audience_type",
+  "automated_keywords_enabled", "bid_display_mode", "bid_price", "bid_type", "billing_event", "blocked_pangle_app_ids", "brand_safety_partner",
+  "brand_safety_type", "budget", "budget_mode", "carrier_ids", "catalog_authorized_bc_id", "catalog_id", "category_exclusion_ids",
+  "click_attribution_window", "comment_disabled", "contextual_tag_ids", "conversion_bid_price", "creative_material_mode", "custom_conversion_id",
+  "dayparting", "deep_bid_type", "deep_funnel_event_source", "deep_funnel_event_source_id", "deep_funnel_optimization_event",
+  "deep_funnel_optimization_status", "device_model_ids", "device_price_ranges", "engaged_view_attribution_window", "excluded_custom_actions",
+  "excluded_pangle_audience_package_ids", "frequency", "frequency_schedule", "gender", "household_income", "included_custom_actions",
+  "included_pangle_audience_package_ids", "interest_category_ids", "interest_keyword_ids", "ios14_targeting", "is_hfss", "is_lhf_compliance",
+  "isp_ids", "languages", "location_ids", "message_event_set_id", "messaging_app_account_id", "messaging_app_type", "min_android_version",
+  "min_ios_version", "network_types", "next_day_retention", "operating_systems", "optimization_event", "optimization_goal", "pacing",
+  "phone_number", "phone_region_calling_code", "phone_region_code", "placement_type", "placements", "product_source", "promotion_target_type",
+  "promotion_type", "promotion_website_type", "purchase_intention_keyword_ids", "roas_bid", "saved_audience_id", "search_keywords",
+  "search_result_enabled", "secondary_optimization_event", "share_disabled", "shopping_ads_retargeting_actions_days",
+  "shopping_ads_retargeting_custom_audience_relation", "shopping_ads_retargeting_type", "shopping_ads_type", "smart_audience_enabled",
+  "smart_interest_behavior_enabled", "spending_power", "statistic_type", "store_authorized_bc_id", "store_id", "tiktok_subplacements",
+  "vbo_window", "vertical_sensitivity_id", "video_download_disabled", "view_attribution_window", "zipcode_ids",
+];
+const M_AD = [
+  "ad_format", "ad_name", "ad_text", "ad_texts", "aigc_disclosure_type", "app_name", "auto_disclaimer_types", "auto_message_id", "brand_safety_postbid_partner",
+  "brand_safety_vast_url", "call_to_action", "card_id", "carousel_image_index", "catalog_id", "click_tracking_url", "cpp_url", "creative_authorized",
+  "creative_auto_enhancement_strategy_list", "creative_type", "dark_post_status", "deeplink", "deeplink_format_type", "deeplink_type", "deeplink_utm_params",
+  "disclaimer_clickable_texts", "disclaimer_text", "disclaimer_type", "display_name", "dynamic_destination", "dynamic_format", "end_card_cta",
+  "fallback_type", "impression_tracking_url", "instant_product_page_used", "item_duet_status", "item_group_ids", "item_stitch_status",
+  "landing_page_url", "music_id", "operation_status", "page_image_index", "phone_number", "phone_region_calling_code", "phone_region_code",
+  "playable_url", "product_display_field_list", "product_set_id", "product_specific_type", "promotional_music_disabled", "shopping_ads_deeplink_type",
+  "shopping_ads_fallback_type", "shopping_ads_video_package_id", "showcase_products", "sku_ids", "tiktok_item_id", "tiktok_page_category",
+  "tracking_message_event_set_id", "tracking_offline_event_set_ids", "utm_params", "vehicle_ids", "vertical_video_strategy",
+  "video_view_tracking_url", "viewability_postbid_partner", "viewability_vast_url",
+];
+const S_CAMPAIGN = [
+  "app_id", "app_promotion_type", "budget", "budget_auto_adjust_strategy", "budget_mode", "budget_optimize_on", "campaign_app_profile_page_state",
+  "campaign_type", "catalog_enabled", "catalog_type", "customer_lifecycle_strategy", "disable_skan_campaign", "gaming_ad_compliance_agreement",
+  "is_promotional_campaign", "is_search_campaign", "objective_type", "po_number", "postback_window_mode", "rta_bid_enabled", "rta_id",
+  "rta_product_selection_enabled", "sales_destination", "scale_budget_setting", "special_industries",
+];
+const S_ADGROUP = [
+  "app_attribution_source", "app_config", "app_data_source", "app_id", "attribution_event_count", "automated_keywords_enabled", "bid_price", "bid_type",
+  "billing_event", "budget", "budget_auto_adjust_strategy", "budget_mode", "catalog_authorized_bc_id", "catalog_id", "click_attribution_window",
+  "comment_disabled", "conversion_bid_price", "custom_conversion_id", "dayparting", "deep_bid_type", "deep_funnel_event_source",
+  "deep_funnel_event_source_id", "deep_funnel_optimization_event", "deep_funnel_optimization_status", "drama_selling_setting",
+  "engaged_view_attribution_window", "gaming_ad_compliance_agreement", "is_hfss", "is_lhf_compliance", "message_event_set_id",
+  "messaging_app_account_id", "messaging_app_type", "min_budget", "minis_id", "movie_premiere_date", "native_series_id", "optimization_event",
+  "optimization_goal", "optimization_locations", "organic_comment_disabled", "phone_info", "placement_type", "placements", "product_source",
+  "promotion_target_type", "promotion_type", "roas_bid", "scale_budget_setting", "search_keywords", "share_disabled", "suggestion_audience_enabled",
+  "targeting_optimization_mode", "tiktok_subplacements", "value_rule_set_id", "vbo_window", "video_download_disabled", "view_attribution_window",
+  "zalo_id_type",
+];
+const S_TARGETING = [
+  "actions", "age_groups", "app_targeting_type", "blocked_pangle_app_ids", "carrier_ids", "device_model_ids", "device_price_ranges",
+  "excluded_custom_actions", "excluded_pangle_audience_package_ids", "gender", "household_income", "included_custom_actions",
+  "included_pangle_audience_package_ids", "interest_category_ids", "interest_keyword_ids", "isp_ids", "languages", "location_ids",
+  "min_android_version", "min_ios_version", "network_types", "operating_systems", "purchase_intention_keyword_ids", "saved_audience_id",
+  "shopping_ads_retargeting_actions_days", "shopping_ads_retargeting_custom_audience_relation", "shopping_ads_retargeting_type",
+  "smart_audience_enabled", "smart_interest_behavior_enabled", "spc_audience_age", "spending_power", "zipcode_ids",
+];
+const S_AD = [
+  "ad_name", "ad_text_list", "auto_message_list", "call_to_action_list", "custom_product_page_list", "deeplink_list", "disclaimer", "end_card_list",
+  "interactive_add_on_list", "landing_page_url_list", "multi_dest_list", "operation_status", "playable_list",
+];
+const S_AD_CONFIG = [
+  "auto_disclaimer_types", "catalog_creative_info", "catalog_creative_toggle", "creative_auto_add_toggle", "creative_auto_enhancement_strategy_list",
+  "dark_post_status", "deeplink_utm_params", "end_card_cta", "fallback_type", "phone_info", "product_display_field_list", "product_ids", "product_info",
+  "product_info_enabled", "product_set_id", "product_specific_type", "sku_ids", "tracking_info", "utm_params",
+];
+const S_CREATIVE = ["ad_format", "aigc_disclosure_type", "material_name", "music_info", "thumbnail_mode", "tiktok_item_id"];
+
+/** Settings that only exist in the source account: another account can't take them. */
+const M_ADGROUP_LOCAL = ["catalog_id", "store_id", "custom_conversion_id", "message_event_set_id", "messaging_app_account_id", "saved_audience_id"];
+const M_AD_LOCAL = [
+  "card_id", "catalog_id", "product_set_id", "item_group_ids", "sku_ids", "shopping_ads_video_package_id", "playable_url", "auto_message_id",
+  "tracking_message_event_set_id", "tracking_offline_event_set_ids", "vehicle_ids", "showcase_products",
+];
+const S_ADGROUP_LOCAL = ["catalog_id", "custom_conversion_id", "message_event_set_id", "messaging_app_account_id", "value_rule_set_id", "minis_id", "native_series_id"];
+const S_AD_LOCAL = ["end_card_list", "interactive_add_on_list", "playable_list", "auto_message_list", "multi_dest_list"];
+const S_CONFIG_LOCAL = ["catalog_creative_info", "product_ids", "product_info", "product_set_id", "sku_ids"];
+
+/* ── Small helpers ──────────────────────────────────────────────── */
+
+const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+const has = (v: unknown) => !(v == null || v === "" || (Array.isArray(v) && v.length === 0)
+  || (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0));
+const KEEP_FALSE = new Set(["promotional_music_disabled"]);
+const posNum = (v: unknown) => Number.isFinite(Number(v)) && Number(v) > 0;
+
+/** Nested value as TikTok gave it, minus blanks ("" / null / [] / {} / "UNSET"); 0 inside an object is a blank too. */
+function clean(v: unknown): unknown {
+  if (v == null || v === "" || v === "UNSET") return undefined;
+  if (Array.isArray(v)) {
+    const a = v.map((x) => (typeof x === "number" ? x : clean(x))).filter((x) => x !== undefined);
+    return a.length ? a : undefined;
+  }
+  if (typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (x === 0 || x === "0") continue;
+      const c = clean(x);
+      if (c !== undefined) o[k] = c;
+    }
+    return Object.keys(o).length ? o : undefined;
+  }
+  return v;
+}
+/** The create fields of a read object: blanks, 0 and default "off" switches left out (TikTok's default is the same). */
+function pick(raw: Record<string, any>, fields: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of fields) {
+    const v = raw[k];
+    if (v === false || v === "false") { if (KEEP_FALSE.has(k)) out[k] = false; continue; }
+    if (v === true || v === "true") { out[k] = true; continue; }
+    if (v === 0 || v === "0") continue;
+    const c = clean(v);
+    if (c !== undefined) out[k] = c;
+  }
+  return out;
+}
+const utc = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
+const fromUtc = (s: string) => new Date(`${s.replace(" ", "T")}Z`);
+const fromMyt = (s: string) => new Date(`${s.length === 16 ? `${s}:00` : s}+08:00`);
+const shiftRid = (base: string, n: number) => (BigInt(base) + BigInt(n)).toString();
+/** A stable 4-character suffix from the confirmed batch (same in the preview and in the task). */
+function suffix(base: string, n: number) {
+  let h = BigInt(base) * 2654435761n + BigInt(n) * 40503n;
+  let s = "";
+  for (let i = 0; i < 4; i++) { s += "abcdefghijkmnpqrstuvwxyz23456789"[Number(h % 32n)]; h /= 32n; }
+  return s;
+}
+const nameWith = (name: string, sfx: string) => `${name.slice(0, NAME_MAX - sfx.length - 1)}_${sfx}`;
+const campaignLevelBudget = (c: Record<string, any>) => !!c.budget_mode && c.budget_mode !== "BUDGET_MODE_INFINITE" && posNum(c.budget);
+const isCboRaw = (c: Record<string, any>) => c.budget_optimize_on === true || c.budget_optimize_on === "ON" || c.budget_optimize_on === "true";
+const statusPath = (ctype: AdsCtype) => (ctype === "SMART" ? "/smart_plus/campaign/status/update/" : "/campaign/status/update/");
+const notDeleted = (x: any) => str(x?.operation_status) !== "DELETE" && !/DELETE/.test(str(x?.secondary_status));
+const isAcoGroup = (g: any) => ["SMART_CREATIVE", "DYNAMIC"].includes(str(g?.creative_material_mode));
+
+/* ── The source: campaign → ad groups → ads ─────────────────────── */
+
+export type SrcTree = { ctype: AdsCtype; adv: string; campaign: Record<string, any>; adgroups: Record<string, any>[]; ads: Record<string, any>[] };
+const TREE_TTL_MIN = 5;
+
+async function liveToken(bid: number): Promise<string> {
+  const conn = await getConn(bid);
+  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  return decryptToken(conn.access_token_enc);
+}
+
+/** Demo (BRD-REVIEW): the same made-up campaigns the Kempen list shows, as TikTok-shaped objects. */
+async function demoTree(bid: number, adv: string, ctype: AdsCtype, cid: string): Promise<SrcTree | null> {
+  const today = mytToday();
+  if (ctype === "MANUAL") {
+    const all = await smartAccounts(bid, true);
+    const idx = all.findIndex((a) => a.advertiser_id === adv);
+    const c = demoManual(adv, idx < 0 ? 9 : idx, today).find((x) => x.campaign_id === cid);
+    const d = c ? await loadManualDetail(bid, adv, cid) : null;
+    if (!c || !d) return null;
+    const lead = c.objective === "LEAD_GENERATION";
+    return {
+      ctype, adv,
+      campaign: { campaign_id: cid, campaign_name: c.name, objective_type: c.objective, budget: c.budget ?? 0, budget_mode: c.budget_mode, operation_status: c.status, campaign_type: "REGULAR_CAMPAIGN" },
+      adgroups: d.adgroups.map((g) => ({
+        ...demoAdgroupRaw(g), promotion_type: g.info?.promotion_type ?? "WEBSITE",
+        ...(lead ? { promotion_target_type: "INSTANT_PAGE" } : { pixel_id: "DEMO-PIXEL-1", optimization_event: "SHOPPING" }),
+        schedule_start_time: `${addDays(today, -20)} 02:00:00`,
+        ...(g.info?.end ? { schedule_end_time: `${addDays(today, 20)} 15:59:59` } : {}),
+      })),
+      ads: d.ads.map((a) => {
+        const raw = demoAdRaw(a);
+        const spark = !!raw.tiktok_item_id;
+        return {
+          ...raw, ...(spark ? { identity_type: "TT_USER", identity_id: "DEMO-TTUSER-1" } : { identity_type: "CUSTOMIZED_USER", identity_id: "DEMO-CUSTOM-1", image_ids: [`DEMO-IMG-${a.ad_id}`] }),
+          ...(lead ? { page_id: "DEMO-FORM-1" } : {}),
+        };
+      }),
+    };
+  }
+  const t = (await demoAll(bid, today)).find((x) => x.campaign.campaign_id === cid && x.campaign.advertiser_id === adv);
+  if (!t) return null;
+  const c = t.campaign;
+  return {
+    ctype, adv,
+    campaign: { campaign_id: cid, campaign_name: c.name, objective_type: c.objective, budget: c.budget ?? 0, budget_mode: c.budget_mode, budget_optimize_on: c.cbo, operation_status: c.status },
+    adgroups: t.adgroups.map((g) => ({
+      adgroup_id: g.adgroup_id, campaign_id: cid, adgroup_name: g.name, operation_status: g.status, budget: g.budget ?? 0,
+      budget_mode: g.budget_mode, optimization_goal: g.optimization_goal, bid_type: g.bid_type, billing_event: "OCPM",
+      promotion_type: c.objective === "LEAD_GENERATION" ? "LEAD_GENERATION" : "WEBSITE", placement_type: "PLACEMENT_TYPE_AUTOMATIC",
+      schedule_type: "SCHEDULE_FROM_NOW", schedule_start_time: `${addDays(today, -12)} 02:00:00`, targeting_optimization_mode: "AUTOMATIC",
+      targeting_spec: { location_ids: ["1733045"], age_groups: ["AGE_18_24", "AGE_25_34", "AGE_35_44"] },
+    })),
+    ads: t.ads.map((a) => ({
+      smart_plus_ad_id: a.ad_id, adgroup_id: a.adgroup_id, campaign_id: cid, ad_name: a.name, operation_status: a.status,
+      creative_list: a.creatives.map((cr) => ({
+        creative_info: cr.tiktok_item_id
+          ? { ad_format: "SINGLE_VIDEO", tiktok_item_id: cr.tiktok_item_id, identity_type: "TT_USER", identity_id: "DEMO-TTUSER-1" }
+          : {
+              ad_format: "SINGLE_VIDEO", video_info: { video_id: cr.video_id, file_name: cr.label }, image_info: [{ web_uri: `DEMO-IMG-${cr.material_id}` }],
+              identity_type: "CUSTOMIZED_USER", identity_id: "DEMO-CUSTOM-1",
+            },
+      })),
+      ad_text_list: (a.texts ?? []).map((x) => ({ ad_text: x })), call_to_action_list: (a.ctas ?? []).map((x) => ({ call_to_action: x })),
+      landing_page_url_list: (a.landing ?? []).map((x) => ({ landing_page_url: x })),
+      ...(a.page_ids?.length ? { page_list: [{ page_id: "DEMO-FORM-1" }] } : {}),
+      ad_configuration: {
+        identity_type: "TT_USER", identity_id: "DEMO-TTUSER-1", ...(a.cta_dynamic ? { call_to_action_id: "DEMO-CTA-SET" } : {}),
+        ...(a.utm?.length ? { utm_params: a.utm } : {}),
+      },
+    })),
+  };
+}
+
+/** The source campaign with its (not deleted) ad groups and ads, as TikTok returns them. Cached 5 minutes. */
+export async function readTree(bid: number, adv: string, ctype: AdsCtype, cid: string, fresh = false): Promise<SrcTree> {
+  if (!/^[\w-]{3,40}$/.test(adv) || !/^[\w-]{3,40}$/.test(cid)) throw new Error("Kempen tidak sah.");
+  const conn = await getConn(bid);
+  if (!conn) throw new Error(NO_SCOPE);
+  const accounts = await smartAccounts(bid, !!conn.demo);
+  if (!accounts.some((a) => a.advertiser_id === adv)) throw new Error("Akaun iklan ini bukan milik brand ini.");
+  if (conn.demo) {
+    const d = await demoTree(bid, adv, ctype, cid);
+    if (!d) throw new Error("Kempen tidak dijumpai dalam akaun iklan ini.");
+    return d;
+  }
+  const key = `${adv}:copy:${ctype}:${cid}`;
+  if (!fresh) {
+    const hit = await cacheGet<SrcTree>(bid, key, TREE_TTL_MIN);
+    if (hit) return hit;
+  }
+  const token = await liveToken(bid);
+  const tree = await withTtContext(bid, "ui", 45_000, async () => {
+    const pre = ctype === "SMART" ? "/smart_plus" : "";
+    const c = await ttFetch(`${pre}/campaign/get/`, { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { campaign_ids: [cid] }, page_size: 1 } });
+    const campaign = (c?.list ?? [])[0];
+    if (!campaign) throw new Error("Kempen tidak dijumpai dalam akaun iklan ini.");
+    if (ctype === "MANUAL" && str(campaign.campaign_automation_type) && str(campaign.campaign_automation_type) !== "MANUAL")
+      throw new Error("Kempen ini bukan kempen Manual.");
+    const adgroups = (await pages(`${pre}/adgroup/get/`, token, { advertiser_id: adv, filtering: { campaign_ids: [cid] } }, 100, 2)).filter(notDeleted);
+    const ads = (await pages(`${pre}/ad/get/`, token, { advertiser_id: adv, filtering: { campaign_ids: [cid] } }, 100, 12)).filter(notDeleted);
+    return { ctype, adv, campaign, adgroups, ads } as SrcTree;
+  });
+  await cachePut(bid, key, tree);
+  return tree;
+}
+
+/** Campaigns of one account the page offers (TTAM: Manual + Smart+; GMV Max never listed). */
+export async function copyCampaigns(bid: number, adv: string) {
+  const p = await loadAdsCampaigns(bid, [adv]);
+  return {
+    error: p.accounts?.find((a) => a.advertiser_id === adv)?.error ?? null,
+    campaigns: p.campaigns.filter((c) => c.advertiser_id === adv).map((c) => ({
+      campaign_id: c.campaign_id, name: c.name, ctype: c.ctype, objective: c.objective, status: c.status,
+      budget: c.budget, budget_mode: c.budget_mode, cbo: c.cbo, created: c.created,
+    })),
+  };
+}
+
+/** Ad groups of one campaign (Salin Ad Group's picker). */
+export async function copyAdgroups(bid: number, adv: string, ctype: AdsCtype, cid: string) {
+  const t = await readTree(bid, adv, ctype, cid);
+  const count = new Map<string, number>();
+  for (const a of t.ads) count.set(str(a.adgroup_id), (count.get(str(a.adgroup_id)) ?? 0) + 1);
+  return t.adgroups.map((g) => ({
+    adgroup_id: str(g.adgroup_id), name: str(g.adgroup_name), status: str(g.operation_status), ads: count.get(str(g.adgroup_id)) ?? 0,
+    budget: posNum(g.budget) ? Number(g.budget) : null, budget_mode: g.budget_mode ? str(g.budget_mode) : null, aco: isAcoGroup(g),
+  }));
+}
+
+/* ── Matching one target account ────────────────────────────────── */
+
+type Ref = { identity_type: string; identity_id: string; identity_authorized_bc_id?: string };
+type Mapper = {
+  same: boolean; tgt: string; tgtName: string; srcAdv: string; src: WizContext; dst: WizContext;
+  knownV: Map<string, string>; knownI: Map<string, string>; lib: Map<string, { lib: number; target: string | null }>;
+};
+type Acc = { assets: Map<string, BatchAsset>; ctas: Map<string, CtaCopy>; warnings: Set<string> };
+
+function identityLabel(ctx: WizContext, type: string, id: string) {
+  const i = ctx.identities.find((x) => x.identity_id === id && x.identity_type === type) ?? ctx.identities.find((x) => x.identity_id === id);
+  return i ? (i.username ? `@${i.username}` : i.name) : id;
+}
+function mapIdentity(m: Mapper, type: string, id: string, bc: string | null, override?: string): Ref {
+  const out = (i: { identity_type: string; identity_id: string; bc_id: string | null }): Ref => ({
+    identity_type: i.identity_type, identity_id: i.identity_id, ...(i.identity_type === "BC_AUTH_TT" && i.bc_id ? { identity_authorized_bc_id: i.bc_id } : {}),
+  });
+  if (override) {
+    const o = m.dst.identities.find((i) => i.identity_id === override);
+    if (!o) throw new Error("Identiti yang dipilih tiada dalam akaun ini.");
+    return out(o);
+  }
+  if (m.same) return { identity_type: type, identity_id: id, ...(bc ? { identity_authorized_bc_id: bc } : {}) };
+  const s = m.src.identities.find((i) => i.identity_id === id && i.identity_type === type) ?? m.src.identities.find((i) => i.identity_id === id);
+  if (!s) throw new Error("Identiti iklan sumber tidak dapat dibaca — sambung semula akaun TikTok itu atau salin ke akaun yang sama.");
+  const d = type === "CUSTOMIZED_USER"
+    ? m.dst.identities.find((i) => i.identity_type === "CUSTOMIZED_USER" && lc(i.name) === lc(s.name))
+    : m.dst.identities.find((i) => i.identity_type === type && !!s.username && lc(i.username) === lc(s.username))
+      ?? m.dst.identities.find((i) => i.identity_type !== "CUSTOMIZED_USER" && !!s.username && lc(i.username) === lc(s.username));
+  if (!d) throw new Error(`Identiti "${s.username ? `@${s.username}` : s.name}" tiada dalam akaun ini — sambungkan identiti itu dahulu.`);
+  return out(d);
+}
+function mapPixel(m: Mapper, id: unknown, override?: string): string | null {
+  if (!has(id) || id === 0 || id === "0") return null;
+  const pid = str(id);
+  if (override) {
+    if (!m.dst.pixels.some((p) => p.pixel_id === override)) throw new Error("Pixel yang dipilih tiada dalam akaun ini.");
+    return override;
+  }
+  if (m.same || m.dst.pixels.some((p) => p.pixel_id === pid)) return pid;
+  const s = m.src.pixels.find((p) => p.pixel_id === pid);
+  const d = s ? m.dst.pixels.find((p) => lc(p.name) === lc(s.name)) : null;
+  if (!d) throw new Error(`Akaun ini tiada Pixel "${s?.name ?? pid}" — sediakan Pixel dalam akaun sasaran dahulu.`);
+  return d.pixel_id;
+}
+function mapAudiences(m: Mapper, acc: Acc, ids: unknown): string[] {
+  const list = (Array.isArray(ids) ? ids : []).map(str).filter(Boolean);
+  if (m.same || !list.length) return list;
+  const out: string[] = [], miss: string[] = [];
+  for (const id of list) {
+    if (m.dst.audiences.some((a) => a.id === id)) { out.push(id); continue; }
+    const s = m.src.audiences.find((a) => a.id === id);
+    const d = s ? m.dst.audiences.find((a) => lc(a.name) === lc(s.name)) : null;
+    if (d) out.push(d.id); else miss.push(s?.name ?? id);
+  }
+  if (miss.length) acc.warnings.add(`${m.tgtName} · Audiens tiada: ${miss.join(", ")} — dibuang dari salinan.`);
+  return out;
+}
+function mapPage(m: Mapper, id: unknown): string | null {
+  if (!has(id) || id === 0 || id === "0") return null;
+  const pid = str(id);
+  if (m.same || m.dst.pages.some((p) => p.page_id === pid)) return pid;
+  const s = m.src.pages.find((p) => p.page_id === pid);
+  if (s?.kind === "INSTANT_FORM")
+    throw new Error("Borang segera tidak boleh digunakan merentas akaun iklan — kongsi borang melalui Business Center (BC Shared Form) dahulu.");
+  throw new Error("Instant Page tidak boleh digunakan merentas akaun iklan.");
+}
+function mapApp(m: Mapper, id: unknown): string | null {
+  if (!has(id) || id === 0 || id === "0") return null;
+  const aid = str(id);
+  if (m.same || m.dst.apps.some((a) => a.app_id === aid)) return aid;
+  throw new Error("Aplikasi kempen ini tiada dalam akaun ini — tambah aplikasi yang sama dahulu.");
+}
+function mapVideo(m: Mapper, acc: Acc, id: unknown, name?: string): string | null {
+  if (!has(id)) return null;
+  const vid = str(id);
+  if (m.same) return vid;
+  const known = m.knownV.get(vid) ?? m.lib.get(vid)?.target ?? null;
+  if (known) return known;
+  const k = `${m.tgt}|video|${vid}`;
+  if (!acc.assets.has(k))
+    acc.assets.set(k, { adv: m.tgt, adv_name: m.tgtName, kind: "video", src: vid, src_adv: m.srcAdv, lib: m.lib.get(vid)?.lib ?? null, name: name || vid });
+  return `${VPH}${vid}`;
+}
+function mapImage(m: Mapper, acc: Acc, id: unknown): string | null {
+  if (!has(id)) return null;
+  const img = str(id);
+  if (m.same) return img;
+  const known = m.knownI.get(img);
+  if (known) return known;
+  const k = `${m.tgt}|image|${img}`;
+  if (!acc.assets.has(k)) acc.assets.set(k, { adv: m.tgt, adv_name: m.tgtName, kind: "image", src: img, src_adv: m.srcAdv, lib: null, name: img });
+  return `${IPH}${img}`;
+}
+function mapCta(m: Mapper, acc: Acc, id: unknown): string | null {
+  if (!has(id) || id === 0 || id === "0") return null;
+  const cid = str(id);
+  if (m.same) return cid;
+  const k = `${m.tgt}|${cid}`;
+  if (!acc.ctas.has(k)) acc.ctas.set(k, { adv: m.tgt, adv_name: m.tgtName, src: cid, src_adv: m.srcAdv });
+  return `${CTA_PH}${cid}`;
+}
+function local(m: Mapper, raw: Record<string, any>, fields: string[]) {
+  if (m.same) return;
+  for (const f of fields) {
+    const v = raw?.[f];
+    if (has(v) && v !== 0 && v !== "0" && v !== false) throw new Error(`Tetapan ${f} khusus akaun sumber — salin ke akaun yang sama sahaja.`);
+  }
+}
+
+/* ── Building one copy ──────────────────────────────────────────── */
+
+type Sched = { start: Date; end: Date | null } | null;
+type UnitIn = {
+  copy: number; tree: SrcTree; m: Mapper; acc: Acc; name: string; rid: string; status: CopyStatus; cleanup: boolean;
+  sched: Sched; budget: number | null; pixel?: string; identity?: string;
+  /** Salin Ad Group: the ad groups, copies of each, their status, and the target campaign (null = new). */
+  groups?: string[]; groupCopies?: number; groupStatus?: CopyStatus; existing?: { id: string; name: string; cbo: boolean } | null; gsfx?: (n: number) => string;
+};
+
+function schedule(g: Record<string, any>, sched: Sched, lifetime: boolean, gname: string): Record<string, unknown> {
+  const now = new Date();
+  if (sched) {
+    if (lifetime && !sched.end) throw new Error(`Ad group "${gname}" guna bajet sepanjang hayat — jadual tersuai perlukan tarikh tamat.`);
+    const start = sched.start.getTime() < now.getTime() ? now : sched.start;
+    if (sched.end && sched.end.getTime() <= start.getTime() + 3600_000) throw new Error("Tarikh tamat mesti sekurang-kurangnya sejam selepas tarikh mula.");
+    return { schedule_type: sched.end ? "SCHEDULE_START_END" : "SCHEDULE_FROM_NOW", schedule_start_time: utc(start), ...(sched.end ? { schedule_end_time: utc(sched.end) } : {}) };
+  }
+  const type = str(g.schedule_type) || "SCHEDULE_FROM_NOW";
+  const rawStart = g.schedule_start_time ? fromUtc(str(g.schedule_start_time)) : now;
+  const start = Number.isNaN(rawStart.getTime()) || rawStart.getTime() < now.getTime() ? now : rawStart;
+  if (type === "SCHEDULE_START_END") {
+    const end = g.schedule_end_time ? fromUtc(str(g.schedule_end_time)) : null;
+    if (!end || Number.isNaN(end.getTime()) || end.getTime() <= now.getTime() + 3600_000)
+      throw new Error(`Jadual ad group "${gname}" sudah tamat — guna Salin Tersuai dengan jadual sendiri.`);
+    return { schedule_type: type, schedule_start_time: utc(start), schedule_end_time: utc(end) };
+  }
+  return { schedule_type: "SCHEDULE_FROM_NOW", schedule_start_time: utc(start) };
+}
+
+function buildUnit(u: UnitIn): CopyUnit {
+  const { tree, m, acc } = u;
+  const smart = tree.ctype === "SMART";
+  const c = tree.campaign;
+  const steps: CopyStep[] = [];
+  const campLevel = campaignLevelBudget(c);
+  const cbo = u.existing ? u.existing.cbo : isCboRaw(c);
+  let n = 0;
+  const rid = () => shiftRid(u.rid, n++);
+
+  if (!u.existing) {
+    const body: Record<string, unknown> = { advertiser_id: m.tgt, ...pick(c, smart ? S_CAMPAIGN : M_CAMPAIGN) };
+    if (body.app_id) body.app_id = mapApp(m, body.app_id);
+    if (smart && has(c.excluded_audience_ids)) body.excluded_audience_ids = mapAudiences(m, acc, c.excluded_audience_ids);
+    if (!campLevel) delete body.budget;
+    else if (u.budget != null) body.budget = u.budget;
+    Object.assign(body, { campaign_name: u.name, operation_status: "DISABLE", request_id: rid() });
+    steps.push({
+      step: "campaign", kind: "campaign", name: u.name, path: smart ? "/smart_plus/campaign/create/" : "/campaign/create/", body,
+      note: "Kempen baharu dicipta dalam keadaan dijeda dahulu.",
+    });
+  }
+
+  const want = u.groups ? new Set(u.groups) : null;
+  const srcGroups = tree.adgroups.filter((g) => !want || want.has(str(g.adgroup_id)));
+  const aco = srcGroups.filter(isAcoGroup);
+  if (aco.length) acc.warnings.add(`${str(c.campaign_name)} · ${aco.length} ad group Smart Creative/ACO tidak disalin (TikTok membina iklannya sendiri).`);
+  const groups = srcGroups.filter((g) => !isAcoGroup(g));
+  if (!groups.length) throw new Error("Tiada ad group yang boleh disalin dalam kempen ini.");
+  if (groups.length > COPY_LIMITS.adgroups) throw new Error(`Kempen ini ada ${groups.length} ad group — maksimum ${COPY_LIMITS.adgroups}.`);
+
+  let adCount = 0, groupCount = 0;
+  let firstIdentity = "", firstPixel: string | null = null;
+  const per = Math.max(1, Math.min(COPY_LIMITS.copies, u.groupCopies ?? 1));
+  for (const g of groups) {
+    const gid = str(g.adgroup_id);
+    const ads = tree.ads.filter((a) => str(a.adgroup_id) === gid);
+    if (!ads.length) { acc.warnings.add(`${str(c.campaign_name)} · Ad group "${str(g.adgroup_name)}" tiada iklan — tidak disalin.`); continue; }
+    if (ads.length > COPY_LIMITS.ads) throw new Error(`Ad group "${str(g.adgroup_name)}" ada ${ads.length} iklan — maksimum ${COPY_LIMITS.ads}.`);
+    local(m, g, smart ? S_ADGROUP_LOCAL : M_ADGROUP_LOCAL);
+    if (smart) local(m, g.targeting_spec ?? {}, ["saved_audience_id"]);
+    for (let k = 1; k <= per; k++) {
+      const key = per > 1 ? `${gid}~${k}` : gid;
+      const gname = u.gsfx ? nameWith(str(g.adgroup_name), u.gsfx(groupCount)) : str(g.adgroup_name);
+      const lifetime = /TOTAL/.test(str(g.budget_mode));
+      const b: Record<string, unknown> = {
+        advertiser_id: m.tgt, campaign_id: u.existing ? u.existing.id : NEW_CAMPAIGN, ...pick(g, smart ? S_ADGROUP : M_ADGROUP),
+        adgroup_name: gname, request_id: rid(),
+      };
+      // Budget: the campaign's when it optimises it (CBO); otherwise the ad group's (Salin Tersuai may set it).
+      if (cbo) { delete b.budget; delete b.budget_mode; }
+      else {
+        if (!posNum(g.budget) && !(u.budget != null && !campLevel)) throw new Error(`Ad group "${str(g.adgroup_name)}" tiada bajet sendiri — salin ke kempen CBO atau Kempen baharu.`);
+        if (u.budget != null && !campLevel) b.budget = u.budget;
+      }
+      if (b.app_id) b.app_id = mapApp(m, b.app_id);
+      const px = mapPixel(m, g.pixel_id, u.pixel);
+      if (px) { b.pixel_id = px; firstPixel ??= px; }
+      if (has(g.identity_id)) Object.assign(b, mapIdentity(m, str(g.identity_type), str(g.identity_id), g.identity_authorized_bc_id ? str(g.identity_authorized_bc_id) : null, u.identity));
+      // deep funnel tracked by the same pixel follows it
+      if (has(b.deep_funnel_event_source_id) && str(b.deep_funnel_event_source_id) === str(g.pixel_id) && px) b.deep_funnel_event_source_id = px;
+      else if (has(b.deep_funnel_event_source_id)) local(m, g, ["deep_funnel_event_source_id"]);
+      if (smart) {
+        const ts: Record<string, unknown> = (clean(Object.fromEntries(S_TARGETING.map((f) => [f, g.targeting_spec?.[f]]))) as Record<string, unknown>) ?? {};
+        const inc = mapAudiences(m, acc, g.targeting_spec?.audience_ids);
+        const exc = mapAudiences(m, acc, g.targeting_spec?.excluded_audience_ids);
+        if (inc.length) ts.audience_ids = inc;
+        if (exc.length) ts.excluded_audience_ids = exc;
+        b.targeting_spec = ts;
+      } else {
+        const inc = mapAudiences(m, acc, g.audience_ids);
+        const exc = mapAudiences(m, acc, g.excluded_audience_ids);
+        if (inc.length) b.audience_ids = inc;
+        if (exc.length) b.excluded_audience_ids = exc;
+      }
+      Object.assign(b, schedule(g, u.sched, lifetime, str(g.adgroup_name)));
+      b.operation_status = u.groupStatus ?? (str(g.operation_status) === "DISABLE" ? "DISABLE" : "ENABLE");
+      steps.push({ step: `adgroup:${key}`, kind: "adgroup", name: gname, path: smart ? "/smart_plus/adgroup/create/" : "/adgroup/create/", body: b });
+      groupCount++;
+
+      const ph = `${NEW_ADGROUP}${key}`;
+      if (smart) {
+        for (const a of ads) {
+          const ab = smartAd(m, acc, a, ph, u, px);
+          firstIdentity ||= identityLabel(m.dst, str((ab.ad_configuration as any)?.identity_type), str((ab.ad_configuration as any)?.identity_id));
+          steps.push({ step: `ad:${key}:${str(a.smart_plus_ad_id)}`, kind: "ads", name: str(a.ad_name) || str(a.smart_plus_ad_id), path: "/smart_plus/ad/create/", body: ab, ads: 1 });
+          adCount++;
+        }
+      } else {
+        const creatives = ads.map((a) => manualCreative(m, acc, a, u, px, str(g.pixel_id)));
+        if (!firstIdentity && creatives[0]) firstIdentity = identityLabel(m.dst, str(creatives[0].identity_type), str(creatives[0].identity_id));
+        for (let i = 0; i < creatives.length; i += 20) {
+          const part = creatives.slice(i, i + 20);
+          steps.push({
+            step: `ads:${key}:${i / 20}`, kind: "ads", name: `${gname} · ${part.length} iklan`, path: "/ad/create/",
+            body: { advertiser_id: m.tgt, adgroup_id: ph, creatives: part }, ads: part.length,
+          });
+          adCount += part.length;
+        }
+      }
+    }
+  }
+  if (!groupCount) throw new Error("Tiada ad group dengan iklan untuk disalin.");
+
+  if (!u.existing && (u.status === "ENABLE" || u.cleanup)) {
+    const on = u.status === "ENABLE";
+    steps.push({
+      step: "finish", kind: "finish", name: on ? "Hidupkan kempen" : "Padam jika tiada iklan", path: statusPath(tree.ctype),
+      body: { advertiser_id: m.tgt, campaign_ids: [NEW_CAMPAIGN], operation_status: on ? "ENABLE" : "DELETE" },
+      note: on
+        ? u.cleanup ? "Dihantar selepas semua langkah. Jika tiada iklan berjaya dicipta, kempen dipadam (DELETE) dan tidak dihidupkan." : "Dihantar selepas semua langkah, jika sekurang-kurangnya satu iklan berjaya dicipta."
+        : "Dihantar hanya jika tiada iklan berjaya dicipta — kempen kosong itu dipadam.",
+    });
+  }
+  return {
+    copy: u.copy, adv: m.tgt, adv_name: m.tgtName, ctype: tree.ctype, source_campaign_id: str(c.campaign_id), source_name: str(c.campaign_name),
+    name: u.existing ? u.existing.name : u.name, existing: u.existing?.id ?? null, adgroups: groupCount, ads: adCount,
+    identity: firstIdentity, pixel: firstPixel ? m.dst.pixels.find((p) => p.pixel_id === firstPixel)?.name ?? firstPixel : null, steps,
+  };
+}
+
+function manualCreative(m: Mapper, acc: Acc, a: Record<string, any>, u: UnitIn, px: string | null, srcPixel: string): Record<string, unknown> {
+  local(m, a, M_AD_LOCAL);
+  const cr = pick(a, M_AD);
+  delete cr.avatar_icon_web_uri;
+  const spark = has(a.tiktok_item_id);
+  Object.assign(cr, mapIdentity(m, str(a.identity_type), str(a.identity_id), a.identity_authorized_bc_id ? str(a.identity_authorized_bc_id) : null, spark ? undefined : u.identity));
+  if (spark) {
+    // Spark post (pull): the post is the creative — no video / images / music / text of our own.
+    for (const k of ["video_id", "image_ids", "music_id", "ad_text"]) delete cr[k];
+    cr.tiktok_item_id = str(a.tiktok_item_id);
+  } else {
+    const v = mapVideo(m, acc, a.video_id);
+    if (v) cr.video_id = v;
+    const imgs = (Array.isArray(a.image_ids) ? a.image_ids : []).map((x: unknown) => mapImage(m, acc, x)).filter(Boolean);
+    if (imgs.length) cr.image_ids = imgs;
+  }
+  if (has(a.tracking_pixel_id) && a.tracking_pixel_id !== 0 && a.tracking_pixel_id !== "0")
+    cr.tracking_pixel_id = str(a.tracking_pixel_id) === srcPixel && px ? px : mapPixel(m, a.tracking_pixel_id);
+  const page = mapPage(m, a.page_id);
+  if (page) cr.page_id = page;
+  const cta = mapCta(m, acc, a.call_to_action_id);
+  if (cta) cr.call_to_action_id = cta;
+  if (has(a.tracking_app_id) && a.tracking_app_id !== "0") cr.tracking_app_id = mapApp(m, a.tracking_app_id);
+  cr.operation_status = str(a.operation_status) === "DISABLE" ? "DISABLE" : "ENABLE";
+  return cr;
+}
+
+function smartAd(m: Mapper, acc: Acc, a: Record<string, any>, ph: string, u: UnitIn, px: string | null): Record<string, unknown> {
+  local(m, a, S_AD_LOCAL);
+  local(m, a.ad_configuration ?? {}, S_CONFIG_LOCAL);
+  const b: Record<string, unknown> = { advertiser_id: m.tgt, adgroup_id: ph, ...pick(a, S_AD) };
+  const pagesIn = Array.isArray(a.page_list) ? a.page_list : [];
+  const pl = pagesIn.map((p: any) => mapPage(m, p?.page_id)).filter((x: string | null): x is string => !!x).map((page_id: string) => ({ page_id }));
+  if (pl.length) b.page_list = pl;
+  const ci = (Array.isArray(a.creative_list) ? a.creative_list : []).map((cr: any) => {
+    const x = cr?.creative_info ?? {};
+    const info: Record<string, unknown> = { ...pick(x, S_CREATIVE) };
+    if (has(x.identity_id)) Object.assign(info, mapIdentity(m, str(x.identity_type), str(x.identity_id), x.identity_authorized_bc_id ? str(x.identity_authorized_bc_id) : null, has(x.tiktok_item_id) ? undefined : u.identity));
+    if (!has(x.tiktok_item_id)) {
+      if (x.video_info?.video_id) info.video_info = { ...(clean(x.video_info) as object), video_id: mapVideo(m, acc, x.video_info.video_id, str(x.video_info.file_name)) };
+      const imgs = (Array.isArray(x.image_info) ? x.image_info : []).map((i: any) => mapImage(m, acc, i?.web_uri)).filter(Boolean).map((web_uri: string) => ({ web_uri }));
+      if (imgs.length) info.image_info = imgs;
+    } else delete info.music_info;
+    return { creative_info: info };
+  });
+  if (!ci.length) throw new Error(`Iklan "${str(a.ad_name)}" tiada kreatif untuk disalin.`);
+  b.creative_list = ci;
+  const conf = a.ad_configuration ?? {};
+  const cf: Record<string, unknown> = pick(conf, S_AD_CONFIG);
+  if (!has(cf.utm_params) && has(a.utm_params)) cf.utm_params = clean(a.utm_params);
+  if (has(conf.identity_id)) Object.assign(cf, mapIdentity(m, str(conf.identity_type), str(conf.identity_id), conf.identity_authorized_bc_id ? str(conf.identity_authorized_bc_id) : null, u.identity));
+  const cta = mapCta(m, acc, conf.call_to_action_id ?? a.call_to_action_id);
+  if (cta) cf.call_to_action_id = cta;
+  const ti = cf.tracking_info as Record<string, unknown> | undefined;
+  if (ti?.tracking_pixel_id) ti.tracking_pixel_id = px ?? mapPixel(m, ti.tracking_pixel_id);
+  if (ti) { local(m, ti, ["tracking_message_event_set_id", "tracking_offline_event_set_ids"]); if (ti.tracking_app_id) ti.tracking_app_id = mapApp(m, ti.tracking_app_id); }
+  if (Object.keys(cf).length) b.ad_configuration = cf;
+  b.operation_status = str(a.operation_status) === "DISABLE" ? "DISABLE" : "ENABLE";
+  return b;
+}
+
+/* ── The whole copy ─────────────────────────────────────────────── */
+
+const RID_STRIDE = 2000;
+
+export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
+  const mode: CopyMode = raw?.mode === "custom" || raw?.mode === "adgroup" ? raw.mode : "quick";
+  const srcAdv = String(raw?.source_advertiser_id ?? "");
+  const base = String(raw?.base_rid ?? "");
+  if (!/^\d{10,19}$/.test(base)) throw new Error("Permintaan tidak sah — muat semula halaman.");
+  const status: CopyStatus = raw?.status === "ENABLE" ? "ENABLE" : "DISABLE";
+  const cleanup = raw?.cleanup !== false;
+  const conn = await getConn(bid);
+  if (!conn) throw new Error(NO_SCOPE);
+  const accounts = await smartAccounts(bid, !!conn.demo);
+  const accOf = (id: string) => accounts.find((a) => a.advertiser_id === id);
+  const src = accOf(srcAdv);
+  if (!src) throw new Error("Pilih akaun iklan sumber.");
+
+  const camps: { campaign_id: string; ctype: AdsCtype }[] = (Array.isArray(raw?.campaigns) ? raw.campaigns : [])
+    .map((c: any) => ({ campaign_id: String(c?.campaign_id ?? ""), ctype: c?.ctype === "SMART" ? "SMART" : "MANUAL" }))
+    .filter((c: { campaign_id: string }) => /^[\w-]{3,40}$/.test(c.campaign_id));
+  const uniq = [...new Map(camps.map((c) => [c.campaign_id, c])).values()];
+  if (!uniq.length) throw new Error("Pilih sekurang-kurangnya satu kempen.");
+  if (mode !== "quick" && uniq.length > 1) throw new Error("Pilih satu kempen sumber sahaja.");
+  if (uniq.length > COPY_LIMITS.campaigns) throw new Error(`Maksimum ${COPY_LIMITS.campaigns} kempen sekali gus.`);
+
+  // Targets (Salin Ad Group: the source account only).
+  const tIn: { advertiser_id: string; copies: number }[] = mode === "adgroup"
+    ? [{ advertiser_id: srcAdv, copies: 1 }]
+    : (Array.isArray(raw?.targets) ? raw.targets : []).map((x: any) => ({
+        advertiser_id: String(x?.advertiser_id ?? ""), copies: Math.max(1, Math.min(COPY_LIMITS.copies, Math.floor(Number(x?.copies) || 1))),
+      }));
+  const targets = [...new Map(tIn.filter((x) => accOf(x.advertiser_id)).map((x) => [x.advertiser_id, x])).values()];
+  if (!targets.length) throw new Error("Pilih sekurang-kurangnya satu akaun sasaran.");
+  if (targets.length > COPY_LIMITS.targets) throw new Error(`Maksimum ${COPY_LIMITS.targets} akaun sasaran.`);
+  const cur = src.currency || "MYR";
+  for (const x of targets) {
+    const a = accOf(x.advertiser_id)!;
+    if ((a.currency || "MYR") !== cur) throw new Error(`${a.advertiser_name || x.advertiser_id} · Mata wang ${a.currency} — hanya akaun ${cur} boleh menerima salinan.`);
+  }
+  const total = mode === "adgroup" ? 1 : uniq.length * targets.reduce((s, x) => s + x.copies, 0);
+  if (total > COPY_LIMITS.total) throw new Error(`Maksimum ${COPY_LIMITS.total} salinan sekali gus (sekarang ${total}).`);
+
+  // Schedule (Salin Tersuai).
+  let sched: Sched = null;
+  if (mode === "custom" && raw?.schedule?.mode === "custom") {
+    const s = String(raw.schedule.start ?? ""), e = String(raw.schedule.end ?? "");
+    const start = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s) ? fromMyt(s) : null;
+    if (!start || Number.isNaN(start.getTime())) throw new Error("Pilih tarikh mula jadual tersuai.");
+    const end = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e) ? fromMyt(e) : null;
+    sched = { start, end };
+  }
+
+  const srcCtx = await wizardContext(bid, srcAdv);
+  if (!srcCtx) throw new Error("Akaun iklan sumber tidak dapat dibaca.");
+  const trees = new Map<string, SrcTree>();
+  for (const c of uniq) {
+    try { trees.set(c.campaign_id, await readTree(bid, srcAdv, c.ctype, c.campaign_id)); }
+    catch (e: any) { throw new Error(`${src.advertiser_name || srcAdv} · ${c.campaign_id} · ${String(e?.message || e)}`); }
+  }
+  const allVideos = new Set<string>(), allImages = new Set<string>();
+  for (const t of trees.values())
+    for (const a of t.ads) {
+      if (a.video_id) allVideos.add(str(a.video_id));
+      for (const i of Array.isArray(a.image_ids) ? a.image_ids : []) allImages.add(str(i));
+      for (const cr of Array.isArray(a.creative_list) ? a.creative_list : []) {
+        if (cr?.creative_info?.video_info?.video_id) allVideos.add(str(cr.creative_info.video_info.video_id));
+        for (const i of Array.isArray(cr?.creative_info?.image_info) ? cr.creative_info.image_info : []) if (i?.web_uri) allImages.add(str(i.web_uri));
+      }
+    }
+
+  const acc: Acc = { assets: new Map(), ctas: new Map(), warnings: new Set() };
+  const units: CopyUnit[] = [];
+  const per: Record<string, PerCopy> = raw?.per_copy && typeof raw.per_copy === "object" ? raw.per_copy : {};
+  let copy = 0;
+  for (const tg of targets) {
+    const a = accOf(tg.advertiser_id)!;
+    const tgtName = a.advertiser_name || tg.advertiser_id;
+    const same = tg.advertiser_id === srcAdv;
+    const dst = same ? srcCtx : await wizardContext(bid, tg.advertiser_id);
+    if (!dst) throw new Error(`${tgtName} · Akaun iklan ini tidak dapat dibaca.`);
+    const m: Mapper = {
+      same, tgt: tg.advertiser_id, tgtName, srcAdv, src: srcCtx, dst,
+      knownV: same ? new Map() : await knownCopies(bid, "video", srcAdv, [...allVideos], tg.advertiser_id),
+      knownI: same ? new Map() : await knownCopies(bid, "image", srcAdv, [...allImages], tg.advertiser_id),
+      lib: same ? new Map() : await libraryTargets(bid, srcAdv, [...allVideos], tg.advertiser_id),
+    };
+    for (const c of uniq) {
+      const tree = trees.get(c.campaign_id)!;
+      const srcName = str(tree.campaign.campaign_name) || c.campaign_id;
+      const copies = mode === "adgroup" ? 1 : tg.copies;
+      for (let k = 1; k <= copies; k++) {
+        const pc: PerCopy = mode === "custom" ? per[`${tg.advertiser_id}:${k}`] ?? {} : {};
+        const rid = shiftRid(base, copy * RID_STRIDE);
+        let existing: UnitIn["existing"] = null;
+        let name = nameWith(srcName, suffix(base, copy));
+        if (mode === "custom" && pc.name && pc.name.trim()) name = pc.name.trim().slice(0, NAME_MAX);
+        let groups: string[] | undefined, groupCopies: number | undefined, gsfx: UnitIn["gsfx"];
+        if (mode === "adgroup") {
+          const picked: string[] = (Array.isArray(raw?.adgroups) ? raw.adgroups : []).map(String).filter(Boolean);
+          if (!picked.length) throw new Error("Pilih sekurang-kurangnya satu ad group.");
+          if (picked.length > COPY_LIMITS.adgroups) throw new Error(`Maksimum ${COPY_LIMITS.adgroups} ad group.`);
+          groups = picked;
+          groupCopies = Math.max(1, Math.min(COPY_LIMITS.copies, Math.floor(Number(raw?.adgroup_copies) || 1)));
+          gsfx = (i: number) => suffix(base, 500 + i);
+          const tc = String(raw?.target_campaign ?? "new");
+          if (tc !== "new") {
+            const camp = (await copyCampaigns(bid, srcAdv)).campaigns.find((x) => x.campaign_id === tc);
+            if (!camp) throw new Error("Kempen sasaran tidak dijumpai dalam akaun ini.");
+            if (camp.ctype !== tree.ctype) throw new Error("Kempen sasaran mesti jenis yang sama (Manual / Smart+).");
+            if (camp.objective !== str(tree.campaign.objective_type)) throw new Error("Kempen sasaran mesti objektif yang sama.");
+            existing = { id: tc, name: camp.name, cbo: camp.cbo };
+          }
+        }
+        const budget = pc.budget != null && Number.isFinite(Number(pc.budget)) && Number(pc.budget) > 0 ? Math.round(Number(pc.budget) * 100) / 100 : null;
+        try {
+          units.push(buildUnit({
+            copy, tree, m, acc, name, rid, status, cleanup, sched, budget,
+            pixel: pc.pixel_id || undefined, identity: pc.identity_id || undefined,
+            groups, groupCopies, groupStatus: mode === "adgroup" ? status : undefined, existing, gsfx,
+          }));
+        } catch (e: any) {
+          throw new Error(`${tgtName} · ${srcName} · ${String(e?.message || e)}`);
+        }
+        copy++;
+      }
+    }
+  }
+  const assets = [...acc.assets.values()];
+  const ctas = [...acc.ctas.values()];
+  const items = assets.length + ctas.length + units.reduce((s, x) => s + x.steps.length, 0);
+  if (items > COPY_LIMITS.items) throw new Error(`Terlalu banyak langkah (${items}) — kurangkan kempen, akaun atau salinan (maksimum ${COPY_LIMITS.items}).`);
+  const budgets = [...trees.values()].map((t) => (campaignLevelBudget(t.campaign) ? Number(t.campaign.budget) : 0));
+  return {
+    units, assets, ctas, warnings: [...acc.warnings], items, currency: cur,
+    source: { advertiser_id: srcAdv, name: src.advertiser_name || srcAdv },
+    budget: budgets.length ? Math.max(...budgets) || null : null,
+    lifetime: [...trees.values()].some((t) => /TOTAL/.test(str(t.campaign.budget_mode))),
+  };
+}
+
+/* ── Running (lib/adsBatch.ts) ──────────────────────────────────── */
+
+export type CopyChain = { campaign_id: string | null; adgroups: Record<string, string>; assets: Record<string, string>; ctas: Record<string, string>; ads: number; rehearsal: boolean };
+
+/** Placeholders → the IDs made earlier in the task. Live: a placeholder left over stops the step. */
+export function swapCopyIds(body: unknown, ch: CopyChain, live: boolean): unknown {
+  const sw = (v: unknown): unknown => {
+    if (typeof v === "string") {
+      if (v === NEW_CAMPAIGN) return ch.campaign_id ?? v;
+      if (v.startsWith(NEW_ADGROUP)) return ch.adgroups[v.slice(NEW_ADGROUP.length)] ?? v;
+      if (v.startsWith(VPH) || v.startsWith(IPH)) return ch.assets[v] ?? v;
+      if (v.startsWith(CTA_PH)) return ch.ctas[v.slice(CTA_PH.length)] ?? v;
+      return v;
+    }
+    if (Array.isArray(v)) return v.map(sw);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sw(x)]));
+    return v;
+  };
+  const out = sw(body);
+  if (live) {
+    const left = JSON.stringify(out).match(/"(NEW_CAMPAIGN_ID|NEW_ADGROUP_[^"]+|VCOPY_[^"]+|ICOPY_[^"]+|CTACOPY_[^"]+)"/);
+    if (left) throw new Error("Langkah sebelumnya tidak memulangkan ID yang diperlukan — langkah ini tidak dihantar.");
+  }
+  return out;
+}
+
+/** The ID a create answered with (and how many ads it made). */
+export function copyMadeId(path: string, data: any): { id: string | null; ads: number } {
+  if (path.endsWith("/campaign/create/")) return { id: data?.campaign_id ? str(data.campaign_id) : null, ads: 0 };
+  if (path.endsWith("/adgroup/create/")) return { id: data?.adgroup_id ? str(data.adgroup_id) : null, ads: 0 };
+  if (path === "/smart_plus/ad/create/") return { id: data?.smart_plus_ad_id ? str(data.smart_plus_ad_id) : null, ads: data?.smart_plus_ad_id ? 1 : 0 };
+  if (path === "/ad/create/") {
+    const ids = Array.isArray(data?.ad_ids) ? data.ad_ids.map(str) : [];
+    return { id: ids[0] ?? null, ads: ids.length };
+  }
+  if (path === "/creative/portfolio/create/") return { id: data?.creative_portfolio_id ? str(data.creative_portfolio_id) : null, ads: 0 };
+  return { id: null, ads: 0 };
+}
+
+/** Re-create a dynamic CTA portfolio in the target: read the source's content first (live only). */
+export async function ctaStepRequest(bid: number, c: CtaCopy, live: boolean): Promise<{ path: string; body: Record<string, unknown>; name: string }> {
+  const name = `Dynamic CTA ${c.src}`;
+  if (!live)
+    return { path: "/creative/portfolio/create/", name, body: { advertiser_id: c.adv, creative_portfolio_type: "CTA", portfolio_content: `(kandungan portfolio CTA ${c.src} dari akaun sumber — dibaca semasa langkah ini dijalankan)` } };
+  const token = await liveToken(bid);
+  const d = await withTtContext(bid, "ui", 15_000, () =>
+    ttFetch("/creative/portfolio/get/", { token, bigIntSafe: true, query: { advertiser_id: c.src_adv, creative_portfolio_id: c.src } }));
+  const content = d?.portfolio_content ?? d?.creative_portfolio_info?.portfolio_content ?? d?.list?.[0]?.portfolio_content;
+  if (!Array.isArray(content) || !content.length) throw new Error("Portfolio CTA sumber tidak dapat dibaca — salinan ini tidak boleh guna CTA dinamik yang sama.");
+  return { path: "/creative/portfolio/create/", name, body: { advertiser_id: c.adv, creative_portfolio_type: "CTA", portfolio_content: content } };
+}
+
+export const isCopyAssetStep = (step: string) => step.startsWith("vcopy:") || step.startsWith("icopy:");
+export const copyAssetPlaceholder = (step: string) => (step.startsWith("vcopy:") ? VPH : IPH) + step.slice(6);
+export { statusPath as copyStatusPath };
+
+/**
+ * A retry after a lost answer (live): the object may already exist at TikTok — find it instead of making a second one.
+ * Campaign by its (suffixed) name, ad group by name in the new campaign, ads by every name of the request.
+ */
+export async function existingCopyObject(bid: number, adv: string, path: string, body: Record<string, any>): Promise<{ id: string; ads: number } | null> {
+  const conn = await getConn(bid);
+  if (!conn || conn.demo || !conn.access_token_enc) return null;
+  const token = decryptToken(conn.access_token_enc);
+  const smart = path.startsWith("/smart_plus/");
+  const pre = smart ? "/smart_plus" : "";
+  return withTtContext(bid, "ui", 15_000, async () => {
+    if (path.endsWith("/campaign/create/")) {
+      const name = str(body.campaign_name);
+      const d = await ttFetch(`${pre}/campaign/get/`, { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { campaign_name: name }, page_size: 50 } });
+      const hit = (d?.list ?? []).find((x: any) => str(x?.campaign_name) === name && notDeleted(x));
+      return hit ? { id: str(hit.campaign_id), ads: 0 } : null;
+    }
+    if (path.endsWith("/adgroup/create/")) {
+      const cid = str(body.campaign_id);
+      if (!cid || cid === NEW_CAMPAIGN) return null;
+      const list = await pages(`${pre}/adgroup/get/`, token, { advertiser_id: adv, filtering: { campaign_ids: [cid] } }, 100, 2);
+      const hit = list.find((x: any) => str(x?.adgroup_name) === str(body.adgroup_name) && notDeleted(x));
+      return hit ? { id: str(hit.adgroup_id), ads: 0 } : null;
+    }
+    const gid = str(body.adgroup_id);
+    if (!gid || gid.startsWith(NEW_ADGROUP)) return null;
+    const ads = (await pages(`${pre}/ad/get/`, token, { advertiser_id: adv, filtering: { adgroup_ids: [gid] } }, 100, 3)).filter(notDeleted);
+    const have = new Map(ads.map((x: any) => [str(x.ad_name), str(smart ? x.smart_plus_ad_id : x.ad_id)]));
+    const want: string[] = smart ? [str(body.ad_name)] : ((body.creatives as any[]) ?? []).map((c) => str(c?.ad_name));
+    return want.length && want.every((n) => n && have.has(n)) ? { id: have.get(want[0])!, ads: want.length } : null;
+  }).catch(() => null);
+}
+
+/** The task's config (ads_batch_jobs.config) for a Salin Iklan task. */
+export type AdsCopyConfig = {
+  ads_copy: true; mode: CopyMode; live: boolean; base_rid: string; status: CopyStatus; cleanup: boolean;
+  source: { advertiser_id: string; name: string }; source_name: string; new_name: string;
+  units: Omit<CopyUnit, "steps">[]; assets: BatchAsset[]; ctas: CtaCopy[];
+};

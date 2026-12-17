@@ -25,7 +25,7 @@ export type BatchSel = { picked: string[]; copies: Record<string, number>; ov: R
 export type BatchMatchState = { key: string; loading: boolean; error: string; accounts: BatchMatch[] };
 export const emptySel = (primary: string): BatchSel => ({ picked: primary ? [primary] : [], copies: primary ? { [primary]: 1 } : {}, ov: {}, distribute: false });
 
-type Req = { step: string; name: string; path: string; body: unknown; note: string | null };
+export type Req = { step: string; name: string; path: string; body: unknown; note: string | null };
 type CopyRow = {
   copy: number; advertiser_id: string; advertiser_name: string; name: string; adgroup: string; identity: string;
   posts: number; videos: number; carousels: number; locations: string[]; requests: Req[];
@@ -70,7 +70,7 @@ export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx
   return out;
 }
 
-function Stepper({ value, onChange, min, max }: { value: number; onChange: (n: number) => void; min: number; max: number }) {
+export function Stepper({ value, onChange, min, max }: { value: number; onChange: (n: number) => void; min: number; max: number }) {
   const t = useT();
   return (
     <span className="inline-flex items-center overflow-hidden rounded-lg border border-line bg-white">
@@ -449,7 +449,7 @@ export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAg
   );
 }
 
-function ReqGroup({ id, title, reqs, open, setOpen }: { id: string; title: string; reqs: Req[]; open: string; setOpen: (s: string) => void }) {
+export function ReqGroup({ id, title, reqs, open, setOpen }: { id: string; title: string; reqs: Req[]; open: string; setOpen: (s: string) => void }) {
   const on = open === id;
   return (
     <div className="rounded-xl border border-line bg-white">

@@ -364,7 +364,6 @@ export function ScopeEmpty({ stores = true }: { stores?: boolean }) {
 /* ── Pages of a later phase ─────────────────────────────────────── */
 
 const NEXT: Record<string, { phase: string; text: string; alt?: { label: string; tab: string } }> = {
-  "ads-copy": { phase: "P3", text: "Salin kempen, kumpulan iklan atau iklan TTAM ke akaun iklan lain." },
   "ads-rules": { phase: "P3", text: "Peraturan automatik untuk kempen, kumpulan iklan dan iklan TTAM." },
   "ads-log": { phase: "P3", text: "Log pelaksanaan peraturan, tugasan salin dan tugasan cipta TTAM." },
   "ads-templates": { phase: "P3", text: "Simpan tetapan iklan sebagai templat untuk diguna semula." },
@@ -404,7 +403,7 @@ type Job = {
   created_at: string; finished_at: string | null;
   first_object_id: string | null; first_object_name: string | null; first_advertiser_id: string | null;
   first_result: { campaign_id?: string; campaign_name?: string } | null;
-  config?: { new_name?: string; new_campaign_id?: string | null; source_name?: string; protect_until?: string; not_copied?: string[]; batch?: boolean; plans?: number } | null;
+  config?: { new_name?: string; new_campaign_id?: string | null; source_name?: string; protect_until?: string; not_copied?: string[]; batch?: boolean; plans?: number; ads_copy?: boolean } | null;
 };
 export type JobDetail = { job: Job & { undone_by?: number | null }; items: Item[] };
 
@@ -460,7 +459,7 @@ const JOB_KIND: Record<Job["kind"], string> = {
   create: "Cipta kempen", bulk: "Edit pukal", copy: "Salin & Bina Semula", undo: "Buat asal batch",
 };
 /** Batch Create is a "create" task with many plans. */
-const jobKind = (j: Pick<Job, "kind" | "config">) => (j.kind === "create" && j.config?.batch ? "Batch Cipta" : JOB_KIND[j.kind] ?? j.kind);
+const jobKind = (j: Pick<Job, "kind" | "config">) => (j.kind === "create" && j.config?.batch ? "Batch Cipta" : j.kind === "copy" && j.config?.ads_copy ? "Salin Iklan" : JOB_KIND[j.kind] ?? j.kind);
 
 function Chip({ m, s }: { m: Record<string, [string, string]>; s: string }) {
   const t = useT();
@@ -572,7 +571,7 @@ function JobsPanel({ platform, list, reloadKey }: { platform: "gmv_max" | "smart
                 <td className="px-3 py-2.5 font-mono text-xs">#{j.id}</td>
                 {list === "copy" ? (
                   <>
-                    <td className="pv px-3 py-2.5">{j.first_object_name || j.first_object_id || "—"}</td>
+                    <td className="pv px-3 py-2.5">{j.config?.source_name || j.first_object_name || j.first_object_id || "—"}</td>
                     <td className="pv px-3 py-2.5">
                       {j.config?.new_name || j.first_result?.campaign_name || "—"}
                       {j.config?.new_campaign_id && <span className="block font-mono text-xs text-muted-fg">{j.config.new_campaign_id}</span>}
@@ -720,12 +719,12 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
                   {busy === "run" ? t("Sedang dijalankan…") : t("Teruskan")}
                 </button>
               )}
-              {running && (
+              {running && !j.config?.ads_copy && (
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs !text-red-700" onClick={() => void act("cancel")} disabled={busy === "cancel"}>
                   <Ban className="h-3.5 w-3.5" aria-hidden="true" />{t("Batal")}
                 </button>
               )}
-              {!running && j.failed > 0 && j.kind !== "copy" && j.status !== "cancelled" && (
+              {!running && j.failed > 0 && (j.kind !== "copy" || j.config?.ads_copy) && j.status !== "cancelled" && (
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void act("retry")} disabled={!!busy}>
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Cuba semula yang gagal")}
                 </button>
@@ -763,7 +762,7 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
                 <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-amber-900">{i.warnings.map((w) => <li key={w}>{tx(w)}</li>)}</ul>
               ) : null}
               {i.error && <p className={`mt-2 text-xs ${i.status === "failed" ? "text-red-700" : "text-muted-fg"}`}>{tx(i.error)}</p>}
-              {i.status === "failed" && !running && j && j.kind !== "copy" && j.status !== "cancelled" && (
+              {i.status === "failed" && !running && j && (j.kind !== "copy" || j.config?.ads_copy) && j.status !== "cancelled" && (
                 <button type="button" className="btn-ghost mt-1.5 !px-2 !py-1 text-xs" onClick={() => void act("retry", i.id)} disabled={!!busy}>
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Cuba semula")}
                 </button>

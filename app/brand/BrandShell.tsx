@@ -36,6 +36,7 @@ import { AdsControlBlock } from "./adsControlBlock";
 import { TtamLinksBlock } from "./ttamLinks";
 import { AdsCampaignsTab } from "./adsCampaigns";
 import { AdsCreateTab } from "./adsCreatePage";
+import { AdsCopyTab } from "./adsCopy";
 import { AssetVideosTab } from "./assetVideos";
 import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
 import { AccLabel, CreatorAvatar } from "./avatar";
@@ -550,6 +551,7 @@ export default function BrandShell({
           {active.key === "run-smart" && <AdsCampaignsTab goTab={goTab} />}
           {active.key === "ads-create" && <AdsCreateTab goTab={goTab} />}
           {active.key === "ads-batch" && <AdsCreateTab key="ads-batch" goTab={goTab} batch />}
+          {active.key === "ads-copy" && <AdsCopyTab goTab={goTab} />}
           {active.key === "asset-videos" && <AssetVideosTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}

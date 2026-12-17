@@ -146,7 +146,7 @@ function rebase(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) => 
 
 /* ── Small pieces ───────────────────────────────────────────────── */
 
-function Field({ label, req, hint, count, children }: { label: string; req?: boolean; hint?: ReactNode; count?: string; children: ReactNode }) {
+export function Field({ label, req, hint, count, children }: { label: string; req?: boolean; hint?: ReactNode; count?: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between gap-2">

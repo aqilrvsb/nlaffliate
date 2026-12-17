@@ -56,7 +56,7 @@ async function token(bid: number): Promise<string> {
 }
 
 /** Copies this task (or an earlier one) already made into `adv`: source ID → target ID (live copies only). */
-async function knownCopies(bid: number, kind: "video" | "image", srcAdv: string, ids: string[], adv: string): Promise<Map<string, string>> {
+export async function knownCopies(bid: number, kind: "video" | "image", srcAdv: string, ids: string[], adv: string): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
   const rows = await db
     .prepare(
@@ -69,7 +69,7 @@ async function knownCopies(bid: number, kind: "video" | "image", srcAdv: string,
 }
 
 /** Source videos that came from Pustaka Video: their library row, and its TikTok ID in `adv` if already pushed there. */
-async function libraryTargets(bid: number, srcAdv: string, ids: string[], adv: string): Promise<Map<string, { lib: number; target: string | null }>> {
+export async function libraryTargets(bid: number, srcAdv: string, ids: string[], adv: string): Promise<Map<string, { lib: number; target: string | null }>> {
   if (!ids.length) return new Map();
   const rows = await db
     .prepare(

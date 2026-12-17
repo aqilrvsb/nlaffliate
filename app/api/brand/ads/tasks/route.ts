@@ -65,7 +65,7 @@ export async function GET(req: Request) {
 /** The list doesn't need each copy's full form (Batch Cipta / Cipta Iklan) — the drawer reads it. */
 function slim(c: unknown) {
   if (!c || typeof c !== "object") return c;
-  const { values: _v, assets: _a, value: _one, ...rest } = c as Record<string, unknown>; // eslint-disable-line @typescript-eslint/no-unused-vars
+  const { values: _v, assets: _a, value: _one, units: _u, ctas: _c, ...rest } = c as Record<string, unknown>; // eslint-disable-line @typescript-eslint/no-unused-vars
   return rest;
 }
 

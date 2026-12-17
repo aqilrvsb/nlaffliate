@@ -13,6 +13,10 @@ import {
   type WizChain, type WizPlan,
 } from "@/lib/adsWizard";
 import { assetNewId, assetPlaceholder, assetStepRequest, isAssetStep, recordAssetCopy, type BatchAsset, type BatchCopy } from "@/lib/adsBatchCreate";
+import {
+  copyAssetPlaceholder, copyMadeId, ctaStepRequest, existingCopyObject, isCopyAssetStep, swapCopyIds,
+  type AdsCopyConfig, type CopyChain, type CopyPlan as AdsCopyPlan,
+} from "@/lib/adsCopy";
 
 /**
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
@@ -44,7 +48,13 @@ type Payload =
   /** One step of a TTAM (Manual) create: campaign → ad group → ad, each with the IDs the steps before returned. */
   | { kind: "ttam_create"; step: TtamStep; value: any }
   /** One step of a Create Ad wizard task (campaign / adgroup / cta / cover:<video> / ad:<n> / aco / cleanup); the value is the job's config.value. */
-  | { kind: "wiz_create"; step: string; copy?: number; asset?: number };
+  | { kind: "wiz_create"; step: string; copy?: number; asset?: number }
+  /**
+   * One step of a Salin Iklan task (lib/adsCopy.ts): vcopy:/icopy: (asset = config.assets index), ctacopy: (cta =
+   * config.ctas index), or one copy's campaign / adgroup:<key> / ads:<key>:<n> / ad:<key>:<id> / finish with its
+   * exact request (placeholders swapped for the IDs the steps before returned).
+   */
+  | { kind: "ads_copy"; step: string; copy?: number; asset?: number; cta?: number; path?: string; body?: Record<string, unknown>; ctype?: AdsCtype };
 
 export const MAX_BULK = 50;
 const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
@@ -152,12 +162,107 @@ type ItemRow = {
 };
 type JobRow = { id: number; kind: string; status: string; platform: "gmv_max" | "smart_plus"; mode: WriteMode | null; config: unknown; undo_of: number | null; title: string | null };
 
+const NO_COPY_CHAIN: CopyChain = { campaign_id: null, adgroups: {}, assets: {}, ctas: {}, ads: 0, rehearsal: false };
+type ItemOut = { ok: boolean; result: unknown; error: string | null; auditId: number | null; action?: string; before?: unknown; after?: unknown; warnings?: string[] };
+const NO_ID = "TikTok menerima permintaan tetapi tidak memulangkan ID — klik Cuba semula untuk menyemak semula.";
+
+/** One Salin Iklan step: the exact request built at preview time, IDs from the steps before swapped in, through runWrite. */
+async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, p: Extract<Payload, { kind: "ads_copy" }>, ch0: CopyChain | null): Promise<ItemOut> {
+  const cfg = obj<AdsCopyConfig | null>(job.config);
+  if (!cfg?.ads_copy) throw new Error("Tugasan ini bukan Salin Iklan.");
+  const g = await writeGate(bid, "smart_plus");
+  const live = g.mode === "live" && !g.demo;
+  // The whole task runs in one mode: a rehearsal's placeholder IDs never reach TikTok, and a live task isn't half-rehearsed.
+  if (live !== !!cfg.live) throw new Error("Mod kawalan iklan berubah semasa tugasan ini — mulakan semula dari Salin Iklan.");
+  const ch = ch0 ?? NO_COPY_CHAIN;
+  const done = (r: Awaited<ReturnType<typeof runWrite>>, id: string | null, extra: Record<string, unknown>, action: string, before: unknown, after: unknown): ItemOut => {
+    const noId = r.status === "ok" && !id;
+    const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
+    return { ok, result: { status: r.status, step: p.step, id, ...extra }, error: ok ? null : noId ? NO_ID : r.message || r.status, auditId: r.auditId, action, before, after, warnings: [] };
+  };
+
+  if (isCopyAssetStep(p.step)) {
+    // Another account: the video / image is uploaded there first (its ads use the new ID).
+    const a = (cfg.assets ?? [])[p.asset ?? -1];
+    if (!a) throw new Error("Aset ini tiada lagi dalam tugasan — mulakan semula dari Salin Iklan.");
+    const s = await assetStepRequest(bid, a, live);
+    const after = { asset: s.name, kind: a.kind, from_advertiser: a.src_adv };
+    const r = await runWrite({
+      bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: "asset", objectId: "new", objectName: s.name,
+      action: "upload", before: {}, after, warnings: [], path: s.path, body: s.body,
+      verify: async (_token, data) => ({ id: assetNewId(a.kind, data) }), batchId: job.id,
+    });
+    const id = ((r.verified ?? {}) as { id?: string | null }).id ?? null;
+    if (r.status === "ok" && id) await recordAssetCopy(bid, actor, job.id, a, id, r.auditId || null);
+    return done(r, id, { name: s.name }, "upload", {}, after);
+  }
+  if (p.step.startsWith("ctacopy:")) {
+    // Another account: the dynamic CTA set is made again there (same content as the source's).
+    const c = (cfg.ctas ?? [])[p.cta ?? -1];
+    if (!c) throw new Error("CTA dinamik ini tiada lagi dalam tugasan — mulakan semula dari Salin Iklan.");
+    const s = await ctaStepRequest(bid, c, live);
+    const after = { cta_portfolio: c.src, from_advertiser: c.src_adv };
+    const r = await runWrite({
+      bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: "cta", objectId: "new", objectName: s.name,
+      action: "create", before: {}, after, warnings: [], path: s.path, body: s.body,
+      verify: async (_token, data) => copyMadeId(s.path, data), batchId: job.id,
+    });
+    return done(r, ((r.verified ?? {}) as { id?: string | null }).id ?? null, { name: s.name }, "create", {}, after);
+  }
+
+  const path = String(p.path ?? "");
+  if (!path || !p.body) throw new Error("Langkah ini tiada permintaan — mulakan semula dari Salin Iklan.");
+  if (p.step === "finish") {
+    // runJobItems decided ENABLE or DELETE (and set it on the item) from how many ads this copy made.
+    const op = String(p.body.operation_status);
+    const cid = ch.campaign_id;
+    if (!cid) throw new Error("Tiada kempen baharu untuk langkah ini.");
+    const body = { ...p.body, campaign_ids: [cid] };
+    const before = { operation_status: "DISABLE" }, after = { operation_status: op };
+    const action = op === "DELETE" ? "delete" : "status";
+    const r = await runWrite({
+      bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: "campaign", objectId: cid, objectName: it.object_name,
+      action, before, after, warnings: op === "DELETE" ? ["Tiada iklan berjaya dicipta — kempen kosong ini dipadam (Padam jika tiada iklan)."] : [],
+      path, body, batchId: job.id,
+    });
+    if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);
+    const ok = r.status === "ok" || r.status === "dry_run";
+    return { ok, result: { status: r.status, step: p.step, id: cid }, error: ok ? null : r.message || r.status, auditId: r.auditId, action, before, after, warnings: [] };
+  }
+
+  const body = swapCopyIds(p.body, ch, live) as Record<string, unknown>;
+  const objectType = p.step === "campaign" ? "campaign" : p.step.startsWith("adgroup:") ? "adgroup" : "ad";
+  if (objectType === "adgroup" && typeof body.schedule_start_time === "string") {
+    // The request was built at confirm time: a start that has passed since then = start now.
+    const st = new Date(`${body.schedule_start_time.replace(" ", "T")}Z`).getTime();
+    const soon = Date.now() + 60_000;
+    if (!Number.isNaN(st) && st < soon) body.schedule_start_time = new Date(soon).toISOString().slice(0, 19).replace("T", " ");
+  }
+  const after = { step: p.step, name: it.object_name, path };
+  // A retry after a lost answer: the object may already exist at TikTok — reuse it instead of making a second one.
+  if (it.attempts > 1 && live) {
+    const got = await existingCopyObject(bid, it.advertiser_id, path, body);
+    if (got) return { ok: true, result: { status: "ok", step: p.step, id: got.id, ads: got.ads, name: it.object_name, reused: true }, error: null, auditId: null, action: "create", before: {} };
+  }
+  const r = await runWrite({
+    bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType, objectId: "new", objectName: it.object_name,
+    action: "create", before: {}, after, warnings: [], path, body,
+    verify: async (_token, data) => copyMadeId(path, data), batchId: job.id,
+  });
+  if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);
+  const v = (r.verified ?? {}) as { id?: string | null; ads?: number };
+  const out = done(r, v.id ?? null, { name: it.object_name, ads: v.ads ?? 0 }, "create", {}, undefined);
+  delete out.after;
+  return out;
+}
+
 /** Run one item: re-plan fresh, then write through runWrite. */
 type Chain = WizChain;
 const NO_CHAIN: Chain = { campaign_id: null, adgroup_id: null, ad_id: null, cta_id: null, covers: {}, rehearsal: false };
-async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chain: Chain | null = null): Promise<{ ok: boolean; result: unknown; error: string | null; auditId: number | null; action?: string; before?: unknown; after?: unknown; warnings?: string[] }> {
+async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chain: Chain | null = null, copyChain: CopyChain | null = null): Promise<{ ok: boolean; result: unknown; error: string | null; auditId: number | null; action?: string; before?: unknown; after?: unknown; warnings?: string[] }> {
   const p = obj<Payload>(it.payload);
   try {
+    if (p.kind === "ads_copy") return await runCopyItem(bid, job, it, actor, p, copyChain);
     if (p.kind === "ttam_create") {
       const plan: TtamPlan = await planTtamCreate(bid, p.value);
       const ids = chain ?? NO_CHAIN;
@@ -447,7 +552,37 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
       await db.prepare("UPDATE ads_batch_items SET object_id = ? WHERE id = ?").run(chain!.campaign_id, it.id);
       it.object_id = chain!.campaign_id;
     }
-    const r = await runItem(bid, job, it, actor, chain);
+    let copyChain: CopyChain | null = null;
+    if (pl.kind === "ads_copy") {
+      copyChain = await loadCopyChain(jobId, it.seq, it.advertiser_id, pl.copy);
+      if (pl.step === "finish") {
+        // The copy's last step: turn it on (Aktif) when it has ads, or delete it when none were made (Padam jika tiada iklan).
+        const cfg = obj<AdsCopyConfig | null>(job.config);
+        let skip: string | null = null, fail: string | null = null, op: "ENABLE" | "DELETE" | null = null;
+        if (copyChain.rehearsal) skip = "Mod ujian — tiada kempen baharu di TikTok untuk langkah ini.";
+        else if (!copyChain.campaign_id) fail = "TikTok tidak memulangkan ID kempen baharu — langkah ini tidak dihantar.";
+        else if (copyChain.ads > 0) { if (cfg?.status === "ENABLE") op = "ENABLE"; else skip = "Kempen ada iklan — ia kekal dijeda."; }
+        else if (cfg?.cleanup) op = "DELETE";
+        else skip = "Tiada iklan berjaya dicipta — kempen kekal dijeda.";
+        if (!op) {
+          await db
+            .prepare("UPDATE ads_batch_items SET status = ?, error = ?, finished_at = now(), lease_until = NULL WHERE id = ?")
+            .run(fail ? "failed" : "skipped", fail ?? skip, it.id);
+          await settle(jobId);
+          continue;
+        }
+        await db
+          .prepare(`UPDATE ads_batch_items SET object_id = ?, action = ?, after = ?::text::jsonb WHERE id = ?`)
+          .run(copyChain.campaign_id, op === "DELETE" ? "delete" : "status", JSON.stringify({ operation_status: op }), it.id);
+        it.object_id = copyChain.campaign_id;
+        it.payload = { ...pl, body: { ...(pl.body ?? {}), operation_status: op } };
+      }
+    }
+    const r = await runItem(bid, job, it, actor, chain, copyChain);
+    if (r.ok && pl.kind === "ads_copy" && pl.step !== "finish") {
+      const made = (r.result ?? {}) as { id?: string | null };
+      if (made.id) await db.prepare("UPDATE ads_batch_items SET object_id = ? WHERE id = ?").run(made.id, it.id);
+    }
     if (r.ok && (pl.kind === "ttam_create" || pl.kind === "wiz_create")) {
       const made = (r.result ?? {}) as { id?: string | null };
       if (made.id) await db.prepare("UPDATE ads_batch_items SET object_id = ? WHERE id = ?").run(made.id, it.id);
@@ -495,7 +630,8 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
               JSON.stringify({ kind: "wiz_create", step: "cleanup", ...(copy != null ? { copy } : {}) }));
       }
     }
-    if (job.kind === "copy") {
+    if (pl.kind === "ads_copy" && !r.ok) await stopCopyAfterFail(jobId, it.advertiser_id, pl);
+    if (job.kind === "copy" && pl.kind !== "ads_copy") {
       const p = obj<Payload>(it.payload);
       if (r.ok && p.kind === "gmv_create") {
         const res = (r.result ?? {}) as { campaign_id?: string | null };
@@ -532,6 +668,7 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
 export async function cancelJob(bid: number, jobId: number) {
   const j = await db.prepare("SELECT config FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ config: unknown }>(jobId, bid);
   if (obj<{ batch_create?: boolean } | null>(j?.config)?.batch_create) throw new Error("Batch Cipta yang sudah dihantar tidak boleh dibatalkan.");
+  if (obj<{ ads_copy?: boolean } | null>(j?.config)?.ads_copy) throw new Error("Salinan yang sudah dihantar tidak boleh dibatalkan.");
   const n = await db.prepare("UPDATE ads_batch_jobs SET status = 'cancelled', finished_at = now() WHERE id = ? AND brand_user_id = ? AND status IN ('pending', 'processing') RETURNING id").get(jobId, bid);
   if (!n) throw new Error("Tugasan ini sudah selesai.");
   await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'").run("Dibatalkan.", jobId);
@@ -542,6 +679,7 @@ export async function cancelJob(bid: number, jobId: number) {
 export async function retryJob(bid: number, jobId: number, itemId: number | null) {
   const job = await db.prepare("SELECT kind, status, config FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ kind: string; status: string; config: unknown }>(jobId, bid);
   if (!job) throw new Error("Tugasan tidak dijumpai.");
+  if (obj<{ ads_copy?: boolean } | null>(job.config)?.ads_copy) return retryAdsCopy(jobId, itemId);
   if (job.kind === "copy") throw new Error("Salin & Bina Semula tidak boleh dicuba semula — mulakan semula dari senarai kempen.");
   if (obj<{ batch_create?: boolean } | null>(job.config)?.batch_create) return retryBatchCreate(jobId, itemId);
   const cleaned = await db
@@ -629,6 +767,160 @@ async function retryBatchCreate(jobId: number, itemId: number | null) {
         .run(jobId, "Langkah sebelumnya gagal.", f.copy);
   }
   await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', finished_at = NULL WHERE id = ?").run(jobId);
+}
+
+/* ── Salin Iklan (lib/adsCopy.ts) ───────────────────────────────── */
+
+/** The IDs one copy's earlier steps made (plus its account's video / image / CTA copies). */
+async function loadCopyChain(jobId: number, seq: number, adv: string, copy: number | undefined): Promise<CopyChain> {
+  const prev = await db
+    .prepare(
+      `SELECT payload->>'step' AS step, result->>'status' AS st, result->>'id' AS id, result->>'ads' AS ads FROM ads_batch_items
+        WHERE job_id = ? AND seq < ? AND status = 'success' AND payload->>'kind' = 'ads_copy'
+          AND (COALESCE(payload->>'copy', '') = ? OR (advertiser_id = ? AND payload->>'copy' IS NULL))
+        ORDER BY seq`
+    )
+    .all<{ step: string; st: string | null; id: string | null; ads: string | null }>(jobId, seq, copy == null ? "-" : String(copy), adv);
+  const ch: CopyChain = { campaign_id: null, adgroups: {}, assets: {}, ctas: {}, ads: 0, rehearsal: false };
+  for (const x of prev) {
+    if (x.st === "dry_run") ch.rehearsal = true;
+    if (!x.id) continue;
+    if (x.step === "campaign") ch.campaign_id = x.id;
+    else if (x.step.startsWith("adgroup:")) ch.adgroups[x.step.slice(8)] = x.id;
+    else if (isCopyAssetStep(x.step)) ch.assets[copyAssetPlaceholder(x.step)] = x.id;
+    else if (x.step.startsWith("ctacopy:")) ch.ctas[x.step.slice(8)] = x.id;
+    else if (x.step.startsWith("ads:") || x.step.startsWith("ad:")) ch.ads += Number(x.ads) || 0;
+  }
+  return ch;
+}
+
+const COPY_ASSET_FAILED = "Salinan video/imej/CTA ke akaun ini gagal.";
+const COPY_STEP_FAILED = "Langkah sebelumnya gagal.";
+const COPY_GROUP_FAILED = "Ad group ini gagal dicipta.";
+/** What a failed Salin Iklan step stops: an asset / CTA → that account's copies; the campaign → its copy; an ad group → its ads. */
+async function stopCopyAfterFail(jobId: number, adv: string, p: Extract<Payload, { kind: "ads_copy" }>) {
+  if (p.copy == null) {
+    await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending' AND advertiser_id = ?")
+      .run(COPY_ASSET_FAILED, jobId, adv);
+  } else if (p.step === "campaign") {
+    await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending' AND payload->>'copy' = ?")
+      .run(COPY_STEP_FAILED, jobId, String(p.copy));
+  } else if (p.step.startsWith("adgroup:")) {
+    const key = p.step.slice(8);
+    await db
+      .prepare(
+        `UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending' AND payload->>'copy' = ?
+           AND (payload->>'step' LIKE ? OR payload->>'step' LIKE ?)`
+      )
+      .run(COPY_GROUP_FAILED, jobId, String(p.copy), `ads:${key}:%`, `ad:${key}:%`);
+  }
+}
+
+/**
+ * Salin Iklan: Cuba semula. Failed steps (or one) go back to pending with the steps their failure stopped; a campaign /
+ * ad group TikTok rejected gets a new request_id. A copy whose empty campaign was already deleted can't be retried; a
+ * copy's last step (turn on / delete) runs again after the retried steps.
+ */
+async function retryAdsCopy(jobId: number, itemId: number | null) {
+  const failed = await db
+    .prepare(
+      `SELECT id, advertiser_id, payload->>'step' AS step, payload->>'copy' AS copy, audit_id FROM ads_batch_items
+        WHERE job_id = ? AND status = 'failed' AND (?::bigint IS NULL OR id = ?::bigint)`
+    )
+    .all<{ id: number; advertiser_id: string; step: string; copy: string | null; audit_id: number | null }>(jobId, itemId, itemId);
+  const deleted = new Set((await db
+    .prepare(`SELECT payload->>'copy' AS copy FROM ads_batch_items WHERE job_id = ? AND payload->>'step' = 'finish' AND status = 'success' AND action = 'delete'`)
+    .all<{ copy: string | null }>(jobId)).map((x) => x.copy ?? ""));
+  const go = failed.filter((f) => f.copy == null || !deleted.has(f.copy));
+  if (!go.length)
+    throw new Error(failed.length ? "Kempen salinan ini sudah dipadam kerana tiada iklan — salin semula dari Salin Iklan." : "Tiada item gagal untuk dicuba semula.");
+  await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE id = ANY(?::bigint[])").run(`{${go.map((x) => Number(x.id)).join(",")}}`);
+  const copies = new Set<string>();
+  for (const f of go) {
+    if ((f.step === "campaign" || f.step.startsWith("adgroup:")) && f.audit_id) {
+      const a = await db.prepare("SELECT status, response_code FROM ads_write_audit WHERE id = ?").get<{ status: string; response_code: number | null }>(f.audit_id);
+      if (a?.status === "error" && a.response_code != null && Number(a.response_code) !== 0)
+        await db.prepare(`UPDATE ads_batch_items SET payload = jsonb_set(payload, '{body,request_id}', to_jsonb(?::text)) WHERE id = ?`).run(newRequestId(), f.id);
+    }
+    if (f.copy == null) {
+      await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ? AND advertiser_id = ?")
+        .run(jobId, COPY_ASSET_FAILED, f.advertiser_id);
+      continue;
+    }
+    copies.add(f.copy);
+    if (f.step === "campaign")
+      await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ? AND payload->>'copy' = ?")
+        .run(jobId, COPY_STEP_FAILED, f.copy);
+    else if (f.step.startsWith("adgroup:")) {
+      const key = f.step.slice(8);
+      await db
+        .prepare(
+          `UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ? AND payload->>'copy' = ?
+             AND (payload->>'step' LIKE ? OR payload->>'step' LIKE ?)`
+        )
+        .run(jobId, COPY_GROUP_FAILED, f.copy, `ads:${key}:%`, `ad:${key}:%`);
+    }
+  }
+  // The copy's last step decides again (from all its ads) once the retried steps have run — unless it already turned the campaign on.
+  for (const c of copies)
+    await db
+      .prepare(`UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND payload->>'copy' = ? AND payload->>'step' = 'finish'
+                  AND (status = 'skipped' OR status = 'failed' OR (status = 'cancelled' AND error = ?))`)
+      .run(jobId, c, COPY_STEP_FAILED);
+  await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', finished_at = NULL WHERE id = ?").run(jobId);
+}
+
+/**
+ * Ads → Salin Iklan (key ads-copy) as one task: per target account (in the order picked) the videos / images / CTA sets
+ * it needs, then each copy's steps (campaign → ad groups → ads → finish) with the exact requests the preview showed.
+ * A submitted copy can't be cancelled (as AdRate); failed steps can be retried.
+ */
+export async function createAdsCopyJob(bid: number, actor: Actor, plan: AdsCopyPlan, meta: {
+  title: string; mode: AdsCopyConfig["mode"]; base_rid: string; status: AdsCopyConfig["status"]; cleanup: boolean;
+}): Promise<number> {
+  const g = await writeGate(bid, "smart_plus");
+  const items: NewItem[] = [];
+  const advs = [...new Set(plan.units.map((u) => u.adv))];
+  for (const adv of advs) {
+    plan.assets.forEach((a, i) => {
+      if (a.adv !== adv) return;
+      items.push({
+        advertiser_id: adv, object_type: "asset", object_id: null, object_name: a.name, action: "upload",
+        payload: { kind: "ads_copy", step: `${a.kind === "video" ? "vcopy" : "icopy"}:${a.src}`, asset: i },
+        before: {}, after: { asset: a.name, kind: a.kind, from_advertiser: a.src_adv },
+      });
+    });
+    plan.ctas.forEach((c, i) => {
+      if (c.adv !== adv) return;
+      items.push({
+        advertiser_id: adv, object_type: "cta", object_id: null, object_name: `Dynamic CTA ${c.src}`, action: "create",
+        payload: { kind: "ads_copy", step: `ctacopy:${c.src}`, cta: i }, before: {}, after: { cta_portfolio: c.src, from_advertiser: c.src_adv },
+      });
+    });
+    for (const u of plan.units.filter((x) => x.adv === adv))
+      for (const s of u.steps) {
+        const b = s.body as Record<string, any>;
+        const after = s.kind === "campaign" ? { campaign_name: b.campaign_name, objective_type: b.objective_type, budget: b.budget ?? null, operation_status: "DISABLE" }
+          : s.kind === "adgroup" ? { adgroup_name: b.adgroup_name, budget: b.budget ?? null, optimization_goal: b.optimization_goal ?? null, operation_status: b.operation_status }
+          : s.kind === "ads" ? { ads: s.ads ?? 1 }
+          : { operation_status: b.operation_status };
+        items.push({
+          advertiser_id: adv, object_type: s.kind === "ads" ? "ad" : s.kind === "finish" ? "campaign" : s.kind, object_id: null,
+          object_name: s.name, action: s.kind === "finish" ? (b.operation_status === "DELETE" ? "delete" : "status") : "create",
+          payload: { kind: "ads_copy", step: s.step, copy: u.copy, path: s.path, body: b, ctype: u.ctype },
+          before: s.kind === "finish" ? { operation_status: "DISABLE" } : {}, after,
+        });
+      }
+  }
+  const names = [...new Set(plan.units.map((u) => u.source_name))];
+  const config: AdsCopyConfig = {
+    ads_copy: true, mode: meta.mode, live: g.mode === "live" && !g.demo, base_rid: meta.base_rid, status: meta.status, cleanup: meta.cleanup,
+    source: plan.source, source_name: names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] ?? "",
+    new_name: plan.units.length > 1 ? `${plan.units[0].name} +${plan.units.length - 1}` : plan.units[0]?.name ?? "",
+    units: plan.units.map(({ steps: _s, ...u }) => u), // eslint-disable-line @typescript-eslint/no-unused-vars
+    assets: plan.assets, ctas: plan.ctas,
+  };
+  return createJob(bid, actor, { platform: "smart_plus", kind: "copy", title: meta.title, config, items });
 }
 
 /**

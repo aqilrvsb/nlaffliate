@@ -270,7 +270,7 @@ export default function BrandShell({
     const Icon = tab.icon;
     const on = tab.key === active.key;
     return (
-      <button key={tab.key} onClick={() => goTab(tab.key)}
+      <button key={tab.key} type="button" onClick={() => goTab(tab.key)} aria-current={on ? "page" : undefined}
         className={child
           ? `flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-muted-fg hover:bg-primary/10 hover:text-ink"}`
           : `flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"}`}>

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { serverT } from "@/lib/i18nServer";
+import { adsWriteModeFor } from "@/lib/adsWrite";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -69,6 +70,8 @@ export async function GET(req: Request) {
       bid,
       auths: conn ? [{ id: "tt", demo: conn.demo, connected: conn.connected, checked: conn.checked }] : [],
       accounts,
+      // Server write mode for this brand, so a page can show "Mod ujian / Mod sebenar" before its first search.
+      mode: adsWriteModeFor(bid),
     },
     { headers: { "Cache-Control": "no-store" } }
   );

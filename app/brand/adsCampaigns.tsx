@@ -30,6 +30,7 @@ type ScopeResp = {
   bid: number;
   auths: { id: string; demo: boolean; connected: string | null; checked: string | null }[];
   accounts: { id: string; name: string | null; currency: string }[];
+  mode?: string;
 };
 type SortKey = "name" | "budget" | "created";
 type BulkKind = "enable" | "pause" | "budget";
@@ -294,7 +295,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
 
   return (
     <div className="space-y-4">
-      {data && <ModeBanner mode={data.mode} demo={data.demo} />}
+      {(data || sc.data?.mode) && <ModeBanner mode={data?.mode ?? sc.data?.mode ?? "dry_run"} demo={data?.demo ?? !!sc.data?.auths[0]?.demo} />}
 
       {/* Authorization → Ad Account (multi) → Refresh / Search */}
       {!scope.auths.length ? (

@@ -169,6 +169,14 @@ function ReconnectAdsButtonInner({ className }: { className: string }) {
   );
 }
 
+/** The gate minus "no ad account matched" — for pages whose own empty state already sends the brand to Sambungan. */
+export function withoutNoAccount(gate: Gate): Gate {
+  const blockers = (gate.blockers ?? []).filter((b) => b.key !== "no_account");
+  if (blockers.length === (gate.blockers ?? []).length) return gate;
+  if (!blockers.length) return { ...gate, allowed: true, reason: null, reasonKey: null, blockers };
+  return { ...gate, reason: blockers[0].reason, reasonKey: blockers[0].key, blockers };
+}
+
 export function GateCard({ gate, goTab }: { gate: Gate; goTab: (k: string) => void }) {
   const t = useT();
   const gateText = useGateText();
@@ -703,13 +711,13 @@ export function NextSteps({ data, margin, can, goTab, onCreate }: {
   const now = Date.now();
   const until = data.campaigns.filter((c) => isLearning(c, now)).map((c) => c.learn_until!).sort().pop();
   const small = "btn-ghost !px-2.5 !py-1 text-xs";
-  type Step = { key: string; done: boolean; wait?: boolean; text: string; action?: ReactNode };
+  type Step = { key: string; done: boolean; wait?: boolean; optional?: boolean; text: string; action?: ReactNode };
   const steps: Step[] = [
     { key: "connect", done: data.accounts.length > 0, text: t("Sambung GMV Max + kedai"),
       action: <button type="button" className={small} onClick={() => goTab("sambungan")}><Plug className="h-3.5 w-3.5" aria-hidden="true" />{t("Sambungan")}</button> },
     ...(data.no_rate?.length ? [{ key: "fx", done: false, text: t("Tetapkan kadar tukaran untuk akaun {c}", { c: data.no_rate.join(", ") }),
       action: <a href="/profile#currency" className={small}>{t("Profil")}</a> }] : []),
-    ...(role === "brand" ? [{ key: "margin", done: !!margin, text: t("Isi margin kasar (untuk ROI pulang modal)"),
+    ...(role === "brand" ? [{ key: "margin", done: !!margin, optional: true, text: `${t("Isi margin kasar (untuk ROI pulang modal)")} ${t("(pilihan)")}`,
       action: <a href="/profile#margin" className={small}>{t("Profil")}</a> }] : []),
     { key: "product", done: data.campaigns.some((c) => c.type === "PRODUCT" && c.status === "ENABLE"),
       text: t("Ada sekurang-kurangnya 1 kempen Product GMV Max aktif"),
@@ -718,8 +726,9 @@ export function NextSteps({ data, margin, can, goTab, onCreate }: {
       ? { key: "learn", done: false, wait: true, text: t("Kempen baharu / diubah < 72 jam: biarkan dulu sehingga {d} MYT — fasa belajar", { d: fmtMyt(until) }) }
       : { key: "learn", done: true, text: t("Tiada kempen dalam fasa belajar") },
   ];
-  if (steps.every((s) => s.done || s.wait)) return null;
-  const left = steps.filter((s) => !s.done).length;
+  // The learning wait and optional steps never keep the card up on their own, and don't count in "N lagi".
+  if (steps.every((s) => s.done || s.wait || s.optional)) return null;
+  const left = steps.filter((s) => !s.done && !s.optional).length;
   const hide = () => {
     setHidden(true);
     if (prefs.can_edit) {

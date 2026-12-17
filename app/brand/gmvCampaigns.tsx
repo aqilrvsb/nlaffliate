@@ -19,7 +19,7 @@ import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload } from "@/lib/adsControl";
 import { Beginner, ErrorBox, Loading, Note, useJson, useEscClose } from "./kit";
 import {
-  AccountHeader, ActionModal, BeforeAfter, CampaignRow, ChangelogNote, GateCard, HistorySection, MarginCtx, ModeBanner, NextSteps, SelfChangeBanner,
+  AccountHeader, ActionModal, BeforeAfter, CampaignRow, ChangelogNote, GateCard, withoutNoAccount, HistorySection, MarginCtx, ModeBanner, NextSteps, SelfChangeBanner,
   StatusChip, TypeChip, money, useChangelogSync, type Action, type CreativePick, type Prefill,
 } from "./tabsAds";
 import { MY_FEES } from "@/lib/margin";
@@ -170,7 +170,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
 
         {/* AdRate order: tabs + scope first; setup and alerts below, each one line until opened. */}
         <NextSteps data={data} margin={margin} can={can} goTab={goTab} onCreate={(ty) => { setCreateType(ty); setCreating(true); }} />
-        <GateCard gate={data.gate} goTab={goTab} />
+        <GateCard gate={data.accounts.length ? data.gate : withoutNoAccount(data.gate)} goTab={goTab} />
         <SelfChangeBanner reloadKey={histKey} />
         <ProposalsPanel platform="gmv_max" onChanged={refresh} />
         {role === "marketer" && (

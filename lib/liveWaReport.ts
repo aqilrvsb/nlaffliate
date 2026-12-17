@@ -283,8 +283,12 @@ export type WaWindow = { start: string; end: string };
 const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const hmMin = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
 const DAY_MS = 86_400_000;
-/** A 30-min report goes out up to this late (a missed cron tick), never later. */
-const SLOT_GRACE_MS = 8 * 60_000;
+/**
+ * A 30-min report still goes out this late (cron ticks missed — e.g. pg_cron "job startup
+ * timeout" while the DB was overloaded on 17/12 lost 11:30 and 12:00). Just under one slot, so a
+ * late report never overlaps the next one; any single successful tick in the 29 min sends it.
+ */
+const SLOT_GRACE_MS = SLOT_MS - 60_000;
 /** A TAMAT missed at the window's end (cron down, a deploy) still goes out up to this late. */
 const FINAL_CATCHUP_MS = 30 * 60_000;
 
@@ -404,8 +408,13 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
   for (const cfg of cfgs) {
     try {
       out.push(await runOne({ ...cfg, groups: Array.isArray(cfg.groups) ? cfg.groups : [], schedule: Array.isArray(cfg.schedule) ? cfg.schedule : [] }));
+      // A check that failed earlier is cleared once one goes through (no write when there was none).
+      await db.prepare("UPDATE wa_live_reports SET check_error = NULL WHERE id = ? AND check_error IS NOT NULL").run(cfg.id).catch(() => null);
     } catch (e: any) {
-      out.push({ id: cfg.id, action: "error", detail: String(e?.message || e).slice(0, 200) });
+      const detail = String(e?.message || e).slice(0, 200);
+      // Never silent: kept on the config (the next minute retries; the slot stays due for 29 min).
+      await db.prepare("UPDATE wa_live_reports SET check_error = ?, check_error_at = now() WHERE id = ?").run(detail, cfg.id).catch(() => null);
+      out.push({ id: cfg.id, action: "error", detail });
     }
   }
   return out;

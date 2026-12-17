@@ -42,7 +42,7 @@ export type BatchMatch = {
   images: { src: string; target: string | null }[];
 };
 /** One asset the task copies into an account (config.assets[i]). lib = the Pustaka Video row it came from. */
-export type BatchAsset = { adv: string; adv_name: string; kind: "video" | "image"; src: string; src_adv: string; lib: number | null; name: string };
+export type BatchAsset = { adv: string; adv_name: string; kind: "video" | "image"; src: string; src_adv: string; lib: number | null; name: string; cover?: boolean };
 export type BatchCopy = { adv: string; adv_name: string; copy: number; of: number; value: WizValue };
 
 const VPH = "VCOPY_";

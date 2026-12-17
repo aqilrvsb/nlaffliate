@@ -249,6 +249,7 @@ const ADS_STEP_LABELS: [string, string][] = [
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   // Salin Iklan (lib/adsCopy.ts) — "<account> · <campaign> · <message>"; each part translates on its own
+  [/^Bajet ad group "(.+)" \(([A-Z]{3} [\d.]+)\) melebihi bajet kempen \(([A-Z]{3} [\d.]+)\) — TikTok menghadkan belanja kepada bajet kempen; penghantaran boleh terjejas\.$/, 'Ad group "$1" budget ($2) is above the campaign budget ($3) — TikTok caps spend at the campaign budget; delivery may suffer.'],
   [/^Maksimum (\d+) kempen sekali gus\.$/, "Up to $1 campaigns at once."],
   [/^Maksimum (\d+) akaun sasaran\.$/, "Up to $1 target accounts."],
   [/^Maksimum (\d+) salinan sekali gus \(sekarang (\d+)\)\.$/, "Up to $1 copies at once (now $2)."],

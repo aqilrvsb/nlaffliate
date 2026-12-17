@@ -104,7 +104,7 @@ export async function POST(req: Request) {
     const assets = [];
     for (const a of plan.assets) {
       const r = await assetStepRequest(bid, a, false);
-      assets.push({ advertiser_id: a.adv, advertiser_name: a.adv_name, kind: a.kind, name: r.name, path: r.path, body: r.body, library: a.lib != null });
+      assets.push({ advertiser_id: a.adv, advertiser_name: a.adv_name, kind: a.kind, name: r.name, path: r.path, body: r.body, library: a.lib != null, cover: !!a.cover });
     }
     const ctas = [];
     for (const c of plan.ctas) {
@@ -119,8 +119,11 @@ export async function POST(req: Request) {
         requests: u.steps.map((s) => ({ step: s.step, name: s.kind === "finish" ? t(s.name) : s.name, path: s.path, body: s.body, note: s.note ? t(s.note) : null })),
       })),
       assets, ctas, items: plan.items, base_rid: rid,
+      identity: plan.identity.map((x) => ({ ...x, items: x.items.map((i) => ({ ...i, source: serverText(i.source), reason: serverText(i.reason) })) })),
+      blocked: plan.blocked,
     }, { headers: { "Cache-Control": "no-store" } });
   }
+  if (plan.blocked) return NextResponse.json({ error: t("Pilih identiti untuk setiap baris bertanda dalam Semakan identiti dahulu.") }, { status: 400 });
   if (access.decision === "deny") return NextResponse.json({ error: access.reason }, { status: 403 });
   if (access.decision === "proposal")
     return NextResponse.json({ error: t("Cipta iklan perlu dibuat oleh brand sendiri buat masa ini.") }, { status: 403 });

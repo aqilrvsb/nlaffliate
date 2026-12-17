@@ -41,7 +41,21 @@ export type CopyInput = {
   per_copy?: Record<string, PerCopy>;
   /** Salin Ad Group: the ad groups, copies of each, and where they go ("new" or an existing campaign of the same account). */
   adgroups?: string[]; adgroup_copies?: number; target_campaign?: string;
+  /** Per target account: source identity ("type|id") → the identity chosen in that account (when it can't be matched or used). */
+  identity_map?: Record<string, Record<string, string>>;
 };
+/**
+ * How one source identity is used in one target account (shown before sending, like Batch Cipta):
+ * same = same account · matched = found by @username / name · replaced = the identity the user chose ·
+ * select = needs a choice · missing = nothing usable (the copy can't be sent).
+ */
+export type IdCheck = {
+  key: string; source: string; source_type: string; status: "same" | "matched" | "replaced" | "select" | "missing";
+  to: string | null; reason: string | null; options: { id: string; name: string }[]; spark: boolean;
+  /** The user can choose (or change) the identity for this row — sent back in identity_map[adv][key]. */
+  pickable: boolean; chosen: string | null;
+};
+export type IdTarget = { adv: string; adv_name: string; items: IdCheck[] };
 export type CopyStep = { step: string; kind: "campaign" | "adgroup" | "ads" | "finish"; name: string; path: string; body: Record<string, unknown>; note?: string; ads?: number };
 export type CopyUnit = {
   copy: number; adv: string; adv_name: string; ctype: AdsCtype; source_campaign_id: string; source_name: string;
@@ -51,6 +65,8 @@ export type CtaCopy = { adv: string; adv_name: string; src: string; src_adv: str
 export type CopyPlan = {
   units: CopyUnit[]; assets: BatchAsset[]; ctas: CtaCopy[]; warnings: string[]; items: number; currency: string;
   source: { advertiser_id: string; name: string }; budget: number | null; lifetime: boolean;
+  /** Identity checks per target account; `blocked` = rows that still need a choice (the copy can't be sent until 0). */
+  identity: IdTarget[]; blocked: number;
 };
 
 export const NEW_CAMPAIGN = "NEW_CAMPAIGN_ID";
@@ -337,6 +353,7 @@ type Ref = { identity_type: string; identity_id: string; identity_authorized_bc_
 type Mapper = {
   same: boolean; tgt: string; tgtName: string; srcAdv: string; src: WizContext; dst: WizContext;
   knownV: Map<string, string>; knownI: Map<string, string>; lib: Map<string, { lib: number; target: string | null }>;
+  cur: string; pick: Record<string, string>; checks: Map<string, IdCheck>;
 };
 type Acc = { assets: Map<string, BatchAsset>; ctas: Map<string, CtaCopy>; warnings: Set<string> };
 
@@ -344,24 +361,79 @@ function identityLabel(ctx: WizContext, type: string, id: string) {
   const i = ctx.identities.find((x) => x.identity_id === id && x.identity_type === type) ?? ctx.identities.find((x) => x.identity_id === id);
   return i ? (i.username ? `@${i.username}` : i.name) : id;
 }
-function mapIdentity(m: Mapper, type: string, id: string, bc: string | null, override?: string): Ref {
+type WizIdent = WizContext["identities"][number];
+const identName = (i: WizIdent) => (i.username ? `@${i.username}` : i.name);
+/** A TikTok account that can show a new (pushed) video as an ad. */
+const pushable = (i: WizIdent) => (i.identity_type === "TT_USER" || i.identity_type === "BC_AUTH_TT") && i.can_push;
+const ID_RANK: Record<IdCheck["status"], number> = { same: 0, matched: 0, replaced: 1, select: 2, missing: 3 };
+
+/**
+ * Delivers on TikTok (Automatic placement, or Select placement that includes TikTok). TikTok no longer accepts a custom
+ * identity (CUSTOMIZED_USER, non-Spark) on new ads there — since 15 Jan 2026, for new and existing ad accounts.
+ */
+function onTiktok(g: Record<string, any>): boolean {
+  const type = str(g.placement_type ?? g.targeting_spec?.placement_type);
+  if (type !== "PLACEMENT_TYPE_NORMAL") return true;
+  const pl = g.placements ?? g.targeting_spec?.placements;
+  return Array.isArray(pl) ? pl.map(str).includes("PLACEMENT_TIKTOK") : true;
+}
+
+/**
+ * The identity a copied ad uses in the target account. Never guesses: an identity that can't be matched (or a custom
+ * identity TikTok no longer accepts) is recorded as a check that needs a choice, and the plan can't be sent until it has one.
+ */
+function mapIdentity(m: Mapper, type: string, id: string, bc: string | null, override: string | undefined, opt: { spark: boolean; tiktok: boolean }): Ref {
   const out = (i: { identity_type: string; identity_id: string; bc_id: string | null }): Ref => ({
     identity_type: i.identity_type, identity_id: i.identity_id, ...(i.identity_type === "BC_AUTH_TT" && i.bc_id ? { identity_authorized_bc_id: i.bc_id } : {}),
   });
-  if (override) {
+  const key = `${type}|${id}`;
+  const s = m.src.identities.find((i) => i.identity_id === id && i.identity_type === type) ?? m.src.identities.find((i) => i.identity_id === id);
+  const source = s ? identName(s) : type === "CUSTOMIZED_USER" ? "Identiti tersuai" : id;
+  const usable = (i: WizIdent) => pushable(i) || (!opt.tiktok && i.identity_type === "CUSTOMIZED_USER");
+  const options = m.dst.identities.filter(usable).map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name }));
+  const note = (status: IdCheck["status"], to: WizIdent | null, reason: string | null, ck = key, picked = false) => {
+    const prev = m.checks.get(ck);
+    const pickable = status === "select" || picked;
+    if (!prev || ID_RANK[status] > ID_RANK[prev.status])
+      m.checks.set(ck, {
+        key, source, source_type: type, status, to: to ? identName(to) : null, reason, options: pickable ? options : [], spark: opt.spark,
+        pickable, chosen: picked && to ? to.identity_id : null,
+      });
+  };
+  const hold: Ref = { identity_type: type, identity_id: id, ...(bc ? { identity_authorized_bc_id: bc } : {}) };
+
+  if (override && !opt.spark) {
     const o = m.dst.identities.find((i) => i.identity_id === override);
     if (!o) throw new Error("Identiti yang dipilih tiada dalam akaun ini.");
+    if (o.identity_type === "CUSTOMIZED_USER" && opt.tiktok) throw new Error("Identiti tersuai tidak lagi diterima TikTok untuk penempatan TikTok/Automatik — pilih akaun TikTok.");
+    note("replaced", o, null, `${key}>${override}`);
     return out(o);
   }
-  if (m.same) return { identity_type: type, identity_id: id, ...(bc ? { identity_authorized_bc_id: bc } : {}) };
-  const s = m.src.identities.find((i) => i.identity_id === id && i.identity_type === type) ?? m.src.identities.find((i) => i.identity_id === id);
-  if (!s) throw new Error("Identiti iklan sumber tidak dapat dibaca — sambung semula akaun TikTok itu atau salin ke akaun yang sama.");
+  if (type === "CUSTOMIZED_USER" && opt.tiktok && !opt.spark) {
+    const o = m.dst.identities.find((i) => i.identity_id === m.pick[key] && pushable(i));
+    if (o) { note("replaced", o, "Identiti tersuai ditukar — TikTok tidak lagi menerimanya untuk penempatan TikTok/Automatik.", key, true); return out(o); }
+    note(options.length ? "select" : "missing", null, options.length
+      ? "Identiti tersuai tidak lagi diterima TikTok untuk penempatan TikTok/Automatik — pilih akaun TikTok."
+      : "Identiti tersuai tidak lagi diterima TikTok, dan akaun ini tiada akaun TikTok yang boleh menyiarkan iklan — sambungkan akaun TikTok dahulu.");
+    return hold;
+  }
+  if (m.same) { note("same", s ?? null, null); return hold; }
+  if (!s) { note("missing", null, "Identiti iklan sumber tidak dapat dibaca — sambung semula akaun TikTok itu atau salin ke akaun yang sama."); return hold; }
   const d = type === "CUSTOMIZED_USER"
     ? m.dst.identities.find((i) => i.identity_type === "CUSTOMIZED_USER" && lc(i.name) === lc(s.name))
     : m.dst.identities.find((i) => i.identity_type === type && !!s.username && lc(i.username) === lc(s.username))
       ?? m.dst.identities.find((i) => i.identity_type !== "CUSTOMIZED_USER" && !!s.username && lc(i.username) === lc(s.username));
-  if (!d) throw new Error(`Identiti "${s.username ? `@${s.username}` : s.name}" tiada dalam akaun ini — sambungkan identiti itu dahulu.`);
-  return out(d);
+  if (d) { note("matched", d, null); return out(d); }
+  if (opt.spark) {
+    note("missing", null, "Iklan Spark guna siaran akaun TikTok ini — sambungkan akaun yang sama ke akaun iklan ini dahulu.");
+    return hold;
+  }
+  const o = m.dst.identities.find((i) => i.identity_id === m.pick[key] && usable(i));
+  if (o) { note("replaced", o, null, key, true); return out(o); }
+  note(options.length ? "select" : "missing", null, options.length
+    ? "Identiti ini tiada dalam akaun sasaran — pilih identiti lain."
+    : "Tiada identiti yang boleh digunakan dalam akaun ini — sambungkan akaun TikTok dahulu.");
+  return hold;
 }
 function mapPixel(m: Mapper, id: unknown, override?: string): string | null {
   if (!has(id) || id === 0 || id === "0") return null;
@@ -415,14 +487,14 @@ function mapVideo(m: Mapper, acc: Acc, id: unknown, name?: string): string | nul
     acc.assets.set(k, { adv: m.tgt, adv_name: m.tgtName, kind: "video", src: vid, src_adv: m.srcAdv, lib: m.lib.get(vid)?.lib ?? null, name: name || vid });
   return `${VPH}${vid}`;
 }
-function mapImage(m: Mapper, acc: Acc, id: unknown): string | null {
+function mapImage(m: Mapper, acc: Acc, id: unknown, name?: string, cover?: boolean): string | null {
   if (!has(id)) return null;
   const img = str(id);
   if (m.same) return img;
   const known = m.knownI.get(img);
   if (known) return known;
   const k = `${m.tgt}|image|${img}`;
-  if (!acc.assets.has(k)) acc.assets.set(k, { adv: m.tgt, adv_name: m.tgtName, kind: "image", src: img, src_adv: m.srcAdv, lib: null, name: img });
+  if (!acc.assets.has(k)) acc.assets.set(k, { adv: m.tgt, adv_name: m.tgtName, kind: "image", src: img, src_adv: m.srcAdv, lib: null, name: name || img, ...(cover ? { cover: true } : {}) });
   return `${IPH}${img}`;
 }
 function mapCta(m: Mapper, acc: Acc, id: unknown): string | null {
@@ -525,11 +597,17 @@ function buildUnit(u: UnitIn): CopyUnit {
       else {
         if (!posNum(g.budget) && !(u.budget != null && !campLevel)) throw new Error(`Ad group "${str(g.adgroup_name)}" tiada bajet sendiri — salin ke kempen CBO atau Kempen baharu.`);
         if (u.budget != null && !campLevel) b.budget = u.budget;
+        // TikTok: a campaign budget below an ad group's budget limits delivery (Ads Manager warns; it isn't rejected).
+        const cb = campLevel && !u.existing ? (u.budget ?? Number(c.budget)) : 0;
+        const gb = Number(b.budget);
+        if (cb > 0 && gb > cb && /TOTAL/.test(str(c.budget_mode)) === /TOTAL/.test(str(g.budget_mode)))
+          acc.warnings.add(`${m.tgtName} · ${u.existing ? u.existing.name : u.name} · Bajet ad group "${gname}" (${m.cur} ${gb}) melebihi bajet kempen (${m.cur} ${cb}) — TikTok menghadkan belanja kepada bajet kempen; penghantaran boleh terjejas.`);
       }
       if (b.app_id) b.app_id = mapApp(m, b.app_id);
       const px = mapPixel(m, g.pixel_id, u.pixel);
       if (px) { b.pixel_id = px; firstPixel ??= px; }
-      if (has(g.identity_id)) Object.assign(b, mapIdentity(m, str(g.identity_type), str(g.identity_id), g.identity_authorized_bc_id ? str(g.identity_authorized_bc_id) : null, u.identity));
+      const tt = onTiktok(g);
+      if (has(g.identity_id)) Object.assign(b, mapIdentity(m, str(g.identity_type), str(g.identity_id), g.identity_authorized_bc_id ? str(g.identity_authorized_bc_id) : null, u.identity, { spark: false, tiktok: tt }));
       // deep funnel tracked by the same pixel follows it
       if (has(b.deep_funnel_event_source_id) && str(b.deep_funnel_event_source_id) === str(g.pixel_id) && px) b.deep_funnel_event_source_id = px;
       else if (has(b.deep_funnel_event_source_id)) local(m, g, ["deep_funnel_event_source_id"]);
@@ -554,13 +632,13 @@ function buildUnit(u: UnitIn): CopyUnit {
       const ph = `${NEW_ADGROUP}${key}`;
       if (smart) {
         for (const a of ads) {
-          const ab = smartAd(m, acc, a, ph, u, px);
+          const ab = smartAd(m, acc, a, ph, u, px, tt);
           firstIdentity ||= identityLabel(m.dst, str((ab.ad_configuration as any)?.identity_type), str((ab.ad_configuration as any)?.identity_id));
           steps.push({ step: `ad:${key}:${str(a.smart_plus_ad_id)}`, kind: "ads", name: str(a.ad_name) || str(a.smart_plus_ad_id), path: "/smart_plus/ad/create/", body: ab, ads: 1 });
           adCount++;
         }
       } else {
-        const creatives = ads.map((a) => manualCreative(m, acc, a, u, px, str(g.pixel_id)));
+        const creatives = ads.map((a) => manualCreative(m, acc, a, u, px, str(g.pixel_id), tt));
         if (!firstIdentity && creatives[0]) firstIdentity = identityLabel(m.dst, str(creatives[0].identity_type), str(creatives[0].identity_id));
         for (let i = 0; i < creatives.length; i += 20) {
           const part = creatives.slice(i, i + 20);
@@ -592,20 +670,21 @@ function buildUnit(u: UnitIn): CopyUnit {
   };
 }
 
-function manualCreative(m: Mapper, acc: Acc, a: Record<string, any>, u: UnitIn, px: string | null, srcPixel: string): Record<string, unknown> {
+function manualCreative(m: Mapper, acc: Acc, a: Record<string, any>, u: UnitIn, px: string | null, srcPixel: string, tt: boolean): Record<string, unknown> {
   local(m, a, M_AD_LOCAL);
   const cr = pick(a, M_AD);
   delete cr.avatar_icon_web_uri;
   const spark = has(a.tiktok_item_id);
-  Object.assign(cr, mapIdentity(m, str(a.identity_type), str(a.identity_id), a.identity_authorized_bc_id ? str(a.identity_authorized_bc_id) : null, spark ? undefined : u.identity));
+  Object.assign(cr, mapIdentity(m, str(a.identity_type), str(a.identity_id), a.identity_authorized_bc_id ? str(a.identity_authorized_bc_id) : null, spark ? undefined : u.identity, { spark, tiktok: tt }));
   if (spark) {
     // Spark post (pull): the post is the creative — no video / images / music / text of our own.
     for (const k of ["video_id", "image_ids", "music_id", "ad_text"]) delete cr[k];
     cr.tiktok_item_id = str(a.tiktok_item_id);
   } else {
-    const v = mapVideo(m, acc, a.video_id);
+    const adName = str(a.ad_name) || undefined;
+    const v = mapVideo(m, acc, a.video_id, adName);
     if (v) cr.video_id = v;
-    const imgs = (Array.isArray(a.image_ids) ? a.image_ids : []).map((x: unknown) => mapImage(m, acc, x)).filter(Boolean);
+    const imgs = (Array.isArray(a.image_ids) ? a.image_ids : []).map((x: unknown) => mapImage(m, acc, x, adName, has(a.video_id))).filter(Boolean);
     if (imgs.length) cr.image_ids = imgs;
   }
   if (has(a.tracking_pixel_id) && a.tracking_pixel_id !== 0 && a.tracking_pixel_id !== "0")
@@ -619,7 +698,7 @@ function manualCreative(m: Mapper, acc: Acc, a: Record<string, any>, u: UnitIn, 
   return cr;
 }
 
-function smartAd(m: Mapper, acc: Acc, a: Record<string, any>, ph: string, u: UnitIn, px: string | null): Record<string, unknown> {
+function smartAd(m: Mapper, acc: Acc, a: Record<string, any>, ph: string, u: UnitIn, px: string | null, tt: boolean): Record<string, unknown> {
   local(m, a, S_AD_LOCAL);
   local(m, a.ad_configuration ?? {}, S_CONFIG_LOCAL);
   const b: Record<string, unknown> = { advertiser_id: m.tgt, adgroup_id: ph, ...pick(a, S_AD) };
@@ -629,10 +708,10 @@ function smartAd(m: Mapper, acc: Acc, a: Record<string, any>, ph: string, u: Uni
   const ci = (Array.isArray(a.creative_list) ? a.creative_list : []).map((cr: any) => {
     const x = cr?.creative_info ?? {};
     const info: Record<string, unknown> = { ...pick(x, S_CREATIVE) };
-    if (has(x.identity_id)) Object.assign(info, mapIdentity(m, str(x.identity_type), str(x.identity_id), x.identity_authorized_bc_id ? str(x.identity_authorized_bc_id) : null, has(x.tiktok_item_id) ? undefined : u.identity));
+    if (has(x.identity_id)) Object.assign(info, mapIdentity(m, str(x.identity_type), str(x.identity_id), x.identity_authorized_bc_id ? str(x.identity_authorized_bc_id) : null, has(x.tiktok_item_id) ? undefined : u.identity, { spark: has(x.tiktok_item_id), tiktok: tt }));
     if (!has(x.tiktok_item_id)) {
       if (x.video_info?.video_id) info.video_info = { ...(clean(x.video_info) as object), video_id: mapVideo(m, acc, x.video_info.video_id, str(x.video_info.file_name)) };
-      const imgs = (Array.isArray(x.image_info) ? x.image_info : []).map((i: any) => mapImage(m, acc, i?.web_uri)).filter(Boolean).map((web_uri: string) => ({ web_uri }));
+      const imgs = (Array.isArray(x.image_info) ? x.image_info : []).map((i: any) => mapImage(m, acc, i?.web_uri, str(a.ad_name) || undefined)).filter(Boolean).map((web_uri: string) => ({ web_uri }));
       if (imgs.length) info.image_info = imgs;
     } else delete info.music_info;
     return { creative_info: info };
@@ -642,7 +721,7 @@ function smartAd(m: Mapper, acc: Acc, a: Record<string, any>, ph: string, u: Uni
   const conf = a.ad_configuration ?? {};
   const cf: Record<string, unknown> = pick(conf, S_AD_CONFIG);
   if (!has(cf.utm_params) && has(a.utm_params)) cf.utm_params = clean(a.utm_params);
-  if (has(conf.identity_id)) Object.assign(cf, mapIdentity(m, str(conf.identity_type), str(conf.identity_id), conf.identity_authorized_bc_id ? str(conf.identity_authorized_bc_id) : null, u.identity));
+  if (has(conf.identity_id)) Object.assign(cf, mapIdentity(m, str(conf.identity_type), str(conf.identity_id), conf.identity_authorized_bc_id ? str(conf.identity_authorized_bc_id) : null, u.identity, { spark: false, tiktok: tt }));
   const cta = mapCta(m, acc, conf.call_to_action_id ?? a.call_to_action_id);
   if (cta) cf.call_to_action_id = cta;
   const ti = cf.tracking_info as Record<string, unknown> | undefined;
@@ -727,6 +806,8 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
   const acc: Acc = { assets: new Map(), ctas: new Map(), warnings: new Set() };
   const units: CopyUnit[] = [];
   const per: Record<string, PerCopy> = raw?.per_copy && typeof raw.per_copy === "object" ? raw.per_copy : {};
+  const idIn = raw?.identity_map && typeof raw.identity_map === "object" ? raw.identity_map : {};
+  const identity: IdTarget[] = [];
   let copy = 0;
   for (const tg of targets) {
     const a = accOf(tg.advertiser_id)!;
@@ -739,6 +820,9 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
       knownV: same ? new Map() : await knownCopies(bid, "video", srcAdv, [...allVideos], tg.advertiser_id),
       knownI: same ? new Map() : await knownCopies(bid, "image", srcAdv, [...allImages], tg.advertiser_id),
       lib: same ? new Map() : await libraryTargets(bid, srcAdv, [...allVideos], tg.advertiser_id),
+      cur, checks: new Map(),
+      pick: Object.fromEntries(Object.entries(idIn[tg.advertiser_id] && typeof idIn[tg.advertiser_id] === "object" ? idIn[tg.advertiser_id] : {})
+        .filter(([, v]) => typeof v === "string" && /^[\w.-]{1,80}$/.test(v as string)).map(([k, v]) => [String(k), String(v)])),
     };
     for (const c of uniq) {
       const tree = trees.get(c.campaign_id)!;
@@ -780,6 +864,7 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
         copy++;
       }
     }
+    if (m.checks.size) identity.push({ adv: tg.advertiser_id, adv_name: tgtName, items: [...m.checks.values()] });
   }
   const assets = [...acc.assets.values()];
   const ctas = [...acc.ctas.values()];
@@ -791,6 +876,7 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
     source: { advertiser_id: srcAdv, name: src.advertiser_name || srcAdv },
     budget: budgets.length ? Math.max(...budgets) || null : null,
     lifetime: [...trees.values()].some((t) => /TOTAL/.test(str(t.campaign.budget_mode))),
+    identity, blocked: identity.reduce((n, x) => n + x.items.filter((i) => i.status === "select" || i.status === "missing").length, 0),
   };
 }
 

@@ -343,4 +343,5 @@ export const EN_IKLAN: Record<string, string> = {
   "{n} kedai dipilih": "Shops selected: {n}",
   "{n} langganan dibuang": "Subscriptions removed: {n}",
   "{n} langganan yang akaun iklannya tidak disambung akan dibuang. Tetapan ini sahaja berubah — tiada apa dihantar ke TikTok.": "{n} subscription(s) whose ad account isn't linked will be removed. Only this setting changes — nothing is sent to TikTok.",
+  "Tunjuk 50 lagi ({n} berbaki)": "Show 50 more ({n} left)",
 };

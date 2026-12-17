@@ -256,15 +256,23 @@ function StoreMulti({ stores, picked, onChange }: {
 }
 
 /* ── Trend chart: one chart, up to two y-axes (left = first unit, right = second unit, dashed) ── */
-function niceMax(v: number) {
-  if (v <= 0) return 1;
+/** Smallest of 1, 2, 2.5, 5, 10 × 10^k that is ≥ v. */
+function niceStep(v: number) {
+  if (!(v > 0)) return 1;
   const p = Math.pow(10, Math.floor(Math.log10(v)));
   const n = v / p;
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
+/** Left axis: about four round steps. Right axis: the same number of steps, so both share the gridlines. */
+function axes(maxL: number, maxR: number | null) {
+  const stepL = niceStep((maxL > 0 ? maxL : 1) / 4);
+  const n = Math.max(2, Math.ceil((maxL > 0 ? maxL : 1) / stepL));
+  const stepR = maxR == null ? 0 : niceStep((maxR > 0 ? maxR : 1) / n);
+  return { n, topL: stepL * n, topR: stepR * n };
+}
 function tick(u: Unit, v: number) {
-  if (u === "x") return v.toFixed(v >= 10 ? 0 : 1);
-  return v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v));
+  if (u === "x") return String(+v.toFixed(2));
+  return v >= 1000 ? `${+(v / 1000).toFixed(1)}k` : String(+v.toFixed(1));
 }
 
 function ReportChart({ rows, series, units }: { rows: (Sum & { d: string })[]; series: MKey[]; units: Unit[] }) {
@@ -284,9 +292,9 @@ function ReportChart({ rows, series, units }: { rows: (Sum & { d: string })[]; s
   const pad = { l: 52, r: two ? 48 : 12, t: 18, b: 26 };
   const iw = w - pad.l - pad.r, ih = H - pad.t - pad.b;
   const ms = METRICS.filter((m) => series.includes(m.k));
-  const max: Record<string, number> = {};
-  for (const u of units)
-    max[u] = niceMax(Math.max(0, ...ms.filter((m) => m.unit === u).flatMap((m) => rows.map((r) => val(r, m.k) ?? 0))));
+  const peak = (u: Unit) => Math.max(0, ...ms.filter((m) => m.unit === u).flatMap((m) => rows.map((r) => val(r, m.k) ?? 0)));
+  const ax = axes(peak(units[0]), two ? peak(units[1]) : null);
+  const max: Record<string, number> = { [units[0]]: ax.topL, ...(two ? { [units[1]]: ax.topR } : {}) };
   const x = (i: number) => pad.l + (rows.length === 1 ? iw / 2 : (i / (rows.length - 1)) * iw);
   const y = (u: Unit, v: number) => pad.t + ih - (v / max[u]) * ih;
   const path = (m: (typeof METRICS)[number]) => {
@@ -299,7 +307,7 @@ function ReportChart({ rows, series, units }: { rows: (Sum & { d: string })[]; s
     });
     return d;
   };
-  const fr = [0, 0.25, 0.5, 0.75, 1];
+  const fr = Array.from({ length: ax.n + 1 }, (_, i) => i / ax.n);
   const step = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor(iw / 70))));
   // Date labels every `step` days plus the last day; one too close to the last day is dropped.
   const last = rows.length - 1;
@@ -364,6 +372,8 @@ function StoreTable({ data, storeName, byStore, inScope }: {
   const t = useT();
   const [sort, setSort] = useState<{ k: SortK; dir: 1 | -1 }>({ k: "spend", dir: -1 });
   const [open, setOpen] = useState<string | null>(null);
+  const [shown, setShown] = useState(50);
+  useEffect(() => { setShown(50); }, [open]);
   const cmp = (a: { name: string; s: Sum }, b: { name: string; s: Sum }) => {
     if (sort.k === "name") return a.name.localeCompare(b.name) * sort.dir;
     const va = val(a.s, sort.k), vb = val(b.s, sort.k);
@@ -440,27 +450,31 @@ function StoreTable({ data, storeName, byStore, inScope }: {
                     </td>
                     {cells(r.s)}
                   </tr>
+                  {/* Drill-down: the store's campaigns as rows of the same table, so the columns line up. */}
                   {isOpen && (
                     <tr className="bg-slate-50/60">
-                      <td colSpan={7} className="px-3 pb-3 pt-1">
-                        <p className="mb-1.5 pl-6 text-xs font-semibold text-muted-fg">{t("Kempen: {n}", { n: list.length })}</p>
-                        <table className="w-full text-sm">
-                          <tbody>
-                            {list.map(({ c, name, s }) => (
-                              <tr key={`${c.adv}:${c.id}`} className="border-t border-line/50">
-                                <td className="py-2 pl-6 pr-3">
-                                  <span className="pv block break-words font-medium text-ink">{name}</span>
-                                  <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
-                                    {(c.type === "LIVE" || c.type === "PRODUCT") && <TypeChip type={c.type} />}
-                                    <span className="font-mono">{c.id}</span>
-                                    {c.adv_name && <span className="pv">· {c.adv_name}</span>}
-                                  </span>
-                                </td>
-                                {cells(s)}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                      <td colSpan={7} className="px-3 pb-1 pt-2 pl-9 text-xs font-semibold text-muted-fg">{t("Kempen: {n}", { n: list.length })}</td>
+                    </tr>
+                  )}
+                  {isOpen && list.slice(0, shown).map(({ c, name, s }) => (
+                    <tr key={`${c.adv}:${c.id}`} className="border-t border-line/40 bg-slate-50/60 text-[13px]">
+                      <td className="max-w-[22rem] py-2 pl-9 pr-3">
+                        <span className="pv block break-words font-medium text-ink">{name}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
+                          {(c.type === "LIVE" || c.type === "PRODUCT") && <TypeChip type={c.type} />}
+                          <span className="font-mono">{c.id}</span>
+                          {c.adv_name && <span className="pv">· {c.adv_name}</span>}
+                        </span>
+                      </td>
+                      {cells(s)}
+                    </tr>
+                  ))}
+                  {isOpen && list.length > shown && (
+                    <tr className="bg-slate-50/60">
+                      <td colSpan={7} className="px-3 py-2 pl-9">
+                        <button type="button" className="text-xs font-semibold text-primary underline" onClick={() => setShown((n) => n + 50)}>
+                          {t("Tunjuk 50 lagi ({n} berbaki)", { n: list.length - shown })}
+                        </button>
                       </td>
                     </tr>
                   )}

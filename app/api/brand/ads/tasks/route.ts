@@ -18,7 +18,8 @@ const MYT = (col: string) => `to_char(${col} AT TIME ZONE 'Asia/Kuala_Lumpur', '
 /**
  * Tasks & Logs (IKLAN → GMV Max / Ads): the brand's batch jobs (ads_batch_jobs + ads_batch_items).
  *   GET ?platform=gmv_max&list=batch   Batch Tasks: Batch Create, single Create, bulk edits and their undo
- *   GET ?platform=gmv_max&list=copy    Copy Tasks: Copy & Rebuild
+ *   GET ?platform=gmv_max&list=copy    Copy Tasks: Copy & Rebuild (Ads: Salin Iklan)
+ *   GET ?platform=smart_plus&list=create|bulk   Ads Activity Log: Create Tasks (Cipta Iklan / Batch Cipta) · bulk edits + undo
  *   GET ?job=<id>                      one job with every item (before → after, result, error)
  * Newest 200 jobs.
  *   POST { op: "run" | "cancel" | "retry" | "undo", job, item? } — see lib/adsBatch.ts. "run" works through the
@@ -41,8 +42,9 @@ export async function GET(req: Request) {
   }
 
   const platform = url.searchParams.get("platform") === "smart_plus" ? "smart_plus" : "gmv_max";
-  const list = url.searchParams.get("list") === "copy" ? "copy" : "batch";
-  const kinds = list === "copy" ? ["copy"] : ["create", "bulk", "undo"];
+  const lp = url.searchParams.get("list");
+  const list = lp === "copy" || lp === "create" || lp === "bulk" ? lp : "batch";
+  const kinds = list === "copy" ? ["copy"] : list === "create" ? ["create"] : list === "bulk" ? ["bulk", "undo"] : ["create", "bulk", "undo"];
   const jobs = await db
     .prepare(
       `SELECT j.id, j.kind, j.title, j.actor_name, j.actor_role, j.status, j.mode, j.total, j.done, j.failed, j.undo_of, j.config,
@@ -57,9 +59,18 @@ export async function GET(req: Request) {
     )
     .all<Record<string, unknown>>(bid, platform, `{${kinds.join(",")}}`);
   return NextResponse.json(
-    { jobs: jobs.map((j) => ({ ...j, config: slim(parsed(j.config)), first_result: parsed(j.first_result) })) },
+    { jobs: jobs.map((j) => { const c = parsed(j.config); return { ...j, config: slim(c), summary: summary(c), first_result: parsed(j.first_result) }; }) },
     { headers: { "Cache-Control": "no-store" } }
   );
+}
+
+/** Copies and accounts of a Salin Iklan / Batch Cipta task (the list shows them; the full forms stay out of it). */
+function summary(c: unknown): { copies: number; accounts: number } | null {
+  if (!c || typeof c !== "object") return null;
+  const x = c as { units?: { adv?: string }[]; values?: unknown[]; accounts?: { advertiser_id?: string; copies?: number }[] };
+  if (Array.isArray(x.units)) return { copies: x.units.length, accounts: new Set(x.units.map((u) => u?.adv)).size };
+  if (Array.isArray(x.values)) return { copies: x.values.length, accounts: Array.isArray(x.accounts) ? x.accounts.length : 1 };
+  return null;
 }
 
 /** The list doesn't need each copy's full form (Batch Cipta / Cipta Iklan) — the drawer reads it. */

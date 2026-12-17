@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, FileDown, Film, FileText, Globe,
-  Image as ImageIcon, Layers, Loader2, Music, Plug, Plus, RefreshCw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
+  Image as ImageIcon, Layers, Loader2, Music, Plug, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import type { Gate } from "@/lib/adsWrite";
@@ -47,6 +47,12 @@ type Done = { job_id: number; reused: boolean; items: Item[]; mode?: string; dem
 type Tpl = { id: number; kind: "full" | "targeting"; name: string; payload: any; created_by_name: string | null; created_at: string };
 
 const API = "/api/brand/ads/wizard";
+/** Log Aktiviti → "Laras & cipta semula": the task's form, read once by Cipta Iklan / Batch Cipta (sessionStorage). */
+export const RECREATE_KEY = "nl.iklan.recreate";
+export type Recreate = {
+  job: number; adv: string; batch: boolean; value: any;
+  accounts: { advertiser_id: string; copies: number }[] | null; distribute: boolean;
+};
 const STEPS = ["Pilihan Jenis", "Kempen", "Ad Group", "Kreatif Iklan", "Sahkan"];
 const EMOJI = /\p{Extended_Pictographic}/u;
 const HTTPS = /^https?:\/\/[^\s/$.?#][^\s]*$/i;
@@ -767,6 +773,23 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     if (a) setAdv(a.id);
   }, [data]);
 
+  // "Laras & cipta semula" from Log Aktiviti: that task's account and form (loaded once the account's context is read).
+  const [redo, setRedo] = useState<Recreate | null>(null);
+  const [againFrom, setAgainFrom] = useState<number | null>(null);
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(RECREATE_KEY);
+      if (!raw) return;
+      const r = JSON.parse(raw) as Recreate;
+      if (!!r?.batch !== batch) return;
+      sessionStorage.removeItem(RECREATE_KEY);
+      setRedo(r);
+    } catch { /* private mode */ }
+  }, [batch]);
+  useEffect(() => {
+    if (redo && data?.accounts.some((a) => a.id === redo.adv)) setAdv(redo.adv);
+  }, [redo, data]);
+
   // A new account (or a fresh read) → the form for that account, keeping what isn't tied to it.
   const ctxKey = ctx ? `${adv}:${ctx.rid.campaign}` : "";
   useEffect(() => {
@@ -782,6 +805,21 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     });
     setRegions(null); setPv(null);
   }, [ctxKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!redo || !ctx || ctxRes.loading || adv !== redo.adv || !v || v.advertiser_id !== adv) return;
+    const { rid: _r, advertiser_id: _a, ...payload } = redo.value ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
+    loadTemplate({ id: 0, kind: "full", name: "", payload, created_by_name: null, created_at: "" });
+    if (batch && redo.accounts?.length) {
+      const ok = redo.accounts.filter((a) => data?.accounts.some((x) => x.id === a.advertiser_id));
+      setBsel({
+        picked: [adv, ...ok.map((a) => a.advertiser_id).filter((id) => id !== adv)],
+        copies: Object.fromEntries(ok.map((a) => [a.advertiser_id, Math.max(1, Math.min(10, Number(a.copies) || 1))])),
+        ov: {}, distribute: redo.distribute,
+      });
+    }
+    setAgainFrom(redo.job); setRedo(null);
+  }, [redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setTop = (p: Partial<WizValue>) => setV((o) => (o ? { ...o, ...p } : o));
   const setC = (p: Partial<WizValue["campaign"]>) => setV((o) => (o ? { ...o, campaign: { ...o.campaign, ...p } } : o));
@@ -1070,6 +1108,12 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       </div>
       {stepper}
       {ctx?.gate && <ModeBanner mode={ctx.gate.mode} demo={ctx.gate.demo} />}
+      {againFrom != null && (
+        <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900" role="status">
+          <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{t("Borang dimuat dari Tugasan #{n} — laras apa yang perlu, kemudian cipta semula. Tiada apa dihantar sehingga anda sahkan.", { n: againFrom })}</span>
+        </p>
+      )}
       {ctx?.gate && !ctx.gate.allowed && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gateText(ctx.gate.reasonKey, ctx.gate.reason)}</p>
       )}

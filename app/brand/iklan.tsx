@@ -365,7 +365,6 @@ export function ScopeEmpty({ stores = true }: { stores?: boolean }) {
 
 const NEXT: Record<string, { phase: string; text: string; alt?: { label: string; tab: string } }> = {
   "ads-rules": { phase: "P3", text: "Peraturan automatik untuk kempen, kumpulan iklan dan iklan TTAM." },
-  "ads-log": { phase: "P3", text: "Log pelaksanaan peraturan, tugasan salin dan tugasan cipta TTAM." },
   "ads-templates": { phase: "P3", text: "Simpan tetapan iklan sebagai templat untuk diguna semula." },
   "ads-labels": { phase: "P3", text: "Label untuk mengumpul akaun iklan dan kempen." },
   "asset-copy": { phase: "P4", text: "Salin bahan (video, identiti) antara akaun iklan." },
@@ -397,7 +396,7 @@ export function NextPhase({ k, goTab }: { k: string; goTab: (k: string) => void 
 
 /* ── Tasks & Logs ───────────────────────────────────────────────── */
 
-type Job = {
+export type Job = {
   id: number; kind: "create" | "bulk" | "copy" | "undo"; title: string | null; actor_name: string | null; actor_role: string | null;
   status: JobStatus; mode: string | null; total: number; done: number; failed: number; undo_of: number | null;
   created_at: string; finished_at: string | null;
@@ -431,7 +430,7 @@ export async function driveJob(id: number, onUpdate: (d: JobDetail) => void, ali
   }
   return last;
 }
-type JobStatus = "pending" | "processing" | "completed" | "partial" | "failed" | "cancelled";
+export type JobStatus = "pending" | "processing" | "completed" | "partial" | "failed" | "cancelled";
 type Item = {
   id: number; seq: number; advertiser_id: string | null; object_type: string | null; object_id: string | null; object_name: string | null;
   action: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[] | null;
@@ -439,7 +438,7 @@ type Item = {
   result: Record<string, unknown> | null; error: string | null; audit_id: number | null; finished_at: string | null;
 };
 
-const JOB_STATUS: Record<JobStatus, [string, string]> = {
+export const JOB_STATUS: Record<JobStatus, [string, string]> = {
   pending: ["Menunggu", "bg-slate-100 text-slate-700"],
   processing: ["Sedang diproses", "bg-sky-100 text-sky-800"],
   completed: ["Siap", "bg-emerald-100 text-emerald-800"],
@@ -459,14 +458,14 @@ const JOB_KIND: Record<Job["kind"], string> = {
   create: "Cipta kempen", bulk: "Edit pukal", copy: "Salin & Bina Semula", undo: "Buat asal batch",
 };
 /** Batch Create is a "create" task with many plans. */
-const jobKind = (j: Pick<Job, "kind" | "config">) => (j.kind === "create" && j.config?.batch ? "Batch Cipta" : j.kind === "copy" && j.config?.ads_copy ? "Salin Iklan" : JOB_KIND[j.kind] ?? j.kind);
+export const jobKind = (j: Pick<Job, "kind" | "config">) => (j.kind === "create" && j.config?.batch ? "Batch Cipta" : j.kind === "copy" && j.config?.ads_copy ? "Salin Iklan" : JOB_KIND[j.kind] ?? j.kind);
 
-function Chip({ m, s }: { m: Record<string, [string, string]>; s: string }) {
+export function Chip({ m, s }: { m: Record<string, [string, string]>; s: string }) {
   const t = useT();
   const [label, tone] = m[s] ?? [s, "bg-slate-100 text-slate-700"];
   return <span className={`chip ${tone}`}>{t(label)}</span>;
 }
-function DryRunChip({ mode }: { mode: string | null }) {
+export function DryRunChip({ mode }: { mode: string | null }) {
   const t = useT();
   return mode === "dry_run" ? <span className="chip bg-amber-100 text-amber-900">{t("Ujian")}</span> : null;
 }
@@ -517,7 +516,7 @@ export function TaskLogTab({ platform = "gmv_max" }: { platform?: "gmv_max" | "s
   );
 }
 
-function Empty({ icon: Icon, text, sub }: { icon: typeof Inbox; text: string; sub?: string }) {
+export function Empty({ icon: Icon, text, sub }: { icon: typeof Inbox; text: string; sub?: string }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 px-4 py-14 text-center">
       <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100">

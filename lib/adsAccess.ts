@@ -200,6 +200,7 @@ const PROPOSE = {
   roi_up: "Menaikkan sasaran ROI perlu kelulusan brand — ia akan dihantar sebagai cadangan.",
   auto_budget: "Menghidupkan bajet automatik perlu kelulusan brand — ia akan dihantar sebagai cadangan.",
   promotion_days: "Menghidupkan Hari promosi perlu kelulusan brand — ia akan dihantar sebagai cadangan.",
+  end_time_off: "Membuang masa tamat kempen perlu kelulusan brand — ia akan dihantar sebagai cadangan.",
 };
 
 /**
@@ -238,8 +239,10 @@ export async function decideAccess(bid: number, marketerId: number | null, x: Ac
       if (pd?.is_enabled) propose = t(PROPOSE.promotion_days);
     } else if (a === "session_create" || a === "session_update") {
       problems.push(...(await budgetProblems(t, bid, c, x, null, n(x.after.budget))));
+    } else if (a === "end_time") {
+      if (x.after.end_local === "SCHEDULE_FROM_NOW") propose = t(PROPOSE.end_time_off);
     }
-    // rename, creative, session_delete: allowed.
+    // rename, creative, session_delete, end_time (set or move): allowed.
   } else {
     if (a === "status") {
       if (st(x.after) === "ENABLE") problems.push(...(await budgetProblems(t, bid, c, x, null, x.budgetNow ?? null)));

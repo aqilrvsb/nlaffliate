@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
-import { serverT } from "@/lib/i18nServer";
+import { serverT, serverText } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
-import { GMV_ACTIONS, bidRecommend, campaignState, planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
+import { GMV_ACTIONS, bidRecommend, campaignEndLocal, campaignState, planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
+import { accountTz } from "@/lib/adsSession";
 import { dropCampaignCache } from "@/lib/adsControl";
 import { protectionDays } from "@/lib/roiProtection";
 import { NO_COUNTS } from "@/lib/roiProtectionRules";
@@ -41,9 +42,11 @@ export async function POST(req: Request) {
       protectionDays(bid, cid),
     ]);
     const counts = prot.days.get(cid)?.counts ?? NO_COUNTS;
+    const tz = action === "end_time" ? await accountTz(bid, adv) : null;
     return NextResponse.json({
       state: { name: s.name, type: s.type, status: s.status, budget: s.budget, roas_bid: s.roas_bid, bid_type: s.bid_type,
-        currency: s.currency, auto_budget: s.auto_budget, promotion_days: s.promotion_days, source: s.source, roi_protection: s.roi_protection },
+        currency: s.currency, auto_budget: s.auto_budget, promotion_days: s.promotion_days, source: s.source, roi_protection: s.roi_protection,
+        ...(tz ? { tz, end_local: campaignEndLocal(s, tz) } : {}) },
       recommend: rec, roi_changes_today: counts.changes, protection: { counts, rehearsal: prot.rehearsal },
       gate: await writeGate(bid, "gmv_max"),
     });
@@ -53,7 +56,7 @@ export async function POST(req: Request) {
   try {
     plan = await planGmvAction(bid, adv, cid, action, b?.value ?? {});
   } catch (e: any) {
-    return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
+    return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
   const gate = await writeGate(bid, "gmv_max");
   // A granted marketer: allowed now / sent to the brand as a proposal / not allowed (lib/adsAccess.ts).

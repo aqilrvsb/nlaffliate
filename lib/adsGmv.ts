@@ -4,7 +4,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
 import { protectionDays } from "@/lib/roiProtection";
 import { NO_COUNTS, lostReasons, protectionImpact, type ProtChange, type ProtCounts } from "@/lib/roiProtectionRules";
-import { SESSION_ACTIONS, accountTz, planSession, verifySessions, type SessionAction } from "@/lib/adsSession";
+import { LOCAL_RX, SESSION_ACTIONS, accountTz, localToDate, planSession, utcString, utcToLocal, verifySessions, type SessionAction } from "@/lib/adsSession";
 import { localParts } from "@/lib/roiProtection";
 
 /**
@@ -25,8 +25,8 @@ import { localParts } from "@/lib/roiProtection";
  * statusRequest() is the one place that builds on/off/delete. We never send campaign-level
  * custom_anchor_video_list (sunset 15 Jan 2027) — creatives go through creative/update only.
  */
-export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "promotion_days" | "creative" | SessionAction;
-export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "auto_budget", "promotion_days", "creative", ...SESSION_ACTIONS];
+export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "end_time" | "auto_budget" | "promotion_days" | "creative" | SessionAction;
+export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "end_time", "auto_budget", "promotion_days", "creative", ...SESSION_ACTIONS];
 
 /** Promotion days, normalised for the UI: custom ranges have an inclusive end date. */
 export type PromoDays = {
@@ -112,7 +112,15 @@ export type CampaignState = {
   /** Schedule (UTC "YYYY-MM-DD HH:mm:ss"), only when read live from TikTok. */
   schedule_start?: string | null;
   schedule_end?: string | null;
+  /** SCHEDULE_FROM_NOW (no end) | SCHEDULE_START_END, only when read live from TikTok. */
+  schedule_type?: string | null;
 };
+
+/** The campaign's end time in the account zone ("YYYY-MM-DD HH:MM"), or null when it runs continuously. */
+export function campaignEndLocal(s: CampaignState, tz: string): string | null {
+  if (s.schedule_type === "SCHEDULE_FROM_NOW") return null;
+  return s.schedule_end ? utcToLocal(s.schedule_end, tz) : null;
+}
 
 /** TikTok's full /campaign/gmv_max/info/ answer (products, identities, schedule…) — null for demo or when the
  *  token cannot read GMV Max campaigns. Used by Copy & Rebuild to copy every setting. */
@@ -188,6 +196,7 @@ export async function campaignState(bid: number, adv: string, cid: string, keep?
       roi_protection: typeof d.roi_protection_enabled === "boolean" ? d.roi_protection_enabled : null,
       schedule_start: d.schedule_start_time ? String(d.schedule_start_time) : null,
       schedule_end: d.schedule_end_time ? String(d.schedule_end_time) : null,
+      schedule_type: d.schedule_type ? String(d.schedule_type) : null,
     };
   } catch {
     return synced;
@@ -315,6 +324,33 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
     if (name === s.name) throw new Error("Nama sama seperti sekarang.");
     return { before: { campaign_name: s.name }, after: { campaign_name: name }, warnings, path: "/campaign/gmv_max/update/",
       body: { ...base, campaign_name: name }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
+  }
+
+  // Campaign end time (/campaign/gmv_max/update/: schedule_type + schedule_end_time in UTC; typed in the account zone).
+  if (action === "end_time") {
+    if (s.source === "synced") throw new Error("Jadual kempen tidak dapat dibaca dari TikTok sekarang — cuba lagi sebentar.");
+    const tz = await accountTz(bid, adv);
+    const nowEnd = campaignEndLocal(s, tz);
+    const raw = typeof value?.end_local === "string" ? value.end_local.trim() : "";
+    const path = "/campaign/gmv_max/update/";
+    const rest = { objectName: s.name, state: s, roiChangesToday: roiToday, protection };
+    if (!raw) {
+      if (!nowEnd) throw new Error("Kempen ini sudah berjalan berterusan (tiada masa tamat).");
+      warnings.push("Kempen akan berjalan berterusan tanpa masa tamat sehingga dijeda atau dipadam.");
+      return { before: { end_local: nowEnd }, after: { end_local: "SCHEDULE_FROM_NOW" }, warnings, path,
+        body: { ...base, schedule_type: "SCHEDULE_FROM_NOW" }, ...rest };
+    }
+    if (!LOCAL_RX.test(raw)) throw new Error("Masa tamat tidak sah.");
+    const d = localToDate(raw, tz);
+    if (d.getTime() < Date.now() + 10 * 60_000) throw new Error("Masa tamat mesti sekurang-kurangnya 10 minit dari sekarang.");
+    const start = s.schedule_start ? Date.parse(s.schedule_start.slice(0, 19).replace(" ", "T") + "Z") : NaN;
+    if (Number.isFinite(start) && d.getTime() <= start) throw new Error("Masa tamat mesti selepas masa mula kempen.");
+    const local = raw.replace("T", " ");
+    if (nowEnd === local) throw new Error("Masa tamat sama seperti sekarang.");
+    warnings.push("Pada masa tamat, kempen berhenti menghantar iklan dengan sendirinya. Untuk sambung selepas itu, tetapkan masa tamat baharu atau pilih Berterusan.");
+    if (s.status !== "ENABLE") warnings.push("Kempen ini sedang dijeda — masa tamat hanya berkesan selepas ia diaktifkan.");
+    return { before: { end_local: nowEnd ?? "SCHEDULE_FROM_NOW" }, after: { end_local: local }, warnings, path,
+      body: { ...base, schedule_type: "SCHEDULE_START_END", schedule_end_time: utcString(d) }, ...rest };
   }
 
   if (action === "auto_budget") {
@@ -446,5 +482,6 @@ export async function verifyCampaign(token: string, adv: string, cid: string, ac
     return c ? { operation_status: c.operation_status, secondary_status: c.secondary_status ?? null } : { operation_status: "DELETE?" };
   }
   const d = await ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } });
-  return { campaign_name: d.campaign_name, budget: d.budget, roas_bid: d.roas_bid, auto_budget: d.auto_budget ?? null, promotion_days: d.promotion_days ?? null };
+  return { campaign_name: d.campaign_name, budget: d.budget, roas_bid: d.roas_bid, auto_budget: d.auto_budget ?? null, promotion_days: d.promotion_days ?? null,
+    schedule_type: d.schedule_type ?? null, schedule_end_time: d.schedule_end_time ?? null };
 }

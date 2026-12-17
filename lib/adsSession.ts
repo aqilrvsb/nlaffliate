@@ -31,7 +31,7 @@ export type SessionList = { sessions: BoostSession[]; source: "tiktok" | "demo" 
 
 const BAD_CREATIVE = new Set(["AUTHORIZATION_NEEDED", "EXCLUDED", "REJECTED", "UNAVAILABLE"]);
 const ID_RX = /^(\d{5,25}|DEMO-[A-Z]+-\d+)$/;
-const LOCAL_RX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+export const LOCAL_RX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
 export async function accountTz(bid: number, adv: string): Promise<string> {
   const r = await db.prepare("SELECT timezone FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ?")
@@ -50,9 +50,9 @@ export function localToDate(local: string, tz: string): Date {
   const guess = new Date(`${local}:00Z`);
   return new Date(guess.getTime() - offsetMin(guess, tz) * 60000);
 }
-const utcString = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
+export const utcString = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
 /** TikTok "YYYY-MM-DD HH:MM:SS" (UTC) → "YYYY-MM-DD HH:MM" in the account zone. */
-function utcToLocal(s: unknown, tz: string): string | null {
+export function utcToLocal(s: unknown, tz: string): string | null {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) return null;
   const p = localParts(new Date(`${s.slice(0, 19).replace(" ", "T")}Z`), tz);
   return `${p.day} ${p.time}`;

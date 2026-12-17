@@ -140,6 +140,7 @@ export async function GET(req: Request) {
         out.campaign_values = {
           campaign_name: info.campaign_name, operation_status: info.operation_status, budget: info.budget,
           roas_bid: info.roas_bid, shopping_ads_type: info.shopping_ads_type, schedule_type: info.schedule_type,
+          schedule_start_time: info.schedule_start_time ?? null, schedule_end_time: info.schedule_end_time ?? null,
           auto_budget: info.auto_budget ?? null, promotion_days: info.promotion_days ?? null,
         };
       await run("changelog", "/gmv_max/campaign/changelog/get/", { advertiser_id: adv, campaign_id: String(first), page_size: 5 });

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
+  AlertTriangle, ArrowRight, CalendarClock, CalendarDays, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
   Circle, EyeOff, Hourglass, Lightbulb, Sparkles, Stethoscope, Info, HelpCircle,
 } from "lucide-react";
@@ -41,7 +41,7 @@ function plus2hLocal(tz?: string): string {
   return p.year + "-" + p.month + "-" + p.day + "T" + p.hour + ":" + p.minute;
 }
 
-export type Action = "status" | "delete" | "budget_roi" | "rename" | "auto_budget" | "promotion_days" | "creative" | "session_create" | "session_update" | "session_delete";
+export type Action = "status" | "delete" | "budget_roi" | "rename" | "end_time" | "auto_budget" | "promotion_days" | "creative" | "session_create" | "session_update" | "session_delete";
 type PromoDays = {
   is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[];
   roas_bid_multiplier: number | null; budget_increase_percentage: number | null; increase_limit: number | null;
@@ -272,7 +272,7 @@ function ProtectionChip({ p }: { p: ProtStatus | null }) {
 
 export function actionLabel(a: string, t: TFn) {
   return a === "status" ? t("Status") : a === "delete" ? t("Padam") : a === "budget_roi" ? t("Bajet & ROI")
-    : a === "rename" ? t("Nama") : a === "auto_budget" ? t("Auto bajet") : a === "promotion_days" ? t("Hari promosi") : a === "control_toggle" ? t("Suis kawalan iklan")
+    : a === "rename" ? t("Nama") : a === "end_time" ? t("Masa tamat") : a === "auto_budget" ? t("Auto bajet") : a === "promotion_days" ? t("Hari promosi") : a === "control_toggle" ? t("Suis kawalan iklan")
     : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan")
     : a === "creative" ? t("Video kempen") : a === "session_create" ? t("Mula boost") : a === "session_update" ? t("Ubah boost")
     : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu")
@@ -311,6 +311,9 @@ export function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, 
       )}
       <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}>
         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
+      </button>
+      <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "end_time")}>
+        <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />{t("Masa tamat")}
       </button>
       <button type="button" className={`${btn} !text-red-700`} disabled={off} onClick={() => onAction(c, "delete")}>
         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
@@ -749,7 +752,9 @@ export function NextSteps({ data, margin, can, goTab, onCreate }: {
 type Rec = {
   state: { name: string; type: "LIVE" | "PRODUCT"; status: string; budget: number | null; roas_bid: number | null; bid_type: string | null;
     currency: string; auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
-    promotion_days?: PromoDays | null; source: string; roi_protection: boolean | null };
+    promotion_days?: PromoDays | null; source: string; roi_protection: boolean | null;
+    /** end_time form only: the account zone and the current end ("YYYY-MM-DD HH:MM", null = continuous). */
+    tz?: string; end_local?: string | null };
   recommend: { roas_bid: number | null; budget: number | null } | null; roi_changes_today: number;
   protection: { counts: ProtCounts; rehearsal: boolean };
 };
@@ -850,7 +855,7 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
     if (action === "status") { preview({ operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" }); return; }
     if (action === "creative" && creative) { preview({ item_id: creative.item_id, op: creative.op }); return; }
     if (action === "session_delete" && session?.session) { preview({ session_id: session.session.session_id }); return; }
-    if (action !== "budget_roi" && action !== "auto_budget" && action !== "promotion_days") return;
+    if (action !== "budget_roi" && action !== "auto_budget" && action !== "promotion_days" && action !== "end_time") return;
     let gone = false;
     (async () => {
       setBusy(true);
@@ -859,6 +864,11 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
         if (gone) return;
         if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal memuatkan data."));
         setRec(d);
+        if (action === "end_time") {
+          const e = (d as Rec).state.end_local;
+          setUntilOn(!!e);
+          setUntil(e ? e.replace(" ", "T").slice(0, 16) : "");
+        }
         // Beginner mode: start from TikTok's recommendation (raised to break-even + 10 % if it would lose money).
         if (action === "budget_roi" && prefill) applyRec(prefill, (d as Rec).state);
         else if (beginner && action === "budget_roi" && (d as Rec).recommend) applyRec((d as Rec).recommend!, (d as Rec).state);
@@ -911,6 +921,7 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
   const submitForm = () => {
     if (action === "budget_roi") preview({ budget: budget.trim() === "" ? null : Number(budget), roas_bid: roiT.trim() === "" ? null : Number(roiT) });
     else if (action === "rename") preview({ campaign_name: name });
+    else if (action === "end_time") preview({ end_local: untilOn ? until : "" });
     else if (action === "delete") preview({ confirm_name: confirmName });
     else if (action === "auto_budget") preview({ auto_budget_enabled: abOn, budget_increase_percentage: Number(abPct), increase_limit: Number(abLim) });
     else if (action === "promotion_days")
@@ -939,6 +950,8 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
   const sessionReady = action === "session_create" ? Number(sBudget) > 0 && !!spu && (untilOn ? !!until : ackOngoing)
     : action === "session_update" ? (sBudget.trim() !== "" || untilOn !== !!session?.session?.end_local || (untilOn && until !== (session?.session?.end_local ?? "").replace(" ", "T").slice(0, 16))) && (untilOn ? !!until : ackOngoing)
     : true;
+  const endNow = rec?.state.end_local ?? null;
+  const endChanged = untilOn ? !!until && until !== (endNow ?? "").replace(" ", "T").slice(0, 16) : endNow != null;
   // Why "Semak perubahan" is greyed — shown under the button (beginner hint).
   const blockMsg = phase !== "form" || busy || noForm ? ""
     : action === "budget_roi" && rec && budget.trim() === "" && roiT.trim() === "" ? t("Isi bajet harian baharu atau ROI target baharu untuk teruskan.")
@@ -948,6 +961,8 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
     : (action === "session_create" || action === "session_update") && !untilOn && !ackOngoing ? t("Tandakan \"Saya faham\" untuk sesi tanpa masa tamat, atau pilih masa tamat.")
     : action === "session_update" && !sessionReady ? t("Ubah jumlah atau masa tamat untuk teruskan.")
     : action === "rename" && !name.trim() ? t("Isi nama kempen untuk teruskan.")
+    : action === "end_time" && rec && untilOn && !until ? t("Pilih masa tamat, atau pilih Berterusan.")
+    : action === "end_time" && rec && !endChanged ? t("Ubah masa tamat untuk teruskan.")
     : action === "promotion_days" && pdOn && pdRanges.some((r) => !r.start !== !r.end) ? t("Lengkapkan tarikh Dari dan Hingga untuk teruskan.")
     : action === "promotion_days" && pdOn && pdRanges.some((r) => r.start && r.end && r.end < r.start) ? t("Tarikh tamat promosi mesti sama atau selepas tarikh mula.")
     : action === "promotion_days" && pdOn && !pdAuto && !pdRanges.some((r) => r.start && r.end) ? t("Tambah sekurang-kurangnya satu tarikh promosi untuk teruskan.")
@@ -1204,6 +1219,24 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
             </label>
           )}
 
+          {phase === "form" && action === "end_time" && rec && (
+            <fieldset className="space-y-1.5">
+              <legend className="label">{t("Masa tamat kempen")}</legend>
+              <p className="text-muted-fg">{t("Sekarang")}: <b className="text-ink">{endNow ? dmhm(endNow) : t("Berterusan")}</b></p>
+              <label className="flex items-center gap-2">
+                <input type="radio" className="h-4 w-4" checked={!untilOn} onChange={() => setUntilOn(false)} />{t("Berterusan (tiada masa tamat)")}
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" className="h-4 w-4" checked={untilOn} onChange={() => { setUntilOn(true); if (!until) setUntil(plus2hLocal(rec.state.tz)); }} />{t("Tamat pada tarikh & masa")}
+              </label>
+              {untilOn && (
+                <input type="datetime-local" className="input" value={until} onChange={(e) => setUntil(e.target.value)} aria-label={t("Masa tamat")} />
+              )}
+              {rec.state.tz && <span className="block text-xs text-muted-fg">{t("Masa ikut zon waktu akaun iklan ({tz}).", { tz: rec.state.tz })}</span>}
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("Pada masa tamat, kempen berhenti menghantar iklan dengan sendirinya — tiada belanja selepas itu.")}</p>
+            </fieldset>
+          )}
+
           {phase === "form" && action === "delete" && (
             <>
               <div className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-red-900">
@@ -1388,7 +1421,7 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
             <>
               <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
               {!noForm && (
-                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget" || action === "promotion_days") && !rec) || (sessionForm && !sessionReady) || !!blockMsg} onClick={submitForm}>
+                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget" || action === "promotion_days" || action === "end_time") && !rec) || (sessionForm && !sessionReady) || !!blockMsg} onClick={submitForm}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Semak perubahan")}
                 </button>
               )}

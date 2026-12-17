@@ -546,6 +546,48 @@ async function syncCreativeAttrs(
   }
 }
 
+/**
+ * TTAM-only ad accounts: picked by the brand in Sambungan ("Akaun iklan tanpa kedai") because they
+ * match no TikTok Shop — TTAM ads need no shop. Only the TTAM (auction) report is read for them;
+ * GMV Max pages never see them. An account that is also linked to the shop is synced as a pair.
+ */
+type TtamLink = { advertiser_id: string; advertiser_name: string | null; currency: string | null; timezone: string | null; history_done: boolean; spend7: boolean };
+async function ttamOnlyLinks(bid: number, today: string): Promise<TtamLink[]> {
+  return db
+    .prepare(
+      `SELECT l.advertiser_id, MAX(l.advertiser_name) AS advertiser_name, MAX(l.currency) AS currency, MAX(l.timezone) AS timezone,
+              bool_and(l.ttam_history_done) AS history_done,
+              EXISTS (SELECT 1 FROM tiktok_ttam_daily t
+                       WHERE t.brand_user_id = l.brand_user_id AND t.advertiser_id = l.advertiser_id
+                         AND NOT t.demo AND t.stat_date >= ?::date - 7 AND t.spend > 0) AS spend7
+         FROM tiktok_ads_links l
+        WHERE l.brand_user_id = ?
+        GROUP BY l.brand_user_id, l.advertiser_id
+       HAVING bool_or(l.ttam_linked) AND NOT bool_or(l.selected AND l.store_id <> '')`
+    )
+    .all<TtamLink>(today, bid);
+}
+
+/**
+ * TTAM report for the TTAM-only accounts: the 90-day history once (30-day windows), then
+ * yesterday..today when due (hourly, every run while it spends, or on Refresh), and the daily
+ * day-7..day-1 re-pull. One advertiser-level call per window — read only.
+ */
+async function pullTtamOnly(c: SyncCtx, ttam: TtamLink[], today: string, o: { recent: (a: TtamLink) => boolean; week: boolean }) {
+  for (const a of ttam) {
+    if (c.limited || left(c) < 5000) return;
+    if (!a.history_done) {
+      const before = c.errors.length;
+      await step(c, "TTAM", () => pullTtam(c, a.advertiser_id, addDays(today, -HISTORY_DAYS), today));
+      if (!c.limited && c.errors.length === before)
+        await db.prepare("UPDATE tiktok_ads_links SET ttam_history_done = true WHERE brand_user_id = ? AND advertiser_id = ?").run(c.bid, a.advertiser_id);
+      continue;
+    }
+    if (o.recent(a)) await step(c, "TTAM", () => pullTtam(c, a.advertiser_id, addDays(today, -1), today));
+    if (o.week && !c.limited && left(c) > 5000) await step(c, "TTAM", () => pullTtam(c, a.advertiser_id, addDays(today, -7), addDays(today, -1)));
+  }
+}
+
 type PullOpts = {
   rooms: boolean; hourlyDays: string[]; deep: boolean; backfill: boolean; liveOnly?: boolean;
   /** Room report: stop paging after the rooms with spend (see pullRooms). Fast lanes only. */
@@ -799,11 +841,18 @@ async function syncReal(
   // Never store another currency's figures as RM: no rate → that account is skipped.
   const usable = links.filter((l) => !l.currency || l.currency === HOME_CURRENCY || c.fx.has(l.advertiser_id));
   links.splice(0, links.length, ...usable);
-  if (!links.length) return c;
 
   const now = nowMYT();
   const today = ymd(now);
   const yest = addDays(today, -1);
+  // TTAM-only accounts (no shop): same currency rule — no rate → skipped, never stored as RM.
+  const ttam = (await ttamOnlyLinks(bid, today).catch(() => [] as TtamLink[])).filter((a) => {
+    c.tz.set(a.advertiser_id, tzOffsetHours(a.timezone));
+    if (a.currency && a.currency !== HOME_CURRENCY && rates.has(a.currency))
+      c.fx.set(a.advertiser_id, { currency: a.currency, per_myr: rates.get(a.currency)! });
+    return !a.currency || a.currency === HOME_CURRENCY || c.fx.has(a.advertiser_id);
+  });
+  if (!links.length && !ttam.length) return c;
   const set = (sql: string, ...args: unknown[]) =>
     db.prepare(`UPDATE tiktok_ads_connections SET ${sql} WHERE brand_user_id = ?`).run(...args, bid);
 
@@ -822,7 +871,7 @@ async function syncReal(
     return c;
   }
   if (mode === "repair") {
-    await runRepair(c, links, today);
+    if (links.length) await runRepair(c, links, today);
     return c;
   }
   // "history" (own cron slot): the whole budget goes to the 90-day backfill — with many linked ad
@@ -831,8 +880,9 @@ async function syncReal(
   // after the regular pass over many ad accounts there is rarely time left for them.
   if (mode === "history") {
     // Avatars first: ~2 calls a day, and this slot has time once the backfill is done.
-    await syncAvatars(c, links).catch(() => null);
-    await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
+    if (links.length) await syncAvatars(c, links).catch(() => null);
+    if (links.length) await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
+    if (ttam.some((a) => !a.history_done)) await pullTtamOnly(c, ttam.filter((a) => !a.history_done), today, { recent: () => false, week: false });
     if (st.history_status !== "done") await pullHistory(c, links, st, today, set);
     // First-sync progress samples (Sambungan bars' measured ETA) — never fails the run.
     await recordSyncSample(c.bid, st.history_status !== "done" ? ["creatives", "ads"] : ["creatives"]).catch(() => null);
@@ -845,6 +895,8 @@ async function syncReal(
   const ls = opts.force ? links : links.filter(fast);
   const ok = await pullWindow(c, ls, yest, today, { rooms: true, hourlyDays, deep: st.deep_due, backfill: false, earlyStop: true });
   if (!c.limited) await markPolled(bid, ls);
+  if (ttam.length)
+    await pullTtamOnly(c, ttam, today, { recent: (a) => !!opts.force || st.deep_due || a.spend7, week: st.week_due });
   if (st.deep_due && ok) {
     await syncCreativeAttrs(c);
     await set("last_deep_sync_at = now()");
@@ -860,8 +912,8 @@ async function syncReal(
     const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -1), { rooms: true, hourlyDays: [], deep: true, backfill: false });
     if (ok2) await set("last_week_sync_at = now()");
   }
-  if (left(c) > 15000) await syncAvatars(c, links).catch(() => null);
-  if (left(c) > 15000) await syncPosts(c, links, today);
+  if (links.length && left(c) > 15000) await syncAvatars(c, links).catch(() => null);
+  if (links.length && left(c) > 15000) await syncPosts(c, links, today);
   return c;
 }
 
@@ -1130,7 +1182,7 @@ export async function purgePair(brandUserId: number, advertiserId: string, store
   }
   // Advertiser-level tables: only when no other ticked store uses that ad account.
   const other = await db
-    .prepare(`SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND selected LIMIT 1`)
+    .prepare(`SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND (selected OR ttam_linked) LIMIT 1`)
     .get(brandUserId, advertiserId);
   if (!other) {
     for (const t of ["tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily", "tiktok_gmv_creative_status_daily"]) {

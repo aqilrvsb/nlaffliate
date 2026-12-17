@@ -225,6 +225,10 @@ export const EN_SERVER: Record<string, string> = {
   "Nama terlalu panjang (maksimum 80 aksara).": "Name too long (80 characters max).",
   // First-sync progress (Sambungan bars + banner)
   "Tidak dapat membaca status sync.": "Could not read the sync status.",
+  "Kemas kini sedang berjalan — data TTAM akan muncul dalam beberapa minit.": "An update is already running — TTAM data will appear in a few minutes.",
+  "Tiada akaun iklan dipadankan lagi — akaun iklan GMV Max dipadankan ikut kedai TikTok Shop di tab Sambungan.": "No ad account linked yet — GMV Max ad accounts are matched by TikTok Shop in the Connections tab.",
+  "Tiada akaun iklan dipadankan lagi — pilih akaun iklan di tab Sambungan.": "No ad account linked yet — pick an ad account in the Connections tab.",
+  "Tiada akaun iklan dipadankan lagi": "No ad account linked yet",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

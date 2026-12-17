@@ -27,6 +27,11 @@ async function state(bid: number) {
     mode: adsWriteMode(), kill: await killSwitchOn(),
     connected: !!conn, demo: !!conn?.demo,
     scope: { gmv_max: gmv?.ok ?? false, smart_plus: smart?.ok ?? false },
+    // Why a switch is locked: nothing linked yet (no_account) vs the token's scope (scope).
+    lock: {
+      gmv_max: gmv?.ok ? null : gmv?.noAccount ? "no_account" : "scope",
+      smart_plus: smart?.ok ? null : smart?.noAccount ? "no_account" : "scope",
+    },
   };
 }
 

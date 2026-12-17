@@ -50,7 +50,7 @@ export default async function BrandPage({ searchParams }: { searchParams: Record
   // 90 days — it reappears by itself when one starts. Demo logins always keep it.
   const tt = await db
     .prepare(
-      `SELECT u.brand_demo OR EXISTS (
+      `SELECT u.brand_demo OR EXISTS (SELECT 1 FROM tiktok_ads_links l WHERE l.brand_user_id = u.id AND l.ttam_linked) OR EXISTS (
                 SELECT 1 FROM tiktok_ttam_daily d
                  WHERE d.brand_user_id = u.id AND d.stat_date >= CURRENT_DATE - 90 AND (d.spend > 0 OR d.shop_gross_revenue > 0)
               ) AS ttam

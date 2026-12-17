@@ -53,7 +53,7 @@ export async function GET(req: Request) {
     // Same ad accounts? A different TikTok for Business login with no access to the linked accounts
     // would leave a token that reads nothing — keep the old one and say so.
     const linked = (await db
-      .prepare("SELECT DISTINCT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND selected")
+      .prepare("SELECT DISTINCT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND (selected OR ttam_linked)")
       .all<{ advertiser_id: string }>(bid)).map((r) => String(r.advertiser_id));
     const granted = new Set(advIds.map(String));
     if (linked.length && granted.size && !linked.some((a) => granted.has(a))) return back("err=other_account");

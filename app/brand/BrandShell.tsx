@@ -33,6 +33,7 @@ import { GmvReportsTab } from "./gmvReports";
 import { GmvCreateTab } from "./gmvCreatePage";
 import { GmvBatchTab } from "./gmvBatchPage";
 import { AdsControlBlock } from "./adsControlBlock";
+import { TtamLinksBlock } from "./ttamLinks";
 import { RunSmartTab } from "./tabsSmart";
 import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
 import { AccLabel, CreatorAvatar } from "./avatar";
@@ -1776,11 +1777,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                   <b>{t("Sebahagian senarai gagal dibaca:")}</b> {tx(conn.accounts_error)}
                 </p>
               )}
-              {!conn.demo && links.length > 0 && (conn.links_selected ?? 0) === 0 && (
+              {!conn.demo && links.length > 0 && (conn.links_selected ?? 0) === 0 && (conn.links_ttam ?? 0) === 0 && (
                 <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   {shops.length
                     ? inline(t("Tiada akaun iklan dalam akaun TikTok for Business ini yang menjalankan GMV Max untuk {shop}.", { shop: "{el}" }), <span className="pv">{shopNames}</span>)
-                    : t("Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.")}
+                    : t("Tiada akaun iklan dipadankan lagi. GMV Max perlukan TikTok Shop; untuk iklan TTAM, pilih akaun di bahagian \"Akaun iklan tanpa kedai\" di bawah.")}
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
@@ -1825,7 +1826,9 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           {!conn.demo && !shops.length ? (
             <p className="flex items-start gap-2 px-4 py-5 text-sm text-amber-900">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              {t("Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.")}
+              {links.length
+                ? t("Akaun iklan GMV Max dipadankan ikut kedai TikTok Shop — sambung TikTok Shop untuk GMV Max. Akaun untuk iklan TTAM boleh dipilih di bawah.")
+                : t("Sambung TikTok Shop dahulu supaya kami boleh cari akaun iklan anda.")}
             </p>
           ) : (
           <table className="w-full min-w-[860px] text-sm">
@@ -1849,6 +1852,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             </tbody>
           </table>
           )}
+          {!conn.demo && <TtamLinksBlock onChanged={reload} />}
           {others.length > 0 && (
             <details className="border-t border-line">
               <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-muted-fg hover:text-ink">

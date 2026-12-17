@@ -74,7 +74,7 @@ const SCOPE_TTL_MIN = 30;
  * every 30 min (a fresh "no permission" answer, code 40001, means the token predates the approved
  * scopes → "Sambung semula"). Demo brands: always yes (nothing goes to TikTok).
  */
-export async function scopeOk(bid: number, platform: Platform, force = false): Promise<{ ok: boolean; code: number | null; message: string | null; checked_at: string | null }> {
+export async function scopeOk(bid: number, platform: Platform, force = false): Promise<{ ok: boolean; code: number | null; message: string | null; checked_at: string | null; noAccount?: boolean }> {
   const conn = await db
     .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
@@ -89,10 +89,16 @@ export async function scopeOk(bid: number, platform: Platform, force = false): P
     )
     .get<{ ok: boolean; code: number | null; message: string | null; checked_at: string }>(bid, endpoint, SCOPE_TTL_MIN);
   if (cached && !force) return cached;
+  // GMV Max: an account matched to the shop. TTAM: that, or a TTAM-only account the brand ticked.
   const adv = await db
-    .prepare("SELECT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND selected ORDER BY advertiser_id LIMIT 1")
+    .prepare(
+      platform === "gmv_max"
+        ? "SELECT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND selected AND store_id <> '' ORDER BY advertiser_id LIMIT 1"
+        : "SELECT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND (selected OR ttam_linked) ORDER BY advertiser_id LIMIT 1"
+    )
     .get<{ advertiser_id: string }>(bid);
-  if (!adv) return { ok: false, code: null, message: "Tiada akaun iklan dipilih", checked_at: null };
+  // Nothing linked yet is not a missing permission: reconnecting would not help.
+  if (!adv) return { ok: false, code: null, message: "Tiada akaun iklan dipadankan lagi", checked_at: null, noAccount: true };
   const token = decryptToken(conn.access_token_enc);
   const query: Record<string, unknown> = platform === "gmv_max"
     ? { advertiser_id: adv.advertiser_id, filtering: { gmv_max_promotion_types: ["LIVE_GMV_MAX"] }, page_size: 1 }
@@ -136,7 +142,15 @@ export async function writeGate(bid: number, platform: Platform): Promise<Gate> 
   if (await killSwitchOn()) return no("kill", "Admin telah menghentikan semua kawalan iklan buat sementara.");
   // Brand-side steps: list both, reconnect first (the switch alone can't help a token without the scope).
   const blockers: Gate["blockers"] = [];
-  if (!demo && !(await scopeOk(bid, platform)).ok)
+  const sc = demo ? null : await scopeOk(bid, platform);
+  if (sc?.noAccount)
+    blockers.push({
+      key: "no_account",
+      reason: platform === "gmv_max"
+        ? "Tiada akaun iklan dipadankan lagi — akaun iklan GMV Max dipadankan ikut kedai TikTok Shop di tab Sambungan."
+        : "Tiada akaun iklan dipadankan lagi — pilih akaun iklan di tab Sambungan.",
+    });
+  else if (sc && !sc.ok)
     blockers.push({ key: "scope", reason: "Token TikTok ini belum ada kebenaran kawalan iklan — sila sambung semula akaun iklan TikTok." });
   if (!controlOn(await brandAdsControl(bid), platform))
     blockers.push({

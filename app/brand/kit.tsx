@@ -15,7 +15,7 @@ import type { Lang } from "@/lib/i18n";
 export type Connection = {
   demo: boolean; scope: string | null; connected_at: string | null; last_sync_at: string | null;
   last_sync_ok: boolean | null; last_error: string | null; history_status?: string;
-  links_total?: number; links_selected?: number;
+  links_total?: number; links_selected?: number; links_ttam?: number;
   accounts_checked_at?: string | null; accounts_info?: string | null; accounts_error?: string | null;
   /** New TikTok permissions available → "Sambung semula" (retry = still refused after reconnecting). */
   upgrade?: { needed: boolean; retry: boolean } | null;
@@ -456,7 +456,7 @@ export function rangeState(base: Base | null, from: string, to: string) {
   const dataFrom = base?.data_from ?? null;
   const real = !!base?.connection && !base.connection.demo;
   // A real connection with no ad account ticked (or none found) has nothing to sync.
-  const noLinks = real && (base!.connection!.links_selected ?? 0) === 0;
+  const noLinks = real && (base!.connection!.links_selected ?? 0) === 0 && (base!.connection!.links_ttam ?? 0) === 0;
   const backfilling = real && !noLinks && base!.connection!.history_status !== "done";
   return { dataFrom, backfilling, noLinks, blocked: !!dataFrom && to < dataFrom, partial: !!dataFrom && from < dataFrom && to >= dataFrom };
 }

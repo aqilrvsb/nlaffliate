@@ -132,3 +132,55 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
     .run(info.slice(0, 300), error, bid);
   return { advertisers: advertisers.length, stores, linked, shops: shops.size, newlyLinked, unlinked, info, error };
 }
+
+/**
+ * "Akaun iklan tanpa kedai (TTAM sahaja)": the ad accounts this token sees that match no TikTok
+ * Shop (no GMV Max store, or another shop's). TTAM ads need no shop, so the brand ticks the ones
+ * to use: they feed the TTAM tabs (Iklan TTAM report, Kempen TTAM) and are never part of the
+ * GMV Max pages. GMV Max linking stays matched by shop ID (refreshAdAccounts).
+ */
+export type TtamCandidate = {
+  advertiser_id: string; advertiser_name: string | null; currency: string | null; timezone: string | null;
+  linked: boolean; history_done: boolean;
+};
+export async function ttamCandidates(bid: number): Promise<TtamCandidate[]> {
+  return db
+    .prepare(
+      `SELECT advertiser_id, MAX(advertiser_name) AS advertiser_name, MAX(currency) AS currency, MAX(timezone) AS timezone,
+              bool_or(ttam_linked) AS linked, bool_and(ttam_history_done) AS history_done
+         FROM tiktok_ads_links WHERE brand_user_id = ?
+        GROUP BY advertiser_id
+       HAVING NOT bool_or(selected AND store_id <> '')
+        ORDER BY MAX(advertiser_name), advertiser_id`
+    )
+    .all<TtamCandidate>(bid);
+}
+
+/**
+ * Set which candidates are linked (ids = the ticked ones; anything else is unticked). Returns
+ * the change. An unticked account loses its synced TTAM rows (unless the shop also links it);
+ * a newly ticked one gets its 90-day TTAM history on the next sync.
+ */
+export async function setTtamLinks(bid: number, ids: string[]): Promise<{ linked: string[]; unlinked: string[] }> {
+  const cands = await ttamCandidates(bid);
+  const want = new Set(ids.map(String));
+  const linked: string[] = [], unlinked: string[] = [];
+  for (const c of cands) {
+    const on = want.has(c.advertiser_id);
+    if (on === c.linked) continue;
+    await db
+      .prepare(
+        `UPDATE tiktok_ads_links SET ttam_linked = ?, ttam_history_done = CASE WHEN ? THEN false ELSE ttam_history_done END
+          WHERE brand_user_id = ? AND advertiser_id = ?`
+      )
+      .run(on, on, bid, c.advertiser_id);
+    (on ? linked : unlinked).push(c.advertiser_id);
+    if (!on) {
+      const keep = await db
+        .prepare("SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND selected LIMIT 1")
+        .get(bid, c.advertiser_id);
+      if (!keep) await db.prepare("DELETE FROM tiktok_ttam_daily WHERE brand_user_id = ? AND advertiser_id = ?").run(bid, c.advertiser_id);
+    }
+  }
+  return { linked, unlinked };
+}

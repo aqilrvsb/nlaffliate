@@ -10,13 +10,15 @@ import { RulesModeRow } from "./gmvRules";
  * Sambungan → inside the "Akaun Iklan TikTok (GMV Max)" card: the brand's two ads-control switches.
  *   "Kawalan iklan GMV Max" → tab Kempen GMV Max;  "Kawalan iklan TTAM" → tab Kempen TTAM.
  * Both default OFF. Brand logins and admins only (the API answers 403 to anyone else → hidden).
- * A token without the platform's scope can't switch it on ("Sambung semula dahulu"); switching OFF
+ * A switch can't go ON with no ad account linked yet ("Tiada akaun iklan dipadankan lagi") or a token
+ * without the platform's scope ("Sambung semula dahulu"); switching OFF
  * always works. Every flip is audited server-side. Writes still need a confirm click each.
  */
 type Platform = "gmv_max" | "smart_plus";
 type Ctl = {
   gmv_enabled: boolean; smart_enabled: boolean; mode: "off" | "dry_run" | "live"; kill: boolean;
   connected: boolean; demo: boolean; scope: { gmv_max: boolean; smart_plus: boolean };
+  lock?: { gmv_max: "no_account" | "scope" | null; smart_plus: "no_account" | "scope" | null };
 };
 
 const ROWS: { p: Platform; name: string; desc: string; confirm: string }[] = [
@@ -95,6 +97,8 @@ export function AdsControlBlock() {
               const scope = d.scope[row.p];
               // Switching ON needs the token's scope; switching OFF always works.
               const locked = !on && !scope;
+              // Nothing linked yet vs a token without the scope (only the latter needs a reconnect).
+              const lockText = d.lock?.[row.p] === "no_account" ? "Tiada akaun iklan dipadankan lagi" : "Sambung semula dahulu";
               return (
                 <li key={row.p} className="flex items-start gap-3 py-2">
                   <div className="min-w-0 flex-1">
@@ -105,13 +109,13 @@ export function AdsControlBlock() {
                     <p className="text-xs text-muted-fg">{t(row.desc)}</p>
                     {!scope && (
                       <p className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-amber-800">
-                        <Lock className="h-3 w-3" aria-hidden="true" />{t("Sambung semula dahulu")}
+                        <Lock className="h-3 w-3" aria-hidden="true" />{t(lockText)}
                       </p>
                     )}
                   </div>
                   <button
                     type="button" role="switch" aria-checked={on} aria-label={t(row.name)} disabled={!!busy || locked}
-                    title={locked ? t("Sambung semula dahulu") : undefined}
+                    title={locked ? t(lockText) : undefined}
                     onClick={() => flip(row, !on)}
                     className={`relative mt-0.5 h-7 w-12 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${on ? "bg-primary" : "bg-slate-300"}`}
                   >

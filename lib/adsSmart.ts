@@ -294,7 +294,7 @@ export const getConn = (bid: number): Promise<Conn> =>
   db.prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
 
-/** The brand's ticked ad accounts (once each — an account linked to two shops is one account here). */
+/** The brand's ad accounts (once each — an account linked to two shops is one account here), TTAM-only ones included. */
 async function smartAccounts(bid: number, demo: boolean): Promise<Omit<SpAccount, "per_myr" | "error">[]> {
   if (demo) {
     const links = await brandLinks(bid, true);
@@ -306,7 +306,7 @@ async function smartAccounts(bid: number, demo: boolean): Promise<Omit<SpAccount
     .prepare(
       `SELECT DISTINCT ON (advertiser_id) advertiser_id, COALESCE(advertiser_name, advertiser_id) AS advertiser_name,
               COALESCE(currency, 'MYR') AS currency
-         FROM tiktok_ads_links WHERE brand_user_id = ? AND selected ORDER BY advertiser_id, store_id DESC`
+         FROM tiktok_ads_links WHERE brand_user_id = ? AND (selected OR ttam_linked) ORDER BY advertiser_id, store_id DESC`
     )
     .all<Omit<SpAccount, "per_myr" | "error">>(bid);
 }

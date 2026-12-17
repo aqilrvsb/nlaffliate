@@ -39,7 +39,7 @@ export async function GET() {
                   COALESCE(json_agg(json_build_object('id', store_id, 'name', store_name, 'eligible', gmv_max_available)
                                     ORDER BY store_name) FILTER (WHERE store_id IS NOT NULL AND link_status = 'linked'), '[]') AS stores
              FROM tiktok_ads_links
-            WHERE brand_user_id = ? AND selected
+            WHERE brand_user_id = ? AND (selected OR ttam_linked)
             GROUP BY advertiser_id
             ORDER BY MAX(advertiser_name), advertiser_id`
         )

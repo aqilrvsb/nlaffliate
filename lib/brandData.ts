@@ -18,6 +18,8 @@ export type BrandConn = {
   history_status: string;
   /** Ad account × store pairs found, and how many are ticked for sync. */
   links_total: number; links_selected: number;
+  /** TTAM-only ad accounts the brand ticked (no shop; TTAM tabs only). */
+  links_ttam: number;
   /** TikTok's last answer when listing ad accounts (count + request_id), or its error. */
   accounts_checked_at: string | null; accounts_info: string | null; accounts_error: string | null;
   /**
@@ -40,6 +42,8 @@ const CONN_SQL = `
          (SELECT COUNT(*)::int FROM tiktok_ads_links l WHERE l.brand_user_id = c.brand_user_id) AS links_total,
          (SELECT COUNT(*)::int FROM tiktok_ads_links l
            WHERE l.brand_user_id = c.brand_user_id AND l.selected AND l.store_id <> '') AS links_selected,
+         (SELECT COUNT(DISTINCT l.advertiser_id)::int FROM tiktok_ads_links l
+           WHERE l.brand_user_id = c.brand_user_id AND l.ttam_linked) AS links_ttam,
          (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes') AS stale,
          (connected_at < '${SCOPES_APPROVED_AT}'::timestamptz) AS before_approval,
          EXISTS (SELECT 1 FROM ads_scope_checks k WHERE k.brand_user_id = c.brand_user_id AND NOT k.ok) AS scope_refused
@@ -87,6 +91,7 @@ export async function loadBrandBase(bid: number, range?: { from: string; to: str
           last_sync_at: conn.last_sync_at, last_sync_ok: conn.last_sync_ok, last_error: serverText(conn.last_error),
           history_status: conn.history_status,
           links_total: Number(conn.links_total ?? 0), links_selected: Number(conn.links_selected ?? 0),
+          links_ttam: Number(conn.links_ttam ?? 0),
           accounts_checked_at: conn.accounts_checked_at, accounts_info: serverText(conn.accounts_info),
           accounts_error: serverText(conn.accounts_error),
           upgrade: conn.demo

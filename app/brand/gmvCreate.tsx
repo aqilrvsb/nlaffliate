@@ -429,7 +429,7 @@ export function CreateWizard({ accounts, onClose, onDone, initialType }: {
                 <input className="input pv" value={name} maxLength={512} onChange={(e) => { setName(e.target.value); setNameAuto(false); }} />
               </label>
               <div className="rounded-lg bg-slate-50 px-3 py-2">
-                <p className="text-xs font-semibold text-muted-fg">{t("Jadual")}</p>
+                <p className="text-xs font-semibold text-muted-fg">{t("Jadual kempen")}</p>
                 <p className="font-semibold text-ink">
                   {startOn ? t("Mula pada masa dipilih") : t("Mula serta-merta")} · {endOn ? t("tamat pada masa dipilih") : t("berterusan")}
                 </p>

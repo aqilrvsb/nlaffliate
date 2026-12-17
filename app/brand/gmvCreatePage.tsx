@@ -67,7 +67,7 @@ function Choice<K extends string>({ name, value, options, onChange }: {
   return (
     <div className={`grid gap-2 ${options.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`} role="radiogroup">
       {options.map((o) => (
-        <label key={o.key} className={`flex items-start gap-2 rounded-xl border-2 px-3 py-2 ${o.disabled ? "cursor-not-allowed bg-slate-50 opacity-70" : "cursor-pointer"} ${value === o.key ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
+        <label key={o.key} className={`flex min-w-0 items-start gap-2 rounded-xl border-2 px-3 py-2 ${o.disabled ? "cursor-not-allowed bg-slate-50 opacity-70" : "cursor-pointer"} ${value === o.key ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
           <input type="radio" name={name} className="mt-0.5 h-4 w-4" checked={value === o.key} disabled={o.disabled} onChange={() => onChange(o.key)} />
           <span className="min-w-0">
             <span className="flex items-center gap-1.5 font-semibold text-ink">{o.icon}{o.label}</span>
@@ -414,7 +414,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
     const full = !on && pickCount >= MAX_POSTS && !(p.item_id in picked);
     const names = p.spus.map((s) => prodTitle.get(s) ?? s);
     return (
-      <label key={`${forSpu ?? "all"}-${p.item_id}`} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${full ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${on ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
+      <label key={`${forSpu ?? "all"}-${p.item_id}`} className={`flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 ${full ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${on ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
         <input type="checkbox" className="h-4 w-4" checked={on} disabled={full} onChange={() => togglePost(p.item_id, forSpu)} />
         <Thumb src={p.cover} />
         <span className="min-w-0 flex-1">
@@ -480,7 +480,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
         ) : (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {okStores.map((s) => (
-              <label key={s.store_id} className={`flex cursor-pointer items-center gap-3 rounded-xl border-2 px-3 py-2 ${storeId === s.store_id ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
+              <label key={s.store_id} className={`flex min-w-0 cursor-pointer items-center gap-3 rounded-xl border-2 px-3 py-2 ${storeId === s.store_id ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
                 <input type="radio" name="store" className="h-4 w-4" checked={storeId === s.store_id} onChange={() => setStoreId(s.store_id)} />
                 <Store className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
                 <span className="min-w-0">
@@ -513,7 +513,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
             <div className="space-y-4">
               <fieldset>
                 <legend className="label">{t("Jenis promosi")}</legend>
-                <Choice name="ptype" value={type} onChange={(k) => { setType(k); setBudgetSet(false); setRoasSet(false); }}
+                <Choice name="ptype" value={type} onChange={(k) => { if (k === type) return; setSp(null); setSpBusy(true); setType(k); setBudgetSet(false); setRoasSet(false); }}
                   options={[
                     { key: "PRODUCT", label: t("Produk"), hint: t("TikTok pilih video dan produk terbaik untuk dijual."), icon: <Package className="h-4 w-4 text-primary" aria-hidden="true" /> },
                     { key: "LIVE", label: "LIVE", hint: t("Tolak penonton ke LIVE satu akaun TikTok."), icon: <Radio className="h-4 w-4 text-primary" aria-hidden="true" /> },
@@ -593,7 +593,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                       {prods.map((p) => {
                         const on = spus.includes(p.spu);
                         return (
-                          <label key={p.spu} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${p.usable ? "cursor-pointer" : "cursor-not-allowed bg-slate-50 opacity-75"} ${on ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
+                          <label key={p.spu} className={`flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 ${p.usable ? "cursor-pointer" : "cursor-not-allowed bg-slate-50 opacity-75"} ${on ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
                             <input type="checkbox" className="h-4 w-4" disabled={!p.usable || (!on && spus.length >= 50)} checked={on}
                               onChange={(e) => toggleSpu(p.spu, e.target.checked)} />
                             {p.image
@@ -713,7 +713,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
               {!liveList.length && <p className="text-sm text-muted-fg">{t("Tiada akaun TikTok untuk kedai ini.")}</p>}
               <div className="grid gap-1.5 md:grid-cols-2">
                 {liveList.map((i) => (
-                  <label key={i.identity_id} className={`flex items-center gap-2 rounded-xl border px-3 py-2 ${i.live_ok ? "cursor-pointer" : "cursor-not-allowed bg-slate-50 opacity-80"} ${liveId === i.identity_id ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
+                  <label key={i.identity_id} className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 ${i.live_ok ? "cursor-pointer" : "cursor-not-allowed bg-slate-50 opacity-80"} ${liveId === i.identity_id ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
                     <input type="radio" name="live" className="h-4 w-4" disabled={!i.live_ok} checked={liveId === i.identity_id} onChange={() => setLiveId(i.identity_id)} />
                     <Avatar src={i.avatar} name={at(i)} />
                     <span className="min-w-0 flex-1">
@@ -730,7 +730,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
             </Section>
           )}
 
-          <Section title={t("Jadual")}>
+          <Section title={t("Jadual kempen")}>
             <Choice name="sched" value={sched} onChange={setSched}
               options={[
                 { key: "continuous", label: t("Berterusan"), hint: t("Mula sebaik dicipta, tiada tarikh tamat.") },

@@ -271,7 +271,7 @@ const POST_RX = /^(\d{10,25}|DEMO-[A-Z0-9-]+)$/;
 
 /** Sample posts for demo brands: two per product, plus one post that features two products. */
 async function demoPosts(bid: number, spus: string[]): Promise<any[]> {
-  const prods = (await demoProducts(bid)).slice(0, 8);
+  const prods = (await demoProducts(bid)).sort((a, b) => Number(b.usable) - Number(a.usable)).slice(0, 8);
   const idn = { identity_id: "DEMO-ID-0", identity_type: "TTS_TT", user_name: "demo.official" };
   const out: any[] = [];
   prods.forEach((p, i) => {

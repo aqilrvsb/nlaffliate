@@ -27,27 +27,27 @@ type Preview = {
 };
 type Result = { status: "dry_run" | "ok" | "error" | "blocked" | "proposed"; code: number | null; message: string | null; requestId: string | null; verified: unknown };
 
-const ddmm = () => {
+export const ddmm = () => {
   const d = new Date();
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
-const at = (id: IdentityOpt) => (id.user_name ? `@${id.user_name}` : id.display_name ?? id.identity_id);
+export const at = (id: IdentityOpt) => (id.user_name ? `@${id.user_name}` : id.display_name ?? id.identity_id);
 
-async function getJson<T>(url: string): Promise<T> {
+export async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url, { cache: "no-store" });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof d.error === "string" ? d.error : "");
   return d as T;
 }
 
-function storeReason(s: StoreOpt, t: TFn) {
+export function storeReason(s: StoreOpt, t: TFn) {
   if (s.reason === "not_available") return t("Kedai ini tidak layak untuk GMV Max.");
   if (s.reason === "other_exclusive") return t("Hanya akaun iklan {a} boleh cipta kempen GMV Max untuk kedai ini.", { a: s.exclusive_name ?? "—" });
   if (s.reason === "no_exclusive") return t("Akaun iklan ini belum diberi kebenaran eksklusif GMV Max untuk kedai ini — urus di TikTok Ads Manager.");
   return null;
 }
 
-function Avatar({ src, name }: { src: string | null; name: string }) {
+export function Avatar({ src, name }: { src: string | null; name: string }) {
   const [bad, setBad] = useState(false);
   return src && !bad ? (
     // eslint-disable-next-line @next/next/no-img-element

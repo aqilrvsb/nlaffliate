@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
+import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
-import { runWrite, writeGate } from "@/lib/adsWrite";
-import { dropCampaignCache } from "@/lib/adsControl";
+import { writeGate } from "@/lib/adsWrite";
 import {
-  createContext, listIdentities, listProducts, listStores, newRequestId, planCreate, recommendNew, shopUsage, verifyCreate,
+  createContext, createdToday, listIdentities, listPosts, listProducts, listStores, newRequestId, planCreate, recommendNew, shopUsage,
 } from "@/lib/adsCreate";
+import { createCreateJob, runJob } from "@/lib/adsBatch";
 import { createProposal, decideAccess } from "@/lib/adsAccess";
 
 export const runtime = "nodejs";
@@ -18,9 +19,17 @@ export const maxDuration = 60;
  *   GET  ?advertiser_id&part=stores                         → the account's shops (eligibility, exclusive authorisation)
  *   GET  ?advertiser_id&part=store&store_id&type            → identities, (Product) products + shop usage, recommendation
  *   GET  ?advertiser_id&part=recommend&store_id&type&identity_id|spus  → TikTok's ROI target + budget for that choice
- *   POST { step: "preview" | "commit", value }              → before → after, warnings, exact request; commit via lib/adsWrite.ts
+ *   GET  ?advertiser_id&part=posts&store_id&spus&keyword    → posts for Manual creative selection (video/get)
+ *   POST { step: "preview" | "commit", value }              → before → after, warnings, exact request.
+ *        commit = a single-item task in Tasks & Logs (create, then "pause" when chosen), run now through
+ *        lib/adsBatch.ts → lib/adsWrite.ts; the answer carries the create's result and the task id.
  * Reads happen only when a person opens a step. Writes only on "Sahkan" (dry_run = audited only).
  */
+const SPU_RX = /^[\w-]{3,40}$/;
+const parsed = (v: unknown) => {
+  if (typeof v !== "string") return v;
+  try { return JSON.parse(v); } catch { return v; }
+};
 export async function GET(req: Request) {
   const t = serverT();
   const ctx = await getBrandContext({ marketer: true });
@@ -36,14 +45,18 @@ export async function GET(req: Request) {
   if (c.source === "none") return NextResponse.json({ ...info, stores: [] });
   try {
     const stores = await listStores(bid, adv, conn, link);
-    if (part === "stores") return NextResponse.json({ ...info, stores, request_id: newRequestId() });
+    if (part === "stores") return NextResponse.json({ ...info, stores, request_id: newRequestId(), today: await createdToday(bid) });
     const type = u.searchParams.get("type") === "PRODUCT" ? "PRODUCT" : "LIVE";
     const store = stores.find((s) => s.store_id === (u.searchParams.get("store_id") ?? ""));
     if (!store || !store.usable) return NextResponse.json({ error: t("Kedai ini tidak layak untuk GMV Max.") }, { status: 400 });
+    const spus = (u.searchParams.get("spus") ?? "").split(",").map((x) => x.trim()).filter((x) => SPU_RX.test(x)).slice(0, 50);
+    if (part === "posts") {
+      const keyword = (u.searchParams.get("keyword") ?? "").trim().slice(0, 100);
+      return NextResponse.json({ posts: await listPosts(bid, adv, conn, store, spus, keyword) });
+    }
     if (part === "recommend") {
-      const spus = (u.searchParams.get("spus") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[\w-]{3,40}$/.test(x)).slice(0, 50);
       const identity = u.searchParams.get("identity_id");
-      return NextResponse.json({ recommend: await recommendNew(bid, adv, conn, store, type, identity && /^[\w-]{3,40}$/.test(identity) ? identity : null, spus) });
+      return NextResponse.json({ recommend: await recommendNew(bid, adv, conn, store, type, identity && SPU_RX.test(identity) ? identity : null, spus) });
     }
     // part === "store": everything step 2 needs, read in sequence (pool-friendly).
     const identities = await listIdentities(bid, adv, conn, store);
@@ -92,15 +105,26 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ result: { status: "proposed", proposal_id: pid }, before: plan.before, after: plan.after, warnings });
   }
-  const result = await runWrite({
-    bid, platform: "gmv_max",
-    actor: { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role },
-    advertiserId: adv, objectType: "campaign", objectId: "new", objectName: plan.objectName,
-    action: "create", before: plan.before, after: plan.after, warnings: plan.warnings,
-    path: plan.path, body: plan.body,
-    verify: (token, data) => verifyCreate(token, adv, data),
-  });
-  if (result.status === "ok") await dropCampaignCache(bid, adv);
-  return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },
+  // A single-item task (Tasks & Logs → Batch Tasks), run now: the item is re-planned fresh and written
+  // through runWrite (gate, limiter, audit with the task's batch_id).
+  const actor = { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role };
+  const value = { ...(b?.value ?? {}), request_id: String(plan.body.request_id) };
+  const jobId = await createCreateJob(bid, actor, adv, plan.objectName, value, plan.pauseAfter);
+  await runJob(bid, jobId, actor, 40_000);
+  const items = await db
+    .prepare(
+      `SELECT i.status, i.error, a.status AS a_status, a.response_code AS code, a.response_message AS message,
+              a.request_id, a.verified
+         FROM ads_batch_items i LEFT JOIN ads_write_audit a ON a.id = i.audit_id
+        WHERE i.job_id = ? AND i.brand_user_id = ? ORDER BY i.seq`
+    )
+    .all<{ status: string; error: string | null; a_status: string | null; code: number | null; message: string | null; request_id: string | null; verified: unknown }>(jobId, bid);
+  const c = items[0];
+  const result = c?.a_status
+    ? { status: c.a_status, code: c.code, message: c.message, requestId: c.request_id, verified: parsed(c.verified) }
+    : { status: c && (c.status === "pending" || c.status === "processing") ? "pending" : "error", code: null,
+        message: c?.error ? t(c.error) : null, requestId: null, verified: null };
+  const pause = items[1] ? { status: items[1].status, error: items[1].error ? t(items[1].error) : null } : null;
+  return NextResponse.json({ result, job_id: jobId, pause, before: plan.before, after: plan.after, warnings },
     { status: result.status === "error" ? 502 : 200 });
 }

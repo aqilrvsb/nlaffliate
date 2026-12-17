@@ -21,7 +21,7 @@ export type BulkOp =
 
 /** One item's work. gmv_action = planGmvAction; gmv_create = planCreate (copyOf for Copy & Rebuild). */
 type Payload =
-  | { kind: "gmv_action"; action: GmvAction; value: any; step?: "pause_source" | "reenable_source" }
+  | { kind: "gmv_action"; action: GmvAction; value: any; step?: "pause_source" | "reenable_source" | "pause_new" }
   /** Bulk bar: the value is worked out from the campaign as it is when the item runs (as in the preview). */
   | { kind: "gmv_bulk"; op: BulkOp }
   | { kind: "gmv_create"; value: any; copyOf?: string; step?: "create_copy" };
@@ -219,6 +219,29 @@ export async function runJob(bid: number, jobId: number, actor: Actor, budgetMs 
       )
       .get<ItemRow>(jobId);
     if (!it) break;
+    const pl = obj<Payload>(it.payload);
+    if (pl.kind === "gmv_action" && pl.step === "pause_new") {
+      // The campaign this job just created. A rehearsal (dry run) created none: nothing to pause.
+      const made = await db
+        .prepare(
+          `SELECT result->>'campaign_id' AS cid, result->>'status' AS st FROM ads_batch_items
+            WHERE job_id = ? AND seq < ? AND status = 'success' AND payload->>'kind' = 'gmv_create'
+            ORDER BY seq DESC LIMIT 1`
+        )
+        .get<{ cid: string | null; st: string | null }>(jobId, it.seq);
+      if (!made?.cid) {
+        const rehearsal = made?.st === "dry_run";
+        await db
+          .prepare("UPDATE ads_batch_items SET status = ?, error = ?, finished_at = now(), lease_until = NULL WHERE id = ?")
+          .run(rehearsal ? "skipped" : "failed",
+            rehearsal ? "Mod ujian — tiada kempen baharu di TikTok untuk dijeda."
+              : "TikTok tidak memulangkan ID kempen baharu — jeda kempen ini sendiri di senarai Kempen.", it.id);
+        await settle(jobId);
+        continue;
+      }
+      await db.prepare("UPDATE ads_batch_items SET object_id = ? WHERE id = ?").run(made.cid, it.id);
+      it.object_id = made.cid;
+    }
     const r = await runItem(bid, job, it, actor);
     await db
       .prepare(
@@ -231,6 +254,10 @@ export async function runJob(bid: number, jobId: number, actor: Actor, budgetMs 
         r.before === undefined ? null : JSON.stringify(r.before), r.after === undefined ? null : JSON.stringify(r.after),
         r.warnings === undefined ? null : JSON.stringify(r.warnings), it.id);
 
+    if (job.kind === "create" && !r.ok && pl.kind === "gmv_create") {
+      await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'")
+        .run("Langkah sebelumnya gagal.", jobId);
+    }
     if (job.kind === "copy") {
       const p = obj<Payload>(it.payload);
       if (r.ok && p.kind === "gmv_create") {
@@ -281,6 +308,10 @@ export async function retryJob(bid: number, jobId: number, itemId: number | null
     .prepare(`UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'failed' AND (?::bigint IS NULL OR id = ?::bigint) RETURNING id`)
     .all(jobId, itemId, itemId);
   if (!r.length) throw new Error("Tiada item gagal untuk dicuba semula.");
+  if (job.kind === "create")
+    await db
+      .prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ?")
+      .run(jobId, "Langkah sebelumnya gagal.");
   await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', finished_at = NULL WHERE id = ?").run(jobId);
 }
 
@@ -328,6 +359,24 @@ export async function undoJob(bid: number, jobId: number, actor: Actor): Promise
 }
 
 /** The bulk bar's job: one item per campaign; each is planned when it runs (as the preview showed). */
+/**
+ * One campaign create as a task (Tasks & Logs → Batch Tasks): the create, then — when "Paused after
+ * creation" was chosen — a step that pauses the new campaign. `value` is the confirmed form; it is
+ * re-planned fresh when the item runs.
+ */
+export async function createCreateJob(bid: number, actor: Actor, adv: string, name: string, value: any, pauseAfter: boolean): Promise<number> {
+  const items: NewItem[] = [{
+    advertiser_id: adv, object_type: "campaign", object_id: null, object_name: name, action: "create",
+    payload: { kind: "gmv_create", value } as Payload,
+  }];
+  if (pauseAfter)
+    items.push({
+      advertiser_id: adv, object_type: "campaign", object_id: null, object_name: name, action: "status",
+      payload: { kind: "gmv_action", action: "status", value: { operation_status: "DISABLE" }, step: "pause_new" } as Payload,
+    });
+  return createJob(bid, actor, { platform: "gmv_max", kind: "create", title: name, config: { advertiser_id: adv, pause_after: pauseAfter }, items });
+}
+
 export async function createBulkJob(bid: number, actor: Actor, adv: string, items: { campaign_id: string; name: string | null }[], op: BulkOp, title: string): Promise<number> {
   return createJob(bid, actor, {
     platform: "gmv_max", kind: "bulk", title, config: { op, advertiser_id: adv },

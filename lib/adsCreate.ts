@@ -1,9 +1,10 @@
 import db from "@/lib/db";
-import { decryptToken, identityRef, ttFetch, type GmvIdentity } from "@/lib/tiktokAds";
+import { VIDEO_IDENTITY_TYPES, decryptToken, identityRef, ttFetch, type GmvIdentity } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
 import { accountTz, localToDate } from "@/lib/adsSession";
 import { localParts } from "@/lib/roiProtection";
+import { buildPromoDays } from "@/lib/adsGmv";
 
 /**
  * "Kempen baharu" wizard for GMV Max (LIVE or Product). Reads what TikTok allows for one ad account
@@ -36,6 +37,8 @@ export type ProductOpt = {
   usable: boolean; reason: "NOT_AVAILABLE" | "OCCUPIED" | null; shop_ads: boolean;
 };
 export type Usage = { promote_all: boolean | null; shop_ads: boolean | null };
+/** A TikTok post that can be picked as a creative (Manual selection). */
+export type PostOpt = { item_id: string; text: string | null; cover: string | null; user_name: string | null; spus: string[] };
 export type Recommend = { roas_bid: number | null; budget: number | null } | null;
 export type CreateCtx = {
   source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string;
@@ -235,10 +238,17 @@ export async function shopUsage(bid: number, adv: string, conn: Conn, store: Sto
   };
 }
 
+/** TikTok's suggestion for one choice is kept 6 h (per server instance), so repeat views cost no API call. */
+const REC_TTL_MS = 6 * 3_600_000;
+const recCache = new Map<string, { at: number; v: Recommend }>();
+
 export async function recommendNew(bid: number, adv: string, conn: Conn, store: StoreOpt, type: CreateType, identityId: string | null, spus: string[]): Promise<Recommend> {
   if (type === "LIVE" && !identityId) return null;
   if (conn.demo) return type === "LIVE" ? { roas_bid: 4, budget: 300 } : { roas_bid: 3.5, budget: 200 };
   if (!conn.token) return null;
+  const key = [bid, adv, store.store_id, type, identityId ?? "", [...spus].sort().join(",")].join("|");
+  const hit = recCache.get(key);
+  if (hit && Date.now() - hit.at < REC_TTL_MS) return hit.v;
   try {
     const d = await tt(bid, () => ttFetch("/gmv_max/bid/recommend/", {
       token: conn.token!,
@@ -246,10 +256,92 @@ export async function recommendNew(bid: number, adv: string, conn: Conn, store: 
         identity_id: type === "LIVE" ? identityId : undefined,
         item_group_ids: type === "PRODUCT" && spus.length ? spus.slice(0, 50) : undefined },
     }));
-    return { roas_bid: d.roas_bid == null ? null : Number(d.roas_bid), budget: d.budget == null ? null : Number(d.budget) };
+    const v = { roas_bid: d.roas_bid == null ? null : Number(d.roas_bid), budget: d.budget == null ? null : Number(d.budget) };
+    if (recCache.size >= 500) recCache.delete(recCache.keys().next().value as string);
+    recCache.set(key, { at: Date.now(), v });
+    return v;
   } catch {
     return null;
   }
+}
+
+/* ── Posts (Manual creative selection) ──────────────────────────── */
+
+const POST_RX = /^(\d{10,25}|DEMO-[A-Z0-9-]+)$/;
+
+/** Sample posts for demo brands: two per product, plus one post that features two products. */
+async function demoPosts(bid: number, spus: string[]): Promise<any[]> {
+  const prods = (await demoProducts(bid)).slice(0, 8);
+  const idn = { identity_id: "DEMO-ID-0", identity_type: "TTS_TT", user_name: "demo.official" };
+  const out: any[] = [];
+  prods.forEach((p, i) => {
+    for (const k of [1, 2]) {
+      out.push({ item_id: `DEMO-POST-${i + 1}-${k}`, text: `${p.title} — video ${k} (Sample)`, spu_id_list: [p.spu], identity_info: idn,
+        video_info: { video_id: `DEMO-VID-${i + 1}-${k}`, video_cover_url: null } });
+    }
+  });
+  if (prods.length >= 2)
+    out.push({ item_id: "DEMO-POST-MIX", text: "Bundle video (Sample)", spu_id_list: [prods[0].spu, prods[1].spu], identity_info: idn,
+      video_info: { video_id: "DEMO-VID-MIX", video_cover_url: null } });
+  return spus.length ? out.filter((p) => p.spu_id_list.some((s: string) => spus.includes(s))) : out;
+}
+
+/**
+ * The shop's posts that a Product GMV Max campaign may use (GMV first, up to 200), from the store's own TikTok
+ * accounts and video-code posts. `spus` limits them to posts featuring those products; `keyword` is TikTok's
+ * caption / exact post-ID search.
+ */
+async function rawPosts(bid: number, adv: string, conn: Conn, store: StoreOpt, spus: string[], keyword = ""): Promise<any[]> {
+  if (conn.demo) {
+    const list = await demoPosts(bid, spus);
+    const k = keyword.trim().toLowerCase();
+    return k ? list.filter((p) => p.item_id.toLowerCase() === k || String(p.text).toLowerCase().includes(k)) : list;
+  }
+  if (!conn.token || !store.bc_id) return [];
+  const ids = (await rawIdentities(bid, adv, conn, store))
+    .filter((i) => i.product_gmv_max_available === true && VIDEO_IDENTITY_TYPES.includes(String(i.identity_type)))
+    .slice(0, 20)
+    .map((i) => identityRef(i, store.store_id));
+  const out = new Map<string, any>();
+  await tt(bid, async () => {
+    for (let page = 1; page <= 4; page++) {
+      const d = await ttFetch("/gmv_max/video/get/", {
+        token: conn.token!, bigIntSafe: true,
+        query: {
+          advertiser_id: adv, store_id: store.store_id, store_authorized_bc_id: store.bc_id, need_auth_code_video: true,
+          identity_list: ids.length ? ids : undefined, spu_id_list: spus.length ? spus.slice(0, 50) : undefined,
+          keyword: keyword.trim() || undefined, sort_field: "GMV", sort_type: "DESC", page, page_size: 50,
+        },
+      });
+      for (const it of d.item_list ?? []) if (it?.item_id) out.set(String(it.item_id), it);
+      if (Number(d.page_info?.total_page ?? 1) <= page) break;
+    }
+  });
+  return [...out.values()];
+}
+
+const httpsOrNull = (v: unknown) => (typeof v === "string" && v.startsWith("https://") ? v : null);
+const toPost = (p: any): PostOpt => ({
+  item_id: String(p.item_id), text: p.text ? String(p.text).slice(0, 200) : null,
+  cover: httpsOrNull(p.video_info?.video_cover_url),
+  user_name: p.identity_info?.user_name ? String(p.identity_info.user_name) : p.identity_info?.display_name ? String(p.identity_info.display_name) : null,
+  spus: Array.isArray(p.spu_id_list) ? p.spu_id_list.map(String) : [],
+});
+
+export async function listPosts(bid: number, adv: string, conn: Conn, store: StoreOpt, spus: string[], keyword = ""): Promise<PostOpt[]> {
+  return (await rawPosts(bid, adv, conn, store, spus, keyword)).map(toPost);
+}
+
+/** Campaigns created today (MYT) for the brand's GMV Max, and how many of those were rehearsals (dry run). */
+export async function createdToday(bid: number): Promise<{ n: number; tests: number }> {
+  const r = await db
+    .prepare(
+      `SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE status = 'dry_run')::int AS tests FROM ads_write_audit
+        WHERE brand_user_id = ? AND platform = 'gmv_max' AND action = 'create' AND status IN ('ok', 'dry_run')
+          AND at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kuala_Lumpur') AT TIME ZONE 'Asia/Kuala_Lumpur')`
+    )
+    .get<{ n: number; tests: number }>(bid);
+  return { n: r?.n ?? 0, tests: r?.tests ?? 0 };
 }
 
 /** Identities as the wizard shows them (fresh read). */
@@ -262,6 +354,8 @@ export async function listIdentities(bid: number, adv: string, conn: Conn, store
 export type CreatePlan = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
   path: string; body: Record<string, unknown>; objectName: string; ctx: CreateCtx; recommend: Recommend;
+  /** "Paused after creation": TikTok's create has no status field, so the job pauses the new campaign right after. */
+  pauseAfter: boolean;
 };
 
 const utcString = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
@@ -305,6 +399,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
   const startLocal = typeof v?.start_local === "string" && v.start_local.trim() ? v.start_local.trim() : null;
   const endLocal = typeof v?.end_local === "string" && v.end_local.trim() ? v.end_local.trim() : null;
   if ((startLocal && !LOCAL_RX.test(startLocal)) || (endLocal && !LOCAL_RX.test(endLocal))) throw new Error("Masa tidak sah.");
+  if (v?.schedule === "window" && (!startLocal || !endLocal)) throw new Error("Pilih masa mula dan masa tamat untuk tetingkap tetap.");
   const start = startLocal ? localToDate(startLocal, ctx.tz) : new Date(now);
   if (startLocal && start.getTime() < now - 5 * 60_000) throw new Error("Masa mula sudah lepas.");
   if (start.getTime() >= Date.UTC(2028, 0, 1)) throw new Error("Masa mula terlalu jauh.");
@@ -373,17 +468,54 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
       body.item_group_ids = spus;
       after.products = list.map((p) => p!.title);
     }
-    if (ids.length > 20) throw new Error("Maksimum 20 akaun TikTok untuk video.");
-    const chosen = ids.map((id) => byId.get(id));
-    if (chosen.some((i) => !i)) throw new Error("Akaun TikTok tidak dijumpai untuk kedai ini.");
-    if (chosen.some((i) => i!.product_gmv_max_available !== true)) throw new Error("Akaun TikTok yang dipilih tidak tersedia untuk Product GMV Max.");
-    body.product_video_specific_type = "AUTO_SELECTION";
-    if (chosen.length) body.identity_list = chosen.map((i) => identityRef(i!, store.store_id));
-    else warnings.push("Tiada akaun TikTok dipilih — TikTok akan guna gambar produk sebagai iklan.");
-    const aff = v?.affiliate_posts !== false;
-    body.affiliate_posts_enabled = aff;
-    after.identities = chosen.map((i) => i!.user_name ?? i!.display_name ?? String(i!.identity_id));
-    after.affiliate_posts = aff;
+    if (v?.creative_mode === "MANUAL") {
+      // Manual selection: the chosen posts, each with the campaign products it features (fresh from video/get).
+      const seen = new Set<string>();
+      const picks: { item_id: string; spus: string[] | null }[] = [];
+      for (const x of Array.isArray(v?.items) ? v.items : []) {
+        const id = String(x?.item_id ?? "");
+        if (!POST_RX.test(id)) throw new Error("Video tidak sah.");
+        if (seen.has(id)) continue;
+        seen.add(id);
+        picks.push({ item_id: id, spus: Array.isArray(x?.spus) ? x.spus.map((s: unknown) => String(s)) : null });
+      }
+      if (!picks.length) throw new Error("Pilih sekurang-kurangnya satu video.");
+      if (picks.length > 50) throw new Error("Maksimum 50 video dalam satu kempen.");
+      const posts = new Map((await rawPosts(bid, adv, conn, store, spus)).map((p) => [String(p.item_id), p]));
+      // A post found by search may sit past the first pages: look it up by its exact ID (at most 10).
+      const missing = picks.filter((p) => !posts.has(p.item_id));
+      if (missing.length > 10) throw new Error("Video tidak dijumpai untuk kedai ini — muat semula senarai video.");
+      for (const m of missing) for (const p of await rawPosts(bid, adv, conn, store, spus, m.item_id)) posts.set(String(p.item_id), p);
+      const items = picks.map((pk) => {
+        const p = posts.get(pk.item_id);
+        if (!p) throw new Error("Video tidak dijumpai untuk kedai ini — muat semula senarai video.");
+        const own: string[] = Array.isArray(p.spu_id_list) ? p.spu_id_list.map(String) : [];
+        let linked = mode === "CUSTOM" ? own.filter((s) => spus.includes(s)) : own;
+        if (pk.spus) linked = linked.filter((s) => pk.spus!.includes(s));
+        if (!linked.length) throw new Error("Video yang dipilih tidak dikaitkan dengan produk kempen ini.");
+        const idn = p.identity_info;
+        const vid = p.video_info?.video_id ? String(p.video_info.video_id) : "";
+        if (!idn?.identity_id || !idn?.identity_type || !vid) throw new Error("Video ini tidak boleh digunakan sebagai iklan.");
+        return { item_id: String(p.item_id), spu_id_list: linked, identity_info: identityRef(idn, store.store_id), video_info: { video_id: vid } };
+      });
+      body.product_video_specific_type = "CUSTOM_SELECTION";
+      body.item_list = items;
+      after.creative_mode = "MANUAL";
+      after.videos = items.length;
+    } else {
+      if (ids.length > 20) throw new Error("Maksimum 20 akaun TikTok untuk video.");
+      const chosen = ids.map((id) => byId.get(id));
+      if (chosen.some((i) => !i)) throw new Error("Akaun TikTok tidak dijumpai untuk kedai ini.");
+      if (chosen.some((i) => i!.product_gmv_max_available !== true)) throw new Error("Akaun TikTok yang dipilih tidak tersedia untuk Product GMV Max.");
+      body.product_video_specific_type = "AUTO_SELECTION";
+      if (chosen.length) body.identity_list = chosen.map((i) => identityRef(i!, store.store_id));
+      else warnings.push("Tiada akaun TikTok dipilih — TikTok akan guna gambar produk sebagai iklan.");
+      const aff = v?.affiliate_posts !== false;
+      body.affiliate_posts_enabled = aff;
+      after.creative_mode = "AUTO";
+      after.identities = chosen.map((i) => i!.user_name ?? i!.display_name ?? String(i!.identity_id));
+      after.affiliate_posts = aff;
+    }
   }
 
   after.budget = budget;
@@ -392,25 +524,47 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
   after.start = startLocal ? `${sp.day} ${sp.time}` : "NOW";
   if (end) { const ep = localParts(end, ctx.tz); after.end_local = `${ep.day} ${ep.time}`; } else after.end_local = "SCHEDULE_FROM_NOW";
 
+  // Promotion days (optional): the same rules as editing them on a campaign.
+  if (v?.promotion_days?.is_enabled) {
+    const today = localParts(new Date(now), ctx.tz).day;
+    const pdPlan = buildPromoDays(v.promotion_days, today);
+    const first = pdPlan.after.custom[0]?.start;
+    if (first && first < sp.day) throw new Error("Tarikh promosi mesti pada atau selepas tarikh mula kempen.");
+    body.promotion_days = pdPlan.pd;
+    after.promotion_days = pdPlan.after;
+    warnings.push(...pdPlan.warnings);
+  }
+
+  const pauseAfter = v?.status_after === "DISABLE";
+  after.status_after = pauseAfter ? "DISABLE" : "ENABLE";
+
   const recommend = await recommendNew(bid, adv, conn, store, type, identityForRec, spus);
   if (recommend?.budget && budget < recommend.budget * 0.5)
     warnings.push("Bajet jauh lebih rendah daripada cadangan TikTok — kempen mungkin lambat belajar.");
   if (recommend?.roas_bid && roas > recommend.roas_bid * 1.5)
     warnings.push("ROI target jauh lebih tinggi daripada cadangan TikTok — kempen mungkin sukar berbelanja.");
-  warnings.push(startLocal ? "Kempen akan mula pada masa yang dipilih dan terus berbelanja." : "Kempen akan aktif serta-merta selepas disahkan dan mula berbelanja.");
+  if (pauseAfter)
+    warnings.push("TikTok tiada pilihan \"dijeda\" semasa cipta: kempen dicipta dahulu, kemudian dijeda serta-merta oleh langkah kedua tugasan ini. Ia mungkin berbelanja beberapa saat.");
+  else
+    warnings.push(startLocal ? "Kempen akan mula pada masa yang dipilih dan terus berbelanja." : "Kempen akan aktif serta-merta selepas disahkan dan mula berbelanja.");
   warnings.push("Kempen baharu perlu masa untuk belajar — elak ubah ROI target dalam 3 hari pertama.");
 
-  return { before: {}, after, warnings, path: "/campaign/gmv_max/create/", body, objectName: name, ctx, recommend };
+  return { before: {}, after, warnings, path: "/campaign/gmv_max/create/", body, objectName: name, ctx, recommend, pauseAfter };
 }
 
 /** After a real create: TikTok's campaign as it now stands. */
 export async function verifyCreate(token: string, adv: string, data: any): Promise<unknown> {
   const cid = data?.campaign_id ? String(data.campaign_id) : null;
   if (!cid) return { error: "Tiada campaign_id dalam jawapan TikTok." };
-  const d = await ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } });
-  return {
-    campaign_id: cid, campaign_name: d.campaign_name ?? null, operation_status: d.operation_status ?? null,
-    budget: d.budget ?? null, roas_bid: d.roas_bid ?? null, shopping_ads_type: d.shopping_ads_type ?? null,
-    roi_protection_enabled: d.roi_protection_enabled ?? null,
-  };
+  try {
+    const d = await ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } });
+    return {
+      campaign_id: cid, campaign_name: d.campaign_name ?? null, operation_status: d.operation_status ?? null,
+      budget: d.budget ?? null, roas_bid: d.roas_bid ?? null, shopping_ads_type: d.shopping_ads_type ?? null,
+      roi_protection_enabled: d.roi_protection_enabled ?? null,
+    };
+  } catch (e: any) {
+    // Keep the new campaign's ID even when the read-back fails (the next step of the task needs it).
+    return { campaign_id: cid, error: String(e?.message || e).slice(0, 200) };
+  }
 }

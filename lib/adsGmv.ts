@@ -54,6 +54,49 @@ function readPromoDays(p: any): PromoDays | null {
   };
 }
 
+/**
+ * Validate a promotion_days answer (update or create) and build TikTok's object. `today` is the ad account's
+ * own date. Off → { is_enabled: false }. Throws Error(message) on a bad answer.
+ */
+export function buildPromoDays(value: any, today: string): { after: PromoDays; pd: Record<string, unknown>; warnings: string[] } {
+  const warnings: string[] = [];
+  if (!value?.is_enabled) {
+    warnings.push("Hari promosi dimatikan — ROI target dan bajet tidak berubah pada hari promosi.");
+    return {
+      after: { is_enabled: false, auto_schedule_enabled: false, custom: [], roas_bid_multiplier: null, budget_increase_percentage: null, increase_limit: null },
+      pd: { is_enabled: false }, warnings,
+    };
+  }
+  const auto = value?.auto_schedule_enabled !== false;
+  const mult = Number(value?.roas_bid_multiplier ?? 90);
+  const pct = Number(value?.budget_increase_percentage);
+  const lim = Number(value?.increase_limit);
+  if (![90, 80, 70].includes(mult)) throw new Error("Penurunan ROI target mesti 10%, 20% atau 30%.");
+  if (!Number.isInteger(pct) || pct < 50 || pct > 300) throw new Error("Peratus kenaikan bajet mesti 50–300%.");
+  if (!Number.isInteger(lim) || lim < 1 || lim > 10) throw new Error("Had kenaikan mesti 1–10 kali sehari.");
+  const raw: any[] = Array.isArray(value?.custom) ? value.custom : [];
+  if (raw.length > 50) throw new Error("Maksimum 50 julat tarikh promosi.");
+  const ranges = raw.map((r) => ({ start: String(r?.start ?? ""), end: String(r?.end ?? "") }));
+  for (const r of ranges) {
+    if (!DATE_RX.test(r.start) || !DATE_RX.test(r.end) || Number.isNaN(Date.parse(r.start)) || Number.isNaN(Date.parse(r.end)))
+      throw new Error("Tarikh promosi tidak sah.");
+    if (r.start > r.end) throw new Error("Tarikh mula promosi mesti sebelum atau sama dengan tarikh tamat.");
+    if (r.start < today) throw new Error("Tarikh promosi tidak boleh sebelum hari ini (zon waktu akaun iklan).");
+  }
+  ranges.sort((a, b) => (a.start < b.start ? -1 : 1));
+  for (let i = 1; i < ranges.length; i++) if (ranges[i].start <= ranges[i - 1].end) throw new Error("Tarikh promosi bertindih.");
+  if (!auto && !ranges.length) throw new Error("Tambah sekurang-kurangnya satu tarikh promosi, atau guna hari promosi TikTok Shop.");
+  const after: PromoDays = { is_enabled: true, auto_schedule_enabled: auto, custom: ranges, roas_bid_multiplier: mult, budget_increase_percentage: pct, increase_limit: lim };
+  const pd: Record<string, unknown> = { is_enabled: true, auto_schedule_enabled: auto, roas_bid_multiplier: mult, budget_increase_percentage: pct, increase_limit: lim };
+  // TikTok ends a custom range at 00:00 of end_date: send the day after the last promotion day.
+  if (ranges.length) pd.custom_schedule_list = ranges.map((r) => ({ start_date: r.start, end_date: shiftDay(r.end, 1) }));
+  warnings.push("Pada hari promosi, TikTok menurunkan ROI target dan menaikkan bajet harian secara automatik; bajet kembali ke asal setiap hari.");
+  warnings.push("Kredit ROI protection pada hari promosi dikira ikut ROI target hari promosi.");
+  if (auto) warnings.push("Hari promosi TikTok Shop (cth 11.11, 12.12) ditetapkan oleh TikTok.");
+  warnings.push("Pastikan baki akaun iklan mencukupi untuk kenaikan bajet automatik.");
+  return { after, pd, warnings };
+}
+
 /** Creative statuses that count as "running" (spending or about to). */
 const RUNNING = new Set(["DELIVERING", "LEARNING", "IN_QUEUE"]);
 
@@ -291,41 +334,9 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
 
   if (action === "promotion_days") {
     if (s.bid_type === "NO_BID") throw new Error("Hari promosi hanya untuk kempen dengan ROI target (bukan max delivery).");
-    const on = !!value?.is_enabled;
-    let after: PromoDays = { is_enabled: false, auto_schedule_enabled: false, custom: [], roas_bid_multiplier: null, budget_increase_percentage: null, increase_limit: null };
-    let pd: Record<string, unknown> = { is_enabled: false };
-    if (on) {
-      const auto = value?.auto_schedule_enabled !== false;
-      const mult = Number(value?.roas_bid_multiplier ?? 90);
-      const pct = Number(value?.budget_increase_percentage);
-      const lim = Number(value?.increase_limit);
-      if (![90, 80, 70].includes(mult)) throw new Error("Penurunan ROI target mesti 10%, 20% atau 30%.");
-      if (!Number.isInteger(pct) || pct < 50 || pct > 300) throw new Error("Peratus kenaikan bajet mesti 50–300%.");
-      if (!Number.isInteger(lim) || lim < 1 || lim > 10) throw new Error("Had kenaikan mesti 1–10 kali sehari.");
-      const raw: any[] = Array.isArray(value?.custom) ? value.custom : [];
-      if (raw.length > 50) throw new Error("Maksimum 50 julat tarikh promosi.");
-      const today = localParts(new Date(), await accountTz(bid, adv)).day;
-      const ranges = raw.map((r) => ({ start: String(r?.start ?? ""), end: String(r?.end ?? "") }));
-      for (const r of ranges) {
-        if (!DATE_RX.test(r.start) || !DATE_RX.test(r.end) || Number.isNaN(Date.parse(r.start)) || Number.isNaN(Date.parse(r.end)))
-          throw new Error("Tarikh promosi tidak sah.");
-        if (r.start > r.end) throw new Error("Tarikh mula promosi mesti sebelum atau sama dengan tarikh tamat.");
-        if (r.start < today) throw new Error("Tarikh promosi tidak boleh sebelum hari ini (zon waktu akaun iklan).");
-      }
-      ranges.sort((a, b) => (a.start < b.start ? -1 : 1));
-      for (let i = 1; i < ranges.length; i++) if (ranges[i].start <= ranges[i - 1].end) throw new Error("Tarikh promosi bertindih.");
-      if (!auto && !ranges.length) throw new Error("Tambah sekurang-kurangnya satu tarikh promosi, atau guna hari promosi TikTok Shop.");
-      after = { is_enabled: true, auto_schedule_enabled: auto, custom: ranges, roas_bid_multiplier: mult, budget_increase_percentage: pct, increase_limit: lim };
-      pd = { is_enabled: true, auto_schedule_enabled: auto, roas_bid_multiplier: mult, budget_increase_percentage: pct, increase_limit: lim };
-      // TikTok ends a custom range at 00:00 of end_date: send the day after the last promotion day.
-      if (ranges.length) pd.custom_schedule_list = ranges.map((r) => ({ start_date: r.start, end_date: shiftDay(r.end, 1) }));
-      warnings.push("Pada hari promosi, TikTok menurunkan ROI target dan menaikkan bajet harian secara automatik; bajet kembali ke asal setiap hari.");
-      warnings.push("Kredit ROI protection pada hari promosi dikira ikut ROI target hari promosi.");
-      if (auto) warnings.push("Hari promosi TikTok Shop (cth 11.11, 12.12) ditetapkan oleh TikTok.");
-      warnings.push("Pastikan baki akaun iklan mencukupi untuk kenaikan bajet automatik.");
-    } else {
-      warnings.push("Hari promosi dimatikan — ROI target dan bajet tidak berubah pada hari promosi.");
-    }
+    const today = localParts(new Date(), await accountTz(bid, adv)).day;
+    const { after, pd, warnings: pw } = buildPromoDays(value, today);
+    warnings.push(...pw);
     if (s.promotion_days && JSON.stringify(s.promotion_days) === JSON.stringify(after)) throw new Error("Tetapan sama seperti sekarang.");
     return { before: { promotion_days: s.promotion_days ?? "—" }, after: { promotion_days: after }, warnings, path: "/campaign/gmv_max/update/",
       body: { ...base, promotion_days: pd }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };

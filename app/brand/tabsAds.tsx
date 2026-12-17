@@ -438,6 +438,7 @@ const FIELD: Record<string, string> = {
   adgroup_name: "Nama ad group", creative: "Kreatif", appeal_reason: "Sebab rayuan", review: "Semakan",
   creative_status: "Status video", boost: "Boost", product: "Produk", end_local: "Tamat",
   type: "Jenis", store: "Kedai", products: "Produk", identities: "Akaun TikTok", start: "Mula", affiliate_posts: "Video affiliate",
+  status_after: "Status selepas dicipta", creative_mode: "Mod kreatif", videos: "Video dipilih",
 };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
 const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local"]);
@@ -465,6 +466,9 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "products") return v === "ALL" ? t("Semua produk") : Array.isArray(v) ? shortList(v.map(String), t) : String(v);
   if (k === "identities") return Array.isArray(v) ? (v.length ? shortList(v.map((x) => `@${x}`), t) : t("Tiada (gambar produk)")) : String(v);
   if (k === "affiliate_posts") return v ? t("Ya") : t("Tidak");
+  if (k === "status_after") return v === "DISABLE" ? t("Dijeda") : t("Aktif");
+  if (k === "creative_mode") return v === "MANUAL" ? t("Pilihan manual") : t("Pilihan automatik");
+  if (k === "videos") return t("{n} video", { n: Number(v) });
   if (k === "promotion_days" && v && typeof v === "object") {
     const p = v as PromoDays;
     if (!p.is_enabled) return t("Mati");

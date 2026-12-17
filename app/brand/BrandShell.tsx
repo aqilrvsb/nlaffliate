@@ -18,7 +18,7 @@ import { PrivacyToggle } from "@/lib/privacy";
 import type { TFn } from "@/lib/i18n";
 import {
   type AdsLink, type Base, type BrandPrefsCtx, type Col, type Prev, AdsHint, Beginner, adsLink, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
-  BrandName, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
+  BrandName, DemoOn, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
   useJson, useRange, useWindow, winLabel, type TimeWin,
 } from "./kit";
 import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
@@ -188,6 +188,20 @@ const TITLES: Record<string, string> = {
   "run-gmv": "Kempen GMV Max", "gmv-reports": "Laporan GMV Max", "gmv-create": "Cipta Kempen GMV Max",
   "gmv-batch": "Batch Cipta GMV Max", "gmv-rules": "Peraturan Auto GMV Max", "gmv-log": "Tugasan & Log GMV Max",
 };
+
+/** One-line page purpose under the title (AdRate's wording, in BM). */
+const PAGE_DESC: Record<string, string> = {
+  "run-gmv": "Pantau prestasi dan trend kempen, terokai produk dan kreatif",
+  "gmv-reports": "Laporan harian ikut kedai, tapis berbilang kedai dan terokai kempen",
+  "run-smart": "Senarai kempen merentas akaun iklan dengan kawalan status dan bajet secara pukal",
+  "ads-templates": "Simpan konfigurasi sebagai templat semasa cipta iklan untuk guna semula dengan cepat",
+  "asset-videos": "Urus aset video pasukan, muat naik dan guna semasa cipta iklan",
+  "asset-copy": "Salin identiti tersuai dan video antara akaun iklan",
+  "asset-binding": "Tetapkan akaun iklan kepada pengguna dalam Business Center",
+  "asset-pixel": "Urus aset Pixel Business Center dan kongsi dengan akaun iklan",
+};
+/** IKLAN / GMV Max / Aset pages: a demo brand gets ONE compact "DEMO · Mod ujian" line (pages drop their own). */
+const IKLAN_KEYS = new Set(GROUPS.filter((g) => ["g-ads", "g-gmv", "g-assets"].includes(g.key)).flatMap((g) => g.children.map((c) => c.key)));
 
 /* ── Small helpers ──────────────────────────────────────────────── */
 
@@ -437,8 +451,9 @@ export default function BrandShell({
           <div className="min-w-0">
             <h1 className="truncate text-lg font-extrabold tracking-tight text-ink">{t(TITLES[active.key] ?? active.label)}</h1>
             <p className="hidden text-xs text-muted-fg sm:block">
-              <span className="pv inline-block">{ctx.name} · {ctx.staff_id}</span> · {t("Data automatik dari TikTok Marketing API & TikTok Shop")}
+              <span className="pv inline-block">{ctx.name} · {ctx.staff_id}</span> · {PAGE_DESC[active.key] ? t(PAGE_DESC[active.key]) : t("Data automatik dari TikTok Marketing API & TikTok Shop")}
             </p>
+            {PAGE_DESC[active.key] && <p className="truncate text-xs text-muted-fg sm:hidden">{t(PAGE_DESC[active.key])}</p>}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <NotifBell />
@@ -470,7 +485,13 @@ export default function BrandShell({
               )}
             </p>
           )}
-          {demo && (
+          {demo && IKLAN_KEYS.has(active.key) && (
+            <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span><b>{t("DEMO · Mod ujian")}</b> — {t("data contoh; tindakan hanya direkod dalam log, tiada apa dihantar ke TikTok.")}</span>
+            </p>
+          )}
+          {demo && !IKLAN_KEYS.has(active.key) && (
             <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <p>
@@ -498,6 +519,7 @@ export default function BrandShell({
           <AdsRoleCtx.Provider value={mk ? "marketer" : "brand"}>
           <Beginner.Provider value={prefs ?? { beginner: true, checklist_hidden: false, can_edit: !mk }}>
           <TtamOn.Provider value={ttam}>
+          <DemoOn.Provider value={!!demo}>
           <BrandName.Provider value={brandLabel}>
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
           {active.key === "report" && <ReportTab catalogue={catalogue} goTab={goTab} />}
@@ -530,6 +552,7 @@ export default function BrandShell({
           {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
+          </DemoOn.Provider>
           </TtamOn.Provider>
           </Beginner.Provider>
           </AdsRoleCtx.Provider>

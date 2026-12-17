@@ -51,6 +51,8 @@ export const adsLink = (d: Base | null | undefined): AdsLink =>
   ({ linked: !!d?.connection, picked: !!d?.ads_picked, no_rate: d?.ads_no_rate ?? [] });
 /** The brand has TTAM (non-GMV-Max) spend in the last 90 days, or is a demo login; else TTAM is hidden. */
 export const TtamOn = createContext(true);
+/** The login is a demo brand: the shell already shows one "DEMO · Mod ujian" line on IKLAN pages. */
+export const DemoOn = createContext(false);
 /**
  * "Mod pemula" (Profile; ON by default): simpler action rows, bigger (?) help, the "Langkah seterusnya"
  * checklist and extra confirmations. can_edit = the brand itself (a granted marketer only sees it).

@@ -146,7 +146,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
-          {gate && <ModeBanner mode={gate.mode} demo={gate.demo} />}
+          {gate && <ModeBanner mode={gate.mode} demo={gate.demo} inline />}
           {gate && !gate.allowed && (
             <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gate.reason ? tx(gate.reason) : t("Dikunci")}</p>
           )}

@@ -295,8 +295,6 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <div className="space-y-4">
       {data && <ModeBanner mode={data.mode} demo={data.demo} />}
-      {data && <GateCard gate={data.gate} goTab={goTab} />}
-      <ProposalsPanel platform="smart_plus" onChanged={refresh} />
 
       {/* Authorization → Ad Account (multi) → Refresh / Search */}
       {!scope.auths.length ? (
@@ -335,6 +333,9 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
           )}
         </div>
       )}
+
+      {data && <GateCard gate={data.gate} goTab={goTab} />}
+      <ProposalsPanel platform="smart_plus" onChanged={refresh} />
 
       {!searched ? (
         <div className="glass flex flex-col items-center gap-2 rounded-2xl px-4 py-12 text-center">

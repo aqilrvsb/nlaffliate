@@ -1722,7 +1722,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
             )}
             {pv && (
               <>
-                <ModeBanner mode={pv.gate.mode} demo={pv.gate.demo} />
+                <ModeBanner mode={pv.gate.mode} demo={pv.gate.demo} inline />
                 <AccessNote access={pv.access} />
                 <Card title={t("Amaran")}>
                   <ul className="space-y-1.5 text-xs text-ink">

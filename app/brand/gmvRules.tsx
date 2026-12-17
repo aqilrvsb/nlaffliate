@@ -7,14 +7,14 @@
  * Rules never write by themselves: Cadangan mode proposes (a human approves), Auto penuh writes through
  * lib/adsWrite.ts — and while ADS_WRITE_MODE is not "live" nothing reaches TikTok.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Plus, Upload, Sparkles, Pencil, CopyPlus, FlaskConical, Share2, Trash2, Loader2, X, ArrowLeft, ArrowUp, ArrowDown,
   AlertTriangle, ShieldCheck, Bell, Check, Ban, Zap, Info, Inbox, Search, ChevronLeft, ChevronRight, Copy as CopyIcon,
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
-import { Loading, ErrorBox, useJson, useEscClose } from "./kit";
+import { DemoOn, Loading, ErrorBox, useJson, useEscClose } from "./kit";
 import { Section, Switch, Choice } from "./gmvCreatePage";
 import { BeforeAfter } from "./tabsAds";
 import { DateRangeButton, InfoTip } from "./iklan";
@@ -94,6 +94,7 @@ const typeOf = (rt: RuleType) => (rt === "gmv_max_live" ? "LIVE" : "PRODUCT");
 
 function ModeBanners({ mode, write, gmv, goTab }: { mode: Mode; write: WriteMode; gmv: boolean; goTab: (k: string) => void }) {
   const t = useT();
+  const demo = useContext(DemoOn);
   return (
     <div className="space-y-2">
       {mode === "suggest" ? (
@@ -109,7 +110,7 @@ function ModeBanners({ mode, write, gmv, goTab }: { mode: Mode; write: WriteMode
           <button type="button" className="font-semibold underline" onClick={() => goTab("sambungan")}>{t("Tukar di Sambungan")}</button>
         </p>
       )}
-      {write !== "live" && (
+      {write !== "live" && !demo && (
         <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {t("Mod ujian (dry run): tindakan peraturan hanya direkod dalam log. Tiada perubahan dihantar ke TikTok.")}

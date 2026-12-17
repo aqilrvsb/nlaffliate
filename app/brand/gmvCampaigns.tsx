@@ -153,13 +153,6 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
     <MarginCtx.Provider value={margin}>
       <div className="space-y-4">
         <ModeBanner mode={data.mode} demo={data.demo} />
-        {role === "marketer" && (
-          <p className="text-xs text-muted-fg">{prefs.beginner ? t("Mod pemula: hidup (tetapan brand)") : t("Mod pemula: mati (tetapan brand)")}</p>
-        )}
-        <NextSteps data={data} margin={margin} can={can} goTab={goTab} onCreate={(ty) => { setCreateType(ty); setCreating(true); }} />
-        <GateCard gate={data.gate} goTab={goTab} />
-        <SelfChangeBanner reloadKey={histKey} />
-        <ProposalsPanel platform="gmv_max" onChanged={refresh} />
 
         <div role="tablist" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
           {(["PRODUCT", "LIVE"] as const).map((k) => (
@@ -173,6 +166,15 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
 
         {data.accounts.length > 0 && (
           <ScopeBar stores="linked" busy={range.loading && !!scope} onSearch={(s) => { setScope(s); if (scope) refresh(); }} goTab={goTab} />
+        )}
+
+        {/* AdRate order: tabs + scope first; setup and alerts below, each one line until opened. */}
+        <NextSteps data={data} margin={margin} can={can} goTab={goTab} onCreate={(ty) => { setCreateType(ty); setCreating(true); }} />
+        <GateCard gate={data.gate} goTab={goTab} />
+        <SelfChangeBanner reloadKey={histKey} />
+        <ProposalsPanel platform="gmv_max" onChanged={refresh} />
+        {role === "marketer" && (
+          <p className="text-xs text-muted-fg">{prefs.beginner ? t("Mod pemula: hidup (tetapan brand)") : t("Mod pemula: mati (tetapan brand)")}</p>
         )}
 
         {!data.accounts.length ? (

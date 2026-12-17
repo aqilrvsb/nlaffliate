@@ -109,18 +109,23 @@ const daysText = (d: number | null, t: TFn) =>
 
 /* ── Banners ────────────────────────────────────────────────────── */
 
-export function ModeBanner({ mode, demo }: { mode: string; demo: boolean }) {
+/**
+ * One compact line. On a page (default) a demo brand shows nothing here: the shell's single
+ * "DEMO · Mod ujian" line already says it. `inline` (a confirm step / dialog) always shows it.
+ */
+export function ModeBanner({ mode, demo, inline }: { mode: string; demo: boolean; inline?: boolean }) {
   const t = useT();
+  if (demo && !inline) return null;
   if (mode === "live" && !demo)
     return (
-      <div className="flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900">
-        <Zap className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-900">
+        <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <p><b>{t("Mod sebenar")}</b> — {t("setiap tindakan yang disahkan dihantar terus ke TikTok.")}</p>
       </div>
     );
   return (
-    <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-      <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+    <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <p>
         <b>{t("Mod ujian — tiada perubahan dihantar ke TikTok")}</b>.{" "}
         {demo
@@ -689,6 +694,7 @@ export function NextSteps({ data, margin, can, goTab, onCreate }: {
   const t = useT();
   const prefs = useContext(Beginner);
   const role = useAdsRole();
+  const [open, setOpen] = useState(false);
   const [hidden, setHidden] = useState(() => {
     if (prefs.checklist_hidden) return true;
     try { return !prefs.can_edit && localStorage.getItem(STEPS_KEY) === "1"; } catch { return false; }
@@ -712,7 +718,7 @@ export function NextSteps({ data, margin, can, goTab, onCreate }: {
       ? { key: "learn", done: false, wait: true, text: t("Kempen baharu / diubah < 72 jam: biarkan dulu sehingga {d} MYT — fasa belajar", { d: fmtMyt(until) }) }
       : { key: "learn", done: true, text: t("Tiada kempen dalam fasa belajar") },
   ];
-  if (steps.every((s) => s.done)) return null;
+  if (steps.every((s) => s.done || s.wait)) return null;
   const left = steps.filter((s) => !s.done).length;
   const hide = () => {
     setHidden(true);
@@ -723,14 +729,17 @@ export function NextSteps({ data, margin, can, goTab, onCreate }: {
     }
   };
   return (
-    <section className="glass space-y-2 rounded-2xl p-4" aria-label={t("Langkah seterusnya")}>
+    <section className="glass rounded-2xl px-3 py-2" aria-label={t("Langkah seterusnya")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-extrabold text-ink">{t("Langkah seterusnya")} <span className="font-normal text-muted-fg">· {t("{n} lagi", { n: left })}</span></h2>
+        <button type="button" className="flex min-h-[32px] cursor-pointer items-center gap-1.5 text-left text-sm font-extrabold text-ink" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {t("Langkah seterusnya")} <span className="font-normal text-muted-fg">· {t("{n} lagi", { n: left })}</span>
+          <ChevronDown className={`h-4 w-4 text-muted-fg transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        </button>
         <button type="button" className="btn-ghost !px-2.5 !py-1 text-xs" onClick={hide}>
           <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />{t("Sembunyi")}
         </button>
       </div>
-      <ol className="space-y-1.5">
+      {open && <ol className="mt-1 space-y-1.5 pb-1">
         {steps.map((s, i) => (
           <li key={s.key} className="flex flex-wrap items-center gap-2 text-sm">
             {s.done ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-label={t("Selesai")} />
@@ -742,7 +751,7 @@ export function NextSteps({ data, margin, can, goTab, onCreate }: {
             {!s.done && s.action}
           </li>
         ))}
-      </ol>
+      </ol>}
     </section>
   );
 }
@@ -1595,6 +1604,7 @@ export function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
   const [items, setItems] = useState<SelfChange[] | null>(null);
   const [seen, setSeen] = useState<string[]>([]);
   const [more, setMore] = useState(false);
+  const [open, setOpen] = useState(false);
   useEffect(() => { setSeen(readSeen()); }, []);
   useEffect(() => {
     let alive = true;
@@ -1617,11 +1627,17 @@ export function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
       : i.kind === "program_paused" ? t("{n} kempen GMV Max dijeda pada hari yang sama", { n: i.count })
       : t("{n} kempen manual dijeda serentak", { n: i.count });
   return (
-    <section className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950" aria-label={t("Diubah di luar app ini")}>
-      <p className="flex items-start gap-2 font-semibold">
-        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
-        <span>{t("{n} perubahan dibuat di luar app ini (24 jam lepas)", { n: fresh.length })}</span>
-      </p>
+    <section className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950" aria-label={t("Diubah di luar app ini")}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="flex min-h-[32px] min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm font-semibold" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+          <span className="min-w-0">{t("{n} perubahan di luar app (24 jam)", { n: fresh.length })}</span>
+          <span className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-amber-800 underline">{open ? t("Tutup") : t("Lihat")}
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" /></span>
+        </button>
+        {!open && <button type="button" className="btn-ghost !py-1 text-xs" onClick={hide}>{t("Faham, sembunyikan")}</button>}
+      </div>
+      {open && <>
       <ul className="space-y-2">
         {(more ? fresh : fresh.slice(0, 2)).map((i) => (
           <li key={i.key} className="rounded-xl border border-amber-200 bg-white/70 px-3 py-2 text-sm">
@@ -1642,6 +1658,7 @@ export function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
         )}
         <button type="button" className="btn-ghost !py-1 text-xs" onClick={hide}>{t("Faham, sembunyikan")}</button>
       </div>
+      </>}
     </section>
   );
 }

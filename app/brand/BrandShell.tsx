@@ -7,7 +7,8 @@ import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
   Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
-  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Rocket, Sparkles,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
+  CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, ChartNoAxesColumn,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
@@ -29,6 +30,7 @@ import { AffiliateReportTab } from "./tabsAffReport";
 import { AdsBalanceChips, ReconnectAdsButton, RunGmvTab } from "./tabsAds";
 import { AdsControlBlock } from "./adsControlBlock";
 import { RunSmartTab } from "./tabsSmart";
+import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
@@ -64,11 +66,12 @@ function utcLabel(tz: string): string {
   }
 }
 type Cat = { id: number; name: string; own?: boolean };
-type TabDef = { key: string; label: string; icon: any; dated?: boolean };
+/** en: exact English label where the Malay key already means something else in the dictionary ("Kempen" → "Campaign"). */
+type TabDef = { key: string; label: string; icon: any; dated?: boolean; en?: string };
 
 /* ── Navigation (same shape as the Marketer sidebar) ───────────── */
 
-type NavGroup = { key: string; label: string; icon: any; children: TabDef[] };
+type NavGroup = { key: string; label: string; icon: any; children: TabDef[]; en?: string };
 type NavEntry = TabDef | NavGroup;
 const isGroup = (e: NavEntry): e is NavGroup => "children" in e;
 /**
@@ -117,15 +120,41 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "affiliate-report", label: "Laporan Affiliate", icon: ClipboardList, dated: true },
         ],
       },
+      { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
     ],
   },
+  // IKLAN = AdRate's three menus (Ads / GMV Max / Assets), same pages in the same order.
   {
     key: "s-iklan", label: "Iklan", items: [
-      { key: "g-gmv", label: "GMV Max", icon: Rocket, children: [{ key: "run-gmv", label: "Kempen GMV Max", icon: Rocket }] },
       {
-        key: "g-ttam", label: "TTAM", icon: Megaphone, children: [
-          { key: "ttam", label: "Laporan TTAM", icon: Megaphone, dated: true },
-          { key: "run-smart", label: "Kempen TTAM", icon: Sparkles },
+        key: "g-ads", label: "Iklan TTAM", en: "Ads", icon: Megaphone, children: [
+          { key: "run-smart", label: "Kempen", en: "Campaigns", icon: Layers },
+          { key: "ads-create", label: "Cipta Iklan", icon: CirclePlus },
+          { key: "ads-batch", label: "Batch Cipta", icon: CopyPlus },
+          { key: "ads-copy", label: "Salin Iklan", icon: Copy },
+          { key: "ads-rules", label: "Peraturan Auto", icon: Zap },
+          { key: "ads-log", label: "Log Aktiviti", icon: ListTodo },
+          { key: "ads-templates", label: "Templat", icon: FileText },
+          { key: "ads-labels", label: "Label", icon: Tag },
+        ],
+      },
+      {
+        key: "g-gmv", label: "GMV Max", icon: TrendingUp, children: [
+          { key: "run-gmv", label: "Kempen", en: "Campaigns", icon: Layers },
+          { key: "gmv-reports", label: "Laporan", icon: ChartNoAxesColumn },
+          { key: "gmv-create", label: "Cipta Kempen", icon: CirclePlus },
+          { key: "gmv-batch", label: "Batch Cipta", icon: Layers },
+          { key: "gmv-rules", label: "Peraturan Auto", icon: Zap },
+          { key: "gmv-log", label: "Tugasan & Log", icon: ListTodo },
+        ],
+      },
+      {
+        key: "g-assets", label: "Aset", icon: FolderSearch, children: [
+          { key: "asset-videos", label: "Pustaka Video", icon: Film },
+          { key: "asset-copy", label: "Salin Bahan", icon: Copy },
+          { key: "asset-binding", label: "Ikatan Akaun Iklan", icon: Building2 },
+          { key: "asset-pixel", label: "Pengurusan Pixel", icon: Scan },
+          { key: "asset-spark", label: "Spark Ads", icon: Sparkle },
         ],
       },
     ],
@@ -144,6 +173,13 @@ const TITLES: Record<string, string> = {
   "sales-product-campaign": "Sales · Product Campaign", "product-card": "Sales · Product Card",
   "live-organik": "LIVE · Organik & Iklan (TikTok Shop)", "kedai-produk": "Produk Kedai · organik + iklan",
   "kedai-video": "Video Kedai · organik + iklan",
+  ttam: "Laporan TTAM",
+  // IKLAN: the same item name sits in two groups, so the page title names the group.
+  "run-smart": "Kempen TTAM", "ads-create": "Cipta Iklan TTAM", "ads-batch": "Batch Cipta Iklan TTAM",
+  "ads-copy": "Salin Iklan TTAM", "ads-rules": "Peraturan Auto Iklan TTAM", "ads-log": "Log Aktiviti Iklan TTAM",
+  "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM",
+  "run-gmv": "Kempen GMV Max", "gmv-reports": "Laporan GMV Max", "gmv-create": "Cipta Kempen GMV Max",
+  "gmv-batch": "Batch Cipta GMV Max", "gmv-rules": "Peraturan Auto GMV Max", "gmv-log": "Tugasan & Log GMV Max",
 };
 
 /* ── Small helpers ──────────────────────────────────────────────── */
@@ -195,6 +231,8 @@ export default function BrandShell({
   ctx, catalogue, configured, initialDemo, shopLive = false, ttam = true, prefs,
 }: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean; ttam?: boolean; prefs?: BrandPrefsCtx }) {
   const t = useT();
+  const en = useLang() === "en";
+  const navLabel = (x: { label: string; en?: string }) => (en && x.en ? x.en : t(x.label));
   const router = useRouter();
   const params = useSearchParams();
   // Old ?tab=tindakan links (the removed "Tindakan hari ini" section) land on LIVE Sekarang.
@@ -275,7 +313,7 @@ export default function BrandShell({
           ? `flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-muted-fg hover:bg-primary/10 hover:text-ink"}`
           : `flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"}`}>
         <Icon className={`${child ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0`} aria-hidden="true" />
-        {t(tab.label)}
+        {navLabel(tab)}
       </button>
     );
   };
@@ -288,7 +326,7 @@ export default function BrandShell({
         <button type="button" onClick={() => setOpen((o) => ({ ...o, [g.key]: !o[g.key] }))} aria-expanded={isOpen}
           className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${inGroup ? "text-primary" : "text-ink hover:bg-primary/10"}`}>
           <g.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="flex-1 text-left">{t(g.label)}</span>
+          <span className="flex-1 text-left">{navLabel(g)}</span>
           <ChevronDown className={`h-4 w-4 shrink-0 transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} aria-hidden="true" />
         </button>
         {isOpen && (
@@ -475,6 +513,8 @@ export default function BrandShell({
           {active.key === "ringkasan" && <SummaryTab goTab={goTab} />}
           {active.key === "run-gmv" && <RunGmvTab goTab={goTab} />}
           {active.key === "run-smart" && <RunSmartTab goTab={goTab} />}
+          {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
+          {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
           </TtamOn.Provider>

@@ -1443,10 +1443,11 @@ function summarize(r: AuditRow, t: TFn) {
   return parts.join(" · ");
 }
 
-export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey: number; platform?: "gmv_max" | "smart_plus" }) {
+/** inline: always open, no fold (IKLAN → Tasks & Logs → "Sejarah perubahan"). */
+export function HistorySection({ reloadKey, platform = "gmv_max", inline = false }: { reloadKey: number; platform?: "gmv_max" | "smart_plus"; inline?: boolean }) {
   const t = useT();
   const tx = useText();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(inline);
   const { data, loading, error, reload } = useJson<{ rows: AuditRow[]; external?: ExtRow[] }>(open ? `/api/brand/ads/audit?platform=${platform}&k=${reloadKey}` : null);
   const items = useMemo(() => {
     if (!data) return [];
@@ -1456,12 +1457,8 @@ export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey:
     ];
     return list.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0)).slice(0, 120);
   }, [data]);
-  return (
-    <details className="glass rounded-2xl p-4" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary className="flex cursor-pointer items-center gap-2 font-bold text-ink">
-        <History className="h-4 w-4" aria-hidden="true" />{t("Sejarah perubahan")}
-      </summary>
-      <div className="mt-3">
+  const body = (
+      <div className={inline ? "" : "mt-3"}>
         {open && loading && !data && <Loading />}
         {open && error && <ErrorBox text={error} retry={reload} />}
         {data && !items.length && <p className="text-sm text-muted-fg">{t("Belum ada perubahan.")}</p>}
@@ -1487,6 +1484,14 @@ export function HistorySection({ reloadKey, platform = "gmv_max" }: { reloadKey:
           </div>
         )}
       </div>
+  );
+  if (inline) return <div className="glass rounded-2xl p-4">{body}</div>;
+  return (
+    <details className="glass rounded-2xl p-4" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="flex cursor-pointer items-center gap-2 font-bold text-ink">
+        <History className="h-4 w-4" aria-hidden="true" />{t("Sejarah perubahan")}
+      </summary>
+      {body}
     </details>
   );
 }

@@ -15,7 +15,10 @@ import { withTtContext } from "@/lib/ttLimit";
  *  - Gates, all must pass: admin kill switch off; the brand's switch for that platform on (tab
  *    Sambungan: "Kawalan iklan GMV Max" / "Kawalan iklan TTAM"); the
  *    token can reach the endpoint family (scope check); and — called from a route — a human click.
- *    There is no cron / automation path into this module.
+ *    Non-click paths: (1) the batch worker (cron) runs ONLY items a human confirmed in a batch preview
+ *    (Batch Create / bulk bar / Copy & Rebuild), one at a time, each still through runWrite; (2) later
+ *    (P2) Auto Rules in "Auto penuh" mode, allowed only per brand by the owner's switch AND
+ *    ADS_WRITE_MODE=live. Nothing else may call runWrite without a click.
  *  - Limits: writes use the ads:write limiter group (≤30/min, top priority) and run one at a time
  *    per ad account (ads_write_locks).
  *  - Audit (ads_write_audit): who, when, brand, account, object, action, before → after, warnings,
@@ -157,6 +160,8 @@ export type WriteInput = {
   /** Live only: re-read the object after the write; its result is stored on the audit row.
    *  data = TikTok's response data (e.g. the new campaign_id of a create). */
   verify?: (token: string, data: any) => Promise<unknown>;
+  /** Set when the write is one item of a batch (ads_batch_jobs.id): stamped on the audit row. */
+  batchId?: number | null;
 };
 export type WriteResult = {
   auditId: number; mode: WriteMode; status: "dry_run" | "ok" | "error" | "blocked";
@@ -177,14 +182,15 @@ async function audit(w: WriteInput, mode: WriteMode, status: WriteResult["status
     .prepare(
       `INSERT INTO ads_write_audit (brand_user_id, actor_user_id, actor_name, actor_role, platform, advertiser_id, object_type,
           object_id, object_name, action, before, after, warnings, request_path, request_body, mode, status,
-          response_code, response_message, request_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?::text::jsonb, ?, ?, ?, ?, ?)
+          response_code, response_message, request_id, batch_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?::text::jsonb, ?, ?, ?, ?, ?, ?)
        RETURNING id`
     )
     .get<{ id: number }>(
       w.bid, w.actor.id, w.actor.name, w.actor.role, w.platform, w.advertiserId, w.objectType, w.objectId, w.objectName,
       w.action, JSON.stringify(w.before ?? null), JSON.stringify(w.after ?? null), JSON.stringify(w.warnings ?? []),
-      w.path, JSON.stringify(clean(w.body)), mode, status, resp.code ?? null, resp.message?.slice(0, 500) ?? null, resp.requestId ?? null
+      w.path, JSON.stringify(clean(w.body)), mode, status, resp.code ?? null, resp.message?.slice(0, 500) ?? null, resp.requestId ?? null,
+      w.batchId ?? null
     );
   return Number(r?.id);
 }

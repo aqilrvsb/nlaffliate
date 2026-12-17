@@ -89,7 +89,7 @@ function Dialog({ title, onClose, children, wide, footer }: { title: string; onC
 }
 
 const field = "input min-h-[40px] w-full min-w-0 !py-1.5 text-sm";
-const smallField = "input min-h-[36px] min-w-0 !py-1 text-sm";
+const smallField = "input min-h-[36px] min-w-0 !px-2.5 !py-1 text-sm";
 
 /** Which campaign type a rule targets ("PRODUCT" / "LIVE"). */
 const typeOf = (rt: RuleType) => (rt === "gmv_max_live" ? "LIVE" : "PRODUCT");
@@ -957,10 +957,10 @@ function BranchEditor({ idx, count, b, scope, type, unconditional, onChange, onM
             usable.length ? (
               <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                 <span>{t("Top")}</span>
-                <input className={`${smallField} w-16`} inputMode="numeric" value={b.top_n?.count ?? 3} aria-label={t("Bilangan")}
+                <input className={`${smallField} !w-16`} inputMode="numeric" value={b.top_n?.count ?? 3} aria-label={t("Bilangan")}
                   onChange={(e) => onChange({ ...b, top_n: { ...(b.top_n ?? { metric: usable[0].metric, window: usable[0].window, order: "desc" }), count: Math.max(1, Math.min(100, Number(e.target.value.replace(/\D/g, "")) || 1)) } as any })} />
                 <span>{t("ikut")}</span>
-                <select className={smallField} aria-label={t("Metrik susunan")}
+                <select className={`${smallField} !w-auto`} aria-label={t("Metrik susunan")}
                   value={b.top_n ? `${b.top_n.metric}|${b.top_n.gran ?? "daily"}|${b.top_n.window}` : ""}
                   onChange={(e) => {
                     const [metric, gran, window] = e.target.value.split("|");
@@ -972,7 +972,7 @@ function BranchEditor({ idx, count, b, scope, type, unconditional, onChange, onM
                     </option>
                   ))}
                 </select>
-                <select className={smallField} value={b.top_n?.order ?? "desc"} aria-label={t("Susunan")}
+                <select className={`${smallField} !w-auto`} value={b.top_n?.order ?? "desc"} aria-label={t("Susunan")}
                   onChange={(e) => b.top_n && onChange({ ...b, top_n: { ...b.top_n, order: e.target.value as "asc" | "desc" } })}>
                   <option value="desc">{t("tinggi ke rendah")}</option>
                   <option value="asc">{t("rendah ke tinggi")}</option>
@@ -1057,7 +1057,7 @@ function CondEditor({ c, scope, type, metrics, onChange, onDelete }: {
   };
   return (
     <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 p-2">
-      <select className={`${smallField} max-w-[230px]`} value={m.key} onChange={(e) => pickMetric(e.target.value)} aria-label={t("Metrik")}>
+      <select className={`${smallField} !w-auto max-w-[230px]`} value={m.key} onChange={(e) => pickMetric(e.target.value)} aria-label={t("Metrik")}>
         {groups.map((gk) => (
           <optgroup key={gk} label={t(GROUP_LABEL[gk])}>
             {metrics.filter((x) => x.group === gk).map((x) => <option key={x.key} value={x.key} disabled={x.unavailable}>{t(x.label)}{x.unavailable ? ` (${t("belum tersedia")})` : ""}</option>)}
@@ -1067,7 +1067,7 @@ function CondEditor({ c, scope, type, metrics, onChange, onDelete }: {
       {m.tip && !m.unavailable && <InfoTip label={t("Maksud {h}", { h: t(m.label) })} text={t(m.tip)} />}
       {m.unavailable && <InfoTip label={t("Belum tersedia")} text={t(m.tip ?? UNAVAILABLE_TIP)} />}
       {m.windowed && hourly && (
-        <select className={smallField} value={c.gran} aria-label={t("Butiran masa")}
+        <select className={`${smallField} !w-auto`} value={c.gran} aria-label={t("Butiran masa")}
           onChange={(e) => onChange({ ...c, gran: e.target.value as Cond["gran"], compare: "value", hours: e.target.value === "hourly" ? c.hours ?? 3 : null })}>
           <option value="daily">{t("Harian")}</option>
           <option value="hourly">{t("Ikut jam")}</option>
@@ -1075,68 +1075,68 @@ function CondEditor({ c, scope, type, metrics, onChange, onDelete }: {
       )}
       {m.windowed && c.gran === "hourly" && (
         <label className="flex items-center gap-1 text-xs">
-          <input className={`${smallField} w-14`} inputMode="numeric" value={c.hours ?? 3} aria-label={t("Jam")}
+          <input className={`${smallField} !w-14`} inputMode="numeric" value={c.hours ?? 3} aria-label={t("Jam")}
             onChange={(e) => onChange({ ...c, hours: Math.max(1, Math.min(24, Number(e.target.value.replace(/\D/g, "")) || 1)) })} />{t("jam lepas")}
         </label>
       )}
       {m.windowed && c.gran === "daily" && (
-        <select className={smallField} value={c.compare} aria-label={t("Bandingan")}
+        <select className={`${smallField} !w-auto`} value={c.compare} aria-label={t("Bandingan")}
           onChange={(e) => onChange({ ...c, compare: e.target.value as Cond["compare"], cmp_a: e.target.value === "custom" ? c.cmp_a ?? { from: 1, to: 1 } : null, cmp_b: e.target.value === "custom" ? c.cmp_b ?? { from: 2, to: 2 } : null })}>
           {COMPARES.map((x) => <option key={x.key} value={x.key}>{t(x.label)}</option>)}
         </select>
       )}
       {m.windowed && c.gran === "daily" && c.compare === "value" && (
-        <select className={`${smallField} max-w-[220px]`} value={c.window} aria-label={t("Julat masa")}
+        <select className={`${smallField} !w-auto max-w-[220px]`} value={c.window} aria-label={t("Julat masa")}
           onChange={(e) => onChange({ ...c, window: e.target.value as Cond["window"], custom: e.target.value === "custom" ? c.custom ?? { from: 7, to: 1 } : null })}>
           {WINDOWS.map((w) => <option key={w.key} value={w.key}>{t(w.label)}</option>)}
         </select>
       )}
       {m.windowed && c.gran === "daily" && c.compare === "value" && c.window === "custom" && (
         <span className="flex items-center gap-1 text-xs">
-          {t("dari")}<input className={`${smallField} w-14`} inputMode="numeric" value={c.custom?.from ?? 7} aria-label={t("Dari (hari lalu)")}
+          {t("dari")}<input className={`${smallField} !w-14`} inputMode="numeric" value={c.custom?.from ?? 7} aria-label={t("Dari (hari lalu)")}
             onChange={(e) => onChange({ ...c, custom: { from: Number(e.target.value.replace(/\D/g, "")) || 1, to: c.custom?.to ?? 1 } })} />
-          {t("hingga")}<input className={`${smallField} w-14`} inputMode="numeric" value={c.custom?.to ?? 1} aria-label={t("Hingga (hari lalu)")}
+          {t("hingga")}<input className={`${smallField} !w-14`} inputMode="numeric" value={c.custom?.to ?? 1} aria-label={t("Hingga (hari lalu)")}
             onChange={(e) => onChange({ ...c, custom: { from: c.custom?.from ?? 7, to: Number(e.target.value.replace(/\D/g, "")) || 0 } })} />{t("hari lalu")}
         </span>
       )}
       {m.windowed && c.compare === "custom" && (
         <span className="flex flex-wrap items-center gap-1 text-xs">
-          A<input className={`${smallField} w-12`} inputMode="numeric" value={c.cmp_a?.from ?? 1} aria-label="A from" onChange={(e) => onChange({ ...c, cmp_a: { from: Number(e.target.value.replace(/\D/g, "")) || 0, to: c.cmp_a?.to ?? 1 } })} />–
-          <input className={`${smallField} w-12`} inputMode="numeric" value={c.cmp_a?.to ?? 1} aria-label="A to" onChange={(e) => onChange({ ...c, cmp_a: { from: c.cmp_a?.from ?? 1, to: Number(e.target.value.replace(/\D/g, "")) || 0 } })} />
-          {t("vs")} B<input className={`${smallField} w-12`} inputMode="numeric" value={c.cmp_b?.from ?? 2} aria-label="B from" onChange={(e) => onChange({ ...c, cmp_b: { from: Number(e.target.value.replace(/\D/g, "")) || 0, to: c.cmp_b?.to ?? 2 } })} />–
-          <input className={`${smallField} w-12`} inputMode="numeric" value={c.cmp_b?.to ?? 2} aria-label="B to" onChange={(e) => onChange({ ...c, cmp_b: { from: c.cmp_b?.from ?? 2, to: Number(e.target.value.replace(/\D/g, "")) || 0 } })} />{t("hari lalu")}
+          A<input className={`${smallField} !w-12`} inputMode="numeric" value={c.cmp_a?.from ?? 1} aria-label="A from" onChange={(e) => onChange({ ...c, cmp_a: { from: Number(e.target.value.replace(/\D/g, "")) || 0, to: c.cmp_a?.to ?? 1 } })} />–
+          <input className={`${smallField} !w-12`} inputMode="numeric" value={c.cmp_a?.to ?? 1} aria-label="A to" onChange={(e) => onChange({ ...c, cmp_a: { from: c.cmp_a?.from ?? 1, to: Number(e.target.value.replace(/\D/g, "")) || 0 } })} />
+          {t("vs")} B<input className={`${smallField} !w-12`} inputMode="numeric" value={c.cmp_b?.from ?? 2} aria-label="B from" onChange={(e) => onChange({ ...c, cmp_b: { from: Number(e.target.value.replace(/\D/g, "")) || 0, to: c.cmp_b?.to ?? 2 } })} />–
+          <input className={`${smallField} !w-12`} inputMode="numeric" value={c.cmp_b?.to ?? 2} aria-label="B to" onChange={(e) => onChange({ ...c, cmp_b: { from: c.cmp_b?.from ?? 2, to: Number(e.target.value.replace(/\D/g, "")) || 0 } })} />{t("hari lalu")}
         </span>
       )}
       {m.kind === "name" ? (
         <>
-          <select className={smallField} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
+          <select className={`${smallField} !w-auto`} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
             {STR_OPS.map((o) => <option key={o.op} value={o.op}>{t(o.label)}</option>)}
           </select>
-          <input className={`${smallField} min-w-[140px] flex-1`} value={String(c.value)} maxLength={200} onChange={(e) => onChange({ ...c, value: e.target.value })} aria-label={t("Teks")} />
+          <input className={`${smallField} !w-auto min-w-[140px] flex-1`} value={String(c.value)} maxLength={200} onChange={(e) => onChange({ ...c, value: e.target.value })} aria-label={t("Teks")} />
         </>
       ) : m.kind === "id" ? (
         <>
-          <select className={smallField} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
+          <select className={`${smallField} !w-auto`} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
             {ID_OPS.map((o) => <option key={o.op} value={o.op}>{t(o.label)}</option>)}
           </select>
-          <input className={`${smallField} min-w-[160px] flex-1`} value={String(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} placeholder={t("ID, pisahkan dengan koma")} aria-label={t("Senarai ID")} />
+          <input className={`${smallField} !w-auto min-w-[160px] flex-1`} value={String(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} placeholder={t("ID, pisahkan dengan koma")} aria-label={t("Senarai ID")} />
         </>
       ) : m.kind === "enum" ? (
         <>
-          <select className={smallField} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
+          <select className={`${smallField} !w-auto`} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
             {ENUM_OPS.map((o) => <option key={o.op} value={o.op}>{t(o.label)}</option>)}
           </select>
-          <select className={smallField} value={String(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} aria-label={t("Nilai")}>
+          <select className={`${smallField} !w-auto`} value={String(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} aria-label={t("Nilai")}>
             {m.enum!.map((e) => <option key={e.value} value={e.value}>{t(e.label)}</option>)}
           </select>
         </>
       ) : (
         <>
-          <select className={`${smallField} w-16`} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
+          <select className={`${smallField} !w-16`} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as Cond["op"] })} aria-label={t("Operator")}>
             {NUM_OPS.map((o) => <option key={o.op} value={o.op}>{o.sym}</option>)}
           </select>
           <span className="flex items-center gap-1">
-            <input className={`${smallField} w-24`} inputMode="decimal" value={String(c.value)} aria-label={t("Nilai ambang")}
+            <input className={`${smallField} !w-24`} inputMode="decimal" value={String(c.value)} aria-label={t("Nilai ambang")}
               onChange={(e) => onChange({ ...c, value: e.target.value as unknown as number })} />
             {pctSuffix && <span className="text-xs text-muted-fg">%</span>}
           </span>
@@ -1163,18 +1163,18 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
   };
   return (
     <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-primary/5 p-2">
-      <select className={`${smallField} max-w-[240px]`} value={a.code} onChange={(e) => pick(e.target.value)} aria-label={t("Tindakan")}>
+      <select className={`${smallField} !w-auto max-w-[240px]`} value={a.code} onChange={(e) => pick(e.target.value)} aria-label={t("Tindakan")}>
         {codes.map((c) => <option key={c} value={c}>{t(ACTION_LABEL[c] ?? c)}</option>)}
       </select>
       {VALUE_ACTIONS.has(a.code) && (
         <span className="flex items-center gap-1">
-          <input className={`${smallField} w-24`} inputMode="decimal" value={a.value ?? ""} aria-label={t("Nilai")} onChange={(e) => onChange({ ...a, value: e.target.value as unknown as number })} />
+          <input className={`${smallField} !w-24`} inputMode="decimal" value={a.value ?? ""} aria-label={t("Nilai")} onChange={(e) => onChange({ ...a, value: e.target.value as unknown as number })} />
           {a.code.endsWith(":%") && <span className="text-xs text-muted-fg">%</span>}
         </span>
       )}
       {a.code === "creative_session:update_heat" && (
         <>
-          <select className={smallField} value={a.heat_mode ?? "inc%"} aria-label={t("Cara ubah bajet heating")}
+          <select className={`${smallField} !w-auto`} value={a.heat_mode ?? "inc%"} aria-label={t("Cara ubah bajet heating")}
             onChange={(e) => onChange({ ...a, heat_mode: e.target.value as Action["heat_mode"], value: e.target.value === "set" ? null : a.value ?? 20, budget: e.target.value === "set" ? a.budget ?? 50 : null, schedule: e.target.value === "set" ? a.schedule ?? "SCHEDULE_FROM_NOW" : null })}>
             <option value="set">{t("Tetapkan bajet")}</option>
             <option value="inc$">{t("Tambah jumlah tetap")}</option>
@@ -1184,7 +1184,7 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
           </select>
           {a.heat_mode !== "set" && (
             <span className="flex items-center gap-1">
-              <input className={`${smallField} w-20`} inputMode="decimal" value={a.value ?? ""} aria-label={t("Nilai")} onChange={(e) => onChange({ ...a, value: e.target.value as unknown as number })} />
+              <input className={`${smallField} !w-20`} inputMode="decimal" value={a.value ?? ""} aria-label={t("Nilai")} onChange={(e) => onChange({ ...a, value: e.target.value as unknown as number })} />
               {a.heat_mode?.endsWith("%") && <span className="text-xs text-muted-fg">%</span>}
             </span>
           )}
@@ -1193,22 +1193,22 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
       {session && (
         <>
           <label className="flex items-center gap-1 text-xs">{t("Bajet")}
-            <input className={`${smallField} w-20`} inputMode="decimal" value={a.budget ?? 50} onChange={(e) => onChange({ ...a, budget: e.target.value as unknown as number })} />
+            <input className={`${smallField} !w-20`} inputMode="decimal" value={a.budget ?? 50} onChange={(e) => onChange({ ...a, budget: e.target.value as unknown as number })} />
           </label>
-          <select className={smallField} value={a.schedule ?? "SCHEDULE_FROM_NOW"} aria-label={t("Jadual")} onChange={(e) => onChange({ ...a, schedule: e.target.value as Action["schedule"], days: e.target.value === "SCHEDULE_START_END" ? a.days ?? 1 : null })}>
+          <select className={`${smallField} !w-auto`} value={a.schedule ?? "SCHEDULE_FROM_NOW"} aria-label={t("Jadual")} onChange={(e) => onChange({ ...a, schedule: e.target.value as Action["schedule"], days: e.target.value === "SCHEDULE_START_END" ? a.days ?? 1 : null })}>
             <option value="SCHEDULE_FROM_NOW">{t("Mula sekarang, berterusan")}</option>
             <option value="SCHEDULE_START_END">{t("Mula sekarang, untuk beberapa hari")}</option>
           </select>
           {a.schedule === "SCHEDULE_START_END" && (
             <label className="flex items-center gap-1 text-xs">
-              <input className={`${smallField} w-14`} inputMode="numeric" value={a.days ?? 1} onChange={(e) => onChange({ ...a, days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />{t("hari")}
+              <input className={`${smallField} !w-14`} inputMode="numeric" value={a.days ?? 1} onChange={(e) => onChange({ ...a, days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />{t("hari")}
             </label>
           )}
         </>
       )}
       {a.code === "campaign:copy_rebuild" && (
         <label className="flex items-center gap-1 text-xs">{t("Hari perlindungan")}
-          <input className={`${smallField} w-14`} inputMode="numeric" value={a.protect_days ?? 3} onChange={(e) => onChange({ ...a, protect_days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />
+          <input className={`${smallField} !w-14`} inputMode="numeric" value={a.protect_days ?? 3} onChange={(e) => onChange({ ...a, protect_days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />
         </label>
       )}
       {a.code === "notify:webhook" && <span className="text-xs text-muted-fg">{t("Notifikasi dalam aplikasi + webhook kumpulan (jika ditetapkan di Profil).")}</span>}

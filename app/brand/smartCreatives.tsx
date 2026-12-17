@@ -215,9 +215,9 @@ function MetricList({ m, cur, card }: { m: SpCrMetric | undefined; cur: string; 
     [t("Kos/penukaran"), m.cpa == null ? "—" : money(m.cpa, cur)],
   ];
   if (m.plays) {
-    items.push([t("Tonton 2s"), pct1(ratio(m.v2s, m.plays))]);
-    items.push([t("Tonton 6s"), pct1(ratio(m.v6s, m.plays))]);
-    items.push([t("Tonton habis"), pct1(ratio(m.p100, m.plays))]);
+    items.push([t("Tonton 2s (% mainan)"), pct1(ratio(m.v2s, m.plays))]);
+    items.push([t("Tonton 6s (% mainan)"), pct1(ratio(m.v6s, m.plays))]);
+    items.push([t("Tonton habis (% mainan)"), pct1(ratio(m.p100, m.plays))]);
   }
   if (!card) return <VideoStats items={items} />;
   // Cards can be ~200px wide on a phone (nested in campaign + ad group): small labels, short values.

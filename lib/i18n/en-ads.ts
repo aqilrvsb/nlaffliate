@@ -978,4 +978,8 @@ export const EN_ADS: Record<string, string> = {
   "Tidak disambung": "Not linked",
   "Simpan pilihan TTAM": "Save TTAM selection",
   "Menyimpan & menarik laporan TTAM…": "Saving & pulling the TTAM report…",
+  "Tonton 2s (% mainan)": "Watched 2s (% of plays)",
+  "Tonton 6s (% mainan)": "Watched 6s (% of plays)",
+  "Tonton habis (% mainan)": "Watched to end (% of plays)",
+  "Hasil berbeza matlamat — lihat setiap ad group": "Results have different goals — see each ad group",
 };

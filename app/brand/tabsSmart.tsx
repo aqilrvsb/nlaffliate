@@ -16,6 +16,7 @@ import { BeforeAfter, StatusChip, actionLabel, money } from "./tabsAds";
 import { AdCreatives, TtamLink } from "./smartCreatives";
 import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 import { AdgroupSettings } from "./adsManualUi";
+import { InfoTip } from "./iklan";
 
 /** The campaign's creative extras (playable videos, identities, forms, per-creative metrics). */
 type Extra = { data: SpCreativeExtra | null; loading: boolean };
@@ -84,7 +85,14 @@ export function MetricBlock({ label, m, cur, per }: { label: string; m: SpMetric
     <div className="min-w-0">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-fg">{label}</p>
       <p className="tabular-nums text-ink">Spend {money(m.spend, cur)}{rm != null && <span className="text-muted-fg"> ≈ {fmtRM(rm)}</span>}</p>
-      <p className="tabular-nums text-ink">{t("Hasil")} {fmtNum(m.results)} · {t("Kos/hasil")} {m.cpr == null ? "—" : money(m.cpr, cur)}</p>
+      {m.mixed ? (
+        <p className="flex items-center gap-1 tabular-nums text-ink">
+          {t("Hasil")} — · {t("Kos/hasil")} —
+          <InfoTip label={t("Maksud {h}", { h: t("Hasil") })} text={t("Hasil berbeza matlamat — lihat setiap ad group")} />
+        </p>
+      ) : (
+        <p className="tabular-nums text-ink">{t("Hasil")} {fmtNum(m.results)} · {t("Kos/hasil")} {m.cpr == null ? "—" : money(m.cpr, cur)}</p>
+      )}
       <p className="tabular-nums text-muted-fg">{t("Paparan")} {fmtNum(m.impressions)} · {t("Klik")} {fmtNum(m.clicks)} · CTR {pct(m.ctr)}</p>
     </div>
   );

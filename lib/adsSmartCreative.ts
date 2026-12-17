@@ -68,6 +68,34 @@ export function metricRow(adId: string, materialId: string, type: string | null,
   };
 }
 
+/**
+ * Two windows of the same creative rows added up (counts summed, CTR and cost per conversion recomputed). The 7-day read
+ * is split into (from … yesterday) + today because one multi-day read that includes today lags behind today's own read.
+ */
+export function mergeCrMetrics(a: SpCrMetric[], b: SpCrMetric[]): SpCrMetric[] {
+  const add = (x: number | null, y: number | null) => (x == null && y == null ? null : (x ?? 0) + (y ?? 0));
+  const out = new Map<string, SpCrMetric>();
+  for (const r of [...a, ...b]) {
+    const k = `${r.ad_id}|${r.material_id}`;
+    const p = out.get(k);
+    if (!p) { out.set(k, { ...r }); continue; }
+    const spend = Math.round((p.spend + r.spend) * 100) / 100, impressions = p.impressions + r.impressions;
+    const clicks = p.clicks + r.clicks, conversions = p.conversions + r.conversions;
+    out.set(k, {
+      ...p, type: p.type ?? r.type, spend, impressions, clicks, conversions,
+      ctr: impressions > 0 ? clicks / impressions : null, cpa: conversions > 0 ? spend / conversions : null,
+      plays: add(p.plays, r.plays), v2s: add(p.v2s, r.v2s), v6s: add(p.v6s, r.v6s), p100: add(p.p100, r.p100),
+    });
+  }
+  return [...out.values()];
+}
+/** Runs a (from, to) read as (from … to-1) + (to … to) and merges the rows. */
+export async function splitWeek(from: string, to: string, run: (s: string, e: string) => Promise<SpCrMetric[]>): Promise<SpCrMetric[]> {
+  const y = addDays(to, -1);
+  if (y < from) return run(from, to);
+  return mergeCrMetrics(await run(from, y), await run(to, to));
+}
+
 /* ── Demo (made-up ids: placeholders + simulated numbers) ───────── */
 
 export function demoExtra(ads: SpAd[], from: string, to: string): SpCreativeExtra {
@@ -148,14 +176,15 @@ export async function readForms(token: string, adv: string, wanted: Set<string>,
 }
 
 async function readMetrics(token: string, adv: string, cid: string, from: string, to: string, out: SpCreativeExtra) {
-  const run = async (metrics: string[]) => {
+  const run = (metrics: string[]) => splitWeek(from, to, (s, e) => runRange(metrics, s, e));
+  const runRange = async (metrics: string[], start: string, end: string) => {
     const rows: SpCrMetric[] = [];
     for (let page = 1; page <= 3; page++) {
       const d = await ttFetch("/smart_plus/material_report/overview/", {
         token, bigIntSafe: true,
         query: {
           advertiser_id: adv, dimensions: ["smart_plus_ad_id", "main_material_id"], metrics,
-          filtering: { campaign_ids: [cid] }, start_date: from, end_date: to, page, page_size: 100,
+          filtering: { campaign_ids: [cid] }, start_date: start, end_date: end, page, page_size: 100,
         },
       });
       for (const r of (Array.isArray(d?.list) ? d.list : [])) {

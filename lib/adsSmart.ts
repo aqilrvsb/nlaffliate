@@ -28,7 +28,11 @@ export type SpAction = "status" | "budget" | "rename" | "creative_status" | "app
 export const SP_ACTIONS: SpAction[] = ["status", "budget", "rename", "creative_status", "appeal", "ad_edit"];
 export const SP_LEVELS: SpLevel[] = ["campaign", "adgroup", "ad"];
 
-export type SpMetric = { spend: number; impressions: number; clicks: number; reach: number; results: number; cpr: number | null; ctr: number | null };
+export type SpMetric = {
+  spend: number; impressions: number; clicks: number; reach: number; results: number; cpr: number | null; ctr: number | null;
+  /** Campaign level only: its ad groups optimize for different goals, so one "Hasil" number would mix units (shown as "—"). */
+  mixed?: boolean;
+};
 /** Who the ad shows as (TikTok account / custom identity): looked up by id in /identity/get/. */
 export type SpIdentityRef = { type: string; id: string; bc: string | null };
 export type SpCreative = {
@@ -203,37 +207,82 @@ export async function pages(path: string, token: string, query: Record<string, u
 }
 
 const REPORT_METRICS = ["spend", "impressions", "clicks", "reach", "result"];
+/**
+ * Ad-group rows for the campaign "Hasil" roll-up. TikTok can leave `result` at 0 at campaign level (seen live: a campaign
+ * with one ENGAGED_VIEW ad group read 0 while that ad group read 94). `smart_target` is the ad group's optimization goal;
+ * `campaign_id` is accepted as an attribute next to a performance metric.
+ */
+const ROLLUP_METRICS = ["result", "campaign_id", "smart_target"];
+
+/** a + b for two windows of the same object. Reach is unique people, not additive: the larger one is kept (a floor). */
+export function addMetric(a: SpMetric, b: SpMetric): SpMetric {
+  const m = metric(a.spend + b.spend, a.impressions + b.impressions, a.clicks + b.clicks, Math.max(a.reach, b.reach), a.results + b.results);
+  return a.mixed || b.mixed ? { ...m, results: 0, cpr: null, mixed: true } : m;
+}
 
 /**
  * Today + 7-day metrics per campaign, ad group or ad of one account (BASIC auction report).
  * `campaignIds` narrows the report to those campaigns (falls back to the whole account if TikTok refuses the filter).
+ * 7 days = (today-6 … yesterday) + today: one multi-day read that includes today lags behind the single-day read, which
+ * made the 7-day spend smaller than today's. Same two calls as before.
  */
 export async function reportBy(token: string, adv: string, level: "campaign" | "adgroup" | "ad", today: string, campaignIds?: string[]) {
   const key = level === "campaign" ? "campaign_id" : level === "adgroup" ? "adgroup_id" : "ad_id";
-  const q = (from: string, filtered: boolean) => ({
+  const dl = level === "campaign" ? "AUCTION_CAMPAIGN" : level === "adgroup" ? "AUCTION_ADGROUP" : "AUCTION_AD";
+  const q = (dataLevel: string, dim: string, metrics: string[], from: string, to: string, filtered: boolean) => ({
     advertiser_id: adv, report_type: "BASIC", service_type: "AUCTION",
-    data_level: level === "campaign" ? "AUCTION_CAMPAIGN" : level === "adgroup" ? "AUCTION_ADGROUP" : "AUCTION_AD",
-    dimensions: [key], metrics: REPORT_METRICS, start_date: from, end_date: today, page_size: 1000,
+    data_level: dataLevel, dimensions: [dim], metrics, start_date: from, end_date: to, page_size: 1000,
     ...(filtered ? { filtering: [{ field_name: "campaign_ids", filter_type: "IN", filter_value: JSON.stringify(campaignIds) }] } : {}),
   });
-  const get = async (from: string) => {
-    if (!campaignIds?.length) return ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(from, false) });
+  const get = async (dataLevel: string, dim: string, metrics: string[], from: string, to: string) => {
+    if (!campaignIds?.length) return ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(dataLevel, dim, metrics, from, to, false) });
     try {
-      return await ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(from, true) });
+      return await ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(dataLevel, dim, metrics, from, to, true) });
     } catch {
-      return ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(from, false) });
+      return ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(dataLevel, dim, metrics, from, to, false) });
     }
   };
-  const read = async (from: string) => {
-    const d = await get(from);
+  /** Campaign "Hasil" from its ad groups when TikTok gives 0 but the campaign delivered; "—" when the goals differ. */
+  const rollUp = async (m: Map<string, SpMetric>, from: string, to: string) => {
+    if (![...m.values()].some((x) => x.results === 0 && x.impressions > 0)) return;
+    let d: any;
+    try {
+      d = await get("AUCTION_ADGROUP", "adgroup_id", ROLLUP_METRICS, from, to);
+    } catch {
+      return; // the campaign numbers still stand; only "Hasil" stays as TikTok gave it
+    }
+    const roll = new Map<string, { results: number; goals: Set<string> }>();
+    for (const r of d?.list ?? []) {
+      const x = r.metrics ?? {};
+      const cid = str(x.campaign_id), res = num(x.result);
+      if (!cid || res <= 0) continue;
+      const e = roll.get(cid) ?? { results: 0, goals: new Set<string>() };
+      e.results += res;
+      const goal = str(x.smart_target);
+      if (goal && goal !== "-") e.goals.add(goal);
+      roll.set(cid, e);
+    }
+    for (const [cid, v] of m) {
+      const e = roll.get(cid);
+      if (v.results > 0 || !e) continue;
+      m.set(cid, e.goals.size > 1 ? { ...v, results: 0, cpr: null, mixed: true } : metric(v.spend, v.impressions, v.clicks, v.reach, e.results));
+    }
+  };
+  const read = async (from: string, to: string) => {
+    const d = await get(dl, key, REPORT_METRICS, from, to);
     const m = new Map<string, SpMetric>();
     for (const r of d.list ?? []) {
       const x = r.metrics ?? {};
       m.set(str(r.dimensions?.[key]), metric(num(x.spend), num(x.impressions), num(x.clicks), num(x.reach), num(x.result)));
     }
+    if (level === "campaign") await rollUp(m, from, to);
     return m;
   };
-  return { today: await read(today), d7: await read(addDays(today, -6)) };
+  const t = await read(today, today);
+  const prev = await read(addDays(today, -6), addDays(today, -1));
+  const d7 = new Map<string, SpMetric>();
+  for (const id of new Set([...prev.keys(), ...t.keys()])) d7.set(id, addMetric(prev.get(id) ?? ZERO, t.get(id) ?? ZERO));
+  return { today: t, d7 };
 }
 
 /* ── Demo data (BRD-REVIEW / demo brands only; nothing goes to TikTok) ── */

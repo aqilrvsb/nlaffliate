@@ -11,7 +11,7 @@ import { CTAS, adUpdate, adgroupUpdate, cleanAdText, cleanLanding, cleanName, de
 import { dailyBudgetError, lifetimeBudgetError, scheduleDays } from "@/lib/adsBudgetMin";
 import {
   BASE_METRICS, BUNDLE_TTL_MIN, FULL_METRICS, PREVIEW_TTL_MIN, demoExtra, httpsOrNull, metricRow,
-  readForms, readIdentities, readImages, readVideos, type SpCreativeExtra, type SpCrMetric,
+  readForms, readIdentities, readImages, readVideos, splitWeek, type SpCreativeExtra, type SpCrMetric,
 } from "@/lib/adsSmartCreative";
 
 /**
@@ -219,12 +219,13 @@ export async function loadManualDetail(bid: number, adv: string, cid: string): P
 /* ── Creatives (videos / images / identity / form names / 7-day per-ad metrics) ── */
 
 async function readAdMetrics(token: string, adv: string, cid: string, from: string, to: string, out: SpCreativeExtra) {
-  const run = async (metrics: string[], filtered: boolean) => {
+  const run = (metrics: string[], filtered: boolean) => splitWeek(from, to, (s, e) => runRange(metrics, filtered, s, e));
+  const runRange = async (metrics: string[], filtered: boolean, start: string, end: string) => {
     const d = await ttFetch("/report/integrated/get/", {
       token, bigIntSafe: true,
       query: {
         advertiser_id: adv, report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_AD", dimensions: ["ad_id"], metrics,
-        start_date: from, end_date: to, page_size: 1000,
+        start_date: start, end_date: end, page_size: 1000,
         ...(filtered ? { filtering: [{ field_name: "campaign_ids", filter_type: "IN", filter_value: JSON.stringify([cid]) }] } : {}),
       },
     });

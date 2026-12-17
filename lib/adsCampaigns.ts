@@ -276,10 +276,13 @@ export async function planAdsAction(bid: number, adv: string, ctype: AdsCtype, c
     const spent = await spentToday(bid, adv, cid);
     if (spent != null && spent > 0 && nb < spent * 1.05)
       throw new Error("Bajet baharu terlalu rendah — TikTok memerlukan sekurang-kurangnya 105% daripada belanja kempen hari ini.");
-    if (/TOTAL/i.test(c.budget_mode ?? "")) warnings.push("Ini bajet sepanjang hayat kempen, bukan bajet harian.");
+    const lifetime = /TOTAL/i.test(c.budget_mode ?? "");
+    if (lifetime) warnings.push("Ini bajet sepanjang hayat kempen, bukan bajet harian.");
     if (nb > cur * 2) warnings.push("Bajet dinaikkan lebih daripada 2× — pastikan baki akaun mencukupi.");
     if (nb > cur * 1.5 || nb < cur * 0.5) warnings.push("Perubahan bajet yang besar boleh mengganggu fasa pembelajaran iklan.");
-    return { before: { budget: cur }, after: { budget: nb }, warnings, path: "/campaign/update/",
+    // budget_mode (lifetime only) labels the change; the undo reads budget alone.
+    const m = lifetime ? { budget_mode: c.budget_mode } : {};
+    return { before: { budget: cur, ...m }, after: { budget: nb, ...m }, warnings, path: "/campaign/update/",
       body: { advertiser_id: adv, campaign_id: cid, budget: nb }, ...base };
   }
   throw new Error("Tindakan tidak dikenali.");

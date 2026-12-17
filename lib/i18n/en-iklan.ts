@@ -498,4 +498,5 @@ export const EN_IKLAN: Record<string, string> = {
   "Ini kempen GMV Max — urus di GMV Max → Kempen.": "This is a GMV Max campaign — manage it in GMV Max → Campaigns.",
   "Ini bajet sepanjang hayat kempen, bukan bajet harian.": "This is the campaign's lifetime budget, not a daily budget.",
   "Bajet baharu terlalu rendah — TikTok memerlukan sekurang-kurangnya 105% daripada belanja kempen hari ini.": "New budget is too low — TikTok requires at least 105% of the campaign's spend today.",
+  "Bajet sepanjang hayat": "Lifetime budget",
 };

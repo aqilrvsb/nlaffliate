@@ -441,7 +441,7 @@ const FIELD: Record<string, string> = {
   status_after: "Status selepas dicipta", creative_mode: "Mod kreatif", videos: "Video dipilih",
 };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
-const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local"]);
+const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode"]);
 const CREATIVE_STATUS: Record<string, string> = {
   DELIVERING: "Sedang berjalan", LEARNING: "Sedang belajar", IN_QUEUE: "Dalam giliran", NOT_DELIVERYING: "Tidak ditayang",
   NOT_ACTIVE: "Tidak aktif", AUTHORIZATION_NEEDED: "Perlu kebenaran", EXCLUDED: "Dibuang", UNAVAILABLE: "Tidak tersedia",
@@ -497,7 +497,9 @@ export function BeforeAfter({ before, after, cur }: { before: Record<string, unk
     <div className="space-y-1.5">
       {keys.map((k) => (
         <div key={k} className="rounded-lg bg-slate-50 px-3 py-2 text-sm">
-          <p className="text-xs font-semibold text-muted-fg">{t(FIELD[k] ?? k)}</p>
+          <p className="text-xs font-semibold text-muted-fg">
+            {k === "budget" && /TOTAL/.test(String(after.budget_mode ?? before.budget_mode ?? "")) ? t("Bajet sepanjang hayat") : t(FIELD[k] ?? k)}
+          </p>
           <p className="flex flex-wrap items-center gap-2 tabular-nums">
             {!fresh && <span className={`text-muted-fg line-through ${NAME_KEYS.has(k) ? "pv" : ""}`}>{fmtField(k, before[k], cur, t)}</span>}
             {!fresh && <ArrowRight className="h-3.5 w-3.5 text-muted-fg" aria-hidden="true" />}

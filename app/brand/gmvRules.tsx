@@ -1326,7 +1326,7 @@ export function RuleExecPanel({ reloadKey = 0 }: { reloadKey?: number }) {
   ];
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <select className={sel} value={f.rule} onChange={setv("rule")} aria-label={t("Pilih peraturan")}>
           <option value="">{t("Semua peraturan")}</option>
           {(data?.rules ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
@@ -1345,7 +1345,7 @@ export function RuleExecPanel({ reloadKey = 0 }: { reloadKey?: number }) {
           {actions.map((a) => <option key={a.code} value={a.code}>{t(a.label)}</option>)}
         </select>
         <input className={sel} value={f.target} onChange={setv("target")} placeholder={t("Cari ikut ID sasaran")} aria-label={t("Cari ikut ID sasaran")} />
-        <div className="relative z-20">
+        <div className="relative z-20 min-w-0 sm:col-span-2">
           <DateRangeButton from={f.from} to={f.to} clearable placeholder={t("Julat tarikh pelaksanaan")}
             onChange={(a, b) => { setF((x) => ({ ...x, from: a, to: b })); setPage(1); }} />
         </div>

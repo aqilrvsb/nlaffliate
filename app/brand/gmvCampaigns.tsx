@@ -643,7 +643,7 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
             </button>
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "rename")}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}</button>
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "end_time")}><CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />{t("Masa tamat")}</button>
-            <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "budget_roi")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROAS")}</button>
+            <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "budget_roi")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROI")}</button>
             {brandOnly && c.type === "PRODUCT" && c.bid_type !== "NO_BID" && (
               <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onCopy(c)}><CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin & Bina Semula")}</button>
             )}

@@ -33,6 +33,9 @@ const dangerClass = {
     "inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-danger px-4 py-2 text-sm font-semibold text-white shadow-lift transition-all duration-200 hover:opacity-90 active:scale-[.98]",
 };
 
+/** Pages inside the language provider set <html lang="ms"> for BM — default button labels follow it. */
+const bm = () => typeof document !== "undefined" && document.documentElement.lang === "ms";
+
 export async function confirmDialog(opts: {
   title: string;
   text?: string;
@@ -49,8 +52,8 @@ export async function confirmDialog(opts: {
     // Newlines in the message are meaningful — impact lists are line-per-item.
     text: opts.text,
     showCancelButton: true,
-    confirmButtonText: opts.confirmText ?? (opts.danger ? "Delete" : "OK"),
-    cancelButtonText: opts.cancelText ?? "Cancel",
+    confirmButtonText: opts.confirmText ?? (opts.danger ? (bm() ? "Padam" : "Delete") : "OK"),
+    cancelButtonText: opts.cancelText ?? (bm() ? "Batal" : "Cancel"),
   });
   return res.isConfirmed;
 }

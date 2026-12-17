@@ -439,6 +439,7 @@ const FIELD: Record<string, string> = {
   creative_status: "Status video", boost: "Boost", product: "Produk", end_local: "Tamat",
   type: "Jenis", store: "Kedai", products: "Produk", identities: "Akaun TikTok", start: "Mula", affiliate_posts: "Video affiliate",
   status_after: "Status selepas dicipta", creative_mode: "Mod kreatif", videos: "Video dipilih",
+  objective: "Objektif", goal: "Matlamat", audience: "Sasaran", post: "Siaran TikTok",
 };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
 const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode"]);
@@ -447,7 +448,7 @@ const CREATIVE_STATUS: Record<string, string> = {
   NOT_ACTIVE: "Tidak aktif", AUTHORIZATION_NEEDED: "Perlu kebenaran", EXCLUDED: "Dibuang", UNAVAILABLE: "Tidak tersedia",
   REJECTED: "Ditolak", RESTORED: "Dipulihkan (menunggu TikTok)",
 };
-const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative", "product", "store", "products", "identities"]);
+const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative", "product", "store", "products", "identities", "post"]);
 /** "a, b, c +2 lagi" */
 const shortList = (xs: string[], t: TFn) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} ${t("+{n} lagi", { n: xs.length - 3 })}` : xs.join(", "));
 const dmhm = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)} ${v.slice(11, 16)}`;
@@ -469,6 +470,14 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "status_after") return v === "DISABLE" ? t("Dijeda") : t("Aktif");
   if (k === "creative_mode") return v === "MANUAL" ? t("Pilihan manual") : t("Pilihan automatik");
   if (k === "videos") return t("{n} video", { n: Number(v) });
+  if (k === "objective") return v === "VIDEO_VIEWS" ? t("Tontonan video") : String(v);
+  if (k === "goal") return v === "ENGAGED_VIEW" ? t("Tontonan 6 saat") : v === "ENGAGED_VIEW_FIFTEEN" ? t("Tontonan 15 saat") : String(v);
+  if (k === "audience" && v && typeof v === "object") {
+    const g = String((v as { gender?: string }).gender ?? "");
+    const gl = g === "GENDER_FEMALE" ? t("Wanita") : g === "GENDER_MALE" ? t("Lelaki") : t("Semua jantina");
+    return `${t("Malaysia")} · 18+ · ${gl}`;
+  }
+  if (k === "post") return String(v).length > 80 ? `${String(v).slice(0, 80)}…` : String(v);
   if (k === "promotion_days" && v && typeof v === "object") {
     const p = v as PromoDays;
     if (!p.is_enabled) return t("Mati");

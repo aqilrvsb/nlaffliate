@@ -306,11 +306,11 @@ export async function manualAdPreview(bid: number, adv: string, adId: string): P
 
 /* ── One ad group / ad, fresh (the "before" of a change) ────────── */
 
-async function readAdgroupRaw(token: string, adv: string, gid: string): Promise<any | null> {
+export async function readAdgroupRaw(token: string, adv: string, gid: string): Promise<any | null> {
   const d = await ttFetch("/adgroup/get/", { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { adgroup_ids: [gid] }, page_size: 1 } });
   return d.list?.[0] ?? null;
 }
-async function readAdRaw(token: string, adv: string, aid: string): Promise<any | null> {
+export async function readAdRaw(token: string, adv: string, aid: string): Promise<any | null> {
   const d = await ttFetch("/ad/get/", { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { ad_ids: [aid] }, page_size: 1 } });
   return d.list?.[0] ?? null;
 }

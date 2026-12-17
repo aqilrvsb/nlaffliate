@@ -5,6 +5,9 @@ import { dropCampaignCache } from "@/lib/adsControl";
 import { newRequestId, planCreate, verifyCreate } from "@/lib/adsCreate";
 import { adsCampaignState, planAdsAction, verifyAdsCampaign, type AdsAction, type AdsCtype } from "@/lib/adsCampaigns";
 import { dropSmartCache, type SpState } from "@/lib/adsSmart";
+import {
+  existingObject, planTtamCreate, stepRequest, ttamStepAfter, ttamStepName, verifyTtamStep, type TtamPlan, type TtamStep,
+} from "@/lib/adsTtamCreate";
 
 /**
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
@@ -31,8 +34,10 @@ type Payload =
   | { kind: "gmv_create"; value: any; copyOf?: string; step?: "create_copy" | "batch_plan" }
   /** Ads → Campaigns bulk bar (Manual or Smart+ campaign; status / budget), planned when the item runs. */
   | { kind: "ads_bulk"; op: BulkOp; ctype: AdsCtype }
-  /** One Ads campaign action with a fixed value (the undo of an Ads bulk edit). */
-  | { kind: "ads_action"; ctype: AdsCtype; action: AdsAction; value: any };
+  /** One Ads campaign action with a fixed value (the undo of an Ads bulk edit; start_new = start the campaign a TTAM create made). */
+  | { kind: "ads_action"; ctype: AdsCtype; action: AdsAction; value: any; step?: "start_new" }
+  /** One step of a TTAM (Manual) create: campaign → ad group → ad, each with the IDs the steps before returned. */
+  | { kind: "ttam_create"; step: TtamStep; value: any };
 
 export const MAX_BULK = 50;
 const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
@@ -141,9 +146,43 @@ type ItemRow = {
 type JobRow = { id: number; kind: string; status: string; platform: "gmv_max" | "smart_plus"; mode: WriteMode | null; config: unknown; undo_of: number | null };
 
 /** Run one item: re-plan fresh, then write through runWrite. */
-async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor): Promise<{ ok: boolean; result: unknown; error: string | null; auditId: number | null; action?: string; before?: unknown; after?: unknown; warnings?: string[] }> {
+type Chain = { campaign_id: string | null; adgroup_id: string | null; ad_id: string | null; rehearsal: boolean };
+async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chain: Chain | null = null): Promise<{ ok: boolean; result: unknown; error: string | null; auditId: number | null; action?: string; before?: unknown; after?: unknown; warnings?: string[] }> {
   const p = obj<Payload>(it.payload);
   try {
+    if (p.kind === "ttam_create") {
+      const plan: TtamPlan = await planTtamCreate(bid, p.value);
+      const ids = chain ?? { campaign_id: null, adgroup_id: null, ad_id: null, rehearsal: false };
+      const g = await writeGate(bid, "smart_plus");
+      const live = g.mode === "live" && !g.demo;
+      // The whole chain runs in one mode: a rehearsal's placeholder IDs never reach TikTok, and a live chain isn't half-rehearsed.
+      if (p.step !== "campaign" && (ids.rehearsal ? live : !live))
+        throw new Error("Mod kawalan iklan berubah semasa tugasan ini — mulakan semula dari Cipta kempen.");
+      if (!ids.rehearsal && p.step === "adgroup" && !ids.campaign_id) throw new Error("TikTok tidak memulangkan ID kempen baharu — rantai dihentikan.");
+      if (!ids.rehearsal && p.step === "ad" && !ids.adgroup_id) throw new Error("TikTok tidak memulangkan ID ad group baharu — rantai dihentikan.");
+      const name = ttamStepName(plan.value, p.step);
+      const after = ttamStepAfter(plan.value, p.step);
+      // A retry after a lost answer: the object may already exist at TikTok — reuse it instead of making a second one.
+      if (it.attempts > 1 && live) {
+        const got = await existingObject(bid, it.advertiser_id, p.step, { name, campaign_id: ids.campaign_id, adgroup_id: ids.adgroup_id });
+        if (got) return { ok: true, result: { status: "ok", step: p.step, id: got, name, reused: true }, error: null, auditId: null, action: "create", before: {}, after };
+      }
+      const s = stepRequest(plan, p.step, ids);
+      const r = await runWrite({
+        bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: p.step, objectId: "new", objectName: name,
+        action: "create", before: {}, after, warnings: p.step === "campaign" ? plan.warnings : [], path: s.path, body: s.body,
+        verify: (token, data) => verifyTtamStep(token, it.advertiser_id, p.step, data), batchId: job.id,
+      });
+      if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);
+      const v = (r.verified ?? {}) as { id?: string };
+      const noId = r.status === "ok" && !v.id;
+      const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
+      return {
+        ok, result: { status: r.status, step: p.step, id: v.id ?? null, name },
+        error: ok ? null : noId ? "TikTok menerima permintaan tetapi tidak memulangkan ID — klik Cuba semula untuk menyemak semula." : r.message || r.status,
+        auditId: r.auditId, action: "create", before: {}, after, warnings: p.step === "campaign" ? plan.warnings : [],
+      };
+    }
     if (p.kind === "ads_bulk" || p.kind === "ads_action") {
       const cid = String(it.object_id);
       let action: AdsAction, value: any, pre: Extract<SpState, { level: "campaign" }> | undefined;
@@ -289,7 +328,39 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
       await db.prepare("UPDATE ads_batch_items SET object_id = ? WHERE id = ?").run(made.cid, it.id);
       it.object_id = made.cid;
     }
-    const r = await runItem(bid, job, it, actor);
+    let chain: Chain | null = null;
+    if (pl.kind === "ttam_create" || (pl.kind === "ads_action" && pl.step === "start_new")) {
+      const prev = await db
+        .prepare(
+          `SELECT payload->>'step' AS step, result->>'status' AS st, result->>'id' AS id FROM ads_batch_items
+            WHERE job_id = ? AND seq < ? AND status = 'success' AND payload->>'kind' = 'ttam_create' ORDER BY seq`
+        )
+        .all<{ step: string; st: string | null; id: string | null }>(jobId, it.seq);
+      const by = new Map(prev.map((x) => [x.step, x]));
+      chain = {
+        campaign_id: by.get("campaign")?.id ?? null, adgroup_id: by.get("adgroup")?.id ?? null, ad_id: by.get("ad")?.id ?? null,
+        rehearsal: prev.some((x) => x.st === "dry_run"),
+      };
+    }
+    if (pl.kind === "ads_action" && pl.step === "start_new") {
+      // Start the campaign this task just built — only when all three steps succeeded. A rehearsal built nothing.
+      const skip = chain!.rehearsal ? "Mod ujian — tiada kempen baharu di TikTok untuk dihidupkan."
+        : !chain!.campaign_id || !chain!.ad_id ? "Kempen tidak lengkap — ia kekal dijeda. Semak langkah sebelum ini." : null;
+      if (skip) {
+        await db
+          .prepare("UPDATE ads_batch_items SET status = ?, error = ?, finished_at = now(), lease_until = NULL WHERE id = ?")
+          .run(chain!.rehearsal ? "skipped" : "failed", skip, it.id);
+        await settle(jobId);
+        continue;
+      }
+      await db.prepare("UPDATE ads_batch_items SET object_id = ? WHERE id = ?").run(chain!.campaign_id, it.id);
+      it.object_id = chain!.campaign_id;
+    }
+    const r = await runItem(bid, job, it, actor, chain);
+    if (r.ok && pl.kind === "ttam_create") {
+      const made = (r.result ?? {}) as { id?: string | null };
+      if (made.id) await db.prepare("UPDATE ads_batch_items SET object_id = ? WHERE id = ?").run(made.id, it.id);
+    }
     await db
       .prepare(
         `UPDATE ads_batch_items SET status = ?, result = ?::text::jsonb, error = ?, audit_id = ?, finished_at = now(), lease_until = NULL,
@@ -302,7 +373,7 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
         r.warnings === undefined ? null : JSON.stringify(r.warnings), it.id);
 
     // A single create is a chain (create → pause); in Batch Create a failed plan doesn't stop the others.
-    if (job.kind === "create" && !isBatch && !r.ok && pl.kind === "gmv_create") {
+    if (job.kind === "create" && !isBatch && !r.ok && (pl.kind === "gmv_create" || pl.kind === "ttam_create")) {
       await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'")
         .run("Langkah sebelumnya gagal.", jobId);
     }
@@ -368,6 +439,17 @@ export async function retryJob(bid: number, jobId: number, itemId: number | null
   for (const x of rejected)
     await db
       .prepare(`UPDATE ads_batch_items SET payload = jsonb_set(payload, '{value,request_id}', to_jsonb(?::text)) WHERE id = ?`)
+      .run(newRequestId(), x.id);
+  const rejectedTtam = await db
+    .prepare(
+      `SELECT i.id FROM ads_batch_items i JOIN ads_write_audit a ON a.id = i.audit_id
+        WHERE i.job_id = ? AND i.id = ANY(?::bigint[]) AND i.payload->>'kind' = 'ttam_create' AND i.payload->>'step' IN ('campaign', 'adgroup')
+          AND a.status = 'error' AND a.response_code IS NOT NULL AND a.response_code <> 0`
+    )
+    .all<{ id: number }>(jobId, `{${r.map((x: any) => Number(x.id)).join(",")}}`);
+  for (const x of rejectedTtam)
+    await db
+      .prepare(`UPDATE ads_batch_items SET payload = jsonb_set(payload, ARRAY['value', 'rid', payload->>'step'], to_jsonb(?::text), true) WHERE id = ?`)
       .run(newRequestId(), x.id);
   if (job.kind === "create")
     await db
@@ -448,6 +530,27 @@ export async function createCreateJob(bid: number, actor: Actor, adv: string, na
       payload: { kind: "gmv_action", action: "status", value: { operation_status: "DISABLE" }, step: "pause_new" } as Payload,
     });
   return createJob(bid, actor, { platform: "gmv_max", kind: "create", title: name, config: { advertiser_id: adv, pause_after: pauseAfter }, items });
+}
+
+/**
+ * "Cipta kempen" (TTAM / Manual) as a task: campaign → ad group → ad, then — when "Mula sebaik dicipta" was chosen —
+ * a step that starts the new campaign. Each step is re-planned when it runs and gets the IDs the steps before it
+ * returned; a failed step cancels the rest (the campaign was created paused, so nothing half-built spends).
+ */
+export async function createTtamCreateJob(bid: number, actor: Actor, plan: TtamPlan): Promise<number> {
+  const v = plan.value;
+  const adv = v.advertiser_id;
+  const items: NewItem[] = (["campaign", "adgroup", "ad"] as TtamStep[]).map((step) => ({
+    advertiser_id: adv, object_type: step, object_id: null, object_name: ttamStepName(v, step), action: "create",
+    payload: { kind: "ttam_create", step, value: v } as Payload, before: {}, after: ttamStepAfter(v, step),
+  }));
+  if (v.start_now)
+    items.push({
+      advertiser_id: adv, object_type: "campaign", object_id: null, object_name: v.campaign_name, action: "status",
+      payload: { kind: "ads_action", ctype: "MANUAL", action: "status", value: { operation_status: "ENABLE" }, step: "start_new" } as Payload,
+      before: { operation_status: "DISABLE" }, after: { operation_status: "ENABLE" },
+    });
+  return createJob(bid, actor, { platform: "smart_plus", kind: "create", title: v.campaign_name, config: { advertiser_id: adv, ttam: true, start_now: v.start_now }, items });
 }
 
 /**

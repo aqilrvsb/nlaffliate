@@ -245,6 +245,9 @@ export async function decideAccess(bid: number, marketerId: number | null, x: Ac
       if (st(x.after) === "ENABLE") problems.push(...(await budgetProblems(t, bid, c, x, null, x.budgetNow ?? null)));
     } else if (a === "budget") {
       problems.push(...(await budgetProblems(t, bid, c, x, n(x.before.budget), n(x.after.budget))));
+    } else if (a === "create") {
+      propose = t(PROPOSE.create);
+      problems.push(...(await budgetProblems(t, bid, c, x, null, n(x.after.budget))));
     }
     // rename, creative_status, appeal: allowed.
   }

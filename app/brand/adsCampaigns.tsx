@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ExternalLink, Info, Layers, Loader2, Lock, Pause, Pencil, Play, RefreshCw, Search,
-  SlidersHorizontal, X,
+  Plus, SlidersHorizontal, X,
 } from "lucide-react";
 import { fmtRM } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
@@ -24,6 +24,7 @@ import { CampaignDetail, LastChange, MetricBlock, OBJECTIVE, ReviewModal, SmartM
 import { TtamLink } from "./smartCreatives";
 import { ProposalsPanel, useAdsRole } from "./adsAccessUi";
 import { JobDrawer, acctLabel } from "./iklan";
+import { TtamCreateDialog } from "./adsTtamCreateUi";
 
 type ScopeResp = {
   bid: number;
@@ -192,6 +193,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   const [bulk, setBulk] = useState<BulkKind | null>(null);
   const [job, setJob] = useState<number | null>(null);
   const [histKey, setHistKey] = useState(0);
+  const [creating, setCreating] = useState(false);
 
   // Prefill: the only authorization; the accounts remembered for this brand (still picked in Sambungan).
   useEffect(() => {
@@ -300,6 +302,9 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
             </button>
             <button type="button" className="btn min-h-[40px]" onClick={search} disabled={!auth || !advSel.length || (loading && !!searched)}>
               <Search className="h-4 w-4" aria-hidden="true" />{t("Cari")}
+            </button>
+            <button type="button" className="btn-ghost min-h-[40px] sm:ml-auto" onClick={() => setCreating(true)} disabled={!scope.accounts.length}>
+              <Plus className="h-4 w-4" aria-hidden="true" />{t("Cipta kempen")}
             </button>
           </div>
           {!scope.accounts.length && (
@@ -480,6 +485,10 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
       )}
       {modal && <SmartModal x={modal} onClose={() => setModal(null)} onDone={refresh} />}
       {review && <ReviewModal adv={review.adv} ad={review.ad} onClose={() => setReview(null)} />}
+      {creating && (
+        <TtamCreateDialog accounts={scope.accounts} initial={searched?.[0] ?? advSel[0] ?? null} onClose={() => setCreating(false)}
+          onJob={(id) => { setCreating(false); setJob(id); }} />
+      )}
       {job != null && <JobDrawer id={job} autoRun onClose={() => { setJob(null); refresh(); }} onOpen={setJob} />}
     </div>
   );

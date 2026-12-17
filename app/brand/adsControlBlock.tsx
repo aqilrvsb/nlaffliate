@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, FlaskConical, Loader2, Lock, ShieldCheck, Zap } from "lucide-react";
 import { useT } from "@/lib/lang";
 import { confirmDialog } from "@/lib/swal";
+import { RulesModeRow } from "./gmvRules";
 
 /**
  * Sambungan → inside the "Akaun Iklan TikTok (GMV Max)" card: the brand's two ads-control switches.
@@ -121,6 +122,7 @@ export function AdsControlBlock() {
                 </li>
               );
             })}
+            <RulesModeRow />
           </ul>
           {d.kill && (
             <p className="mt-2 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-900">

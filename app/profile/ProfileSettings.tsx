@@ -10,6 +10,7 @@ import Link from "next/link";
 import { confirmDialog } from "@/lib/swal";
 import { CommissionButton, CommissionSummary } from "@/components/BrandCommission";
 import LiveWaCard from "./LiveWaCard";
+import RuleWebhookCard from "./RuleWebhookCard";
 import MarginCard from "./MarginCard";
 import BeginnerCard from "./BeginnerCard";
 
@@ -74,6 +75,7 @@ export default function ProfileSettings({ role }: { role: string }) {
       {(role === "brand" || role === "admin") && <MarginCard />}
       {(role === "brand" || role === "admin") && <BeginnerCard />}
       {(role === "brand" || role === "admin") && <LiveWaCard />}
+      {(role === "brand" || role === "admin") && <RuleWebhookCard />}
       {(role === "brand" || role === "admin") && (
         <p className="card text-sm text-muted-fg">
           Kawalan iklan kini di tab Sambungan{" "}

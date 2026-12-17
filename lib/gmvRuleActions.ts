@@ -51,4 +51,5 @@ export const RULE_RESULTS: { key: string; label: string }[] = [
   { key: "skipped", label: "Dilangkau" },
   { key: "pending_approval", label: "Belum diluluskan" },
   { key: "expired", label: "Tamat tempoh" },
+  { key: "rejected", label: "Ditolak" },
 ];

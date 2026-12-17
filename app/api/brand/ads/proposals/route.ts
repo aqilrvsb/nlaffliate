@@ -36,7 +36,7 @@ const COLS = `id, brand_user_id, marketer_user_id, marketer_name, platform, adve
 
 async function expire(bid: number) {
   await db
-    .prepare("UPDATE ads_proposals SET status = 'expired', decided_at = now() WHERE brand_user_id = ? AND status = 'pending' AND created_at < now() - interval '7 days'")
+    .prepare("UPDATE ads_proposals SET status = 'expired', decided_at = now() WHERE brand_user_id = ? AND rule_id IS NULL AND status = 'pending' AND created_at < now() - interval '7 days'")
     .run(bid);
 }
 
@@ -53,7 +53,7 @@ export async function GET(req: Request) {
   const rows = await db
     .prepare(
       `SELECT ${COLS} FROM ads_proposals
-        WHERE brand_user_id = ? AND (?::text IS NULL OR platform = ?::text) AND (?::bigint IS NULL OR marketer_user_id = ?::bigint)
+        WHERE brand_user_id = ? AND rule_id IS NULL AND (?::text IS NULL OR platform = ?::text) AND (?::bigint IS NULL OR marketer_user_id = ?::bigint)
           AND (status = 'pending' OR created_at >= now() - interval '14 days')
         ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 40`
     )
@@ -102,7 +102,7 @@ export async function POST(req: Request) {
   const b = await req.json().catch(() => null);
   const op = String(b?.op ?? "");
   await expire(bid);
-  const p = await db.prepare(`SELECT ${COLS} FROM ads_proposals WHERE id = ? AND brand_user_id = ?`).get<Row>(Number(b?.id), bid);
+  const p = await db.prepare(`SELECT ${COLS} FROM ads_proposals WHERE id = ? AND brand_user_id = ? AND rule_id IS NULL`).get<Row>(Number(b?.id), bid);
   if (!p) return NextResponse.json({ error: t("Cadangan tidak dijumpai.") }, { status: 404 });
   if (p.status !== "pending") return NextResponse.json({ error: t("Cadangan ini sudah diputuskan.") }, { status: 409 });
 

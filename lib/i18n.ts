@@ -22,6 +22,7 @@ import { EN_SHOP } from "@/lib/i18n/en-shop";
 import { EN_ADS } from "@/lib/i18n/en-ads";
 import { EN_IKLAN } from "@/lib/i18n/en-iklan";
 import { EN_SERVER, EN_SERVER_PATTERNS } from "@/lib/i18n/en-server";
+import { EN_RULES } from "@/lib/i18n/en-rules";
 
 export type Lang = "bm" | "en";
 export const LANG_COOKIE = "nl_lang";
@@ -30,7 +31,7 @@ export const parseLang = (v: unknown): Lang | null => (v === "en" ? "en" : v ===
 export type Vars = Record<string, string | number | null | undefined>;
 export type TFn = (bm: string, vars?: Vars) => string;
 
-const EN: Record<string, string> = { ...EN_SHELL, ...EN_KIT, ...EN_SALES, ...EN_INSIGHT, ...EN_SHOP, ...EN_ADS, ...EN_IKLAN, ...EN_SERVER };
+const EN: Record<string, string> = { ...EN_SHELL, ...EN_KIT, ...EN_SALES, ...EN_INSIGHT, ...EN_SHOP, ...EN_ADS, ...EN_IKLAN, ...EN_RULES, ...EN_SERVER };
 
 const fill = (s: string, vars?: Vars) =>
   vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k] ?? "") : m)) : s;

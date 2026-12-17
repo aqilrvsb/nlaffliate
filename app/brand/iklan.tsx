@@ -15,8 +15,8 @@ import {
 import { useLang, useT, useText } from "@/lib/lang";
 import { Loading, ErrorBox, addDays, todayMY, useJson } from "./kit";
 import { BeforeAfter, HistorySection } from "./tabsAds";
-import { GMV_RULE_ACTIONS, GMV_RULE_SCOPES, RULE_RESULTS } from "@/lib/gmvRuleActions";
 import { confirmDialog } from "@/lib/swal";
+import { RuleExecPanel } from "./gmvRules";
 
 /* ── Date range button: one button, a two-month calendar (one month on phones), MYT dates ── */
 
@@ -342,7 +342,6 @@ export function ScopeEmpty({ stores = true }: { stores?: boolean }) {
 /* ── Pages of a later phase ─────────────────────────────────────── */
 
 const NEXT: Record<string, { phase: string; text: string; alt?: { label: string; tab: string } }> = {
-  "gmv-rules": { phase: "P2", text: "Peraturan automatik untuk kempen, produk, kreatif dan bilik LIVE GMV Max." },
   "ads-create": { phase: "P3", text: "Wizard cipta iklan TTAM: kempen, kumpulan iklan dan kreatif." },
   "ads-batch": { phase: "P3", text: "Cipta banyak iklan TTAM sekali gus." },
   "ads-copy": { phase: "P3", text: "Salin kempen, kumpulan iklan atau iklan TTAM ke akaun iklan lain." },
@@ -492,81 +491,10 @@ export function TaskLogTab({ platform = "gmv_max" }: { platform?: "gmv_max" | "s
           </button>
         ))}
       </div>
-      {sub === "rules" && <RuleExecPanel />}
+      {sub === "rules" && <RuleExecPanel reloadKey={reloadKey} />}
       {sub === "tasks" && <JobsPanel platform={platform} list="batch" reloadKey={reloadKey} />}
       {sub === "copy" && <JobsPanel platform={platform} list="copy" reloadKey={reloadKey} />}
       {sub === "history" && <HistorySection inline reloadKey={reloadKey} platform={platform} />}
-    </div>
-  );
-}
-
-/** Rule Execution: filters + table. Rows arrive with Auto Rules (P2); until then the table is empty. */
-function RuleExecPanel() {
-  const t = useT();
-  const blank = { adv: "", scope: "", status: "", action: "", target: "", from: "", to: "" };
-  const [f, setF] = useState(blank);
-  const set = (k: keyof typeof blank) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const sel = "input min-h-[40px] w-full min-w-0 !py-1.5 text-sm";
-  const actions = GMV_RULE_ACTIONS.filter((a) => !f.scope || a.scopes.includes(f.scope as never));
-  const heads: { h: string; tip?: ReactNode }[] = [
-    { h: "Nama Peraturan" }, { h: "Akaun Iklan" }, { h: "Skop" }, { h: "Sasaran" }, { h: "Tindakan" },
-    {
-      h: "Keputusan",
-      tip: (
-        <>
-          <b>{t("Berjaya")}</b>: {t("tindakan dihantar dan TikTok menerimanya.")}<br />
-          <b>{t("Gagal")}</b>: {t("TikTok menolak, atau semakan keselamatan kami menghalangnya. Sebabnya ada di Butiran.")}<br />
-          <b>{t("Berjaya sebahagian")}</b>: {t("sebahagian sasaran berubah, selebihnya gagal.")}<br />
-          <b>{t("Dilangkau")}</b>: {t("syarat dipenuhi tetapi tiada perubahan dibuat (contohnya had harian dicapai atau nilai sudah sama).")}<br />
-          <b>{t("Belum diluluskan")}</b>: {t("menunggu anda luluskan sebelum dihantar.")}<br />
-          <b>{t("Tamat tempoh")}</b>: {t("tidak diluluskan dalam masa yang ditetapkan, jadi tiada perubahan dibuat.")}
-        </>
-      ),
-    },
-    { h: "Masa Dilaksana", tip: t("Masa peraturan dijalankan, dalam waktu Malaysia (MYT, UTC+8).") },
-    { h: "Butiran" },
-  ];
-  return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <select className={sel} disabled aria-label={t("Pilih peraturan")}><option>{t("Pilih peraturan")}</option></select>
-        <input className={sel} value={f.adv} onChange={set("adv")} placeholder={t("ID Akaun Iklan")} aria-label={t("Tapis ikut ID Akaun Iklan")} title={t("Tapis ikut ID Akaun Iklan")} inputMode="numeric" />
-        <select className={sel} value={f.scope} onChange={(e) => setF((x) => ({ ...x, scope: e.target.value, action: "" }))} aria-label={t("Skop")}>
-          <option value="">{t("Semua skop")}</option>
-          {GMV_RULE_SCOPES.map((s) => <option key={s.key} value={s.key}>{t(s.label)}</option>)}
-        </select>
-        <select className={sel} value={f.status} onChange={set("status")} aria-label={t("Status")}>
-          <option value="">{t("Semua status")}</option>
-          {RULE_RESULTS.map((s) => <option key={s.key} value={s.key}>{t(s.label)}</option>)}
-        </select>
-        <select className={sel} value={f.action} onChange={set("action")} aria-label={t("Tindakan")}>
-          <option value="">{t("Semua tindakan")}</option>
-          {actions.map((a) => <option key={a.code} value={a.code}>{t(a.label)}</option>)}
-        </select>
-        <input className={sel} value={f.target} onChange={set("target")} placeholder={t("Cari ikut ID sasaran")} />
-      </div>
-      <div className="relative z-20 flex flex-wrap items-center gap-2">
-        <DateRangeButton from={f.from} to={f.to} clearable placeholder={t("Julat tarikh pelaksanaan")}
-          onChange={(a, b) => setF((x) => ({ ...x, from: a, to: b }))} />
-        <button type="button" className="btn-ghost" onClick={() => setF(blank)}>{t("Set semula")}</button>
-      </div>
-      {/* The empty state sits under the (scrollable) header so a phone sees it without scrolling sideways. */}
-      <div className="glass overflow-hidden rounded-2xl">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold text-muted-fg">
-              <tr>
-                {heads.map(({ h, tip }) => (
-                  <th key={h} className="px-3 py-3">
-                    <span className="inline-flex items-center gap-1">{t(h)}{tip && <InfoTip text={tip} label={t("Maksud {h}", { h: t(h) })} />}</span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-          </table>
-        </div>
-        <Empty icon={Inbox} text={t("Tiada log tindakan")} sub={t("Peraturan Auto GMV Max dibina dalam fasa P2. Log pelaksanaannya akan muncul di sini.")} />
-      </div>
     </div>
   );
 }

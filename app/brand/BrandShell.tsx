@@ -37,6 +37,7 @@ import { RunSmartTab } from "./tabsSmart";
 import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
+import { GmvRulesTab, NotifBell } from "./gmvRules";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import { AdsRoleCtx } from "./adsAccessUi";
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
@@ -438,6 +439,7 @@ export default function BrandShell({
             </p>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            <NotifBell />
             <PrivacyToggle label={t("Kaburkan nama brand & akaun (untuk screenshot)")} />
             <LangToggle />
             {demo && (
@@ -520,6 +522,7 @@ export default function BrandShell({
           {active.key === "gmv-create" && <GmvCreateTab goTab={goTab} />}
           {active.key === "gmv-batch" && <GmvBatchTab goTab={goTab} />}
           {active.key === "run-smart" && <RunSmartTab goTab={goTab} />}
+          {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}

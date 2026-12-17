@@ -244,6 +244,8 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  // Auto Rules: Copy & Rebuild protection days (lib/adsRuleEngine.ts)
+  [/^Hari perlindungan Salin & Bina Semula sehingga (\S+)\.$/, "Copy & Rebuild protection days until $1."],
   // Copy & Rebuild protection days (lib/adsBatch.ts)
   [/^Kempen ini hasil Salin & Bina Semula dan dilindungi sehingga (\S+)\.$/, "This campaign was made by Copy & Rebuild and is protected until $1."],
   // TikTok Shop refresh-token refusal (reauth_reason)

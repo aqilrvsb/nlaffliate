@@ -475,6 +475,13 @@ export function cleanWiz(v: any): WizValue {
       .filter((i: { image_id: string }) => ID_RX.test(i.image_id)).slice(0, LIMITS.carouselImages),
     music_id: ID_RX.test(str(cr?.music_id)) ? str(cr.music_id) : null, music_name: cr?.music_name ? str(cr.music_name).slice(0, 120) : null,
   }));
+  // Spark post IDs: a bad line is an error, never silently dropped (the summary must equal the request).
+  if (identity_mode === "AUTH_CODE" && Array.isArray(k.auth_items)) {
+    const raw = k.auth_items.map((x: unknown) => str(x).trim()).filter(Boolean);
+    const bad = raw.filter((x: string) => !/^\d{10,25}$/.test(x));
+    if (bad.length) throw new Error(`ID siaran mesti nombor sahaja: ${bad.slice(0, 5).join(", ")}`);
+    if (new Set(raw).size > LIMITS.posts) throw new Error(`Maksimum ${LIMITS.posts} siaran.`);
+  }
   const creative: WizValue["creative"] = {
     mode, identity_mode, identity_id: str(k.identity_id).trim(), identity_bc_id: k.identity_bc_id ? str(k.identity_bc_id).trim() : null,
     identity_name: str(k.identity_name).slice(0, 80),

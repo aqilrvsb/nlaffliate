@@ -1072,4 +1072,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Video yang diarkib tidak boleh ditolak — pulihkan dahulu.": "Archived videos can't be pushed — restore them first.",
   "Storan tidak dapat menyediakan pautan video.": "Storage couldn't prepare the video link.",
   "Muat naik gagal — semak sambungan internet.": "Upload failed — check your internet connection.",
+  "ID siaran mesti nombor sahaja: {ids}": "Post IDs must be numbers only: {ids}",
+  "Maksimum {n} siaran.": "Up to {n} posts.",
+  "Maksimum 50 siaran.": "Up to 50 posts.",
 };

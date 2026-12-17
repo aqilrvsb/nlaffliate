@@ -704,6 +704,12 @@ function SaveTemplate({ kind, payload, onClose }: { kind: "full" | "targeting"; 
   );
 }
 
+/** Spark post IDs typed one per line (spaces/commas also split): unique numeric IDs, and the lines that aren't. */
+function parseAuth(text: string): { valid: string[]; bad: string[] } {
+  const tokens = text.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  return { valid: [...new Set(tokens.filter((x) => /^\d{10,25}$/.test(x)))], bad: [...new Set(tokens.filter((x) => !/^\d{10,25}$/.test(x)))] };
+}
+
 /* ── The page ────────────────────────────────────────────────────── */
 
 export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
@@ -720,6 +726,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const [v, setV] = useState<WizValue | null>(null);
   const [step, setStep] = useState(0);
   const [issues, setIssues] = useState<string[]>([]);
+  const [authText, setAuthText] = useState<string | null>(null);
   // Pickers / dialogs
   const [picker, setPicker] = useState<"" | "posts" | "videos" | "tpl" | "tpl-t" | "save-t" | "save-full" | { kind: "images" | "music" | "bulk"; i: number }>("");
   // Lookups
@@ -832,6 +839,11 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const ident = idents.find((i) => i.identity_id === v?.creative.identity_id) ?? null;
   const forcedTikTok = !!v && (v.adgroup.landing === "INSTANT_FORM" || v.adgroup.landing === "PROFILE"
     || (smart && (v.adgroup.landing === "WEBSITE" || v.adgroup.landing === "INSTANT_PAGE")));
+  // Spark post IDs: keep what the person typed (so Enter starts a new line); the value holds only unique valid IDs.
+  const authParsed = parseAuth(authText ?? "");
+  const authStale = authText == null || authParsed.valid.join(",") !== (v?.creative.auth_items ?? []).join(",");
+  const authShown = authStale ? (v?.creative.auth_items ?? []).join("\n") : authText ?? "";
+  const authBad = authStale ? [] : authParsed.bad;
   const assetCount = v ? v.creative.posts.length + v.creative.auth_items.length + v.creative.videos.length + v.creative.carousels.length : 0;
   const manyTexts = !!v && (v.creative.mode === "ACO" || smart);
   const pages = ctx?.pages.filter((p) => p.kind === (v?.adgroup.landing === "INSTANT_FORM" ? "INSTANT_FORM" : "INSTANT_PAGE")) ?? [];
@@ -876,6 +888,8 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
     if (s === 3) {
       const k = v.creative;
       if (!k.identity_id) out.push(t("Pilih identiti."));
+      if (k.identity_mode === "AUTH_CODE" && authBad.length) out.push(t("ID siaran mesti nombor sahaja: {ids}", { ids: authBad.slice(0, 5).join(", ") }));
+      if (k.identity_mode === "AUTH_CODE" && k.auth_items.length > LIMITS.posts) out.push(t("Maksimum {n} siaran.", { n: LIMITS.posts }));
       if (!assetCount) out.push(t("Pilih sekurang-kurangnya satu siaran TikTok, video atau karusel."));
       if (k.mode === "ACO" && k.videos.length + k.posts.length > LIMITS.acoAssets) out.push(t("Kreatif Pintar: maksimum {n} video.", { n: LIMITS.acoAssets }));
       k.carousels.forEach((c, i) => {
@@ -1521,10 +1535,11 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
 
           {v.creative.identity_mode === "AUTH_CODE" ? (
             <Card title={t("Siaran TikTok")} hint={t("Masukkan ID siaran yang dibenarkan dengan kod kebenaran — satu ID setiap baris.")}>
-              <textarea className="input min-h-[96px] font-mono text-xs" value={v.creative.auth_items.join("\n")}
-                onChange={(e) => setK({ auth_items: e.target.value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean).slice(0, LIMITS.posts) })}
-                placeholder="7400000000000000000" aria-label={t("ID siaran")} />
-              <p className="text-[11px] text-muted-fg">{t("{n}/{m} siaran", { n: v.creative.auth_items.length, m: LIMITS.posts })}</p>
+              <textarea className="input min-h-[96px] font-mono text-xs" value={authShown}
+                onChange={(e) => { setAuthText(e.target.value); setK({ auth_items: parseAuth(e.target.value).valid }); }}
+                placeholder="7400000000000000000" aria-label={t("ID siaran")} aria-invalid={authBad.length > 0} />
+              {authBad.length > 0 && <p className="text-xs font-semibold text-danger" role="alert">{t("ID siaran mesti nombor sahaja: {ids}", { ids: authBad.slice(0, 5).join(", ") })}</p>}
+              <p className={`text-[11px] ${v.creative.auth_items.length > LIMITS.posts ? "font-semibold text-danger" : "text-muted-fg"}`}>{t("{n}/{m} siaran", { n: v.creative.auth_items.length, m: LIMITS.posts })}</p>
             </Card>
           ) : (
             <>

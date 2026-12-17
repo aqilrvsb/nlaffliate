@@ -225,7 +225,7 @@ function NumInput({ value, onChange, placeholder, disabled, label }: {
   );
 }
 
-function Modal({ title, sub, onClose, footer, wide, children }: {
+export function Modal({ title, sub, onClose, footer, wide, children }: {
   title: string; sub?: ReactNode; onClose: () => void; footer?: ReactNode; wide?: boolean; children: ReactNode;
 }) {
   const t = useT();
@@ -451,7 +451,7 @@ function VideoPicker({ adv, max, initial, onDone, onClose }: {
     const my = ++seq.current;
     setBusy(true); setErr("");
     try {
-      const qs = new URLSearchParams({ advertiser_id: adv, part: "videos", page: String(pg), sort });
+      const qs = new URLSearchParams({ advertiser_id: adv, part: tab === "library" ? "library" : "videos", page: String(pg), sort });
       if (kw) qs.set("keyword", kw);
       const d = await getJson<{ videos: WizVideoRow[]; has_more: boolean }>(`${API}?${qs}`);
       if (my !== seq.current) return;
@@ -461,7 +461,7 @@ function VideoPicker({ adv, max, initial, onDone, onClose }: {
       if (my === seq.current) setErr(e?.message ? tx(e.message) : t("Gagal memuatkan data."));
     }
     if (my === seq.current) setBusy(false);
-  }, [adv, sort, kw, t, tx]);
+  }, [adv, sort, kw, tab, t, tx]);
   useEffect(() => { void load(1); }, [load]);
   const toggle = (v: WizVideoRow) => setSel((s) => (s.some((x) => x.video_id === v.video_id)
     ? s.filter((x) => x.video_id !== v.video_id)
@@ -475,30 +475,30 @@ function VideoPicker({ adv, max, initial, onDone, onClose }: {
       </>}>
       <div className="mb-3 flex gap-1 border-b border-line">
         {([["tiktok", "Pustaka Kreatif TikTok"], ["library", "Pustaka Video"]] as const).map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setTab(k)}
+          <button key={k} type="button" onClick={() => { if (tab !== k) { setRows([]); setMore(false); setTab(k); } }}
             className={`-mb-px border-b-2 px-3 py-2 text-xs font-semibold ${tab === k ? "border-primary text-primary" : "border-transparent text-muted-fg hover:text-ink"}`}>{t(l)}</button>
         ))}
       </div>
-      {tab === "library" ? (
-        <div className="py-10 text-center text-xs text-muted-fg">
-          <Film className="mx-auto mb-2 h-6 w-6" aria-hidden="true" />
-          {t("Pustaka Video belum mempunyai video. Video yang dimuat naik ke akaun iklan muncul di Pustaka Kreatif TikTok.")}
-        </div>
-      ) : (
+      {(
         <>
           <div className="mb-3 flex flex-wrap gap-2">
             <form className="relative min-w-[180px] flex-1" onSubmit={(e) => { e.preventDefault(); setKw(q.trim()); }}>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
               <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Cari nama video")} aria-label={t("Cari nama video")} />
             </form>
-            <select className="input !w-auto" value={sort} onChange={(e) => setSort(e.target.value as "CREATE_TIME" | "MODIFY_TIME")} aria-label={t("Susun")}>
+            {tab === "tiktok" && <select className="input !w-auto" value={sort} onChange={(e) => setSort(e.target.value as "CREATE_TIME" | "MODIFY_TIME")} aria-label={t("Susun")}>
               <option value="CREATE_TIME">{t("Terbaru dicipta")}</option>
               <option value="MODIFY_TIME">{t("Terbaru diubah")}</option>
-            </select>
+            </select>}
           </div>
           {err && <p className="mb-2 rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{err}</p>}
           {!rows.length && busy ? <Loading /> : !rows.length && !err ? (
-            <p className="py-8 text-center text-xs text-muted-fg">{t("Tiada video dalam akaun iklan ini.")}</p>
+            tab === "library" ? (
+              <div className="py-8 text-center text-xs text-muted-fg">
+                <Film className="mx-auto mb-2 h-6 w-6" aria-hidden="true" />
+                {t("Belum ada video Pustaka Video dalam akaun iklan ini. Tolak video ke akaun iklan ini di Aset → Pustaka Video.")}
+              </div>
+            ) : <p className="py-8 text-center text-xs text-muted-fg">{t("Tiada video dalam akaun iklan ini.")}</p>
           ) : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {rows.map((v) => {
@@ -661,7 +661,7 @@ function TemplatesModal({ kind, onLoad, onClose }: { kind: "full" | "targeting";
                 <span className="block text-[11px] text-muted-fg">{[x.created_by_name, dmy(x.created_at)].filter(Boolean).join(" · ")}</span>
               </span>
               <button type="button" className="btn !py-1 text-xs" onClick={() => { onLoad(x); onClose(); }}>{t("Guna")}</button>
-              <button type="button" className="btn-ghost !p-1.5" disabled={busy === x.id} onClick={() => void del(x.id, x.name)} aria-label={t("Padam")}>
+              <button type="button" className="btn-ghost !p-1.5" disabled={busy === x.id} onClick={() => void del(x.id, x.name)} aria-label={t("Padam")} title={t("Padam")}>
                 {busy === x.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
               </button>
             </li>

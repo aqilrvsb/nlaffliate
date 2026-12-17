@@ -6,6 +6,7 @@ import { newRequestId } from "@/lib/adsCreate";
 import { readManual } from "@/lib/adsCampaigns";
 import { readAdRaw, readAdgroupRaw } from "@/lib/adsManual";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
+import { libraryForAdvertiser } from "@/lib/adsVideos";
 import { LOCAL_RX, accountTz, localToDate, utcString } from "@/lib/adsSession";
 import { type MinBudget, dailyBudgetError, lifetimeBudgetError, minDailyBudget, scheduleDays } from "@/lib/adsBudgetMin";
 import {
@@ -247,13 +248,35 @@ const demoMusic = (): WizMusicRow[] => [
   { music_id: "DEMO-MUSIC-2", name: "Soft Morning", author: "TikTok Library", duration: 45, cover: null },
 ];
 
-export type LookupPart = "regions" | "languages" | "interests" | "posts" | "videos" | "images" | "music";
+export type LookupPart = "regions" | "languages" | "interests" | "posts" | "videos" | "images" | "music" | "library";
 
 /** One picker page. q: identity (posts), cursor/page, keyword, objective (regions). */
 export async function wizardLookup(bid: number, adv: string, part: LookupPart, q: Record<string, string>): Promise<any> {
   const { demo } = await ownAccount(bid, adv);
   const page = Math.max(1, Math.min(200, Number(q.page) || 1));
   const kw = (q.keyword ?? "").trim().slice(0, 100);
+  if (part === "library") {
+    // Aset → Pustaka Video: our videos already pushed to this ad account (TikTok video IDs from the Push Log).
+    const lib = await libraryForAdvertiser(bid, adv);
+    const info = new Map<string, any>();
+    if (!demo && lib.length) {
+      try {
+        const token = await liveToken(bid);
+        const d = await withTtContext(bid, "ui", 20_000, () => ttFetch("/file/video/ad/info/", {
+          token, bigIntSafe: true, query: { advertiser_id: adv, video_ids: lib.slice(0, 60).map((v) => v.video_id) },
+        }));
+        for (const v of listOf(d, "list")) info.set(str(v?.video_id), v);
+      } catch { /* posters are optional — the list still works */ }
+    }
+    const videos: WizVideoRow[] = lib.map((r) => {
+      const v = info.get(r.video_id);
+      return {
+        video_id: r.video_id, name: r.name, poster: httpsOrNull(v?.video_cover_url) ?? httpsOrNull(v?.poster_url),
+        duration: Number(v?.duration) ? Math.round(Number(v.duration)) : null, width: Number(v?.width) || null, height: Number(v?.height) || null, created: r.at,
+      };
+    }).filter((v) => !kw || v.name.toLowerCase().includes(kw.toLowerCase()));
+    return { videos, has_more: false };
+  }
   if (demo) {
     if (part === "regions") return { regions: DEMO_REGIONS };
     if (part === "languages") return { languages: DEMO_LANGS };

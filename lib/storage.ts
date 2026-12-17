@@ -7,6 +7,11 @@ import { createClient } from "@supabase/supabase-js";
 
 const BUCKET = "uploads";
 
+/** Server-side Storage client (service role) for other buckets, e.g. the private `ad-videos`. */
+export function storageAdmin() {
+  return admin();
+}
+
 function admin() {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;

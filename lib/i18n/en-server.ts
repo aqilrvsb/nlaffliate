@@ -252,6 +252,7 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Permintaan kemas kini iklan tidak sah \(medan tidak dibenarkan dalam mod patch: (.+)\)\. Tiada apa dihantar\.$/, "Invalid ad update request (fields not allowed in patch mode: $1). Nothing was sent."],
   // Cipta kempen: minimum ad group daily budget (lib/adsTtamCreate.ts)
   [/^Bajet minimum TikTok ialah (.+) sehari\.$/, "TikTok's minimum budget is $1 a day."],
+  [/^Muat naik gagal \(HTTP (\d+)\)$/, "Upload failed (HTTP $1)"],
   [/^Bajet sepanjang hayat minimum TikTok untuk (\d+) hari ialah (.+) \((.+) × (\d+)\)\.$/, "TikTok's minimum lifetime budget for $1 days is $2 ($3 × $4)."],
   // Auto Rules: Copy & Rebuild protection days (lib/adsRuleEngine.ts)
   [/^Hari perlindungan Salin & Bina Semula sehingga (\S+)\.$/, "Copy & Rebuild protection days until $1."],

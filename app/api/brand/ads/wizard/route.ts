@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const ADV_RX = /^(\d{5,25}|DEMO-\d+)$/;
-const PARTS: LookupPart[] = ["regions", "languages", "interests", "posts", "videos", "images", "music"];
+const PARTS: LookupPart[] = ["regions", "languages", "interests", "posts", "videos", "images", "music", "library"];
 const NO_CHAIN = { campaign_id: null, adgroup_id: null, ad_id: null, cta_id: null, covers: {}, rehearsal: true };
 
 /**

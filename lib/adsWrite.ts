@@ -204,7 +204,10 @@ const RETRY_WAIT_MS = 3000;
 
 /** Keys that must never be stored or echoed. */
 const SECRET_KEY = /token|secret|password|auth_code|sign/i;
+/** A signed URL's credential (e.g. Storage ?token=) — the URL is kept for the record, the token is not. */
+const SIGNED_QS = /([?&](?:token|signature|sig|x-amz-signature|x-amz-credential)=)[^&#\s]+/gi;
 const clean = (v: unknown): unknown => {
+  if (typeof v === "string") return v.replace(SIGNED_QS, "$1***");
   if (Array.isArray(v)) return v.map(clean);
   if (v && typeof v === "object")
     return Object.fromEntries(Object.entries(v).filter(([k]) => !SECRET_KEY.test(k)).map(([k, x]) => [k, clean(x)]));

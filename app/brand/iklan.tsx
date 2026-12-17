@@ -370,7 +370,6 @@ const NEXT: Record<string, { phase: string; text: string; alt?: { label: string;
   "ads-log": { phase: "P3", text: "Log pelaksanaan peraturan, tugasan salin dan tugasan cipta TTAM." },
   "ads-templates": { phase: "P3", text: "Simpan tetapan iklan sebagai templat untuk diguna semula." },
   "ads-labels": { phase: "P3", text: "Label untuk mengumpul akaun iklan dan kempen." },
-  "asset-videos": { phase: "P4", text: "Pustaka video, dan hantar video ke akaun iklan." },
   "asset-copy": { phase: "P4", text: "Salin bahan (video, identiti) antara akaun iklan." },
   "asset-binding": { phase: "P4", text: "Ikat akaun iklan kepada Business Center." },
   "asset-pixel": { phase: "P4", text: "Urus Pixel Business Center dan kongsikan dengan akaun iklan." },

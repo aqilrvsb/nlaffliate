@@ -453,14 +453,13 @@ export default function BrandShell({
             <p className="hidden text-xs text-muted-fg sm:block">
               <span className="pv inline-block">{ctx.name} · {ctx.staff_id}</span> · {PAGE_DESC[active.key] ? t(PAGE_DESC[active.key]) : t("Data automatik dari TikTok Marketing API & TikTok Shop")}
             </p>
-            {PAGE_DESC[active.key] && <p className="truncate text-xs text-muted-fg sm:hidden">{t(PAGE_DESC[active.key])}</p>}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <NotifBell />
             <PrivacyToggle label={t("Kaburkan nama brand & akaun (untuk screenshot)")} />
             <LangToggle />
             {demo && (
-              <span className="chip shrink-0 bg-amber-100 text-amber-800">
+              <span className="chip hidden shrink-0 bg-amber-100 text-amber-800 sm:inline-flex">
                 <FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}
               </span>
             )}
@@ -469,6 +468,7 @@ export default function BrandShell({
 
         <SyncProgressProvider>
         <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-8">
+          {PAGE_DESC[active.key] && <p className="-mb-1 text-xs text-muted-fg sm:hidden">{t(PAGE_DESC[active.key])}</p>}
           {mk && (
             <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
               {inline(

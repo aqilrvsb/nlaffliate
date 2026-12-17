@@ -1635,7 +1635,7 @@ export function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
           <span className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-amber-800 underline">{open ? t("Tutup") : t("Lihat")}
             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" /></span>
         </button>
-        {!open && <button type="button" className="btn-ghost !py-1 text-xs" onClick={hide}>{t("Faham, sembunyikan")}</button>}
+        {!open && <button type="button" className="btn-ghost hidden !py-1 text-xs sm:inline-flex" onClick={hide}>{t("Faham, sembunyikan")}</button>}
       </div>
       {open && <>
       <ul className="space-y-2">

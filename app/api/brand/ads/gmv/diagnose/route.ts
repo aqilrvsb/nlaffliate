@@ -5,7 +5,7 @@ import { runDiagnosis } from "@/lib/adsDiagnose";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Run Iklan GMV → "Kenapa tak spend?" for one campaign (lib/adsDiagnose.ts). Read only: stored

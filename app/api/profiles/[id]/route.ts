@@ -3,6 +3,9 @@ import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { handleFromUrl } from "@/lib/tiktok";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 /**
  * A link is editable by its owner, or by an admin acting on their behalf.
  * Scoping the SQL by owner (rather than trusting the id alone) keeps one

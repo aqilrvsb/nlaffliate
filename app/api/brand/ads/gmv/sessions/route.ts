@@ -6,7 +6,7 @@ import { listSessions } from "@/lib/adsSession";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Run Iklan GMV → "Boost" of one Product campaign: its active max delivery / creative boost

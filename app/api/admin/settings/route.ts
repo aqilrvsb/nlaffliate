@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { getSetting, setSetting, getGrsaiConfig, AI_PROVIDERS } from "@/lib/settings";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 export async function GET() {
   const user = await getSession();
   if (!user || user.role !== "admin")

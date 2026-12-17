@@ -5,7 +5,7 @@ import { smartReviewInfo } from "@/lib/adsSmart";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /** Why TikTok rejected a Smart+ ad (read only). ?advertiser_id=…&ad_id=…&lang=ms|en */
 export async function GET(req: Request) {

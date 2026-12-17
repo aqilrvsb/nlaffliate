@@ -3,6 +3,9 @@ import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { completeIfReady } from "@/lib/status";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 /**
  * Marketer updates a live belonging to one of their affiliates.
  *   - ads_budget: the ad budget for this live

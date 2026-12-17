@@ -5,7 +5,7 @@ import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 15;
+export const maxDuration = 60;
 
 /** First-sync progress of the signed-in brand (Sambungan bars + the "sedang tarik sejarah" banner). */
 export async function GET() {

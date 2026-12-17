@@ -3,6 +3,9 @@ import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { readiness } from "@/lib/status";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 /** Explicitly move a live from Pending Post to Done Post. */
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   const user = await getSession();

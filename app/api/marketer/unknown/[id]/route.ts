@@ -4,6 +4,9 @@ import { getSession } from "@/lib/session";
 import { completeIfReady } from "@/lib/status";
 import { inhouseProfile } from "@/lib/inhouse";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

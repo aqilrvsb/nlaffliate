@@ -12,7 +12,7 @@ import type { TFn } from "@/lib/i18n";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Phase 2 — TikTok Shop (Seller Center) analytics, read ONLY from the tables

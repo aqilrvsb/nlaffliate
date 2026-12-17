@@ -5,7 +5,7 @@ import { syncChangelog } from "@/lib/adsChangelog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 45;
+export const maxDuration = 60;
 
 /**
  * Run Iklan GMV opened → bring TikTok's change log up to date (lib/adsChangelog.ts): changes made

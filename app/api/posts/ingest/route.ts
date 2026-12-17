@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 /**
  * Machine-to-machine ingest: PeningLab pushes a finished video here and
  * assigns it to an affiliate. Shows up in that affiliate's Pending Post.

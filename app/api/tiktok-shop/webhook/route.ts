@@ -4,7 +4,7 @@ import { verifyShopWebhook } from "@/lib/tiktokShop";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 10;
+export const maxDuration = 60;
 
 /**
  * TikTok Shop webhook — register exactly

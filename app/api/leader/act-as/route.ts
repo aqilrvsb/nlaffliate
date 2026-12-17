@@ -3,6 +3,9 @@ import { cookies } from "next/headers";
 import db from "@/lib/db";
 import { getRealSession, ACT_AS } from "@/lib/session";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

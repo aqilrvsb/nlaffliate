@@ -5,7 +5,7 @@ import { loadGmvDetail } from "@/lib/adsGmvDetail";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /** Run Iklan GMV → "Butiran" of one campaign: videos, products, LIVE rooms (stored data, no TikTok calls). */
 export async function GET(req: Request) {

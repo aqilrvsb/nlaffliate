@@ -10,7 +10,7 @@ import type { TFn } from "@/lib/i18n";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Brand v2 tabs. Reads ONLY the TikTok-synced tables written by

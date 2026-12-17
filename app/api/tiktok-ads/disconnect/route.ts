@@ -7,7 +7,7 @@ import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * "Putuskan": revoke the token at TikTok (best-effort) and DELETE every row

@@ -9,7 +9,7 @@ import { saveCover } from "@/lib/videoCovers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 20;
+export const maxDuration = 60;
 
 /**
  * GET ?id=<TikTok post id> — a playable preview of one of the brand's videos, from TikTok's

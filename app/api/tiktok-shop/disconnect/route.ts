@@ -3,6 +3,9 @@ import { getBrandContext } from "@/lib/brand";
 import { purgeShopAll } from "@/lib/tiktokShopSync";
 import { serverT } from "@/lib/i18nServer";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

@@ -4,6 +4,9 @@ import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { ACT_AS_BRAND } from "@/lib/brand";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

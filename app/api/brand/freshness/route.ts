@@ -6,7 +6,7 @@ import { FAILS_TO_ALERT } from "@/lib/syncHealth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 15;
+export const maxDuration = 60;
 
 export type FreshSource = {
   source: "gmvmax" | "shop";

@@ -7,7 +7,7 @@ import { adsWriteMode, brandAdsControl, killSwitchOn, scopeOk, type Platform } f
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Sambungan → "Kawalan iklan": the brand's own switches for ads writes, one per platform

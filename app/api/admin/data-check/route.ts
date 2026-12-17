@@ -4,6 +4,9 @@ import { getRealSession } from "@/lib/session";
 import { openAlertCount } from "@/lib/syncHealth";
 import { limitAlerts } from "@/lib/apiUsage";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

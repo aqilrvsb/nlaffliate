@@ -6,7 +6,7 @@ import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const PENDING_APPROVAL = "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.";
 

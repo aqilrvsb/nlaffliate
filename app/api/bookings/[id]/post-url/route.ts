@@ -3,6 +3,9 @@ import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { readiness } from "@/lib/status";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 /** Save / update the posted-video link for a live. */
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   const user = await getSession();

@@ -12,7 +12,7 @@ import { livePacing } from "@/lib/livePacing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Brand LIVE room data — ONLY from the TikTok-synced tables. No manual table

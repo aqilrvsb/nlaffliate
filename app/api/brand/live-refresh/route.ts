@@ -7,7 +7,7 @@ import { dropBrandCache } from "@/lib/brandCache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * LIVE Sekarang "Muat semula" (and its 60 s auto-refresh): pull this brand's

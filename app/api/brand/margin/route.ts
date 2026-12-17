@@ -4,6 +4,9 @@ import { getBrandContext } from "@/lib/brand";
 import { getMargin } from "@/lib/marginStore";
 import { MY_FEES } from "@/lib/margin";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

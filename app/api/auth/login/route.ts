@@ -4,6 +4,9 @@ import db from "@/lib/db";
 import { createSession } from "@/lib/session";
 import { normaliseStaffId } from "@/lib/staff";
 
+// lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
+export const maxDuration = 60;
+
 /**
  * Login by Staff ID (MNL-/AFL-/HQNL). Every account has one, so this is the
  * only way in — there is no email fallback.

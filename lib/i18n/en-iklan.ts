@@ -288,4 +288,5 @@ export const EN_IKLAN: Record<string, string> = {
   "Dikecualikan": "Excluded",
   "ID Akaun Iklan": "Ad Account ID",
   "{n} dilangkau": "{n} skipped",
+  "Jadual kempen": "Schedule",
 };

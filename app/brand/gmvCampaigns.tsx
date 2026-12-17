@@ -738,7 +738,7 @@ function ConfigGrid({ d }: { d: Config }) {
   const rows: [string, string][] = [
     [t("Kedai"), d.store_name || d.store_id || "—"],
     [t("Jenis promosi"), d.type === "PRODUCT" ? t("Produk") : "LIVE"],
-    [t("Jadual"), sched],
+    [t("Jadual kempen"), sched],
     [t("Hari promosi"), promo],
     [t("Bajet harian"), money(d.budget, d.currency)],
     [t("Sasaran ROAS"), d.bid_type === "NO_BID" ? t("Max Delivery") : d.roas_bid == null ? "—" : String(d.roas_bid)],

@@ -7,7 +7,7 @@ import { writeGate } from "@/lib/adsWrite";
 import { decideAccess } from "@/lib/adsAccess";
 import { createWizardJob, runJob } from "@/lib/adsBatch";
 import { newRequestId } from "@/lib/adsCreate";
-import { planWizard, wizardContext, wizardLookup, wizStepRequest, type LookupPart } from "@/lib/adsWizard";
+import { planWizard, startRequest, wizardContext, wizardLookup, wizStepRequest, type LookupPart } from "@/lib/adsWizard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -128,6 +128,10 @@ export async function POST(req: Request) {
     for (const s of plan.steps) {
       const r = await wizStepRequest(bid, plan, s.step, NO_CHAIN, false);
       requests.push({ step: s.step, kind: s.kind, name: r.name, path: r.path, body: r.body, note: s.note ? t(s.note) : null });
+    }
+    if (plan.value.campaign.enable) {
+      const r = startRequest(plan);
+      requests.push({ step: r.step, kind: r.kind, name: t(r.name), path: r.path, body: r.body, note: t("Dihantar selepas semua langkah di atas berjaya.") });
     }
     return NextResponse.json({
       after: plan.after, warnings, access: { decision: access.decision, reason: access.reason }, gate,

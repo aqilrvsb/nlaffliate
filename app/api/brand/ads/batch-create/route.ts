@@ -6,7 +6,7 @@ import { serverT, serverText } from "@/lib/i18nServer";
 import { writeGate } from "@/lib/adsWrite";
 import { decideAccess } from "@/lib/adsAccess";
 import { createBatchWizardJob, runJob } from "@/lib/adsBatch";
-import { wizStepRequest, type WizChain } from "@/lib/adsWizard";
+import { startRequest, wizStepRequest, type WizChain } from "@/lib/adsWizard";
 import { assetStepRequest, matchAccounts, planBatch, type BatchAccountIn } from "@/lib/adsBatchCreate";
 
 export const runtime = "nodejs";
@@ -84,11 +84,15 @@ export async function POST(req: Request) {
         const r = await wizStepRequest(bid, plan, s.step, NO_CHAIN, false);
         requests.push({ step: s.step, name: r.name, path: r.path, body: r.body, note: s.note ? t(s.note) : null });
       }
+      if (plan.value.campaign.enable) {
+        const r = startRequest(plan);
+        requests.push({ step: r.step, name: t(r.name), path: r.path, body: r.body, note: t("Dihantar selepas semua langkah di atas berjaya.") });
+      }
       const k = plan.value.creative;
       copies.push({
         copy: c.copy, advertiser_id: c.adv, advertiser_name: c.adv_name, name: plan.value.campaign.name, adgroup: plan.value.adgroup.name,
         identity: k.identity_name || k.identity_id, posts: k.posts.length + k.auth_items.length, videos: k.videos.length, carousels: k.carousels.length,
-        locations: plan.value.adgroup.locations.length, requests,
+        locations: plan.value.adgroup.locations, requests,
       });
     }
     const assets = [];

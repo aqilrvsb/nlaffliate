@@ -1153,4 +1153,5 @@ export const EN_IKLAN: Record<string, string> = {
   "Batch Cipta yang sudah dihantar tidak boleh dibatalkan.": "A submitted Batch Create can't be cancelled.",
   "Kempen salinan ini sudah dipadam selepas langkah yang gagal — cipta semula dari Batch Cipta.": "This copy's campaign was already deleted after the failed step — create it again from Batch Create.",
   "Video ini belum disalin ke akaun iklan ini — langkah salinan video perlu berjaya dahulu.": "This video hasn't been copied into this ad account yet — the video copy step must succeed first.",
+  "Dihantar selepas semua langkah di atas berjaya.": "Sent after every step above succeeds.",
 };

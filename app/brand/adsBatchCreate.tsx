@@ -28,7 +28,7 @@ export const emptySel = (primary: string): BatchSel => ({ picked: primary ? [pri
 type Req = { step: string; name: string; path: string; body: unknown; note: string | null };
 type CopyRow = {
   copy: number; advertiser_id: string; advertiser_name: string; name: string; adgroup: string; identity: string;
-  posts: number; videos: number; carousels: number; locations: number; requests: Req[];
+  posts: number; videos: number; carousels: number; locations: string[]; requests: Req[];
 };
 type AssetRow = { advertiser_id: string; advertiser_name: string; kind: "video" | "image"; name: string; path: string; body: unknown; library: boolean };
 type Preview = { gate: Gate; access: AccessInfo; warnings: string[]; currency: string; copies: CopyRow[]; assets: AssetRow[]; items: number };
@@ -161,7 +161,7 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
               <li key={a.id}>
                 <label className={`flex items-center gap-3 px-3 py-2 text-sm ${other ? "opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
                   <input type="checkbox" checked={on} disabled={isP || other || (!on && sel.picked.length >= BATCH_MAX.accounts)} onChange={() => toggle(a.id)} />
-                  <span className="min-w-0 flex-1 truncate text-ink">{acctLabel(a)}</span>
+                  <span className="min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">{acctLabel(a)}</span>
                   {isP && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">{t("Utama")}</span>}
                   <span className="text-xs text-muted-fg">{a.currency || "MYR"}</span>
                 </label>
@@ -187,7 +187,7 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
             return (
               <div key={id} className="rounded-xl border border-line bg-white p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-ink">{acc ? acctLabel(acc) : id}</span>
+                  <span className="min-w-0 flex-1 basis-full text-sm font-bold text-ink [overflow-wrap:anywhere] sm:basis-auto">{acc ? acctLabel(acc) : id}</span>
                   {id === primary && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">{t("Utama")}</span>}
                   <span className="text-xs text-muted-fg">{t("Salinan")}</span>
                   <Stepper value={copies} min={1} max={BATCH_MAX.copies} onChange={(x) => setSel((s) => ({ ...s, copies: { ...s.copies, [id]: x } }))} />
@@ -283,11 +283,16 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
 }
 
 /** Step 6 — Sahkan: every copy's exact requests, then one task. */
-export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAgain, onSaveTemplate }: {
+export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAgain, onSaveTemplate, regionName }: {
   v: WizValue; sel: BatchSel; cleanup: boolean; setCleanup: (b: boolean) => void;
   onBack: () => void; onDone: (d: boolean) => void; onAgain: () => void; onSaveTemplate: () => void;
+  regionName: (id: string) => string;
 }) {
   const t = useT();
+  const regionsText = (ids: string[]) => {
+    const names = ids.map(regionName);
+    return names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  };
   const tx = useText();
   const gateText = useGateText();
   const [pv, setPv] = useState<Preview | null>(null);
@@ -331,14 +336,15 @@ export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAg
           {[...groups.entries()].map(([k, items]) => {
             const ok = items.filter((i) => i.status === "success").length;
             const bad = items.filter((i) => i.status === "failed").length;
+            const skip = items.filter((i) => i.status === "skipped").length;
             const run = items.some((i) => i.status === "pending" || i.status === "processing");
             const title = k.startsWith("c") ? names.get(Number(k.slice(1))) ?? items[0].object_name ?? "" : t("Salin video/imej");
             return (
               <div key={k} className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs">
                 {bad ? <XCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden="true" /> : run ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-fg" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />}
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold text-ink">{title}</span>
-                  <span className="block text-muted-fg">{items[0].advertiser_id} · {t("{ok}/{n} langkah", { ok, n: items.length })}{bad ? ` · ${items.find((i) => i.status === "failed")?.error ?? ""}` : ""}</span>
+                  <span className="block font-semibold text-ink [overflow-wrap:anywhere]">{title}</span>
+                  <span className="block text-muted-fg">{items[0].advertiser_id} · {t("{ok}/{n} langkah", { ok, n: items.length })}{skip ? ` · ${t("{n} dilangkau", { n: skip })}` : ""}{bad ? ` · ${items.find((i) => i.status === "failed")?.error ?? ""}` : ""}</span>
                 </span>
               </div>
             );
@@ -386,7 +392,7 @@ export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAg
                       <td className="py-1.5 pr-3 font-semibold text-ink">{c.name}</td>
                       <td className="py-1.5 pr-3 text-ink">{c.identity}</td>
                       <td className="py-1.5 pr-3 text-ink">{t("{p} siaran · {v} video · {c} karusel", { p: c.posts, v: c.videos, c: c.carousels })}</td>
-                      <td className="py-1.5 text-ink">{c.locations}</td>
+                      <td className="py-1.5 text-ink">{regionsText(c.locations)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -1107,6 +1107,16 @@ export function cleanupRequest(plan: WizPlan, campaignId: string) {
   };
 }
 
+/** "Hidupkan selepas dicipta": the last request, sent once every step succeeded (the task's start_new item). */
+export function startRequest(plan: WizPlan) {
+  const smart = plan.value.ad_type === "SMART_PLUS";
+  return {
+    step: "start_new", kind: "campaign" as const, name: "Hidupkan kempen",
+    path: smart ? "/smart_plus/campaign/status/update/" : "/campaign/status/update/",
+    body: { advertiser_id: plan.value.advertiser_id, campaign_ids: [NEW_CAMPAIGN], operation_status: "ENABLE" },
+  };
+}
+
 /** What each step makes (shown on the task's item). */
 export function wizStepAfter(plan: WizPlan, step: string): Record<string, unknown> {
   const v = plan.value;

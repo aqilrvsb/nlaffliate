@@ -270,7 +270,7 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
       const ident = ctx?.identities.find((i) => i.identity_id === identityId && i.identity_type === v.creative.identity_mode);
       base.creative.identity_id = identityId;
       base.creative.identity_bc_id = ident?.bc_id ?? null;
-      base.creative.identity_name = ident ? (ident.username ? `${ident.name} (@${ident.username})` : ident.name) : base.creative.identity_name;
+      base.creative.identity_name = ident ? ident.username || ident.name : base.creative.identity_name;
       if (pixelId) base.adgroup.pixel_id = pixelId;
       if (pageId) base.creative.page_id = pageId;
       if (appId) {

@@ -946,6 +946,12 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   }
   function again() {
     setDone(null); setPv(null); setIssues([]); setStep(0); setBdone(false);
+    if (batch) {
+      // Batch Cipta starts from a blank form: re-using the last batch's accounts, copies and videos risks duplicate ads
+      // ("Simpan sebagai templat" is the way to re-use settings).
+      setBsel(emptySel(adv)); setBmatch(null);
+      if (ctx) { setV(rebase(null, adv, { ...ctx, rid: { campaign: newRid(), adgroup: newRid() } }, t)); return; }
+    }
     setV((o2) => (o2 ? { ...o2, rid: { campaign: newRid(), adgroup: newRid() }, campaign: { ...o2.campaign, name: `${t(OBJ[o2.objective].label)} ${ddmm()}` } } : o2));
   }
   function loadTemplate(x: Tpl) {
@@ -1697,7 +1703,8 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       )}
       {batch && step === 5 && v && ctx && (
         <BatchConfirm v={v} sel={bsel} cleanup={v.cleanup} setCleanup={(b) => setTop({ cleanup: b })} onBack={() => go(4)}
-          onDone={setBdone} onAgain={again} onSaveTemplate={() => setPicker("save-full")} />
+          onDone={setBdone} onAgain={again} onSaveTemplate={() => setPicker("save-full")}
+          regionName={(id) => regions?.rows.find((r) => r.id === id)?.name ?? id} />
       )}
       {step === 4 && !batch && v && ctx && (
         done ? (

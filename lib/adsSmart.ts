@@ -240,6 +240,8 @@ export async function reportBy(token: string, adv: string, level: "campaign" | "
 
 export const hash = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
 export { identityOf, listOf };
+/** Smart+ ad group parser (Peraturan Auto TTAM reads ad groups account-wide). */
+export const parseSmartAdgroup = parseAdgroup;
 const DEMO_CAMPAIGNS = [
   { obj: "LEAD_GENERATION", name: "Leads — Borang Daftar Ejen Disember", budget: 120, status: "ENABLE" },
   { obj: "TRAFFIC", name: "Traffic — Laman Promosi Hujung Tahun", budget: null, status: "ENABLE" },

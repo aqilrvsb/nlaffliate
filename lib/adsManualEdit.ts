@@ -52,7 +52,8 @@ const AG_WATCH = [
   "brand_safety_type", "category_exclusion_ids", "vertical_sensitivity_id", "deep_funnel_optimization_status", "operation_status",
 ];
 
-export function adgroupUpdate(adv: string, raw: Record<string, any>, cbo: boolean, newName: string): { body: Record<string, unknown>; expect: Expect } {
+export function adgroupUpdate(adv: string, raw: Record<string, any>, cbo: boolean, newName: string,
+  bid?: { field: "bid_price" | "conversion_bid_price"; value: number }): { body: Record<string, unknown>; expect: Expect } {
   if (has(raw.saved_audience_id))
     throw new Error("Ad group ini guna Saved Audience — tukar nama di sini boleh menukar sasarannya, jadi ia tidak dibuat.");
   if (has(raw.search_keywords))
@@ -81,10 +82,13 @@ export function adgroupUpdate(adv: string, raw: Record<string, any>, cbo: boolea
     for (const k of ["deep_funnel_optimization_status", "deep_funnel_event_source", "deep_funnel_event_source_id", "deep_funnel_optimization_event"])
       if (has(raw[k])) body[k] = raw[k];
   }
+  // Bid change (Auto Rules): only the bid field moves; everything else goes back as it is.
+  if (bid) body[bid.field] = bid.value;
   const keep: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(body)) if (k !== "advertiser_id" && k !== "adgroup_id" && k !== "adgroup_name") keep[k] = v;
-  for (const k of AG_WATCH) if (!(k in keep)) keep[k] = raw[k] ?? null;
-  return { body, expect: { set: { adgroup_name: newName }, keep } };
+  for (const [k, v] of Object.entries(body))
+    if (k !== "advertiser_id" && k !== "adgroup_id" && k !== "adgroup_name" && k !== bid?.field) keep[k] = v;
+  for (const k of AG_WATCH) if (!(k in keep) && k !== bid?.field) keep[k] = raw[k] ?? null;
+  return { body, expect: { set: { adgroup_name: newName, ...(bid ? { [bid.field]: bid.value } : {}) }, keep } };
 }
 
 /* ── Ad ─────────────────────────────────────────────────────────── */

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSetting } from "@/lib/settings";
 import { runDueRules } from "@/lib/adsRuleEngine";
+import { hasDueTtRules, runDueTtRules } from "@/lib/ttRuleEngine";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,8 +19,12 @@ async function handle(req: Request) {
     (s): s is string => !!s && s.length >= 16
   );
   if (!given || !expected.includes(given)) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-  const rules = await runDueRules(48_000);
-  return NextResponse.json({ ok: true, rules });
+  // GMV Max rules, then Iklan TTAM rules (lib/ttRuleEngine.ts) in the time left.
+  const t0 = Date.now();
+  const tt = await hasDueTtRules().catch(() => false);
+  const rules = await runDueRules(tt ? 30_000 : 48_000);
+  const ads = tt ? await runDueTtRules(Math.max(15_000, 48_000 - (Date.now() - t0))) : [];
+  return NextResponse.json({ ok: true, rules, ads });
 }
 
 export const GET = handle;

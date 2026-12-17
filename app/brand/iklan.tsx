@@ -364,7 +364,6 @@ export function ScopeEmpty({ stores = true }: { stores?: boolean }) {
 /* ── Pages of a later phase ─────────────────────────────────────── */
 
 const NEXT: Record<string, { phase: string; text: string; alt?: { label: string; tab: string } }> = {
-  "ads-rules": { phase: "P3", text: "Peraturan automatik untuk kempen, kumpulan iklan dan iklan TTAM." },
   "ads-templates": { phase: "P3", text: "Simpan tetapan iklan sebagai templat untuk diguna semula." },
   "ads-labels": { phase: "P3", text: "Label untuk mengumpul akaun iklan dan kempen." },
   "asset-copy": { phase: "P4", text: "Salin bahan (video, identiti) antara akaun iklan." },

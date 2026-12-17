@@ -51,7 +51,7 @@ async function post<T = any>(body: unknown): Promise<T> {
   return j as T;
 }
 /** "2026-12-17 14:05:09.123+00" → "17/12 22:05" (MYT). */
-function myt(ts: string | null | undefined): string {
+export function myt(ts: string | null | undefined): string {
   if (!ts) return "—";
   // Postgres timestamptz text: "2026-12-17 14:05:09.123456+00" → ISO the browser can parse.
   const d = new Date(ts.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1").replace(/([+-]\d{2})$/, "$1:00"));
@@ -60,13 +60,13 @@ function myt(ts: string | null | undefined): string {
   const g = (k: string) => p.find((x) => x.type === k)?.value ?? "";
   return `${g("day")}/${g("month")} ${g("hour")}:${g("minute")}`;
 }
-const fmtNum = (v: unknown) => {
+export const fmtNum = (v: unknown) => {
   if (v == null || v === "") return "—";
   const n = Number(v);
   return Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(v);
 };
 
-function Dialog({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
+export function Dialog({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
   const t = useT();
   useEscClose(onClose);
   return (
@@ -131,9 +131,9 @@ function ModeBanners({ mode, write, gmv, goTab }: { mode: Mode; write: WriteMode
 
 type TodayResp = { counts: Record<string, number>; hours: { k: string; success: number; failed: number; skipped: number; pending: number }[] };
 
-function TodayCard({ reloadKey }: { reloadKey: number }) {
+export function TodayCard({ reloadKey, api = API }: { reloadKey: number; api?: string }) {
   const t = useT();
-  const { data } = useJson<TodayResp>(`${API}?view=today&k=${reloadKey}`);
+  const { data } = useJson<TodayResp>(`${api}?view=today&k=${reloadKey}`);
   const c = data?.counts ?? {};
   const pending = c.pending_approval ?? 0;
   const tiles: { k: string; label: string; v: number; tone: string }[] = [
@@ -191,7 +191,7 @@ export function GmvRulesTab({ goTab }: { goTab: (k: string) => void }) {
   return edit ? <RuleEditor key={edit} edit={edit} goTab={goTab} /> : <RuleList goTab={goTab} />;
 }
 
-function useNav() {
+export function useNav() {
   const router = useRouter();
   const params = useSearchParams();
   return useCallback((set: Record<string, string | null>) => {
@@ -403,7 +403,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
   );
 }
 
-function IconBtn({ label, onClick, children, danger }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean }) {
+export function IconBtn({ label, onClick, children, danger }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean }) {
   return (
     <button type="button" title={label} aria-label={label} onClick={onClick}
       className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-slate-100 ${danger ? "text-red-700" : "text-muted-fg hover:text-ink"}`}>
@@ -1259,7 +1259,7 @@ const RESULT_TONE: Record<string, string> = {
 };
 const RESULT_LABEL = Object.fromEntries(RULE_RESULTS.map((r) => [r.key, r.label])) as Record<string, string>;
 
-function ResultChip({ r }: { r: string }) {
+export function ResultChip({ r }: { r: string }) {
   const t = useT();
   return <span className={`chip ${RESULT_TONE[r] ?? "bg-slate-100 text-slate-700"}`}>{t(RESULT_LABEL[r] ?? r)}</span>;
 }

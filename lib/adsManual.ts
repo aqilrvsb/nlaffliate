@@ -37,7 +37,8 @@ import {
  */
 
 export type ManualLevel = "adgroup" | "ad";
-export type ManualAction = "status" | "budget" | "rename" | "ad_edit" | "appeal";
+/** "bid" is used by Auto Rules only (not offered by the Ads → Campaigns action route). */
+export type ManualAction = "status" | "budget" | "rename" | "ad_edit" | "appeal" | "bid";
 export const MANUAL_LEVELS: ManualLevel[] = ["adgroup", "ad"];
 export const MANUAL_ACTIONS: ManualAction[] = ["status", "budget", "rename", "ad_edit", "appeal"];
 
@@ -423,6 +424,27 @@ export async function planManualAction(bid: number, adv: string, level: ManualLe
     return { before: { budget: cur, ...m }, after: { budget: nb, ...m }, warnings, path: "/adgroup/budget/update/",
       body: { advertiser_id: adv, scheduled_budget: [{ adgroup_id: id, scheduled_budget: nb }] }, ...base };
   }
+  if (action === "bid") {
+    if (s.level !== "adgroup") throw new Error("Bida hanya ada di peringkat ad group.");
+    const raw = s.raw;
+    if (!raw) throw new Error("Objek tidak dijumpai dalam akaun iklan brand ini.");
+    if (str(raw.bid_type) !== "BID_TYPE_CUSTOM") throw new Error("Ad group ini guna bida automatik — tiada bida untuk diubah.");
+    if (!s.campaign) throw new Error("Kempen ad group ini tidak dapat dibaca — cuba lagi sebentar.");
+    // The bid follows the billing event: oCPM bids sit in conversion_bid_price, CPC / CPM / CPV bids in bid_price.
+    const field: "bid_price" | "conversion_bid_price" = pos(raw.conversion_bid_price) != null ? "conversion_bid_price" : "bid_price";
+    const cur = pos(raw[field]);
+    if (cur == null) throw new Error("Ad group ini tiada bida untuk diubah.");
+    const v = Number(value?.bid);
+    if (!(v > 0)) throw new Error("Bida mesti lebih daripada 0.");
+    const nb = Math.round(v * 100) / 100;
+    if (Math.abs(nb - cur) < 0.005) throw new Error("Bida sama seperti sekarang.");
+    const { body, expect } = adgroupUpdate(adv, raw, !!s.campaign.cbo, name, { field, value: nb });
+    if (nb > cur * 1.5 || nb < cur * 0.5) warnings.push("Perubahan bida yang besar boleh mengganggu fasa pembelajaran iklan.");
+    warnings.push("TikTok menggantikan seluruh tetapan ad group pada setiap kemas kini — semua tetapan semasa dihantar semula tanpa berubah; hanya bida ditukar.");
+    warnings.push("Selepas dihantar, ad group dibaca semula untuk memastikan tiada tetapan lain berubah.");
+    return { before: { [field]: cur }, after: { [field]: nb }, warnings, path: "/adgroup/update/", body, expect, ...base };
+  }
+
   if (action === "rename") {
     const raw = s.raw;
     if (!raw) throw new Error("Objek tidak dijumpai dalam akaun iklan brand ini.");

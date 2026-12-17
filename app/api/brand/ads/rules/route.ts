@@ -134,7 +134,7 @@ export async function GET(req: Request) {
                 e.executed_at::text AS executed_at, e.decided_name, e.decided_at::text AS decided_at, e.audit_id, e.proposal_id,
                 COUNT(*) OVER () AS total
            FROM ads_rule_executions e
-          WHERE e.brand_user_id = ?
+          WHERE e.brand_user_id = ? AND e.engine = 'gmv_max'
             AND (?::bigint IS NULL OR e.rule_id = ?::bigint)
             AND (?::text = '' OR e.advertiser_id = ?::text)
             AND (?::text = '' OR e.scope = ?::text)
@@ -153,7 +153,7 @@ export async function GET(req: Request) {
         /^\d{4}-\d{2}-\d{2}$/.test(q("to")) ? q("to") : "", /^\d{4}-\d{2}-\d{2}$/.test(q("to")) ? q("to") : "1970-01-01",
         (page - 1) * 50
       );
-    const rules = await db.prepare("SELECT id, name FROM ads_rules WHERE brand_user_id = ? ORDER BY name").all<{ id: number; name: string }>(bid);
+    const rules = await db.prepare("SELECT id, name FROM ads_rules WHERE brand_user_id = ? AND engine = 'gmv_max' ORDER BY name").all<{ id: number; name: string }>(bid);
     return ok({
       rows: rows.map(({ total: _t, ...r }) => ({ ...r, id: Number(r.id), reason: serverText(r.reason), error: serverText(r.error) })),
       total: Number(rows[0]?.total ?? 0), page, rules: rules.map((r) => ({ id: Number(r.id), name: r.name })),
@@ -165,7 +165,7 @@ export async function GET(req: Request) {
     const counts = await db
       .prepare(
         `SELECT result, COUNT(*)::int AS n FROM ads_rule_executions
-          WHERE brand_user_id = ? AND executed_at >= (?::date)::timestamp AT TIME ZONE 'Asia/Kuala_Lumpur' GROUP BY result`
+          WHERE brand_user_id = ? AND engine = 'gmv_max' AND executed_at >= (?::date)::timestamp AT TIME ZONE 'Asia/Kuala_Lumpur' GROUP BY result`
       )
       .all<{ result: string; n: number }>(bid, day);
     const hours = await db
@@ -173,7 +173,7 @@ export async function GET(req: Request) {
         `SELECT to_char(date_trunc('hour', executed_at AT TIME ZONE 'Asia/Kuala_Lumpur'), 'YYYY-MM-DD HH24') AS k,
                 COUNT(*) FILTER (WHERE result = 'success')::int AS success, COUNT(*) FILTER (WHERE result = 'failed')::int AS failed,
                 COUNT(*) FILTER (WHERE result = 'skipped')::int AS skipped, COUNT(*) FILTER (WHERE result IN ('pending_approval', 'expired', 'rejected'))::int AS pending
-           FROM ads_rule_executions WHERE brand_user_id = ? AND executed_at > now() - interval '24 hours' GROUP BY 1 ORDER BY 1`
+           FROM ads_rule_executions WHERE brand_user_id = ? AND engine = 'gmv_max' AND executed_at > now() - interval '24 hours' GROUP BY 1 ORDER BY 1`
       )
       .all(bid);
     const days = await db
@@ -181,7 +181,7 @@ export async function GET(req: Request) {
         `SELECT ((executed_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date)::text AS k,
                 COUNT(*) FILTER (WHERE result = 'success')::int AS success, COUNT(*) FILTER (WHERE result = 'failed')::int AS failed,
                 COUNT(*) FILTER (WHERE result = 'skipped')::int AS skipped, COUNT(*) FILTER (WHERE result IN ('pending_approval', 'expired', 'rejected'))::int AS pending
-           FROM ads_rule_executions WHERE brand_user_id = ? AND executed_at > now() - interval '15 days' GROUP BY 1 ORDER BY 1`
+           FROM ads_rule_executions WHERE brand_user_id = ? AND engine = 'gmv_max' AND executed_at > now() - interval '15 days' GROUP BY 1 ORDER BY 1`
       )
       .all(bid);
     return ok({ counts: Object.fromEntries(counts.map((c) => [c.result, c.n])), hours, days });

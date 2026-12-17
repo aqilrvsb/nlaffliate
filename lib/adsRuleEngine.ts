@@ -52,7 +52,7 @@ export function toRule(r: any): RuleRow {
 }
 
 export async function loadRule(bid: number, id: number): Promise<RuleRow | null> {
-  const r = await db.prepare(`SELECT ${RULE_COLS} FROM ads_rules WHERE id = ? AND brand_user_id = ?`).get<any>(id, bid);
+  const r = await db.prepare(`SELECT ${RULE_COLS} FROM ads_rules WHERE id = ? AND brand_user_id = ? AND engine = 'gmv_max'`).get<any>(id, bid);
   return r ? toRule(r) : null;
 }
 
@@ -527,7 +527,7 @@ async function skipReason(r: RuleRow, o: Obj, acted: Map<string, number>): Promi
   const other = await db
     .prepare(
       `SELECT 1 AS x FROM ads_rule_executions e JOIN ads_rules o ON o.id = e.rule_id
-        WHERE e.brand_user_id = ? AND e.rule_id <> ? AND o.priority > ? AND e.result IN ('success', 'pending_approval')
+        WHERE e.brand_user_id = ? AND e.engine = 'gmv_max' AND e.rule_id <> ? AND o.priority > ? AND e.result IN ('success', 'pending_approval')
           AND e.executed_at > now() - interval '5 minutes'
           AND ((? IN ('campaign', 'live_room') AND e.scope IN ('campaign', 'live_room') AND e.campaign_id = ?)
             OR (e.scope = ? AND e.campaign_id = ? AND e.object_id = ?))
@@ -763,7 +763,7 @@ export async function runDueRules(budgetMs: number): Promise<{ id: number; statu
   const claimed = await db
     .prepare(
       `UPDATE ads_rules SET runner_until = now() + interval '3 minutes'
-        WHERE id IN (SELECT id FROM ads_rules WHERE enabled AND next_run_at <= now() AND (runner_until IS NULL OR runner_until < now())
+        WHERE id IN (SELECT id FROM ads_rules WHERE engine = 'gmv_max' AND enabled AND next_run_at <= now() AND (runner_until IS NULL OR runner_until < now())
                       ORDER BY next_run_at LIMIT 20 FOR UPDATE SKIP LOCKED)
         RETURNING ${RULE_COLS}`
     )
@@ -801,7 +801,7 @@ async function pending(bid: number, ids: number[]): Promise<PendRow[]> {
       `SELECT e.id, e.rule_id, e.rule_name, e.advertiser_id, e.campaign_id, e.object_name, e.action_code, e.proposal_id,
               p.action AS p_action, p.value AS p_value, p.status AS p_status
          FROM ads_rule_executions e LEFT JOIN ads_proposals p ON p.id = e.proposal_id
-        WHERE e.brand_user_id = ? AND e.id = ANY(?::bigint[]) AND e.result = 'pending_approval'`
+        WHERE e.brand_user_id = ? AND e.engine = 'gmv_max' AND e.id = ANY(?::bigint[]) AND e.result = 'pending_approval'`
     )
     .all<PendRow>(bid, ids);
 }

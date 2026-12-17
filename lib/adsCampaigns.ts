@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
-import { adsWriteMode, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
+import { adsWriteMode, adsWriteModeFor, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
 import {
   NO_SCOPE, ZERO, addDays, cacheGet, cachePut, demoAll, demoMetric, getConn, hash, lastChanges, mytToday, nOrNull, pages,
   parseCampaignRaw, planSmartAction, reportBy, smartAccounts, smartState, str, verifySmart,
@@ -176,7 +176,7 @@ export async function loadAdsCampaigns(bid: number, advIds: string[], fresh = fa
   }
   const changes = await lastChanges(bid);
   for (const c of campaigns) c.last_change = changes.get(c.campaign_id) ?? null;
-  return { demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
+  return { demo, mode: adsWriteModeFor(bid), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
 }
 
 /* ── One campaign, fresh (the "before" of a change) ─────────────── */

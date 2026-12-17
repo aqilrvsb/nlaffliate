@@ -1,5 +1,5 @@
 import db from "@/lib/db";
-import { adsWriteMode } from "@/lib/adsWrite";
+import { adsWriteModeFor } from "@/lib/adsWrite";
 import { NO_COUNTS, type ProtCounts } from "@/lib/roiProtectionRules";
 
 /**
@@ -38,7 +38,7 @@ const plusDays = (day: string, n: number) => {
 /** Status of audit rows that count in this mode: real writes when live, rehearsals otherwise (demo is always a rehearsal). */
 export async function protectionMode(bid: number): Promise<{ status: "ok" | "dry_run"; rehearsal: boolean }> {
   const c = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
-  const rehearsal = !!c?.demo || adsWriteMode() !== "live";
+  const rehearsal = !!c?.demo || adsWriteModeFor(bid) !== "live";
   return { status: rehearsal ? "dry_run" : "ok", rehearsal };
 }
 

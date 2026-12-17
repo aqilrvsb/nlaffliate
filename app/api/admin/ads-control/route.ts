@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { setSetting } from "@/lib/settings";
-import { adsWriteMode, killSwitchOn } from "@/lib/adsWrite";
+import { adsWriteMode, killSwitchOn, liveBrands } from "@/lib/adsWrite";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -47,7 +47,7 @@ export async function GET() {
     )
     .all<Record<string, unknown>>();
   const rows = audit.map((r) => ({ ...r, before: parsed(r.before), after: parsed(r.after) }));
-  return NextResponse.json({ mode: adsWriteMode(), kill: await killSwitchOn(), brands, audit: rows });
+  return NextResponse.json({ mode: adsWriteMode(), live_brands: liveBrands(), kill: await killSwitchOn(), brands, audit: rows });
 }
 
 export async function POST(req: Request) {
@@ -56,5 +56,5 @@ export async function POST(req: Request) {
   const b = await req.json().catch(() => null);
   if (typeof b?.kill !== "boolean") return NextResponse.json({ error: "Bad request." }, { status: 400 });
   await setSetting("ads_kill_switch", b.kill ? "on" : "off");
-  return NextResponse.json({ mode: adsWriteMode(), kill: await killSwitchOn() });
+  return NextResponse.json({ mode: adsWriteMode(), live_brands: liveBrands(), kill: await killSwitchOn() });
 }

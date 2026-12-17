@@ -1,5 +1,5 @@
 import db from "@/lib/db";
-import { adsWriteMode, runWrite, type Actor, type WriteMode } from "@/lib/adsWrite";
+import { adsWriteModeFor, runWrite, type Actor, type WriteMode } from "@/lib/adsWrite";
 import { campaignState, planGmvAction, verifyCampaign, type CampaignState, type GmvAction } from "@/lib/adsGmv";
 import { listSessions, type BoostSession } from "@/lib/adsSession";
 import { brandLinks, dropCampaignCache } from "@/lib/adsControl";
@@ -578,7 +578,7 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
     return { runId: null, status: "skipped", objects: 0, matched: 0, actions: 0, error: null };
   }
   const mode = await rulesMode(bid);
-  const wmode: WriteMode = adsWriteMode();
+  const wmode: WriteMode = adsWriteModeFor(bid);
   const run = await db
     .prepare(`INSERT INTO ads_rule_runs (brand_user_id, rule_id, kind, status, rules_mode, write_mode) VALUES (?, ?, 'tick', 'running', ?, ?) RETURNING id`)
     .get<{ id: number }>(bid, rule.id, mode, wmode);
@@ -852,7 +852,7 @@ export async function approve(bid: number, ids: number[], me: Actor): Promise<{ 
         const v = obj<any>(e.p_value) ?? {};
         const plan = await planCopy(bid, e.advertiser_id, e.campaign_id, String(v.new_name ?? ""));
         const job = await createCopyJob(bid, me, e.advertiser_id, plan, Number(v.protect_days ?? 3));
-        await decide("success", { after: { job_id: job, new_name: v.new_name }, mode: adsWriteMode() === "live" ? "live" : "dry_run" });
+        await decide("success", { after: { job_id: job, new_name: v.new_name }, mode: adsWriteModeFor(bid) === "live" ? "live" : "dry_run" });
         out.push({ id: e.id, result: "success", message: null });
         continue;
       }

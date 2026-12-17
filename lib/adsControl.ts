@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 import { TikTokError, decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
-import { adsWriteMode, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
+import { adsWriteMode, adsWriteModeFor, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
 import { protectionDays } from "@/lib/roiProtection";
 import { NO_COUNTS, protectionStatus, type ProtStatus } from "@/lib/roiProtectionRules";
 
@@ -455,7 +455,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     .filter((c) => links.some((l) => l.advertiser_id === c.advertiser_id))
     .sort((a, b) => b.d7.spend - a.d7.spend || order(a) - order(b) || a.name.localeCompare(b.name));
   return {
-    demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today,
+    demo, mode: adsWriteModeFor(bid), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today,
     no_rate: demo ? [] : noRate.map((r) => r.currency),
   };
 }

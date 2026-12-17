@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
-import { adsWriteMode, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
+import { adsWriteMode, adsWriteModeFor, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
 import { brandLinks } from "@/lib/adsControl";
 
 /**
@@ -416,7 +416,7 @@ export async function loadSmartControl(bid: number): Promise<SpPayload> {
   for (const c of campaigns) c.last_change = changes.get(c.campaign_id) ?? null;
   const order = (c: SpCampaign) => (c.status === "ENABLE" ? 0 : 1);
   campaigns.sort((x, y) => y.d7.spend - x.d7.spend || order(x) - order(y) || x.name.localeCompare(y.name));
-  return { demo, mode: adsWriteMode(), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
+  return { demo, mode: adsWriteModeFor(bid), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today };
 }
 
 /** Ad groups (with metrics) and ads (with creatives + review state) of one campaign. */

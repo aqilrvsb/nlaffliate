@@ -7,7 +7,9 @@ import { withTtContext } from "@/lib/ttLimit";
  * THE one place an ads WRITE can happen (Run Iklan GMV / Run Iklan Smart+).
  *
  *  - Mode: env ADS_WRITE_MODE = off | dry_run | live. Unset or unknown = dry_run, so nothing reaches
- *    TikTok until someone deliberately sets "live" on the server.
+ *    TikTok until someone deliberately sets "live" on the server. "live" applies ONLY to the brands listed in
+ *    env ADS_WRITE_LIVE_BRANDS (comma-separated brand user ids, e.g. "129"); every other brand — and every brand
+ *    when the list is empty — stays dry_run (adsWriteModeFor). Demo brands are always dry_run.
  *      off      every write is refused (audited as "blocked");
  *      dry_run  the whole flow runs (checks, confirm, the exact request) and is written to the audit
  *               log as "dry_run" — no call to TikTok;
@@ -29,6 +31,19 @@ export type WriteMode = "off" | "dry_run" | "live";
 export function adsWriteMode(): WriteMode {
   const v = String(process.env.ADS_WRITE_MODE ?? "").trim().toLowerCase();
   return v === "live" ? "live" : v === "off" ? "off" : "dry_run";
+}
+
+/** Brands allowed to write for real when ADS_WRITE_MODE=live (env ADS_WRITE_LIVE_BRANDS="129,130"). Empty = none. */
+export function liveBrands(): number[] {
+  return String(process.env.ADS_WRITE_LIVE_BRANDS ?? "")
+    .split(/[\s,]+/).map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
+}
+
+/** The write mode for one brand: "live" only when the server is live AND the brand is on the live list. */
+export function adsWriteModeFor(bid: number): WriteMode {
+  const m = adsWriteMode();
+  if (m !== "live") return m;
+  return liveBrands().includes(Number(bid)) ? "live" : "dry_run";
 }
 
 export async function killSwitchOn(): Promise<boolean> {
@@ -131,7 +146,7 @@ export type Gate = {
 
 /** Everything that must be true before a write (shown in the UI as the lock reason). */
 export async function writeGate(bid: number, platform: Platform): Promise<Gate> {
-  const mode = adsWriteMode();
+  const mode = adsWriteModeFor(bid);
   const conn = await db
     .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean }>(bid);

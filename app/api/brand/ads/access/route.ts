@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { MARKETER_ADS_ACCESS, getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
-import { adsWriteMode, brandAdsControl } from "@/lib/adsWrite";
+import { adsWriteModeFor, brandAdsControl } from "@/lib/adsWrite";
 import { grantByStaffId, listGrants, revokeGrant, saveGuardrails } from "@/lib/adsAccess";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
          VALUES (?, ?, ?, ?, 'gmv_max', 'access', ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?, 'ok')`
       )
       .run(bid, me.id, me.name, role, (after as any)?.user_id ?? (before as any)?.user_id ?? null,
-        (after as any)?.name ?? (before as any)?.name ?? null, action, JSON.stringify(before ?? null), JSON.stringify(after ?? null), adsWriteMode());
+        (after as any)?.name ?? (before as any)?.name ?? null, action, JSON.stringify(before ?? null), JSON.stringify(after ?? null), adsWriteModeFor(bid));
 
   if (op === "grant") {
     if (!MARKETER_ADS_ACCESS) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 403 });

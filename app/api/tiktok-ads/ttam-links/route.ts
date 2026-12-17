@@ -5,7 +5,7 @@ import { getRealSession } from "@/lib/session";
 import { setTtamLinks, ttamCandidates } from "@/lib/adsAccounts";
 import { syncBrand } from "@/lib/tiktokSync";
 import { flushApiCalls } from "@/lib/ttLimit";
-import { adsWriteMode } from "@/lib/adsWrite";
+import { adsWriteModeFor } from "@/lib/adsWrite";
 import { serverT, serverText } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -56,7 +56,7 @@ export async function POST(req: Request) {
         `INSERT INTO ads_write_audit (brand_user_id, actor_user_id, actor_name, actor_role, platform, action, before, after, mode, status)
          VALUES (?, ?, ?, ?, 'smart_plus', 'ttam_link', ?::text::jsonb, ?::text::jsonb, ?, 'ok')`
       )
-      .run(bid, me.id, me.name, ctx.viaAdmin ? "admin" : me.role, JSON.stringify({ linked: before }), JSON.stringify({ linked: after }), adsWriteMode());
+      .run(bid, me.id, me.name, ctx.viaAdmin ? "admin" : me.role, JSON.stringify({ linked: before }), JSON.stringify({ linked: after }), adsWriteModeFor(bid));
   }
 
   // First sync for the newly ticked accounts now (read only), so the TTAM tabs fill at once.

@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
-import { adsWriteMode, type Actor } from "@/lib/adsWrite";
+import { adsWriteModeFor, type Actor } from "@/lib/adsWrite";
 import { brandLinks } from "@/lib/adsControl";
 import { localParts } from "@/lib/roiProtection";
 import { RuleError, cleanRule, importCode, smartGenerate, SCOPE_MAX_CAMPAIGNS, type RuleInput } from "@/lib/adsRules";
@@ -95,7 +95,7 @@ export async function GET(req: Request) {
 
   if (view === "mode") {
     const ctl = await db.prepare("SELECT gmv_enabled FROM brand_ads_control WHERE brand_user_id = ?").get<{ gmv_enabled: boolean }>(bid).catch(() => null);
-    return ok({ mode: await rulesMode(bid), write_mode: adsWriteMode(), gmv_enabled: !!ctl?.gmv_enabled, webhook: await webhookInfo(bid) });
+    return ok({ mode: await rulesMode(bid), write_mode: adsWriteModeFor(bid), gmv_enabled: !!ctl?.gmv_enabled, webhook: await webhookInfo(bid) });
   }
 
   if (view === "rule") {
@@ -200,7 +200,7 @@ export async function GET(req: Request) {
   const ctl = await db.prepare("SELECT gmv_enabled FROM brand_ads_control WHERE brand_user_id = ?").get<{ gmv_enabled: boolean }>(bid).catch(() => null);
   return ok({
     rules: rows.map((r) => ({ ...toRule(r), exec7: Number(r.exec7), pending: Number(r.pending) })),
-    mode: await rulesMode(bid), write_mode: adsWriteMode(), gmv_enabled: !!ctl?.gmv_enabled, webhook: await webhookInfo(bid),
+    mode: await rulesMode(bid), write_mode: adsWriteModeFor(bid), gmv_enabled: !!ctl?.gmv_enabled, webhook: await webhookInfo(bid),
   });
 }
 
@@ -327,7 +327,7 @@ export async function POST(req: Request) {
           `INSERT INTO ads_write_audit (brand_user_id, actor_user_id, actor_name, actor_role, platform, action, before, after, mode, status)
            VALUES (?, ?, ?, ?, 'gmv_max', 'rules_mode', ?::text::jsonb, ?::text::jsonb, ?, 'ok')`
         )
-        .run(bid, me.id, me.name, actor.role, JSON.stringify({ rules_mode: before }), JSON.stringify({ rules_mode: mode }), adsWriteMode());
+        .run(bid, me.id, me.name, actor.role, JSON.stringify({ rules_mode: before }), JSON.stringify({ rules_mode: mode }), adsWriteModeFor(bid));
       return ok({ mode });
     }
 

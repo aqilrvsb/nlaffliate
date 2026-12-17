@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
-import { adsWriteMode, brandAdsControl, killSwitchOn, scopeOk, type Platform } from "@/lib/adsWrite";
+import { adsWriteModeFor, brandAdsControl, killSwitchOn, scopeOk, type Platform } from "@/lib/adsWrite";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ async function state(bid: number) {
   const smart = conn ? await scopeOk(bid, "smart_plus") : null;
   return {
     gmv_enabled: c.gmv_enabled, smart_enabled: c.smart_enabled,
-    mode: adsWriteMode(), kill: await killSwitchOn(),
+    mode: adsWriteModeFor(bid), kill: await killSwitchOn(),
     connected: !!conn, demo: !!conn?.demo,
     scope: { gmv_max: gmv?.ok ?? false, smart_plus: smart?.ok ?? false },
     // Why a switch is locked: nothing linked yet (no_account) vs the token's scope (scope).
@@ -69,6 +69,6 @@ export async function POST(req: Request) {
        VALUES (?, ?, ?, ?, ?, 'control_toggle', ?::text::jsonb, ?::text::jsonb, ?, 'ok')`
     )
     .run(bid, me.id, me.name, ctx.viaAdmin ? "admin" : me.role, platform,
-      JSON.stringify({ enabled: was }), JSON.stringify({ enabled: b.enabled }), adsWriteMode());
+      JSON.stringify({ enabled: was }), JSON.stringify({ enabled: b.enabled }), adsWriteModeFor(bid));
   return NextResponse.json(await state(bid), { headers: { "Cache-Control": "no-store" } });
 }

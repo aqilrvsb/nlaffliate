@@ -22,7 +22,7 @@ type Audit = {
   object_id: string | null; object_name: string | null; action: string; before: unknown; after: unknown;
   mode: string; status: string; response_code: number | null; response_message: string | null; request_id: string | null;
 };
-type Data = { mode: "off" | "dry_run" | "live"; kill: boolean; brands: Brand[]; audit: Audit[] };
+type Data = { mode: "off" | "dry_run" | "live"; live_brands?: number[]; kill: boolean; brands: Brand[]; audit: Audit[] };
 
 const STATUS: Record<string, [string, string]> = {
   dry_run: ["Ujian", "bg-amber-100 text-amber-800"], ok: ["Berjaya", "bg-emerald-100 text-emerald-700"],
@@ -104,7 +104,13 @@ export default function AdsControlTab() {
         {err && <p className="text-sm text-danger">{err}</p>}
         {d.mode === "live" ? (
           <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-900">
-            <Zap className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />Mod pelayan: <b>live</b> — tindakan yang disahkan dihantar ke TikTok.
+            <Zap className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              Mod pelayan: <b>live</b> — hanya untuk brand dalam env ADS_WRITE_LIVE_BRANDS:{" "}
+              <b>{d.live_brands?.length
+                ? d.live_brands.map((id) => d.brands.find((b) => Number(b.brand_user_id) === id)?.name ?? `#${id}`).join(", ")
+                : "tiada"}</b>. Brand lain kekal mod ujian (direkod sahaja).
+            </span>
           </p>
         ) : (
           <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">

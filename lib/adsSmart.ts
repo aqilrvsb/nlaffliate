@@ -293,7 +293,7 @@ function demoTrees(adv: string, idx: number, today: string): DemoTree[] {
             tiktok_item_id: null, video_id: `DEMO-V-${aid}-${k}`, images: [], identity,
           })),
           texts: a === 1
-            ? ["Ramai tak tahu cara ni boleh jimat sampai 40% setiap bulan 👀", "Tengok sampai habis — ramai pelanggan kami dah cuba!"]
+            ? ["Ramai tak tahu cara ni boleh jimat sampai 40% setiap bulan!", "Tengok sampai habis — ramai pelanggan kami dah cuba!"]
             : ["Promosi hujung tahun: harga istimewa untuk 100 orang terawal."],
           ctas: lead ? [] : p.obj === "VIDEO_VIEWS" ? ["WATCH_NOW"] : p.obj === "ENGAGEMENT" ? ["VIEW_PROFILE"] : ["LEARN_MORE", "SHOP_NOW"],
           cta_dynamic: lead, identity,

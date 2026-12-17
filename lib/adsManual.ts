@@ -153,7 +153,7 @@ function demoTree(c: AdsCampaign): { adgroups: SpAdgroup[]; ads: SpAd[] } {
         ad_id: aid, adgroup_id: g.adgroup_id, campaign_id: c.campaign_id, name, status,
         secondary_status: rejected ? "AD_STATUS_AUDIT_DENY" : "AD_STATUS_DELIVERY_OK", review: rejected ? "rejected" : "approved",
         creatives: [{ material_id: aid, status, format: "SINGLE_VIDEO", label: name, tiktok_item_id: null, video_id: `DEMO-V-${aid}`, images: [], identity }],
-        texts: [a === 1 ? "Ramai tak tahu cara ni boleh jimat sampai 40% setiap bulan 👀" : "Harga istimewa untuk 100 orang terawal — tengok sampai habis!"],
+        texts: [a === 1 ? "Ramai tak tahu cara ni boleh jimat sampai 40% setiap bulan!" : "Harga istimewa untuk 100 orang terawal — tengok sampai habis!"],
         ctas: lead ? [] : [c.objective === "VIDEO_VIEWS" ? "WATCH_NOW" : a === 1 ? "LEARN_MORE" : "SHOP_NOW"], cta_dynamic: lead,
         identity, landing: lead ? [] : ["https://www.contoh-kedai.my/promo-hujung-tahun"],
         utm: lead ? [] : [{ key: "utm_source", value: "tiktok" }, { key: "utm_campaign", value: "__CAMPAIGN_NAME__" }],

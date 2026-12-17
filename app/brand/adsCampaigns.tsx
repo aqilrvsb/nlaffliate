@@ -120,6 +120,26 @@ function AccountMulti({ accounts, sel, onChange }: {
 
 /* ── Inline cells ───────────────────────────────────────────────── */
 
+/** TikTok's delivery state under the on/off switch — in words, and hidden when it only repeats "on". */
+const SECONDARY: Record<string, [string, string]> = {
+  CAMPAIGN_STATUS_DISABLE: ["Dijeda", "bg-slate-100 text-slate-700"],
+  CAMPAIGN_STATUS_DELETE: ["Dipadam", "bg-red-100 text-red-800"],
+  CAMPAIGN_STATUS_BUDGET_EXCEED: ["Bajet kempen habis", "bg-amber-100 text-amber-900"],
+  CAMPAIGN_STATUS_ADVERTISER_AUDIT: ["Akaun dalam semakan", "bg-amber-100 text-amber-900"],
+  CAMPAIGN_STATUS_ADVERTISER_AUDIT_DENY: ["Akaun ditolak semakan", "bg-red-100 text-red-800"],
+  CAMPAIGN_STATUS_ADVERTISER_ACCOUNT_INVALID: ["Akaun iklan tidak sah", "bg-red-100 text-red-800"],
+  CAMPAIGN_STATUS_ADVERTISER_ACCOUNT_BALANCE_INSUFFICIENT: ["Baki akaun tidak cukup", "bg-red-100 text-red-800"],
+  CAMPAIGN_STATUS_ADVERTISER_CONTRACT_PENDING: ["Kontrak akaun belum lengkap", "bg-amber-100 text-amber-900"],
+  CAMPAIGN_STATUS_NOT_DELIVERY: ["Tidak ditayang", "bg-amber-100 text-amber-900"],
+};
+function SecondaryChip({ s }: { s: string | null }) {
+  const t = useT();
+  if (!s || s === "CAMPAIGN_STATUS_ENABLE" || s === "ENABLE") return null;
+  const hit = SECONDARY[s];
+  const label = hit ? t(hit[0]) : s.replace(/^CAMPAIGN_STATUS_/, "").toLowerCase().replace(/_/g, " ");
+  return <span className="mt-1 block"><span className={`chip ${hit ? hit[1] : "bg-slate-100 text-slate-700"}`}>{label}</span></span>;
+}
+
 function StatusSwitch({ c, disabled, onClick }: { c: AdsCampaign; disabled: boolean; onClick: () => void }) {
   const t = useT();
   const on = c.status === "ENABLE";
@@ -436,7 +456,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                         <td className="px-3 py-3" title={lockTip}>
                           <StatusSwitch c={c} disabled={!can}
                             onClick={() => act(c, { action: "status", value: { operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" } })} />
-                          {c.secondary_status && c.status === "ENABLE" && <span className="mt-1 block"><StatusChip s={c.secondary_status} /></span>}
+                          {c.status === "ENABLE" && <SecondaryChip s={c.secondary_status} />}
                         </td>
                         <td className="px-3 py-3">
                           <BudgetCell c={c} per={a?.per_myr ?? null} can={can}

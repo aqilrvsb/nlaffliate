@@ -650,4 +650,10 @@ export const EN_IKLAN: Record<string, string> = {
   "Membuang masa tamat kempen perlu kelulusan brand — ia akan dihantar sebagai cadangan.": "Removing a campaign's end time needs the brand's approval — it will be sent as a proposal.",
   "Format iklan ini tidak dapat dibaca dari TikTok — ia tidak dikemas kini (cuba lagi sebentar).": "This ad's format could not be read from TikTok — it was not updated (try again shortly).",
   "Identiti iklan ini tidak dapat dibaca dari TikTok — ia tidak dikemas kini (cuba lagi sebentar).": "This ad's identity could not be read from TikTok — it was not updated (try again shortly).",
+  "Bajet kempen habis": "Campaign budget used up",
+  "Akaun dalam semakan": "Account under review",
+  "Akaun ditolak semakan": "Account review rejected",
+  "Akaun iklan tidak sah": "Ad account invalid",
+  "Baki akaun tidak cukup": "Account balance too low",
+  "Kontrak akaun belum lengkap": "Account contract pending",
 };

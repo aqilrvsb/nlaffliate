@@ -96,6 +96,47 @@ export async function GET(req: Request) {
   }
 
   // ?set=create: what a first TTAM ad needs (account state, identities, Spark posts, pixels, balance reads). READ only.
+  // ?set=metrics&m=a,b,c[&level=campaign|adgroup|ad]: which BASIC auction report metric names TikTok accepts (READ only).
+  // One call for all; on a refusal, chunks of 8, then one by one inside a refused chunk. Values are never returned.
+  if (url.searchParams.get("set") === "metrics") {
+    const ms = [...new Set((url.searchParams.get("m") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9_]{2,60}$/.test(x)))].slice(0, 160);
+    const lv = url.searchParams.get("level");
+    const level = lv === "adgroup" ? "AUCTION_ADGROUP" : lv === "ad" ? "AUCTION_AD" : "AUCTION_CAMPAIGN";
+    const dim = level === "AUCTION_ADGROUP" ? "adgroup_id" : level === "AUCTION_AD" ? "ad_id" : "campaign_id";
+    const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const tryM = async (list: string[]) => {
+      try {
+        await ttFetchMeta("/report/integrated/get/", {
+          token, bigIntSafe: true, timeoutMs: 15_000,
+          query: { advertiser_id: adv, report_type: "BASIC", service_type: "AUCTION", data_level: level, dimensions: [dim], metrics: list, start_date: day, end_date: day, page_size: 1 },
+        });
+        return null;
+      } catch (e: any) {
+        return String(e?.message || e).slice(0, 200);
+      }
+    };
+    const res = await withTtContext(bid, "ui", 55_000, async () => {
+      const bad: Record<string, string> = {};
+      const all = await tryM(ms);
+      if (!all) return { ok: ms, bad, calls: 1 };
+      let calls = 1;
+      const okList: string[] = [];
+      for (let i = 0; i < ms.length; i += 8) {
+        const chunk = ms.slice(i, i + 8);
+        calls++;
+        const err = await tryM(chunk);
+        if (!err) { okList.push(...chunk); continue; }
+        for (const m of chunk) {
+          calls++;
+          const e1 = await tryM([m]);
+          if (e1) bad[m] = e1; else okList.push(m);
+        }
+      }
+      return { ok: okList, bad, calls, first_error: all };
+    });
+    return NextResponse.json({ advertiser_id: adv, level, ...res });
+  }
+
   if (url.searchParams.get("set") === "create") {
     const bc = /^\d{5,25}$/.test(url.searchParams.get("bc") ?? "") ? String(url.searchParams.get("bc")) : null;
     const vals: Record<string, unknown> = {};

@@ -115,7 +115,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
     identity_name: ident.username ? ident.username : ident.name,
     item_id: post.item_id, post_text: post.text.slice(0, 160), start_now: startNow, rid: c.rid,
   } : null;
-  const ready = !!value && name.trim().length > 0 && b > 0;
+  const ready = !!value && name.trim().length > 0 && b > 0 && !(minB && b < minB.amount);
   const edit = () => setPreview(null);
 
   async function doPreview() {
@@ -170,7 +170,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
                 </label>
                 <label className={lab}>
                   {t("Bajet harian ({c})", { c: cur })}
-                  <input className="input min-h-[40px] !py-1.5 text-sm tabular-nums" inputMode="decimal" placeholder="100" value={budget}
+                  <input className="input min-h-[40px] !py-1.5 text-sm tabular-nums" inputMode="decimal" placeholder={minB ? String(minB.amount) : "20"} value={budget}
                     onChange={(e) => setBudget(e.target.value.replace(/[^\d.,]/g, ""))} />
                   <span className="font-normal">{minB
                     ? t("Minimum TikTok: {m} sehari.", { m: money(minB.amount, cur) })

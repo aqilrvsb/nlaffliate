@@ -171,6 +171,10 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
           ))}
         </div>
 
+        {data.accounts.length > 0 && (
+          <ScopeBar stores="linked" busy={range.loading && !!scope} onSearch={(s) => { setScope(s); if (scope) refresh(); }} goTab={goTab} />
+        )}
+
         {!data.accounts.length ? (
           <GmvNoAccount goTab={goTab} />
         ) : !scope ? (

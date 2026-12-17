@@ -8,9 +8,10 @@ import { newRequestId, planCreate, verifyCreate } from "@/lib/adsCreate";
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
  * "Buat asal batch". A job is created only from a human-confirmed preview; its items then run ONE AT A
  * TIME, each re-planned fresh (planGmvAction / planCreate, every guard) and written through runWrite
- * (lib/adsWrite.ts) with the job's batch_id on the audit row. The page drives the run (POST "run",
- * ~20 s per call) so no request is held open; an item is leased while it runs, so two tabs never
- * run the same item.
+ * (lib/adsWrite.ts) with the job's batch_id on the audit row. The open page drives the run (POST "run",
+ * ~20 s per call) and the background worker (/api/cron/ads-batch, every minute while a job is open)
+ * continues it when the page is closed. One runner holds a job at a time (runner_until), so items run
+ * one at a time and in order, whoever runs them.
  */
 
 export type BulkMode = "set" | "inc$" | "dec$" | "inc%" | "dec%";
@@ -24,7 +25,8 @@ type Payload =
   | { kind: "gmv_action"; action: GmvAction; value: any; step?: "pause_source" | "reenable_source" | "pause_new" }
   /** Bulk bar: the value is worked out from the campaign as it is when the item runs (as in the preview). */
   | { kind: "gmv_bulk"; op: BulkOp }
-  | { kind: "gmv_create"; value: any; copyOf?: string; step?: "create_copy" };
+  /** batch_plan: one plan of Batch Create (fails alone; a start time that passed while earlier plans ran = start now). */
+  | { kind: "gmv_create"; value: any; copyOf?: string; step?: "create_copy" | "batch_plan" };
 
 export const MAX_BULK = 50;
 const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
@@ -157,7 +159,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor): Pro
       return { ok, result: { status: r.status, verified: r.verified }, error: ok ? null : r.message || r.status, auditId: r.auditId,
         action, before: plan.before, after: plan.after, warnings: plan.warnings };
     }
-    const plan = await planCreate(bid, p.value, p.copyOf ? { copyOf: p.copyOf } : {});
+    const plan = await planCreate(bid, p.value, { ...(p.copyOf ? { copyOf: p.copyOf } : {}), lateStartOk: p.step === "batch_plan" });
     const r = await runWrite({
       bid, platform: "gmv_max", actor, advertiserId: it.advertiser_id, objectType: "campaign", objectId: "new", objectName: plan.objectName,
       action: "create", before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body,
@@ -205,6 +207,25 @@ export async function runJob(bid: number, jobId: number, actor: Actor, budgetMs 
     .get<JobRow>(jobId, bid);
   if (!job) throw new Error("Tugasan tidak dijumpai.");
   if (job.status === "cancelled" || job.status === "completed" || job.status === "failed" || job.status === "partial") return;
+  // One runner per job (this page, another tab or the background worker): items stay one at a time and in order.
+  const lease = Math.ceil(budgetMs / 1000) + 150;
+  const mine = await db
+    .prepare(
+      `UPDATE ads_batch_jobs SET runner_until = now() + ?::int * interval '1 second'
+        WHERE id = ? AND brand_user_id = ? AND (runner_until IS NULL OR runner_until < now()) RETURNING id`
+    )
+    .get(lease, jobId, bid);
+  if (!mine) return;
+  try {
+    await runJobItems(bid, job, actor, budgetMs);
+  } finally {
+    await db.prepare("UPDATE ads_batch_jobs SET runner_until = NULL WHERE id = ?").run(jobId);
+  }
+}
+
+async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: number) {
+  const jobId = job.id;
+  const isBatch = obj<{ batch?: boolean } | null>(job.config)?.batch === true;
   await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', started_at = COALESCE(started_at, now()) WHERE id = ?").run(jobId);
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
@@ -254,7 +275,8 @@ export async function runJob(bid: number, jobId: number, actor: Actor, budgetMs 
         r.before === undefined ? null : JSON.stringify(r.before), r.after === undefined ? null : JSON.stringify(r.after),
         r.warnings === undefined ? null : JSON.stringify(r.warnings), it.id);
 
-    if (job.kind === "create" && !r.ok && pl.kind === "gmv_create") {
+    // A single create is a chain (create → pause); in Batch Create a failed plan doesn't stop the others.
+    if (job.kind === "create" && !isBatch && !r.ok && pl.kind === "gmv_create") {
       await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'")
         .run("Langkah sebelumnya gagal.", jobId);
     }
@@ -308,6 +330,19 @@ export async function retryJob(bid: number, jobId: number, itemId: number | null
     .prepare(`UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'failed' AND (?::bigint IS NULL OR id = ?::bigint) RETURNING id`)
     .all(jobId, itemId, itemId);
   if (!r.length) throw new Error("Tiada item gagal untuk dicuba semula.");
+  // A create TikTok answered with an error made nothing: retry it with a new request_id (TikTok's idempotency key).
+  // A create whose answer was lost (timeout) keeps its request_id, so the retry can't make a second campaign.
+  const rejected = await db
+    .prepare(
+      `SELECT i.id FROM ads_batch_items i JOIN ads_write_audit a ON a.id = i.audit_id
+        WHERE i.job_id = ? AND i.id = ANY(?::bigint[]) AND i.payload->>'kind' = 'gmv_create'
+          AND a.status = 'error' AND a.response_code IS NOT NULL AND a.response_code <> 0`
+    )
+    .all<{ id: number }>(jobId, `{${r.map((x: any) => Number(x.id)).join(",")}}`);
+  for (const x of rejected)
+    await db
+      .prepare(`UPDATE ads_batch_items SET payload = jsonb_set(payload, '{value,request_id}', to_jsonb(?::text)) WHERE id = ?`)
+      .run(newRequestId(), x.id);
   if (job.kind === "create")
     await db
       .prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ?")
@@ -375,6 +410,51 @@ export async function createCreateJob(bid: number, actor: Actor, adv: string, na
       payload: { kind: "gmv_action", action: "status", value: { operation_status: "DISABLE" }, step: "pause_new" } as Payload,
     });
   return createJob(bid, actor, { platform: "gmv_max", kind: "create", title: name, config: { advertiser_id: adv, pause_after: pauseAfter }, items });
+}
+
+/**
+ * Batch Create: one task, one item per plan, from the confirmed review. Each plan is re-planned fresh when it runs
+ * and goes through runWrite (gate, limiter, audit). A failed plan doesn't stop the others; it can be retried alone.
+ */
+export const MAX_PLANS = 30;
+export async function createBatchCreateJob(bid: number, actor: Actor, adv: string, title: string,
+  plans: { name: string; value: any; after: unknown; warnings: string[] }[]): Promise<number> {
+  return createJob(bid, actor, {
+    platform: "gmv_max", kind: "create", title, config: { advertiser_id: adv, batch: true, plans: plans.length },
+    items: plans.map((p) => ({
+      advertiser_id: adv, object_type: "campaign", object_id: null, object_name: p.name, action: "create",
+      payload: { kind: "gmv_create", value: p.value, step: "batch_plan" } as Payload, before: {}, after: p.after, warnings: p.warnings,
+    })),
+  });
+}
+
+/**
+ * The background worker (cron every minute while a task is open): continues tasks a person confirmed, oldest first,
+ * as the person who confirmed them. A task another runner holds (the page that just made it, another tab) is left
+ * alone; a task younger than 15 s is left to the page that is starting it.
+ */
+export async function runOpenJobs(budgetMs: number): Promise<number[]> {
+  const deadline = Date.now() + budgetMs;
+  const seen: number[] = [];
+  while (Date.now() < deadline - 5_000) {
+    const j = await db
+      .prepare(
+        `SELECT id, brand_user_id, actor_user_id, actor_name, actor_role FROM ads_batch_jobs
+          WHERE status IN ('pending', 'processing') AND created_at < now() - interval '15 seconds'
+            AND (runner_until IS NULL OR runner_until < now()) AND NOT (id = ANY(?::bigint[]))
+          ORDER BY created_at LIMIT 1`
+      )
+      .get<{ id: number; brand_user_id: number; actor_user_id: number | null; actor_name: string | null; actor_role: string | null }>(`{${seen.join(",")}}`);
+    if (!j) break;
+    seen.push(Number(j.id));
+    try {
+      await runJob(Number(j.brand_user_id), Number(j.id),
+        { id: Number(j.actor_user_id ?? 0), name: j.actor_name ?? "", role: j.actor_role ?? "brand" }, Math.max(5_000, deadline - Date.now() - 5_000));
+    } catch {
+      // The next minute's run picks it up again.
+    }
+  }
+  return seen;
 }
 
 export async function createBulkJob(bid: number, actor: Actor, adv: string, items: { campaign_id: string; name: string | null }[], op: BulkOp, title: string): Promise<number> {

@@ -41,7 +41,7 @@ type Range = { start: string; end: string };
 const newRequestId = () => `${Date.now()}${String(Math.floor(Math.random() * 1e5)).padStart(5, "0")}`;
 const MAX_POSTS = 50;
 
-function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+export function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <section className="glass rounded-2xl p-4">
       <h2 className="font-bold text-ink">{title}</h2>
@@ -51,7 +51,7 @@ function Section({ title, hint, children }: { title: string; hint?: ReactNode; c
   );
 }
 
-function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-50 ${on ? "bg-primary" : "bg-slate-300"}`}>
@@ -60,7 +60,7 @@ function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: 
   );
 }
 
-function Choice<K extends string>({ name, value, options, onChange }: {
+export function Choice<K extends string>({ name, value, options, onChange }: {
   name: string; value: K; onChange: (k: K) => void;
   options: { key: K; label: string; hint?: string; disabled?: boolean; icon?: ReactNode }[];
 }) {
@@ -79,7 +79,7 @@ function Choice<K extends string>({ name, value, options, onChange }: {
   );
 }
 
-function Thumb({ src }: { src: string | null }) {
+export function Thumb({ src }: { src: string | null }) {
   const [bad, setBad] = useState(false);
   return src && !bad
     // eslint-disable-next-line @next/next/no-img-element

@@ -242,13 +242,14 @@ export async function shopUsage(bid: number, adv: string, conn: Conn, store: Sto
 const REC_TTL_MS = 6 * 3_600_000;
 const recCache = new Map<string, { at: number; v: Recommend }>();
 
-export async function recommendNew(bid: number, adv: string, conn: Conn, store: StoreOpt, type: CreateType, identityId: string | null, spus: string[]): Promise<Recommend> {
+export async function recommendNew(bid: number, adv: string, conn: Conn, store: StoreOpt, type: CreateType, identityId: string | null, spus: string[], cacheOnly = false): Promise<Recommend> {
   if (type === "LIVE" && !identityId) return null;
   if (conn.demo) return type === "LIVE" ? { roas_bid: 4, budget: 300 } : { roas_bid: 3.5, budget: 200 };
   if (!conn.token) return null;
   const key = [bid, adv, store.store_id, type, identityId ?? "", [...spus].sort().join(",")].join("|");
   const hit = recCache.get(key);
   if (hit && Date.now() - hit.at < REC_TTL_MS) return hit.v;
+  if (cacheOnly) return null;
   try {
     const d = await tt(bid, () => ttFetch("/gmv_max/bid/recommend/", {
       token: conn.token!,
@@ -365,12 +366,32 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 /** A fresh idempotency key: a positive 64-bit integer as a string. */
 export const newRequestId = () => `${Date.now()}${String(Math.floor(Math.random() * 1e5)).padStart(5, "0")}`;
 
+/**
+ * Shared reads while planning many campaigns of one ad account at once (Batch Create's review): the account,
+ * its shops, the shop's identities and the chosen products are read once for every plan, and TikTok's
+ * suggestion is taken only from the cache (no extra call per plan). Each item is still re-planned fresh,
+ * without a memo, when it runs.
+ */
+export type PlanMemo = {
+  adv?: string;
+  got?: ReturnType<typeof createContext>;
+  stores?: Promise<StoreOpt[]>;
+  idents?: Promise<RawIdentity[]>;
+  products: Map<string, ProductOpt>;
+};
+export const newPlanMemo = (): PlanMemo => ({ products: new Map() });
+
 /** Validate the wizard's answers against TikTok's current state and build the create request. Throws Error(message).
  *  opts.copyOf: Copy & Rebuild of that campaign — its own products are still occupied by it (it is paused just
- *  before the create), so "occupied" is accepted for them; TikTok still validates the create itself. */
-export async function planCreate(bid: number, v: any, opts: { copyOf?: string } = {}): Promise<CreatePlan> {
+ *  before the create), so "occupied" is accepted for them; TikTok still validates the create itself.
+ *  opts.memo: Batch Create's review (see PlanMemo).
+ *  opts.lateStartOk: a Batch Create item whose start time passed while earlier plans ran starts now instead. */
+export async function planCreate(bid: number, v: any, opts: { copyOf?: string; memo?: PlanMemo; lateStartOk?: boolean } = {}): Promise<CreatePlan> {
   const adv = String(v?.advertiser_id ?? "");
-  const got = await createContext(bid, adv);
+  const memo = opts.memo;
+  if (memo && memo.adv && memo.adv !== adv) throw new Error("Permintaan tidak sah.");
+  if (memo) memo.adv = adv;
+  const got = await (memo ? (memo.got ??= createContext(bid, adv)) : createContext(bid, adv));
   if (!got) throw new Error("Akaun iklan tidak dijumpai untuk brand ini.");
   const { ctx, conn, link } = got;
   if (ctx.source === "none") throw new Error("Sambung semula akaun iklan TikTok untuk mencipta kempen GMV Max.");
@@ -386,7 +407,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
   if (!(roas > 0)) throw new Error("ROI target mesti lebih daripada 0.");
 
   // Shop: the same store/list entry gives store_id and store_authorized_bc_id.
-  const stores = await listStores(bid, adv, conn, link);
+  const stores = await (memo ? (memo.stores ??= listStores(bid, adv, conn, link)) : listStores(bid, adv, conn, link));
   const store = stores.find((s) => s.store_id === String(v?.store_id ?? ""));
   if (!store) throw new Error("Kedai tidak dijumpai untuk akaun iklan ini.");
   if (store.reason === "not_available") throw new Error("Kedai ini tidak layak untuk GMV Max.");
@@ -400,15 +421,21 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
   const endLocal = typeof v?.end_local === "string" && v.end_local.trim() ? v.end_local.trim() : null;
   if ((startLocal && !LOCAL_RX.test(startLocal)) || (endLocal && !LOCAL_RX.test(endLocal))) throw new Error("Masa tidak sah.");
   if (v?.schedule === "window" && (!startLocal || !endLocal)) throw new Error("Pilih masa mula dan masa tamat untuk tetingkap tetap.");
-  const start = startLocal ? localToDate(startLocal, ctx.tz) : new Date(now);
-  if (startLocal && start.getTime() < now - 5 * 60_000) throw new Error("Masa mula sudah lepas.");
+  let start = startLocal ? localToDate(startLocal, ctx.tz) : new Date(now);
+  let lateStart = false;
+  if (startLocal && start.getTime() < now - 5 * 60_000) {
+    if (!opts.lateStartOk) throw new Error("Masa mula sudah lepas.");
+    start = new Date(now);
+    lateStart = true;
+  }
   if (start.getTime() >= Date.UTC(2028, 0, 1)) throw new Error("Masa mula terlalu jauh.");
   const end = endLocal ? localToDate(endLocal, ctx.tz) : null;
   if (end && (end.getTime() < Math.max(now, start.getTime()) + 60 * 60_000)) throw new Error("Masa tamat mesti sekurang-kurangnya 1 jam selepas masa mula.");
   if (end && end.getTime() >= Date.UTC(2038, 0, 1)) throw new Error("Masa tamat terlalu jauh.");
 
   const warnings: string[] = [];
-  const raw = await rawIdentities(bid, adv, conn, store);
+  if (lateStart) warnings.push("Masa mula sudah lepas semasa pelan ini dijalankan — kempen mula serta-merta.");
+  const raw = await (memo ? (memo.idents ??= rawIdentities(bid, adv, conn, store)) : rawIdentities(bid, adv, conn, store));
   const byId = new Map(raw.map((i) => [String(i.identity_id), i]));
   const ids: string[] = Array.isArray(v?.identity_ids) ? [...new Set<string>(v.identity_ids.map((x: unknown) => String(x)))] : [];
 
@@ -455,7 +482,14 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
       spus = Array.isArray(v?.spus) ? [...new Set<string>(v.spus.map((x: unknown) => String(x)))] : [];
       if (!spus.length) throw new Error("Pilih sekurang-kurangnya satu produk.");
       if (spus.length > 50) throw new Error("Maksimum 50 produk dalam satu kempen.");
-      const found = await productsById(bid, adv, conn, store, spus);
+      let found: Map<string, ProductOpt>;
+      if (memo) {
+        const missing = spus.filter((s) => !memo.products.has(s));
+        if (missing.length) for (const [k, p] of await productsById(bid, adv, conn, store, missing)) memo.products.set(k, p);
+        found = memo.products;
+      } else {
+        found = await productsById(bid, adv, conn, store, spus);
+      }
       const list = spus.map((s) => found.get(s));
       if (list.some((p) => !p)) throw new Error("Produk tidak dijumpai dalam kedai ini.");
       const occ = (p: ProductOpt) => p.reason === "OCCUPIED";
@@ -521,7 +555,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
   after.budget = budget;
   after.roas_bid = roas;
   const sp = localParts(start, ctx.tz);
-  after.start = startLocal ? `${sp.day} ${sp.time}` : "NOW";
+  after.start = startLocal && !lateStart ? `${sp.day} ${sp.time}` : "NOW";
   if (end) { const ep = localParts(end, ctx.tz); after.end_local = `${ep.day} ${ep.time}`; } else after.end_local = "SCHEDULE_FROM_NOW";
 
   // Promotion days (optional): the same rules as editing them on a campaign.
@@ -538,7 +572,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
   const pauseAfter = v?.status_after === "DISABLE";
   after.status_after = pauseAfter ? "DISABLE" : "ENABLE";
 
-  const recommend = await recommendNew(bid, adv, conn, store, type, identityForRec, spus);
+  const recommend = await recommendNew(bid, adv, conn, store, type, identityForRec, spus, !!memo);
   if (recommend?.budget && budget < recommend.budget * 0.5)
     warnings.push("Bajet jauh lebih rendah daripada cadangan TikTok — kempen mungkin lambat belajar.");
   if (recommend?.roas_bid && roas > recommend.roas_bid * 1.5)
@@ -546,10 +580,45 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string } 
   if (pauseAfter)
     warnings.push("TikTok tiada pilihan \"dijeda\" semasa cipta: kempen dicipta dahulu, kemudian dijeda serta-merta oleh langkah kedua tugasan ini. Ia mungkin berbelanja beberapa saat.");
   else
-    warnings.push(startLocal ? "Kempen akan mula pada masa yang dipilih dan terus berbelanja." : "Kempen akan aktif serta-merta selepas disahkan dan mula berbelanja.");
+    warnings.push(startLocal && !lateStart ? "Kempen akan mula pada masa yang dipilih dan terus berbelanja." : "Kempen akan aktif serta-merta selepas disahkan dan mula berbelanja.");
   warnings.push("Kempen baharu perlu masa untuk belajar — elak ubah ROI target dalam 3 hari pertama.");
 
   return { before: {}, after, warnings, path: "/campaign/gmv_max/create/", body, objectName: name, ctx, recommend, pauseAfter };
+}
+
+/**
+ * Batch Create's review: every plan of one ad account and shop, planned with shared reads (PlanMemo). The products
+ * of all plans are read together first (10 per request). Errors are per plan; nothing is written.
+ */
+export async function planCreateMany(bid: number, values: any[]): Promise<{ plan: CreatePlan | null; error: string | null }[]> {
+  const memo = newPlanMemo();
+  const first = values[0];
+  if (first) {
+    try {
+      const adv = String(first.advertiser_id ?? "");
+      memo.adv = adv;
+      const got = await (memo.got = createContext(bid, adv));
+      if (got && got.ctx.source !== "none") {
+        const stores = await (memo.stores = listStores(bid, adv, got.conn, got.link));
+        const store = stores.find((s) => s.store_id === String(first.store_id ?? ""));
+        if (store?.usable && store.bc_id) {
+          const all = [...new Set<string>(values.flatMap((v) => (Array.isArray(v?.spus) ? v.spus.map((x: unknown) => String(x)) : [])))];
+          for (const [k, p] of await productsById(bid, adv, got.conn, store, all)) memo.products.set(k, p);
+        }
+      }
+    } catch {
+      // Each plan below reads (and reports) the failure itself.
+    }
+  }
+  const out: { plan: CreatePlan | null; error: string | null }[] = [];
+  for (const v of values) {
+    try {
+      out.push({ plan: await planCreate(bid, v, { memo }), error: null });
+    } catch (e: any) {
+      out.push({ plan: null, error: String(e?.message || e) });
+    }
+  }
+  return out;
 }
 
 /** After a real create: TikTok's campaign as it now stands. */

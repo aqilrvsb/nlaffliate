@@ -31,6 +31,7 @@ import { AdsBalanceChips, ReconnectAdsButton } from "./tabsAds";
 import { GmvCampaignsTab } from "./gmvCampaigns";
 import { GmvReportsTab } from "./gmvReports";
 import { GmvCreateTab } from "./gmvCreatePage";
+import { GmvBatchTab } from "./gmvBatchPage";
 import { AdsControlBlock } from "./adsControlBlock";
 import { RunSmartTab } from "./tabsSmart";
 import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
@@ -517,6 +518,7 @@ export default function BrandShell({
           {active.key === "run-gmv" && <GmvCampaignsTab goTab={goTab} />}
           {active.key === "gmv-reports" && <GmvReportsTab goTab={goTab} />}
           {active.key === "gmv-create" && <GmvCreateTab goTab={goTab} />}
+          {active.key === "gmv-batch" && <GmvBatchTab goTab={goTab} />}
           {active.key === "run-smart" && <RunSmartTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}

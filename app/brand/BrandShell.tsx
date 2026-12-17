@@ -128,7 +128,6 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "affiliate-report", label: "Laporan Affiliate", icon: ClipboardList, dated: true },
         ],
       },
-      { key: "ttam", label: "TTAM", icon: Megaphone, dated: true },
     ],
   },
   // IKLAN = AdRate's three menus (Ads / GMV Max / Assets), same pages in the same order.
@@ -137,6 +136,8 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
       {
         key: "g-ads", label: "Iklan TTAM", en: "Ads", icon: Megaphone, children: [
           { key: "run-smart", label: "Kempen", en: "Campaigns", icon: Layers },
+          // The TTAM report (key kept as "ttam" so old ?tab=ttam links still open it), mirroring GMV Max → Laporan.
+          { key: "ttam", label: "Laporan", icon: ChartNoAxesColumn, dated: true },
           { key: "ads-create", label: "Cipta Iklan", icon: CirclePlus },
           { key: "ads-batch", label: "Batch Cipta", icon: CopyPlus },
           { key: "ads-copy", label: "Salin Iklan", icon: Copy },
@@ -181,7 +182,7 @@ const TITLES: Record<string, string> = {
   "sales-product-campaign": "Sales · Product Campaign", "product-card": "Sales · Product Card",
   "live-organik": "LIVE · Organik & Iklan (TikTok Shop)", "kedai-produk": "Produk Kedai · organik + iklan",
   "kedai-video": "Video Kedai · organik + iklan",
-  ttam: "Laporan TTAM",
+  ttam: "Laporan Iklan TTAM",
   // IKLAN: the same item name sits in two groups, so the page title names the group.
   "run-smart": "Kempen TTAM", "ads-create": "Cipta Iklan", "ads-batch": "Batch Cipta Iklan TTAM",
   "ads-copy": "Salin Iklan TTAM", "ads-rules": "Peraturan Auto Iklan TTAM", "ads-log": "Log Aktiviti Iklan TTAM",

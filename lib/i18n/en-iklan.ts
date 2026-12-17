@@ -28,6 +28,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Templat Iklan TTAM": "TTAM Ad Templates",
   "Label Iklan TTAM": "TTAM Ad Labels",
   "Laporan GMV Max": "GMV Max Reports",
+  "Laporan Iklan TTAM": "TTAM Ads Reports",
   "Cipta Kempen GMV Max": "Create GMV Max Campaign",
   "Batch Cipta GMV Max": "GMV Max Batch Create",
   "Peraturan Auto GMV Max": "GMV Max Auto Rules",

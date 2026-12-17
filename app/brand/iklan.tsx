@@ -278,10 +278,10 @@ export function TaskLogTab({ platform = "gmv_max" }: { platform?: "gmv_max" | "s
           <RefreshCw className="h-4 w-4" aria-hidden="true" />{t("Muat semula")}
         </button>
       </div>
-      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-line">
+      <div role="tablist" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
         {SUBS.map(({ key, label, icon: Icon }) => (
           <button key={key} type="button" role="tab" aria-selected={sub === key} onClick={() => setSub(key)}
-            className={`-mb-px flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
+            className={`flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
               sub === key ? "border-primary text-primary" : "border-transparent text-muted-fg hover:text-ink"}`}>
             <Icon className="h-4 w-4" aria-hidden="true" />{t(label)}
           </button>
@@ -333,23 +333,20 @@ function RuleExecPanel() {
         </span>
         <button type="button" className="btn-ghost" onClick={() => setF(blank)}>{t("Set semula")}</button>
       </div>
-      <div className="glass overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[760px] text-sm">
-          <thead className="bg-slate-50 text-left text-xs font-semibold text-muted-fg">
-            <tr>
-              {["Nama Peraturan", "Akaun Iklan", "Skop", "Sasaran", "Tindakan", "Keputusan", "Masa Dilaksana", "Butiran"].map((h) => (
-                <th key={h} className="px-3 py-3">{t(h)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td colSpan={8}>
-                <Empty icon={Inbox} text={t("Tiada log tindakan")} sub={t("Peraturan Auto GMV Max dibina dalam fasa P2. Log pelaksanaannya akan muncul di sini.")} />
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      {/* The empty state sits under the (scrollable) header so a phone sees it without scrolling sideways. */}
+      <div className="glass overflow-hidden rounded-2xl">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-sm">
+            <thead className="bg-slate-50 text-left text-xs font-semibold text-muted-fg">
+              <tr>
+                {["Nama Peraturan", "Akaun Iklan", "Skop", "Sasaran", "Tindakan", "Keputusan", "Masa Dilaksana", "Butiran"].map((h) => (
+                  <th key={h} className="px-3 py-3">{t(h)}</th>
+                ))}
+              </tr>
+            </thead>
+          </table>
+        </div>
+        <Empty icon={Inbox} text={t("Tiada log tindakan")} sub={t("Peraturan Auto GMV Max dibina dalam fasa P2. Log pelaksanaannya akan muncul di sini.")} />
       </div>
     </div>
   );

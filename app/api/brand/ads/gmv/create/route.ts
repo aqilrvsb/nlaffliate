@@ -39,7 +39,23 @@ export async function GET(req: Request) {
   const adv = u.searchParams.get("advertiser_id") ?? "";
   const part = u.searchParams.get("part") ?? "stores";
   const got = await createContext(bid, adv);
-  if (!got) return NextResponse.json({ error: t("Akaun iklan tidak dijumpai untuk brand ini.") }, { status: 404 });
+  if (!got) {
+    // An account the brand owns but with no shop matched (e.g. TTAM-only): not an error — there is just no shop.
+    const own = /^\d{5,25}$/.test(adv)
+      ? await db
+          .prepare(
+            `SELECT MAX(advertiser_name) AS advertiser_name, MAX(COALESCE(currency, 'MYR')) AS currency FROM tiktok_ads_links
+              WHERE brand_user_id = ? AND advertiser_id = ? AND (selected OR ttam_linked) HAVING COUNT(*) > 0`
+          )
+          .get<{ advertiser_name: string | null; currency: string }>(bid, adv)
+      : null;
+    if (!own) return NextResponse.json({ error: t("Akaun iklan tidak dijumpai untuk brand ini.") }, { status: 404 });
+    return NextResponse.json({
+      source: "none", reason: "no_shop", advertiser_name: own.advertiser_name ?? adv, currency: own.currency, stores: [],
+      note: t("Tiada kedai TikTok Shop dipadankan dengan akaun iklan ini — akaun GMV Max dipadankan ikut kedai. Sambung TikTok Shop di tab Sambungan."),
+      gate: await writeGate(bid, "gmv_max"),
+    });
+  }
   const { ctx: c, conn, link } = got;
   const info = { ...c, note: c.note ? t(c.note) : null, gate: await writeGate(bid, "gmv_max") };
   if (c.source === "none") return NextResponse.json({ ...info, stores: [] });

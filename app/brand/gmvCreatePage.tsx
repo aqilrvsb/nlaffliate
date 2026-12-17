@@ -10,7 +10,7 @@ import type { CreateType, IdentityOpt, PostOpt, ProductOpt, Recommend, StoreOpt,
 import { ErrorBox, Loading, Note, useJson } from "./kit";
 import { BeforeAfter, money } from "./tabsAds";
 import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
-import { InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
+import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { Avatar, at, ddmm, getJson, storeReason } from "./gmvCreate";
 
 /**
@@ -91,7 +91,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const tx = useText();
   const gateText = useGateText();
-  const scope = useJson<ScopeResp>("/api/brand/ads/scope");
+  const scope = useJson<ScopeResp>("/api/brand/ads/scope?for=gmv");
 
   // Authorization & account
   const [auth, setAuth] = useState("");
@@ -458,12 +458,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
             </select>
           </label>
         </div>
-        {!data.accounts.length && (
-          <p className="mt-2 text-xs text-muted-fg">
-            {t("Pilih akaun iklan di tab Sambungan dahulu.")}
-            <button type="button" className="ml-1 font-semibold text-primary underline" onClick={() => goTab("sambungan")}>{t("Buka Sambungan")}</button>
-          </p>
-        )}
+        {!data.accounts.length && <GmvNoAccount compact goTab={goTab} />}
       </Section>
 
       <Section title={t("Pilih Kedai TikTok")} hint={t("Pilih kedai untuk dipromosi. Hanya kedai yang layak GMV Max ditunjukkan")}>

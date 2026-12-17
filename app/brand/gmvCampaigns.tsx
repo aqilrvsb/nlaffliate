@@ -10,7 +10,7 @@
  */
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Plug, Plus, RefreshCw, Search, Pencil, Trash2, CopyPlus, Play, Pause, X, SlidersHorizontal, ChevronLeft, ChevronRight,
+  Plus, RefreshCw, Search, Pencil, Trash2, CopyPlus, Play, Pause, X, SlidersHorizontal, ChevronLeft, ChevronRight,
   ChevronDown, Loader2, AlertTriangle, Package, Film, LayoutGrid, CircleHelp,
 } from "lucide-react";
 import { fmtRM, fmtNum } from "@/lib/format";
@@ -26,7 +26,7 @@ import { MY_FEES } from "@/lib/margin";
 import type { SessionPick } from "./gmvDetail";
 import { CreateWizard } from "./gmvCreate";
 import { ProposalsPanel, useAdsRole } from "./adsAccessUi";
-import { InfoTip, JobDrawer, ScopeBar, ScopeEmpty, type IklanScope } from "./iklan";
+import { GmvNoAccount, InfoTip, JobDrawer, ScopeBar, ScopeEmpty, type IklanScope } from "./iklan";
 
 type Sum = { spend: number; net: number; orders: number; gmv: number };
 type RangeList = { campaigns: Record<string, Sum>; total: Sum };
@@ -171,15 +171,8 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
           ))}
         </div>
 
-        <ScopeBar stores="linked" busy={range.loading && !!scope} onSearch={(s) => { setScope(s); if (scope) refresh(); }} goTab={goTab} />
-
         {!data.accounts.length ? (
-          <div className="glass rounded-2xl p-8 text-center">
-            <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
-            <p className="font-semibold text-ink">{t("Tiada akaun iklan GMV Max dipilih")}</p>
-            <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{t("Sambung dan pilih akaun iklan TikTok yang dipautkan ke kedai di tab Sambungan.")}</p>
-            <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}</button>
-          </div>
+          <GmvNoAccount goTab={goTab} />
         ) : !scope ? (
           <ScopeEmpty />
         ) : (

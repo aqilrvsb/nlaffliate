@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Search, RefreshCw, Zap, Layers, Copy, History, Inbox, Package, X, Hourglass, ArrowRight, CalendarRange,
-  ChevronLeft, ChevronRight, Info, Play, Ban, RotateCcw, Undo2, Loader2,
+  ChevronLeft, ChevronRight, Info, Play, Ban, RotateCcw, Undo2, Loader2, Plug,
 } from "lucide-react";
 import { useLang, useT, useText } from "@/lib/lang";
 import { Loading, ErrorBox, addDays, todayMY, useJson } from "./kit";
@@ -226,7 +226,7 @@ export function ScopeBar({ stores = "linked", dates = true, busy = false, onSear
   onSearch: (s: IklanScope) => void; goTab?: (k: string) => void;
 }) {
   const t = useT();
-  const { data, loading, error, reload } = useJson<ScopeResp>("/api/brand/ads/scope");
+  const { data, loading, error, reload } = useJson<ScopeResp>(stores === "none" ? "/api/brand/ads/scope" : "/api/brand/ads/scope?for=gmv");
   const [auth, setAuth] = useState("");
   const [adv, setAdv] = useState("");
   const [store, setStore] = useState("");
@@ -273,6 +273,7 @@ export function ScopeBar({ stores = "linked", dates = true, busy = false, onSear
     );
   }
 
+  if (stores !== "none" && !data.accounts.length) return <GmvNoAccount goTab={goTab} />;
   const sel = "input min-h-[40px] w-full !py-1.5 text-sm sm:!w-56";
   return (
     <div className="glass relative z-10 rounded-2xl p-3">
@@ -320,6 +321,27 @@ export function ScopeBar({ stores = "linked", dates = true, busy = false, onSear
           {goTab && <button type="button" className="ml-1 font-semibold text-primary underline" onClick={() => goTab("sambungan")}>{t("Buka Sambungan")}</button>}
         </p>
       )}
+    </div>
+  );
+}
+
+/** GMV Max pages when the brand has no shop-matched ad account (TTAM-only accounts are not GMV Max accounts). */
+export function GmvNoAccount({ goTab, compact = false }: { goTab?: (k: string) => void; compact?: boolean }) {
+  const t = useT();
+  const text = t("Akaun iklan GMV Max dipadankan ikut kedai TikTok Shop. Sambung TikTok Shop di tab Sambungan.");
+  if (compact)
+    return (
+      <p className="mt-2 text-xs text-muted-fg">
+        <b className="text-ink">{t("Tiada akaun GMV Max")}</b> — {text}
+        {goTab && <button type="button" className="ml-1 font-semibold text-primary underline" onClick={() => goTab("sambungan")}>{t("Buka Sambungan")}</button>}
+      </p>
+    );
+  return (
+    <div className="glass rounded-2xl p-8 text-center">
+      <Plug className="mx-auto mb-3 h-8 w-8 text-primary" aria-hidden="true" />
+      <p className="font-semibold text-ink">{t("Tiada akaun GMV Max")}</p>
+      <p className="mx-auto mb-4 max-w-md text-sm text-muted-fg">{text}</p>
+      {goTab && <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}</button>}
     </div>
   );
 }

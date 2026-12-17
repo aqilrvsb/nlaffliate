@@ -11,7 +11,7 @@ import { confirmDialog } from "@/lib/swal";
 import { ErrorBox, Loading, useJson } from "./kit";
 import { BeforeAfter, money } from "./tabsAds";
 import { useGateText } from "./adsAccessUi";
-import { InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
+import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { at, ddmm, getJson, storeReason } from "./gmvCreate";
 import { Choice, Section, Switch } from "./gmvCreatePage";
 
@@ -85,7 +85,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const tx = useText();
   const gateText = useGateText();
-  const scope = useJson<ScopeResp>("/api/brand/ads/scope");
+  const scope = useJson<ScopeResp>("/api/brand/ads/scope?for=gmv");
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   // Authorization, account, shop
@@ -392,12 +392,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
             </select>
           </label>
         </div>
-        {!data.accounts.length && (
-          <p className="mt-2 text-xs text-muted-fg">
-            {t("Pilih akaun iklan di tab Sambungan dahulu.")}
-            <button type="button" className="ml-1 font-semibold text-primary underline" onClick={() => goTab("sambungan")}>{t("Buka Sambungan")}</button>
-          </p>
-        )}
+        {!data.accounts.length && <GmvNoAccount compact goTab={goTab} />}
         {adv && (
           <div className="mt-3">
             {storesBusy && !stores ? (

@@ -11,6 +11,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * IKLAN scope cascade (Authorization → Ad Account → Store), from our own tables only — no TikTok call.
+ *  ?for=gmv  GMV Max pages: only accounts matched to the brand's shop (selected, with a store). Without it (Ads pages):
+ *            those plus the TTAM-only accounts the brand ticked in Sambungan.
  *  - auths:    the brand's TikTok For Business connection (one per brand).
  *  - accounts: the ad accounts the brand picked in Sambungan (tiktok_ads_links.selected), "Name (ID)".
  *  - stores:   per account, the brand's own shop(s) linked to it (link_status = linked). `eligible` =
@@ -18,11 +20,12 @@ export const dynamic = "force-dynamic";
  *              (a new GMV Max campaign can be created there). Campaign pages list every linked store;
  *              Create pages list only eligible ones.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const t = serverT();
   const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
   const bid = ctx.brandUserId;
+  const gmvOnly = new URL(req.url).searchParams.get("for") === "gmv";
 
   const conn = await db
     .prepare(
@@ -41,9 +44,10 @@ export async function GET() {
              FROM tiktok_ads_links
             WHERE brand_user_id = ? AND (selected OR ttam_linked)
             GROUP BY advertiser_id
+           HAVING NOT ?::boolean OR bool_or(selected AND store_id <> '')
             ORDER BY MAX(advertiser_name), advertiser_id`
         )
-        .all<{ advertiser_id: string; advertiser_name: string | null; currency: string | null; timezone: string | null; stores: unknown }>(bid)
+        .all<{ advertiser_id: string; advertiser_name: string | null; currency: string | null; timezone: string | null; stores: unknown }>(bid, gmvOnly)
     : [];
 
   const accounts = rows.map((r) => {

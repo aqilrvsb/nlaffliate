@@ -499,4 +499,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Ini bajet sepanjang hayat kempen, bukan bajet harian.": "This is the campaign's lifetime budget, not a daily budget.",
   "Bajet baharu terlalu rendah — TikTok memerlukan sekurang-kurangnya 105% daripada belanja kempen hari ini.": "New budget is too low — TikTok requires at least 105% of the campaign's spend today.",
   "Bajet sepanjang hayat": "Lifetime budget",
+  "Tiada akaun GMV Max": "No GMV Max account",
+  "Akaun iklan GMV Max dipadankan ikut kedai TikTok Shop. Sambung TikTok Shop di tab Sambungan.": "GMV Max ad accounts are matched by TikTok Shop store. Connect TikTok Shop in the Connections tab.",
+  "Tiada kedai TikTok Shop dipadankan dengan akaun iklan ini — akaun GMV Max dipadankan ikut kedai. Sambung TikTok Shop di tab Sambungan.": "No TikTok Shop store is matched to this ad account — GMV Max accounts are matched by store. Connect TikTok Shop in the Connections tab.",
 };

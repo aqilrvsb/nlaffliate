@@ -17,10 +17,10 @@ import { fmtRM } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { AdsCampaign, AdsPayload } from "@/lib/adsCampaigns";
-import type { SpAd, SpCampaign } from "@/lib/adsSmart";
+import type { SpCampaign } from "@/lib/adsSmart";
 import { ErrorBox, Loading, Note, useJson } from "./kit";
 import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, money } from "./tabsAds";
-import { CampaignDetail, LastChange, MetricBlock, OBJECTIVE, ReviewModal, SmartModal, type Target } from "./tabsSmart";
+import { CampaignDetail, LastChange, MetricBlock, OBJECTIVE, ReviewModal, SmartModal, type ReviewTarget, type Target } from "./tabsSmart";
 import { TtamLink } from "./smartCreatives";
 import { ProposalsPanel, useAdsRole } from "./adsAccessUi";
 import { JobDrawer, acctLabel } from "./iklan";
@@ -188,7 +188,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [modal, setModal] = useState<Target | null>(null);
-  const [review, setReview] = useState<{ adv: string; ad: SpAd } | null>(null);
+  const [review, setReview] = useState<{ adv: string; ad: ReviewTarget } | null>(null);
   const [drawer, setDrawer] = useState<string | null>(null);
   const [bulk, setBulk] = useState<BulkKind | null>(null);
   const [job, setJob] = useState<number | null>(null);
@@ -498,7 +498,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
 
 function AdsDrawer({ c, per, accName, can, reloadKey, onClose, onAct, onCampaign, onReview }: {
   c: AdsCampaign; per: number | null; accName: string | null; can: boolean; reloadKey: number; onClose: () => void;
-  onAct: (x: Target) => void; onCampaign: (x: Pick<Target, "action"> & Partial<Target>) => void; onReview: (adv: string, ad: SpAd) => void;
+  onAct: (x: Target) => void; onCampaign: (x: Pick<Target, "action"> & Partial<Target>) => void; onReview: (adv: string, ad: ReviewTarget) => void;
 }) {
   const t = useT();
   useEffect(() => {

@@ -7,6 +7,7 @@ import {
   type SpAd, type SpAdgroup, type SpAdgroupInfo, type SpDetail, type SpMetric, type SpPlan, type SpReview, type SpState,
 } from "@/lib/adsSmart";
 import { demoManual, gmvIds, readManual, toMyt, type AdsCampaign, type RawManual } from "@/lib/adsCampaigns";
+import { CTAS, adUpdate, adgroupUpdate, cleanAdText, cleanLanding, cleanName, demoAdRaw, demoAdgroupRaw, verifyEdit, type AdChange, type Expect } from "@/lib/adsManualEdit";
 import {
   BASE_METRICS, BUNDLE_TTL_MIN, FULL_METRICS, PREVIEW_TTL_MIN, demoExtra, httpsOrNull, metricRow,
   readForms, readIdentities, readImages, readVideos, type SpCreativeExtra, type SpCrMetric,
@@ -27,13 +28,17 @@ import {
  *   ad group status  /adgroup/status/update/
  *   ad group budget  /adgroup/budget/update/  — lifetime: `budget` (now); daily: `scheduled_budget` (from 00:00 tomorrow)
  *   ad status        /ad/status/update/
+ *   ad group name    /adgroup/update/        full body copied from TikTok's object (lib/adsManualEdit.ts)
+ *   ad name / text / CTA / landing URL  /ad/update/  patch_update + every full-update field copied
+ *   appeal           /adgroup/appeal/        a rejected ad group, or one rejected ad in it
+ *   GET /adgroup/review_info/  why an ad group was rejected
  * No lead (PII) data anywhere.
  */
 
 export type ManualLevel = "adgroup" | "ad";
-export type ManualAction = "status" | "budget";
+export type ManualAction = "status" | "budget" | "rename" | "ad_edit" | "appeal";
 export const MANUAL_LEVELS: ManualLevel[] = ["adgroup", "ad"];
-export const MANUAL_ACTIONS: ManualAction[] = ["status", "budget"];
+export const MANUAL_ACTIONS: ManualAction[] = ["status", "budget", "rename", "ad_edit", "appeal"];
 
 const DETAIL_TTL_MIN = 3;
 
@@ -333,11 +338,11 @@ export async function manualState(bid: number, adv: string, level: ManualLevel, 
     if (level === "adgroup") {
       const g = tree.adgroups.find((x) => x.adgroup_id === id);
       if (!g) throw notFound;
-      return { level, source: "demo", currency: acc.currency, g, campaign: raw };
+      return { level, source: "demo", currency: acc.currency, g, campaign: raw, raw: demoAdgroupRaw(g) };
     }
     const a = tree.ads.find((x) => x.ad_id === id);
     if (!a) throw notFound;
-    return { level, source: "demo", currency: acc.currency, a };
+    return { level, source: "demo", currency: acc.currency, a, raw: demoAdRaw(a) };
   }
   if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
   const token = decryptToken(conn.access_token_enc);
@@ -412,11 +417,78 @@ export async function planManualAction(bid: number, adv: string, level: ManualLe
     return { before: { budget: cur, ...m }, after: { budget: nb, ...m }, warnings, path: "/adgroup/budget/update/",
       body: { advertiser_id: adv, scheduled_budget: [{ adgroup_id: id, scheduled_budget: nb }] }, ...base };
   }
+  if (action === "rename") {
+    const raw = s.raw;
+    if (!raw) throw new Error("Objek tidak dijumpai dalam akaun iklan brand ini.");
+    const n = cleanName(value?.name, name);
+    if (s.level === "adgroup") {
+      if (!s.campaign) throw new Error("Kempen ad group ini tidak dapat dibaca — cuba lagi sebentar.");
+      const { body, expect } = adgroupUpdate(adv, raw, !!s.campaign.cbo, n);
+      warnings.push("TikTok menggantikan seluruh tetapan ad group pada setiap kemas kini — semua tetapan semasa dihantar semula tanpa berubah; hanya nama ditukar.");
+      warnings.push("Selepas dihantar, ad group dibaca semula untuk memastikan tiada tetapan lain berubah.");
+      return { before: { adgroup_name: name }, after: { adgroup_name: n }, warnings, path: "/adgroup/update/", body, expect, ...base };
+    }
+    const { body, expect } = adUpdate(adv, raw, { ad_name: n });
+    warnings.push("Selepas dihantar, iklan dibaca semula untuk memastikan tiada tetapan lain berubah.");
+    return { before: { ad_name: name }, after: { ad_name: n }, warnings, path: "/ad/update/", body, expect, ...base };
+  }
+
+  if (action === "ad_edit") {
+    if (s.level !== "ad") throw new Error("Teks, CTA dan laman destinasi hanya ada di peringkat iklan.");
+    const raw = s.raw;
+    if (!raw) throw new Error("Objek tidak dijumpai dalam akaun iklan brand ini.");
+    const spark = !!str(raw.tiktok_item_id);
+    const curText = str(raw.ad_text);
+    const curCta = str(raw.call_to_action);
+    const curLanding = str(raw.landing_page_url);
+    const change: AdChange = {};
+    const before: Record<string, unknown> = {};
+    const after: Record<string, unknown> = {};
+    if (value?.text != null && String(value.text).trim() !== curText) {
+      if (spark) throw new Error("Teks iklan Spark ialah kapsyen siaran TikTok itu sendiri — ia tidak boleh diubah melalui iklan.");
+      if (Array.isArray(raw.ad_texts) && raw.ad_texts.length) throw new Error("Iklan ini guna beberapa teks (Iklan Carian) — teksnya belum boleh diubah di sini.");
+      change.ad_text = cleanAdText(value.text);
+      before.ad_text = curText || null; after.ad_text = change.ad_text;
+    }
+    if (value?.cta != null && String(value.cta) !== "" && String(value.cta) !== curCta) {
+      const c = String(value.cta);
+      if (!CTAS.includes(c)) throw new Error("Butang tindakan (CTA) tidak sah.");
+      if (!curCta && !str(raw.call_to_action_id)) throw new Error("Iklan ini tiada butang tindakan (CTA) — ia tidak boleh ditambah di sini.");
+      if (!curCta) warnings.push("CTA dinamik (dipilih automatik oleh TikTok) akan diganti dengan CTA tetap ini.");
+      change.call_to_action = c;
+      before.call_to_action = curCta || (str(raw.call_to_action_id) ? "DYNAMIC" : null); after.call_to_action = c;
+    }
+    if (value?.landing != null && String(value.landing).trim() !== curLanding) {
+      if (!curLanding) throw new Error("Iklan ini tiada laman destinasi (contohnya borang atau profil) — ia tidak boleh ditambah di sini.");
+      change.landing_page_url = cleanLanding(value.landing);
+      before.landing_page_url = curLanding; after.landing_page_url = change.landing_page_url;
+      if (Array.isArray(raw.utm_params) && raw.utm_params.length)
+        warnings.push("Parameter URL (UTM) yang disimpan diambil semula daripada URL baharu.");
+    }
+    if (!Object.keys(change).length) throw new Error("Tiada perubahan.");
+    const { body, expect } = adUpdate(adv, raw, change);
+    warnings.push("TikTok akan menyemak semula iklan ini selepas teks, CTA atau laman destinasi berubah — ia mungkin berhenti ditayang sehingga diluluskan.");
+    warnings.push("Selepas dihantar, iklan dibaca semula untuk memastikan tiada tetapan lain berubah.");
+    return { before, after, warnings, path: "/ad/update/", body, expect, ...base };
+  }
+
+  if (action === "appeal") {
+    const review = s.level === "adgroup" ? s.g.review : s.a.review;
+    if (review !== "rejected") throw new Error(level === "adgroup" ? "Hanya ad group yang ditolak boleh dirayu." : "Hanya iklan yang ditolak boleh dirayu.");
+    const reason = String(value?.reason ?? "").trim();
+    if (reason.length < 10) throw new Error("Tulis sebab rayuan (sekurang-kurangnya 10 aksara).");
+    if (reason.length > 1000) throw new Error("Sebab rayuan terlalu panjang (maksimum 1000 aksara).");
+    warnings.push("TikTok menerima satu rayuan bagi setiap penolakan; semakan semula mengambil masa — semak status kemudian.");
+    const gid = s.level === "adgroup" ? id : s.a.adgroup_id;
+    return { before: { review: "rejected" }, after: { appeal_reason: reason }, warnings, path: "/adgroup/appeal/",
+      body: { advertiser_id: adv, adgroup_id: gid, ...(s.level === "ad" ? { ad_id: id } : {}), appeal_reason: reason }, ...base };
+  }
   throw new Error("Tindakan tidak dikenali.");
 }
 
-/** Live only: re-read what the write changed. */
-export async function verifyManual(token: string, adv: string, level: ManualLevel, id: string): Promise<unknown> {
+/** Live only: re-read what the write changed (an edit: compared with what was meant to change and stay). */
+export async function verifyManual(token: string, adv: string, level: ManualLevel, id: string, expect?: Expect): Promise<unknown> {
+  if (expect) return verifyEdit(level === "adgroup" ? await readAdgroupRaw(token, adv, id) : await readAdRaw(token, adv, id), expect);
   if (level === "adgroup") {
     const x = await readAdgroupRaw(token, adv, id);
     if (!x) return { found: false };
@@ -445,6 +517,26 @@ export async function manualReviewInfo(bid: number, adv: string, adId: string, l
   const token = decryptToken(conn.access_token_enc);
   const d = await withTtContext(bid, "ui", 20_000, () =>
     ttFetch("/ad/review_info/", { token, bigIntSafe: true, query: { advertiser_id: adv, ad_ids: [adId], lang } }));
+  const out = { reasons: [] as string[], suggestions: [] as string[] };
+  collectReasons(d, out);
+  return { ...out, source: "tiktok" };
+}
+
+/** Why was an ad group rejected (read). */
+export async function manualAdgroupReviewInfo(bid: number, adv: string, gid: string, lang: "ms" | "en"): Promise<{ reasons: string[]; suggestions: string[]; source: string }> {
+  const s = await manualState(bid, adv, "adgroup", gid);
+  if (s.level !== "adgroup") throw new Error("Ad group tidak dijumpai.");
+  if (s.source === "demo")
+    return {
+      reasons: [lang === "en" ? "Targeting includes an age group not allowed for this product category." : "Sasaran merangkumi kumpulan umur yang tidak dibenarkan untuk kategori produk ini."],
+      suggestions: [lang === "en" ? "Target 18+ only, then appeal." : "Sasarkan 18 tahun ke atas sahaja, kemudian buat rayuan."],
+      source: "demo",
+    };
+  const conn = await getConn(bid);
+  if (!conn?.access_token_enc) throw new Error(NO_SCOPE);
+  const token = decryptToken(conn.access_token_enc);
+  const d = await withTtContext(bid, "ui", 20_000, () =>
+    ttFetch("/adgroup/review_info/", { token, bigIntSafe: true, query: { advertiser_id: adv, adgroup_ids: [gid], lang } }));
   const out = { reasons: [] as string[], suggestions: [] as string[] };
   collectReasons(d, out);
   return { ...out, source: "tiktok" };

@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle, CheckCircle2, FlaskConical, Info, Loader2, Lock, Pause, Pencil, Play,
+  AlertTriangle, CheckCircle2, FilePenLine, FlaskConical, Info, Loader2, Lock, Pause, Pencil, Play,
   Send, SlidersHorizontal, X, XCircle, Zap,
 } from "lucide-react";
+import { CTAS, CTA_LABEL } from "@/lib/adsCtas";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { useLang, useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
@@ -22,20 +23,27 @@ type Extra = { data: SpCreativeExtra | null; loading: boolean };
 /**
  * "Kempen TTAM" (tab key run-smart): Upgraded Smart+ campaigns (Leads, Traffic, community interaction, video
  * views, reach) of the brand's ad accounts. Campaign → ad group → ad → creative, each with
- * human-click actions: pause / enable, budget, rename, creative on/off, appeal a rejected ad.
+ * human-click actions: pause / enable, budget, rename, creative on/off, appeal a rejected ad;
+ * Manual ads also: text / CTA / landing URL ("Edit iklan"), and appeal a rejected ad group.
  * Every action is preview → confirm → commit through lib/adsWrite.ts (dry_run = log only).
  */
 
 type Level = "campaign" | "adgroup" | "ad";
-type Action = "status" | "budget" | "rename" | "creative_status" | "appeal";
+type Action = "status" | "budget" | "rename" | "creative_status" | "appeal" | "ad_edit";
 export type Target = {
   adv: string; level: Level; id: string; name: string; action: Action; currency: string;
   /** Ads → Campaigns rows: MANUAL = regular campaign, SMART = Smart+ (campaign level). Absent = Smart+ drill-down. */
   ctype?: "MANUAL" | "SMART";
   /** status / creative_status: the change to preview straight away. */
   value?: Record<string, unknown>;
-  current?: { budget?: number | null; name?: string; creative?: string };
+  current?: {
+    budget?: number | null; name?: string; creative?: string;
+    /** ad_edit (Manual ad): the ad's text / CTA / landing URL now; spark = a TikTok post (its caption is the text). */
+    text?: string; cta?: string; ctaDynamic?: boolean; landing?: string; spark?: boolean;
+  };
 };
+/** What "Sebab ditolak" opens: an ad, or (Manual) an ad group. */
+export type ReviewTarget = SpAd | Omit<SpAdgroup, "today" | "d7">;
 
 export const OBJECTIVE: Record<string, [string, string]> = {
   LEAD_GENERATION: ["Leads", "bg-violet-100 text-violet-800"],
@@ -109,7 +117,7 @@ function StatusButton({ status, can, onClick }: { status: string; can: boolean; 
 
 export function CampaignDetail({ c, per, can, reloadKey, onAct, onReview, manual }: {
   c: SpCampaign; per: number | null; can: boolean; reloadKey: number;
-  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void; manual?: boolean;
+  onAct: (t: Target) => void; onReview: (adv: string, x: ReviewTarget) => void; manual?: boolean;
 }) {
   const t = useT();
   const tx = useText();
@@ -142,7 +150,7 @@ export function CampaignDetail({ c, per, can, reloadKey, onAct, onReview, manual
 
 function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview, manual }: {
   g: SpAdgroup; c: SpCampaign; per: number | null; can: boolean; ads: SpAd[]; changes: Record<string, SpChange>; extra: Extra;
-  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void; manual?: boolean;
+  onAct: (t: Target) => void; onReview: (adv: string, x: ReviewTarget) => void; manual?: boolean;
 }) {
   const t = useT();
   const base = { adv: c.advertiser_id, currency: c.currency, ...(manual ? { ctype: "MANUAL" as const } : {}) };
@@ -168,10 +176,18 @@ function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview, ma
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}
             </button>
           )}
-          {!manual && (
-            <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "rename", current: { name: g.name } })}>
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
-            </button>
+          <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "rename", current: { name: g.name } })}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
+          </button>
+          {manual && g.review === "rejected" && (
+            <>
+              <button type="button" className={BTN} onClick={() => onReview(c.advertiser_id, g)}>
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />{t("Sebab ditolak")}
+              </button>
+              <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "appeal" })}>
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />{t("Rayu")}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -192,7 +208,7 @@ function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview, ma
 
 function AdBlock({ a, c, per, can, change, extra, onAct, onReview }: {
   a: SpAd; c: SpCampaign; per: number | null; can: boolean; change: SpChange | undefined; extra: Extra;
-  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
+  onAct: (t: Target) => void; onReview: (adv: string, x: ReviewTarget) => void;
 }) {
   const t = useT();
   const base = { adv: c.advertiser_id, currency: c.currency, level: "ad" as const, id: a.ad_id, name: a.name,
@@ -215,11 +231,22 @@ function AdBlock({ a, c, per, can, change, extra, onAct, onReview }: {
               <button type="button" className={BTN} onClick={() => onReview(c.advertiser_id, a)}>
                 <Info className="h-3.5 w-3.5" aria-hidden="true" />{t("Sebab ditolak")}
               </button>
-              {!a.manual && (
-                <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "appeal" })}>
-                  <Send className="h-3.5 w-3.5" aria-hidden="true" />{t("Rayu")}
-                </button>
-              )}
+              <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "appeal" })}>
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />{t("Rayu")}
+              </button>
+            </>
+          )}
+          {a.manual && (
+            <>
+              <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "rename", current: { name: a.name } })}>
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
+              </button>
+              <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "ad_edit", current: {
+                text: a.texts?.[0] ?? "", cta: a.ctas?.[0] ?? "", ctaDynamic: !!a.cta_dynamic, landing: a.landing?.[0] ?? "",
+                spark: !!a.creatives[0]?.tiktok_item_id,
+              } })}>
+                <FilePenLine className="h-3.5 w-3.5" aria-hidden="true" />{t("Edit iklan")}
+              </button>
             </>
           )}
         </div>
@@ -259,9 +286,10 @@ function titleOf(x: Target, t: TFn) {
       : on ? t("Aktifkan iklan") : t("Jeda iklan");
   }
   if (x.action === "creative_status") return x.value?.operation_status === "ENABLE" ? t("Hidupkan kreatif") : t("Matikan kreatif");
-  if (x.action === "appeal") return t("Rayu iklan yang ditolak");
+  if (x.action === "appeal") return x.level === "adgroup" ? t("Rayu ad group yang ditolak") : t("Rayu iklan yang ditolak");
+  if (x.action === "ad_edit") return t("Edit iklan");
   if (x.action === "budget") return x.level === "campaign" ? t("Bajet kempen") : t("Bajet ad group");
-  return x.level === "campaign" ? t("Nama kempen") : t("Nama ad group");
+  return x.level === "campaign" ? t("Nama kempen") : x.level === "adgroup" ? t("Nama ad group") : t("Nama iklan");
 }
 
 export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => void; onDone: () => void }) {
@@ -277,6 +305,9 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
   const [budget, setBudget] = useState("");
   const [name, setName] = useState(x.current?.name ?? x.name);
   const [reason, setReason] = useState("");
+  const [text, setText] = useState(x.current?.text ?? "");
+  const [cta, setCta] = useState(x.current?.cta ?? "");
+  const [landing, setLanding] = useState(x.current?.landing ?? "");
   const ids = { advertiser_id: x.adv, level: x.level, object_id: x.id, action: x.action, ...(x.ctype ? { ctype: x.ctype } : {}) };
   // Status switches and an inline budget edit (value given) go straight to the review.
   const instant = x.action === "status" || x.action === "creative_status" || (x.action === "budget" && x.value?.budget != null);
@@ -321,6 +352,7 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
     if (x.action === "budget") preview({ budget: budget.trim() === "" ? null : Number(budget) });
     else if (x.action === "rename") preview({ name });
     else if (x.action === "appeal") preview({ reason });
+    else if (x.action === "ad_edit") preview({ ...(x.current?.spark ? {} : { text }), ...(cta ? { cta } : {}), ...(x.current?.landing ? { landing } : {}) });
   };
 
   const title = titleOf(x, t);
@@ -365,6 +397,40 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
               <input className="input pv" value={name} maxLength={512} onChange={(e) => setName(e.target.value)} />
               <span className="text-xs text-muted-fg">{t("Maksimum 512 aksara, tanpa emoji.")}</span>
             </label>
+          )}
+          {phase === "form" && x.action === "ad_edit" && (
+            <>
+              {x.current?.spark ? (
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-muted-fg">{t("Iklan Spark guna kapsyen siaran TikTok itu sendiri — teksnya tidak boleh diubah melalui iklan.")}</p>
+              ) : (
+                <label className="block">
+                  <span className="label">{t("Teks iklan")}</span>
+                  <textarea className="input pv min-h-[70px]" value={text} maxLength={100} onChange={(e) => setText(e.target.value)} />
+                  <span className="text-xs text-muted-fg">{t("Maksimum 100 aksara, tanpa emoji.")} {text.length}/100</span>
+                </label>
+              )}
+              {(x.current?.cta || x.current?.ctaDynamic) && (
+                <label className="block">
+                  <span className="label">{t("Butang tindakan (CTA)")}</span>
+                  <select className="input" value={cta} onChange={(e) => setCta(e.target.value)}>
+                    {!x.current?.cta && <option value="">{t("Dinamik (dipilih TikTok)")}</option>}
+                    {[...new Set([...(x.current?.cta ? [x.current.cta] : []), ...CTAS])].map((c) => (
+                      <option key={c} value={c}>{CTA_LABEL[c] ? `${t(CTA_LABEL[c])} (${c})` : c}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {x.current?.landing ? (
+                <label className="block">
+                  <span className="label">{t("Laman destinasi")}</span>
+                  <input className="input pv" inputMode="url" value={landing} onChange={(e) => setLanding(e.target.value)} />
+                  <span className="text-xs text-muted-fg">{t("URL penuh bermula dengan https://.")}</span>
+                </label>
+              ) : (
+                <p className="text-xs text-muted-fg">{t("Iklan ini tiada laman destinasi (contohnya borang atau profil).")}</p>
+              )}
+              <p className="text-xs text-muted-fg">{t("Hanya medan yang anda ubah dihantar sebagai perubahan; tetapan lain iklan dihantar semula seperti sedia ada.")}</p>
+            </>
           )}
           {phase === "form" && x.action === "appeal" && (
             <label className="block">
@@ -432,6 +498,7 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
                   <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{tx(res.message)}
                 </p>
               )}
+              {res.status === "ok" && <EditCheck v={res.verified} />}
               {res.requestId && <p className="text-xs text-muted-fg">request_id: <span className="font-mono">{res.requestId}</span></p>}
               {res.verified != null && (
                 <details className="rounded-lg border border-line px-3 py-2 text-xs">
@@ -471,14 +538,31 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
   );
 }
 
+/** After a live Manual edit: TikTok's object read again — the change is there and nothing else moved. */
+function EditCheck({ v }: { v: unknown }) {
+  const t = useT();
+  const r = v as { applied?: boolean; changed?: string[] } | null;
+  if (!r || typeof r.applied !== "boolean" || !Array.isArray(r.changed)) return null;
+  if (r.applied && !r.changed.length)
+    return <p className="text-xs text-emerald-800">{t("Dibaca semula dari TikTok: hanya medan yang diminta berubah.")}</p>;
+  return (
+    <div className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      {!r.applied && <p>{t("Bacaan semula TikTok belum menunjukkan perubahan ini — semak semula sebentar lagi.")}</p>}
+      {r.changed.length > 0 && <p>{t("Bacaan semula TikTok: tetapan ini turut berubah — semak ad group / iklan ini: {f}", { f: r.changed.join(", ") })}</p>}
+    </div>
+  );
+}
+
 /* ── Why rejected (read only) ───────────────────────────────────── */
 
-export function ReviewModal({ adv, ad, onClose }: { adv: string; ad: SpAd; onClose: () => void }) {
+export function ReviewModal({ adv, ad, onClose }: { adv: string; ad: ReviewTarget; onClose: () => void }) {
   const t = useT();
   const tx = useText();
   const lang = useLang();
+  // A Manual ad group has no ad_id (its review info comes from /adgroup/review_info/).
+  const obj = "ad_id" in ad ? `ad_id=${encodeURIComponent(ad.ad_id)}${ad.manual ? "&ctype=MANUAL" : ""}` : `adgroup_id=${encodeURIComponent(ad.adgroup_id)}&ctype=MANUAL`;
   const { data, loading, error, reload } = useJson<{ reasons: string[]; suggestions: string[]; source: string }>(
-    `/api/brand/ads/smart/review?advertiser_id=${encodeURIComponent(adv)}&ad_id=${encodeURIComponent(ad.ad_id)}&lang=${lang === "en" ? "en" : "ms"}${ad.manual ? "&ctype=MANUAL" : ""}`);
+    `/api/brand/ads/smart/review?advertiser_id=${encodeURIComponent(adv)}&${obj}&lang=${lang === "en" ? "en" : "ms"}`);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);

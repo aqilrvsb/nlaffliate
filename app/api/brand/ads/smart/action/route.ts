@@ -19,7 +19,8 @@ export const maxDuration = 60;
  *   step "commit"  — the same plan through lib/adsWrite.ts (dry_run = audited only).
  * Body: { step, advertiser_id, level: campaign|adgroup|ad, object_id, action, value, ctype? }.
  * ctype (Ads → Campaigns): MANUAL = a regular campaign (/campaign/…), SMART = Smart+ (campaign level).
- * MANUAL at adgroup / ad level = a regular ad group / ad (lib/adsManual.ts: status, ad group budget).
+ * MANUAL at adgroup / ad level = a regular ad group / ad (lib/adsManual.ts: status, ad group budget, name,
+ * ad text / CTA / landing URL, appeal).
  */
 export async function POST(req: Request) {
   const t = serverT();
@@ -83,7 +84,7 @@ export async function POST(req: Request) {
     advertiserId: adv, objectType: plan.objectType, objectId: id, objectName: plan.objectName,
     action, before: plan.before, after: plan.after, warnings: plan.warnings,
     path: plan.path, body: plan.body,
-    verify: (token) => (manualSub ? verifyManual(token, adv, level as ManualLevel, id)
+    verify: (token) => (manualSub ? verifyManual(token, adv, level as ManualLevel, id, plan.expect)
       : ctype ? verifyAdsCampaign(token, adv, ctype, id, action as AdsAction) : verifySmart(token, adv, level, id, action)),
   });
   if (result.status === "ok") await dropSmartCache(bid, adv);

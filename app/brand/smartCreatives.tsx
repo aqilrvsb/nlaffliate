@@ -10,6 +10,7 @@ import type { SpAd, SpCreative } from "@/lib/adsSmart";
 import type { SpCrMetric, SpCreativeExtra } from "@/lib/adsSmartCreative";
 import { VideoModal, VideoStats, mmss, type PlayableVideo } from "./videoPlayer";
 import { money } from "./tabsAds";
+import { CTA_LABEL } from "@/lib/adsCtas";
 
 /**
  * Run Iklan TTAM: what an ad actually shows — creatives you can play (uploaded videos via
@@ -57,16 +58,7 @@ async function copyText(s: string, done: string) {
   toast(done);
 }
 
-/** Plain-Malay label of a TikTok call to action (the TikTok term is shown small beside it). */
-const CTA: Record<string, string> = {
-  LEARN_MORE: "Ketahui lebih lanjut", SHOP_NOW: "Beli sekarang", SIGN_UP: "Daftar", WATCH_NOW: "Tonton sekarang",
-  VIEW_PROFILE: "Lihat profil", CONTACT_US: "Hubungi kami", APPLY_NOW: "Mohon sekarang", BOOK_NOW: "Tempah sekarang",
-  ORDER_NOW: "Pesan sekarang", DOWNLOAD_NOW: "Muat turun sekarang", GET_QUOTE: "Dapatkan sebut harga", SEND_MESSAGE: "Hantar mesej",
-  SUBSCRIBE: "Langgan", CALL_NOW: "Hubungi sekarang", INTERESTED: "Berminat", READ_MORE: "Baca lagi", VISIT_STORE: "Lawati kedai",
-  WATCH_LIVE: "Tonton LIVE", INSTALL_NOW: "Pasang sekarang", PLAY_GAME: "Main permainan", GET_TICKETS_NOW: "Dapatkan tiket",
-  PREORDER_NOW: "Pra-pesan sekarang", CHECK_AVAILABLILITY: "Semak kekosongan", LISTEN_NOW: "Dengar sekarang",
-  EXPERIENCE_NOW: "Cuba sekarang", VIEW_NOW: "Lihat sekarang", GET_SHOWTIMES: "Lihat waktu tayangan",
-};
+const CTA = CTA_LABEL;
 const ctaTerm = (c: string) => c.charAt(0) + c.slice(1).toLowerCase().replace(/_/g, " ");
 
 const SUB = "text-[11px] font-semibold uppercase tracking-wide text-muted-fg";

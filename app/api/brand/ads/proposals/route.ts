@@ -102,7 +102,7 @@ async function replan(bid: number, p: Row) {
     return {
       before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body, objectName: plan.objectName,
       currency: plan.state.currency, adv: p.advertiser_id, objectType: plan.objectType, objectId: id,
-      verify: (token: string) => verifyManual(token, p.advertiser_id, ml, id), drop: () => dropSmartCache(bid, p.advertiser_id),
+      verify: (token: string) => verifyManual(token, p.advertiser_id, ml, id, plan.expect), drop: () => dropSmartCache(bid, p.advertiser_id),
     };
   }
   const level = (p.level ?? "campaign") as SpLevel;

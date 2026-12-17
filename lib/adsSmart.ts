@@ -24,8 +24,8 @@ import { brandLinks } from "@/lib/adsControl";
  */
 
 export type SpLevel = "campaign" | "adgroup" | "ad";
-export type SpAction = "status" | "budget" | "rename" | "creative_status" | "appeal";
-export const SP_ACTIONS: SpAction[] = ["status", "budget", "rename", "creative_status", "appeal"];
+export type SpAction = "status" | "budget" | "rename" | "creative_status" | "appeal" | "ad_edit";
+export const SP_ACTIONS: SpAction[] = ["status", "budget", "rename", "creative_status", "appeal", "ad_edit"];
 export const SP_LEVELS: SpLevel[] = ["campaign", "adgroup", "ad"];
 
 export type SpMetric = { spend: number; impressions: number; clicks: number; reach: number; results: number; cpr: number | null; ctr: number | null };
@@ -537,6 +537,8 @@ export async function smartState(bid: number, adv: string, level: SpLevel, id: s
 export type SpPlan = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
   path: string; body: Record<string, unknown>; objectType: string; objectName: string; state: SpState;
+  /** Manual edits (full-body updates): what must read back changed, and what must read back unchanged. */
+  expect?: { set: Record<string, unknown>; keep: Record<string, unknown> };
 };
 
 export const EMOJI = /\p{Extended_Pictographic}/u;

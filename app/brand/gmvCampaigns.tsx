@@ -224,11 +224,11 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
             {brandOnly && sel.size > 0 && (
               <div className="glass flex flex-wrap items-center gap-2 rounded-2xl border-primary/40 p-3" role="toolbar" aria-label={t("Tindakan pukal")}>
                 <span className="text-sm font-semibold text-ink">{t("{n} kempen dipilih", { n: sel.size })}</span>
-                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("enable")}><Play className="h-3.5 w-3.5" aria-hidden="true" />{t("Hidupkan")}</button>
-                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Jeda")}</button>
-                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("budget")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}</button>
-                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} onClick={() => setBulk("roas")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Sasaran ROAS")}</button>
-                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs !text-red-700" disabled={!can} onClick={() => setBulk("delete")}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("enable")}><Play className="h-3.5 w-3.5" aria-hidden="true" />{t("Hidupkan")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Jeda")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("budget")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("roas")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Sasaran ROAS")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs !text-red-700" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("delete")}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}</button>
                 <button type="button" className="btn-ghost ml-auto !px-3 !py-1.5 text-xs" onClick={() => setSel(new Set())}><X className="h-3.5 w-3.5" aria-hidden="true" />{t("Kosongkan pilihan")}</button>
               </div>
             )}
@@ -265,6 +265,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                     {shown.map((c) => {
                       const s = m[c.campaign_id] ?? ZERO;
                       const off = !can || c.status === "DELETE";
+                      const lockTip = !can ? t("Dikunci — lihat langkah di atas") : undefined;
                       const copyable = c.type === "PRODUCT" && c.bid_type !== "NO_BID";
                       return (
                         <tr key={c.campaign_id} className="cursor-pointer align-top hover:bg-slate-50/70" onClick={() => setDrawer(c.campaign_id)}>
@@ -278,7 +279,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                             <button type="button" className="pv break-words text-left font-semibold text-ink hover:text-primary hover:underline" onClick={(e) => { e.stopPropagation(); setDrawer(c.campaign_id); }}>{c.name}</button>
                             <span className="block font-mono text-xs text-muted-fg">{c.campaign_id}</span>
                           </td>
-                          <td className="px-3 py-3"><StatusSwitch c={c} disabled={off} onClick={() => setModal({ c, a: "status" })} /></td>
+                          <td className="px-3 py-3" title={lockTip}><StatusSwitch c={c} disabled={off} onClick={() => setModal({ c, a: "status" })} /></td>
                           <td className="px-3 py-3"><Budget c={c} /></td>
                           <td className="px-3 py-3 tabular-nums">{c.bid_type === "NO_BID" ? <span className="text-muted-fg">{t("Max Delivery")}</span> : c.roas_bid ?? "—"}</td>
                           <td className="px-3 py-3 text-right tabular-nums">{fmtRM(s.spend)}</td>
@@ -287,16 +288,16 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                           <td className="px-3 py-3 text-right font-semibold tabular-nums">{fmtRoi(roiOf(s))}</td>
                           <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                             <div className="flex flex-wrap gap-1">
-                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" disabled={off} onClick={() => setModal({ c, a: "budget_roi" })}>
+                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" disabled={off} title={lockTip} onClick={() => setModal({ c, a: "budget_roi" })}>
                                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Edit")}
                               </button>
                               {brandOnly && (
                                 <button type="button" className="btn-ghost !px-2 !py-1 text-xs" disabled={off || !copyable} onClick={() => setCopy(c)}
-                                  title={!copyable ? t("Salin & Bina Semula hanya untuk kempen Produk dengan ROI target.") : undefined}>
+                                  title={lockTip ?? (!copyable ? t("Salin & Bina Semula hanya untuk kempen Produk dengan ROI target.") : undefined)}>
                                   <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin & Bina Semula")}
                                 </button>
                               )}
-                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs !text-red-700" disabled={off} onClick={() => setModal({ c, a: "delete" })}>
+                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs !text-red-700" disabled={off} title={lockTip} onClick={() => setModal({ c, a: "delete" })}>
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
                               </button>
                             </div>
@@ -630,6 +631,7 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   const off = !can || c.status === "DELETE";
+  const lockTip = !can ? t("Kawalan iklan dikunci") : undefined;
   const tot = one.data?.total ?? ZERO;
   const btn = "btn-ghost !px-2.5 !py-1.5 text-xs";
 
@@ -650,14 +652,14 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
           {/* Quick edit */}
           <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "status")}>
+            <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "status")}>
               {c.status === "ENABLE" ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
               {c.status === "ENABLE" ? t("Jeda") : t("Aktifkan")}
             </button>
-            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}</button>
-            <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "budget_roi")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROAS")}</button>
+            <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "rename")}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}</button>
+            <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "budget_roi")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROAS")}</button>
             {brandOnly && c.type === "PRODUCT" && c.bid_type !== "NO_BID" && (
-              <button type="button" className={btn} disabled={off} onClick={() => onCopy(c)}><CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin & Bina Semula")}</button>
+              <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onCopy(c)}><CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin & Bina Semula")}</button>
             )}
           </div>
 

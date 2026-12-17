@@ -114,8 +114,8 @@ export const EN_SHELL: Record<string, string> = {
 
   // Connections — GMV Max ads card
   "Akaun Iklan TikTok (GMV Max)": "TikTok Ad Account (GMV Max)",
-  "Sambung akaun iklan TikTok anda. Kami hanya {el} laporan iklan (GMV Max + laporan asas) — tiada iklan diubah.": "Connect your TikTok ad account. We only {el} ad reports (GMV Max + basic reports) — no ads are changed.",
-  "membaca": "read",
+  "Sambung akaun iklan TikTok anda untuk laporan GMV Max + TTAM.": "Connect your TikTok ad account for GMV Max + TTAM reports.",
+  "Kawalan iklan (jeda, bajet, ROI, cipta kempen) {el} secara lalai — hanya berfungsi selepas anda hidupkan suisnya (muncul di sini selepas bersambung), dan setiap tindakan perlu klik pengesahan.": "Ads control (pause, budget, ROI, create campaign) is {el} by default — it only works after you turn on its switch (shown here once connected), and every action needs a confirm click.",
   "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.": "Waiting for TikTok app approval — connecting opens as soon as it is approved.",
   "Menunggu kelulusan app TikTok": "Waiting for TikTok app approval",
   "Sambung Akaun Iklan TikTok": "Connect TikTok Ad Account",
@@ -177,8 +177,7 @@ export const EN_SHELL: Record<string, string> = {
   "Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.": "OAuth flow details will be confirmed on the first real connection.",
   "TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.": "TikTok Shop: analytics are T+1 (only today's LIVE totals are real-time); shop time zone is assumed to be UTC+8; organic = shop GMV − ad GMV is an estimate.",
   "Keselamatan data": "Data security",
-  "Akses {el} — laporan iklan & maklumat akaun iklan.": "{el} access — ad reports & ad account info.",
-  "baca sahaja": "Read-only",
+  "Kawalan iklan {el} secara lalai — hanya berfungsi selepas suis dihidupkan; setiap tindakan perlu klik pengesahan dan direkod dalam log.": "Ads control is {el} by default — it only works after the switch is turned on; every action needs a confirm click and is recorded in the log.",
   "Token disulitkan (AES-256-GCM) sebelum disimpan.": "Tokens are encrypted (AES-256-GCM) before being stored.",
   "Tiada data peribadi pembeli disimpan.": "No buyer personal data is stored.",
   "TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.": "TikTok Shop: only shop info + Analytics permissions — no order, shipping or finance APIs.",

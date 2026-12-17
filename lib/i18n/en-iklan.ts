@@ -290,4 +290,5 @@ export const EN_IKLAN: Record<string, string> = {
   "{n} dilangkau": "{n} skipped",
   "Jadual kempen": "Schedule",
   "Tindakan pukal": "Bulk actions",
+  "Dikunci — lihat langkah di atas": "Locked — see the steps above",
 };

@@ -1608,9 +1608,10 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           {!conn ? (
             <>
               <p className="mb-4 text-sm text-muted-fg">
+                {t("Sambung akaun iklan TikTok anda untuk laporan GMV Max + TTAM.")}{" "}
                 {inline(
-                  t("Sambung akaun iklan TikTok anda. Kami hanya {el} laporan iklan (GMV Max + laporan asas) — tiada iklan diubah."),
-                  <b>{t("membaca")}</b>
+                  t("Kawalan iklan (jeda, bajet, ROI, cipta kempen) {el} secara lalai — hanya berfungsi selepas anda hidupkan suisnya (muncul di sini selepas bersambung), dan setiap tindakan perlu klik pengesahan."),
+                  <b>{t("MATI")}</b>
                 )}
               </p>
               {pending ? (
@@ -1814,7 +1815,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
         <div className="glass rounded-2xl p-5 text-sm">
           <p className="mb-2 flex items-center gap-2 font-bold text-ink"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />{t("Keselamatan data")}</p>
           <ul className="list-disc space-y-1 pl-5 text-muted-fg">
-            <li>{inline(t("Akses {el} — laporan iklan & maklumat akaun iklan."), <b>{t("baca sahaja")}</b>)}</li>
+            <li>{inline(t("Kawalan iklan {el} secara lalai — hanya berfungsi selepas suis dihidupkan; setiap tindakan perlu klik pengesahan dan direkod dalam log."), <b>{t("MATI")}</b>)}</li>
             <li>{t("Token disulitkan (AES-256-GCM) sebelum disimpan.")}</li>
             <li>{t("Tiada data peribadi pembeli disimpan.")}</li>
             <li>{t("TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.")}</li>

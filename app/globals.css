@@ -73,7 +73,8 @@
   .btn-ghost {
     @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-line
            bg-white/70 px-4 py-2.5 text-sm font-semibold text-ink shadow-lift backdrop-blur
-           transition-all duration-200 hover:bg-white active:scale-[.98];
+           transition-all duration-200 hover:bg-white active:scale-[.98]
+           disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white/70 disabled:active:scale-100;
   }
 
   .btn-accent {

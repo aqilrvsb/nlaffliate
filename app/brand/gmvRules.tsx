@@ -217,6 +217,10 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
   const pendingTotal = (data?.rules ?? []).reduce((a, r) => a + r.pending, 0);
 
   async function toggle(r: RuleRow, on: boolean) {
+    if (on && (!r.targets?.advertiser_id || !r.targets?.store_id || !r.targets?.campaign_ids?.length)) {
+      toast(t("Peraturan ini belum ada sasaran. Buka peraturan dan pilih akaun iklan, kedai dan kempen dahulu."), "error");
+      return;
+    }
     if (on) {
       const ok = await confirmDialog({
         title: t("Hidupkan peraturan \"{n}\"?", { n: r.name }),
@@ -339,7 +343,9 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                   <tr key={r.id} className="align-top">
                     <td className="px-3 py-3">
                       {busy === r.id ? <Loader2 className="h-5 w-5 animate-spin text-muted-fg" aria-hidden="true" />
-                        : <Switch on={r.enabled} onChange={(v) => void toggle(r, v)} label={t("Hidupkan peraturan")} />}
+                        : <span className={noTargets && !r.enabled ? "inline-flex opacity-50" : "inline-flex"} title={noTargets && !r.enabled ? t("Pilih sasaran dahulu") : undefined}>
+                            <Switch on={r.enabled} onChange={(v) => void toggle(r, v)} label={t("Hidupkan peraturan")} />
+                          </span>}
                     </td>
                     <td className="max-w-[220px] px-3 py-3">
                       <button type="button" className="text-left font-semibold text-ink hover:text-primary hover:underline" onClick={() => nav({ edit: String(r.id) })}>{r.name}</button>
@@ -595,6 +601,16 @@ function SmartDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
 
 /* ── Condition Dry Run ──────────────────────────────────────────── */
 
+/** The value TikTok has now, in words for enum metrics (status ENABLE → Aktif). */
+function actualText(s: Snap, t: (k: string) => string) {
+  const m = s.cond ? METRIC[s.cond.metric] : null;
+  if (m?.kind === "enum" && s.actual != null) {
+    const v = m.enum?.find((e) => e.value === String(s.actual));
+    if (v) return t(v.label);
+  }
+  return fmtNum(s.actual);
+}
+
 function SnapLine({ s }: { s: Snap }) {
   const t = useT();
   const tx = useText();
@@ -602,7 +618,7 @@ function SnapLine({ s }: { s: Snap }) {
     <li className={`flex flex-wrap items-baseline gap-x-1.5 ${s.ok ? "text-emerald-800" : "text-slate-600"}`}>
       {s.ok ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <X className="h-3 w-3 shrink-0" aria-hidden="true" />}
       <span>{s.cond ? condText(s.cond, t) : s.label}</span>
-      <span className="font-semibold tabular-nums">→ {fmtNum(s.actual)}{s.a != null || s.b != null ? ` (A ${fmtNum(s.a)} · B ${fmtNum(s.b)})` : ""}</span>
+      <span className="font-semibold tabular-nums">→ {actualText(s, t)}{s.a != null || s.b != null ? ` (A ${fmtNum(s.a)} · B ${fmtNum(s.b)})` : ""}</span>
       {s.note && <span className="text-xs text-muted-fg">· {tx(s.note)}</span>}
     </li>
   );
@@ -706,6 +722,14 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
   const sc = ruleScore(r);
 
   async function save() {
+    if (!r?.targets?.advertiser_id || !r.targets.store_id || !r.targets.campaign_ids?.length) {
+      const ok = await confirmDialog({
+        title: t("Tiada sasaran"),
+        text: t("Peraturan ini belum ada sasaran — ia tidak akan berjalan. Simpan juga?"),
+        confirmText: t("Simpan juga"), cancelText: t("Batal"),
+      });
+      if (!ok) return;
+    }
     setBusy(true); setErr("");
     try {
       const j = await post<{ id: number }>({ op: "save", id: isNew ? undefined : Number(edit), rule: r });
@@ -1226,7 +1250,7 @@ type Exec = {
   decided_name: string | null; decided_at: string | null; audit_id: number | null; proposal_id: number | null;
 };
 type ExecResp = { rows: Exec[]; total: number; page: number; rules: { id: number; name: string }[] };
-type Preview = { id: number; campaign_id: string; name: string; action: string; before: any; after: any; warnings: string[]; error: string | null };
+type Preview = { id: number; campaign_id: string; name: string; action: string; before: any; after: any; warnings: string[]; error: string | null; requests?: { path: string; body: unknown }[] };
 
 const RESULT_TONE: Record<string, string> = {
   success: "bg-emerald-100 text-emerald-800", failed: "bg-red-100 text-red-800", partial: "bg-amber-100 text-amber-900",
@@ -1437,6 +1461,17 @@ export function RuleExecPanel({ reloadKey = 0 }: { reloadKey?: number }) {
                   <div className="mt-2"><BeforeAfter before={p.before ?? {}} after={p.after ?? {}} cur="MYR" /></div>
                 )}
                 {p.warnings.map((w) => <p key={w} className="mt-1 flex items-start gap-1.5 text-xs text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{w}</p>)}
+                {!p.error && p.requests && p.requests.length > 0 && (
+                  <details className="mt-2 rounded-lg border border-line px-3 py-2 text-xs">
+                    <summary className="cursor-pointer font-semibold text-muted-fg">{t("Permintaan tepat ke TikTok")}</summary>
+                    {p.requests.map((q, i) => (
+                      <div key={i}>
+                        <p className="mt-2 font-mono text-ink">POST {q.path}</p>
+                        <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2 font-mono text-[11px] text-ink">{JSON.stringify(q.body, null, 2)}</pre>
+                      </div>
+                    ))}
+                  </details>
+                )}
               </div>
             ))}
           </div>

@@ -990,4 +990,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Mod kawalan iklan berubah semasa tugasan ini — mulakan semula dari Cipta Iklan.": "The ad control mode changed during this task — start again from Create Ad.",
   "Tiada kempen baharu untuk dipadam.": "No new campaign to delete.",
   "Kempen separuh siap ini dipadam kerana langkah sebelumnya gagal (pilihan pembersihan).": "This half-built campaign was deleted because an earlier step failed (cleanup option).",
+  "Peraturan ini belum ada sasaran. Buka peraturan dan pilih akaun iklan, kedai dan kempen dahulu.": "This rule has no targets yet. Open the rule and choose an ad account, store and campaigns first.",
+  "Peraturan ini belum ada sasaran — ia tidak akan berjalan. Simpan juga?": "This rule has no targets yet — it won't run. Save anyway?",
+  "Simpan juga": "Save anyway",
+  "Pilih sasaran dahulu": "Choose targets first",
 };

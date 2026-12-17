@@ -725,6 +725,8 @@ export async function createBulkJob(bid: number, actor: Actor, adv: string, item
 export type CopyPlan = {
   source: { campaign_id: string; name: string; status: string };
   create: any; after: Record<string, unknown>; warnings: string[]; notCopied: string[];
+  /** The create request TikTok gets for the copy (shown before confirming). */
+  request: { path: string; body: Record<string, unknown> };
 };
 
 /** Protection days: a campaign made by Copy & Rebuild cannot itself be rebuilt until this date (MYT). */
@@ -786,7 +788,7 @@ export async function planCopy(bid: number, adv: string, cid: string, newName: s
     product_mode, spus, identity_ids, affiliate_posts, request_id: newRequestId(),
   };
   const plan = await planCreate(bid, create, { copyOf: cid });
-  return { source: { campaign_id: cid, name: s.name, status: s.status }, create, after: plan.after, warnings: plan.warnings, notCopied };
+  return { source: { campaign_id: cid, name: s.name, status: s.status }, create, after: plan.after, warnings: plan.warnings, notCopied, request: { path: plan.path, body: plan.body } };
 }
 
 /** Copy & Rebuild as a 2-step chain: pause the source, then create the copy (TikTok starts it active). */

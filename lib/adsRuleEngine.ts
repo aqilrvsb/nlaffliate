@@ -806,7 +806,11 @@ async function pending(bid: number, ids: number[]): Promise<PendRow[]> {
     .all<PendRow>(bid, ids);
 }
 
-export type ApprovalPreview = { id: number; campaign_id: string; name: string; action: string; before: unknown; after: unknown; warnings: string[]; error: string | null };
+export type ApprovalPreview = {
+  id: number; campaign_id: string; name: string; action: string; before: unknown; after: unknown; warnings: string[]; error: string | null;
+  /** The exact TikTok request(s) approving it sends (Copy & Rebuild: the copy's create; the source is paused first). */
+  requests: { path: string; body: unknown }[];
+};
 
 /** Re-plan each pending action against the campaign as it is NOW (the confirm dialog). */
 export async function previewApprovals(bid: number, ids: number[]): Promise<ApprovalPreview[]> {
@@ -818,13 +822,13 @@ export async function previewApprovals(bid: number, ids: number[]): Promise<Appr
       if (e.p_action === "copy_rebuild") {
         const v = obj<any>(e.p_value) ?? {};
         const plan = await planCopy(bid, e.advertiser_id, e.campaign_id, String(v.new_name ?? ""));
-        out.push({ id: e.id, campaign_id: e.campaign_id, name: plan.source.name, action: e.action_code, before: { campaign: plan.source.name }, after: plan.after, warnings: plan.warnings, error: null });
+        out.push({ id: e.id, campaign_id: e.campaign_id, name: plan.source.name, action: e.action_code, before: { campaign: plan.source.name }, after: plan.after, warnings: plan.warnings, error: null, requests: [plan.request] });
         continue;
       }
       const plan = await planGmvAction(bid, e.advertiser_id, e.campaign_id, e.p_action as GmvAction, obj(e.p_value) ?? {});
-      out.push({ id: e.id, campaign_id: e.campaign_id, name: plan.objectName, action: e.action_code, before: plan.before, after: plan.after, warnings: plan.warnings, error: null });
+      out.push({ id: e.id, campaign_id: e.campaign_id, name: plan.objectName, action: e.action_code, before: plan.before, after: plan.after, warnings: plan.warnings, error: null, requests: [{ path: plan.path, body: plan.body }] });
     } catch (err: any) {
-      out.push({ id: e.id, campaign_id: e.campaign_id, name: e.object_name ?? e.campaign_id, action: e.action_code, before: null, after: null, warnings: [], error: String(err?.message || err) });
+      out.push({ id: e.id, campaign_id: e.campaign_id, name: e.object_name ?? e.campaign_id, action: e.action_code, before: null, after: null, warnings: [], error: String(err?.message || err), requests: [] });
     }
   }
   return out;

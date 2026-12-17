@@ -196,7 +196,8 @@ function Chips({ value, options, onChange, max, disabled }: {
     <div className="flex flex-wrap gap-1.5">
       {options.map((o) => {
         const on = value.includes(o.key);
-        const full = !on && max != null && value.length >= max;
+        // Single choice (max 1) swaps on click; a multi choice stops at the limit.
+        const full = !on && max != null && max > 1 && value.length >= max;
         return (
           <button key={o.key} type="button" aria-pressed={on} disabled={disabled || o.disabled || full}
             onClick={() => onChange(on ? value.filter((x) => x !== o.key) : max === 1 ? [o.key] : [...value, o.key])}

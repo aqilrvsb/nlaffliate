@@ -1,0 +1,467 @@
+"use client";
+
+/**
+ * IKLAN → Ads → Batch Cipta (key ads-batch): steps 5 (Akaun) and 6 (Sahkan) of the Create Ad wizard in batch mode.
+ * Steps 1–4 are Cipta Iklan's (adsCreatePage, batch prop). The first account is the primary — the form was built on
+ * it; more accounts in the same currency get 1–10 copies each. Identities / pixels / pages / apps / audiences are
+ * matched by name per account (server: lib/adsBatchCreate.ts); anything not found is "Pilih" or the account removed.
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronLeft, Copy, Loader2, Minus, Plus, Save, Search, Upload, X, XCircle } from "lucide-react";
+import { useT, useText } from "@/lib/lang";
+import type { TFn } from "@/lib/i18n";
+import type { Gate } from "@/lib/adsWrite";
+import type { WizValue } from "@/lib/adsWizardSpec";
+import type { BatchMatch, BatchOv } from "@/lib/adsBatchCreate";
+import { ModeBanner } from "./tabsAds";
+import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
+import { JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
+import { Card } from "./adsCreatePage";
+
+const API = "/api/brand/ads/batch-create";
+export const BATCH_MAX = { accounts: 10, copies: 10, total: 30 };
+
+export type BatchSel = { picked: string[]; copies: Record<string, number>; ov: Record<string, BatchOv>; distribute: boolean };
+export type BatchMatchState = { key: string; loading: boolean; error: string; accounts: BatchMatch[] };
+export const emptySel = (primary: string): BatchSel => ({ picked: primary ? [primary] : [], copies: primary ? { [primary]: 1 } : {}, ov: {}, distribute: false });
+
+type Req = { step: string; name: string; path: string; body: unknown; note: string | null };
+type CopyRow = {
+  copy: number; advertiser_id: string; advertiser_name: string; name: string; adgroup: string; identity: string;
+  posts: number; videos: number; carousels: number; locations: number; requests: Req[];
+};
+type AssetRow = { advertiser_id: string; advertiser_name: string; kind: "video" | "image"; name: string; path: string; body: unknown; library: boolean };
+type Preview = { gate: Gate; access: AccessInfo; warnings: string[]; currency: string; copies: CopyRow[]; assets: AssetRow[]; items: number };
+type Item = { seq: number; advertiser_id: string; object_type: string; object_id: string | null; object_name: string | null; status: string; error: string | null; result: any; copy: number | null };
+type Done = { job_id: number; reused: boolean; items: Item[]; mode?: string; demo?: boolean };
+
+async function post<T>(body: unknown): Promise<T> {
+  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j?.error === "string" ? j.error : `HTTP ${r.status}`);
+  return j as T;
+}
+const accountsBody = (sel: BatchSel) => sel.picked.map((a) => ({ advertiser_id: a, copies: sel.copies[a] ?? 1, ov: sel.ov[a] ?? {} }));
+const totalCopies = (sel: BatchSel) => sel.picked.reduce((n, a) => n + (sel.copies[a] ?? 1), 0);
+
+/** What still blocks "Seterusnya" on the Akaun step (same checks the server makes). */
+export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx: (s: string) => string): string[] {
+  const out: string[] = [];
+  if (!m || m.loading) return [t("Tunggu semakan akaun selesai.")];
+  if (m.error) return [m.error];
+  const n = totalCopies(sel);
+  if (n > BATCH_MAX.total) out.push(t("Maksimum {n} salinan sekali gus.", { n: BATCH_MAX.total }));
+  for (const a of m.accounts) {
+    if (!sel.picked.includes(a.advertiser_id)) continue;
+    const ov = sel.ov[a.advertiser_id] ?? {};
+    const who = a.name;
+    if (a.error) { out.push(`${who}: ${tx(a.error)}`); continue; }
+    if (a.identity.status === "missing") out.push(`${who}: ${a.identity.note ? tx(a.identity.note) : t("identiti tiada dalam akaun iklan ini.")}`);
+    if (a.identity.status === "select" && !ov.identity_id) out.push(`${who}: ${t("pilih identiti.")}`);
+    for (const [f, key, label] of [[a.pixel, "pixel_id", "Pixel"], [a.page, "page_id", t("Halaman")], [a.app, "app_id", t("aplikasi")]] as const) {
+      if (!f) continue;
+      if (f.status === "missing") out.push(`${who}: ${t("{x} tiada dalam akaun iklan ini — buang akaun ini.", { x: label })}`);
+      if (f.status === "select" && !ov[key as "pixel_id" | "page_id" | "app_id"]) out.push(`${who}: ${t("pilih {x}.", { x: label })}`);
+    }
+    if (a.pixel && a.pixel.status === "ok" && !a.pixel.event_ok) out.push(`${who}: ${t("acara penukaran ini tiada dalam Pixel akaun ini — pilih Pixel lain.")}`);
+    if (a.audiences.missing.length && !ov.drop_aud) out.push(`${who}: ${t("audiens tiada dalam akaun ini — tandakan Buang audiens.")}`);
+    if (a.locations.unsupported.length && !ov.drop_loc) out.push(`${who}: ${t("lokasi tidak disokong — tandakan Buang lokasi atau buang akaun ini.")}`);
+  }
+  return out;
+}
+
+function Stepper({ value, onChange, min, max }: { value: number; onChange: (n: number) => void; min: number; max: number }) {
+  const t = useT();
+  return (
+    <span className="inline-flex items-center overflow-hidden rounded-lg border border-line bg-white">
+      <button type="button" className="px-2 py-1.5 text-muted-fg hover:bg-slate-50 disabled:opacity-40" disabled={value <= min} onClick={() => onChange(value - 1)} aria-label={t("Kurang")}>
+        <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      <input type="number" inputMode="numeric" min={min} max={max} value={value} aria-label={t("Salinan")}
+        onChange={(e) => { const n = Math.round(Number(e.target.value)); if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n))); }}
+        className="w-10 border-x border-line py-1 text-center text-sm font-semibold text-ink [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
+      <button type="button" className="px-2 py-1.5 text-muted-fg hover:bg-slate-50 disabled:opacity-40" disabled={value >= max} onClick={() => onChange(value + 1)} aria-label={t("Tambah")}>
+        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </span>
+  );
+}
+
+const Ok = ({ children }: { children: React.ReactNode }) => (
+  <span className="flex items-start gap-1.5 text-emerald-700"><CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0">{children}</span></span>
+);
+const Warn = ({ children }: { children: React.ReactNode }) => (
+  <span className="flex items-start gap-1.5 text-amber-800"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0">{children}</span></span>
+);
+const Bad = ({ children }: { children: React.ReactNode }) => (
+  <span className="flex items-start gap-1.5 text-danger"><XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0">{children}</span></span>
+);
+
+/** Step 5 — Akaun. */
+export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, setMatch }: {
+  v: WizValue; primary: string; accounts: ScopeAccount[]; sel: BatchSel; setSel: (f: (s: BatchSel) => BatchSel) => void;
+  match: BatchMatchState | null; setMatch: (m: BatchMatchState) => void;
+}) {
+  const t = useT();
+  const tx = useText();
+  const [q, setQ] = useState("");
+  const prim = accounts.find((a) => a.id === primary);
+  const cur = prim?.currency ?? "MYR";
+  const key = sel.picked.join(",");
+  const seq = useRef(0);
+
+  // Re-check the accounts whenever the selection changes (the form can't change on this step).
+  useEffect(() => {
+    const n = ++seq.current;
+    setMatch({ key, loading: true, error: "", accounts: match?.key === key ? match.accounts : [] });
+    const h = setTimeout(() => {
+      post<{ accounts: BatchMatch[] }>({ step: "match", value: v, accounts: sel.picked.map((a) => ({ advertiser_id: a })) })
+        .then((d) => { if (n === seq.current) setMatch({ key, loading: false, error: "", accounts: d.accounts }); })
+        .catch((e) => { if (n === seq.current) setMatch({ key, loading: false, error: tx(String(e?.message || e)), accounts: [] }); });
+    }, 350);
+    return () => clearTimeout(h);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggle = (id: string) => setSel((s) => {
+    if (id === primary) return s;
+    if (s.picked.includes(id)) {
+      const { [id]: _c, ...copies } = s.copies; const { [id]: _o, ...ov } = s.ov; // eslint-disable-line @typescript-eslint/no-unused-vars
+      return { ...s, picked: s.picked.filter((x) => x !== id), copies, ov };
+    }
+    if (s.picked.length >= BATCH_MAX.accounts) return s;
+    return { ...s, picked: [...s.picked, id], copies: { ...s.copies, [id]: 1 } };
+  });
+  const setOv = (id: string, p: Partial<BatchOv>) => setSel((s) => ({ ...s, ov: { ...s.ov, [id]: { ...(s.ov[id] ?? {}), ...p } } }));
+  const list = accounts.filter((a) => {
+    const k = q.trim().toLowerCase();
+    return a.id === primary || !k || a.id.includes(k) || (a.name ?? "").toLowerCase().includes(k);
+  }).sort((a, b) => (a.id === primary ? -1 : b.id === primary ? 1 : 0));
+  const n = totalCopies(sel);
+  const byId = new Map((match?.accounts ?? []).map((a) => [a.advertiser_id, a]));
+  const creatives = v.creative.posts.length + v.creative.auth_items.length + v.creative.videos.length;
+  const hasMany = sel.picked.some((a) => (sel.copies[a] ?? 1) > 1);
+
+  return (
+    <div className="space-y-4">
+      <Card title={t("Akaun iklan")}
+        hint={<>{t("Pilih satu atau lebih. Akaun pertama ialah akaun utama — borang langkah 1–4 dibina padanya.")} {t("Hanya akaun dengan mata wang akaun utama ({c}) boleh ditambah.", { c: cur })}</>}
+        right={<span className="text-xs font-semibold text-muted-fg">{t("{n}/{m} akaun", { n: sel.picked.length, m: BATCH_MAX.accounts })}</span>}>
+        {accounts.length > 6 && (
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
+            <input className="input !pl-8 text-sm" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Cari nama atau ID akaun")} />
+          </label>
+        )}
+        <ul className="max-h-72 divide-y divide-line overflow-auto rounded-xl border border-line">
+          {list.map((a) => {
+            const isP = a.id === primary;
+            const other = (a.currency || "MYR") !== cur;
+            const on = sel.picked.includes(a.id);
+            return (
+              <li key={a.id}>
+                <label className={`flex items-center gap-3 px-3 py-2 text-sm ${other ? "opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
+                  <input type="checkbox" checked={on} disabled={isP || other || (!on && sel.picked.length >= BATCH_MAX.accounts)} onChange={() => toggle(a.id)} />
+                  <span className="min-w-0 flex-1 truncate text-ink">{acctLabel(a)}</span>
+                  {isP && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">{t("Utama")}</span>}
+                  <span className="text-xs text-muted-fg">{a.currency || "MYR"}</span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+        {accounts.length === 1 && <p className="text-xs text-muted-fg">{t("Brand ini ada satu akaun iklan sahaja — Batch Cipta membuat beberapa salinan dalam akaun ini.")}</p>}
+      </Card>
+
+      <Card title={t("Salinan setiap akaun")}
+        hint={t("1–{n} salinan setiap akaun. Salinan dinamakan -1, -2, … (kempen, ad group dan iklan) bila akaun itu ada lebih daripada satu salinan.", { n: BATCH_MAX.copies })}
+        right={<span className={`text-xs font-semibold ${n > BATCH_MAX.total ? "text-danger" : "text-muted-fg"}`}>{t("Jumlah {n} salinan · maks {m}", { n, m: BATCH_MAX.total })}</span>}>
+        {match?.error && (
+          <p className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">{match.error}</p>
+        )}
+        <div className="space-y-3">
+          {sel.picked.map((id) => {
+            const acc = accounts.find((a) => a.id === id);
+            const m = byId.get(id);
+            const ov = sel.ov[id] ?? {};
+            const copies = sel.copies[id] ?? 1;
+            return (
+              <div key={id} className="rounded-xl border border-line bg-white p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-ink">{acc ? acctLabel(acc) : id}</span>
+                  {id === primary && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">{t("Utama")}</span>}
+                  <span className="text-xs text-muted-fg">{t("Salinan")}</span>
+                  <Stepper value={copies} min={1} max={BATCH_MAX.copies} onChange={(x) => setSel((s) => ({ ...s, copies: { ...s.copies, [id]: x } }))} />
+                  {id !== primary && (
+                    <button type="button" className="btn-ghost !px-2 !py-1.5 text-xs !text-red-700" onClick={() => toggle(id)}>
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />{t("Buang akaun ini")}
+                    </button>
+                  )}
+                </div>
+                {!m ? (
+                  <p className="mt-2 flex items-center gap-2 text-xs text-muted-fg"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Menyemak akaun ini…")}</p>
+                ) : m.error ? (
+                  <div className="mt-2 text-xs"><Bad>{tx(m.error)}</Bad></div>
+                ) : id === primary ? (
+                  <p className="mt-2 text-xs text-muted-fg">{t("Borang langkah 1–4 digunakan tanpa perubahan.")}</p>
+                ) : (
+                  <div className="mt-2 grid gap-1.5 text-xs sm:grid-cols-2">
+                    <div>
+                      <span className="block text-[11px] font-semibold text-muted-fg">{t("Identiti")}</span>
+                      {m.identity.status === "ok" ? <Ok>{t("Dipadankan")}</Ok>
+                        : m.identity.status === "missing" ? <Bad>{m.identity.note ? tx(m.identity.note) : t("Tiada dalam akaun ini")}</Bad>
+                          : (
+                            <select className="input !py-1 text-xs" value={ov.identity_id ?? ""} onChange={(e) => setOv(id, { identity_id: e.target.value || undefined })}>
+                              <option value="">{t("Pilih")}</option>
+                              {m.identity.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                            </select>
+                          )}
+                    </div>
+                    {([[m.pixel, "pixel_id", "Pixel"], [m.page, "page_id", v.adgroup.landing === "INSTANT_FORM" ? "Instant Form" : "Instant Page"], [m.app, "app_id", t("Aplikasi")]] as const).map(([f, k, label]) => f && (
+                      <div key={k}>
+                        <span className="block text-[11px] font-semibold text-muted-fg">{label}</span>
+                        {f.status === "ok" ? (
+                          <Ok>{f.options.find((o) => o.id === f.id)?.name ?? t("Dipadankan")}{k === "pixel_id" && m.pixel && !m.pixel.event_ok ? ` — ${t("acara penukaran tiada")}` : ""}</Ok>
+                        ) : f.status === "missing" ? (
+                          <Bad>{t("Tiada dalam akaun ini — buang akaun ini.")}</Bad>
+                        ) : (
+                          <select className="input !py-1 text-xs" value={(ov as Record<string, unknown>)[k] as string ?? ""} onChange={(e) => setOv(id, { [k]: e.target.value || undefined })}>
+                            <option value="">{t("Pilih")}</option>
+                            {f.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                          </select>
+                        )}
+                      </div>
+                    ))}
+                    {(v.adgroup.aud_include.length + v.adgroup.aud_exclude.length > 0) && (
+                      <div>
+                        <span className="block text-[11px] font-semibold text-muted-fg">{t("Audiens tersuai")}</span>
+                        {m.audiences.missing.length ? (
+                          <>
+                            <Warn>{t("Tiada dalam akaun ini: {x}", { x: m.audiences.missing.map((a) => a.name).join(", ") })}</Warn>
+                            <label className="mt-1 flex items-center gap-1.5"><input type="checkbox" checked={!!ov.drop_aud} onChange={(e) => setOv(id, { drop_aud: e.target.checked })} />{t("Buang audiens ini untuk akaun ini")}</label>
+                          </>
+                        ) : <Ok>{t("Semua dipadankan mengikut nama")}</Ok>}
+                      </div>
+                    )}
+                    <div>
+                      <span className="block text-[11px] font-semibold text-muted-fg">{t("Lokasi")}</span>
+                      {m.locations.unsupported.length ? (
+                        <>
+                          <Warn>{t("Tidak disokong: {x}", { x: m.locations.unsupported.map((a) => a.name).join(", ") })}</Warn>
+                          <label className="mt-1 flex items-center gap-1.5"><input type="checkbox" checked={!!ov.drop_loc} onChange={(e) => setOv(id, { drop_loc: e.target.checked })} />{t("Buang lokasi ini")}</label>
+                        </>
+                      ) : <Ok>{t("Semua disokong")}</Ok>}
+                    </div>
+                    {(m.videos.length > 0 || m.images.length > 0) && (
+                      <div className="sm:col-span-2">
+                        <span className="block text-[11px] font-semibold text-muted-fg">{t("Video & imej")}</span>
+                        {(() => {
+                          const need = m.videos.filter((x) => !x.target).length + m.images.filter((x) => !x.target).length;
+                          const have = m.videos.length + m.images.length - need;
+                          return need
+                            ? <span className="flex items-start gap-1.5 text-sky-800"><Upload className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t("{h} sedia ada · {n} akan disalin ke akaun ini dahulu (muat naik melalui URL)", { h: have, n: need })}</span>
+                            : <Ok>{t("Semua sudah ada dalam akaun ini")}</Ok>;
+                        })()}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {creatives > 1 && (
+          <label className={`flex items-start gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink ${hasMany ? "" : "opacity-60"}`}>
+            <input type="checkbox" className="mt-0.5" checked={sel.distribute} disabled={!hasMany} onChange={(e) => setSel((s) => ({ ...s, distribute: e.target.checked }))} />
+            <span>{t("Agih video sama rata antara salinan")}
+              <span className="block text-[11px] text-muted-fg">{t("Setiap salinan dalam akaun yang sama mendapat sebahagian siaran/video, ikut urutan dipilih. Karusel kekal dalam setiap salinan.")}</span>
+            </span>
+          </label>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/** Step 6 — Sahkan: every copy's exact requests, then one task. */
+export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAgain, onSaveTemplate }: {
+  v: WizValue; sel: BatchSel; cleanup: boolean; setCleanup: (b: boolean) => void;
+  onBack: () => void; onDone: (d: boolean) => void; onAgain: () => void; onSaveTemplate: () => void;
+}) {
+  const t = useT();
+  const tx = useText();
+  const gateText = useGateText();
+  const [pv, setPv] = useState<Preview | null>(null);
+  const [pvBusy, setPvBusy] = useState(false);
+  const [pvErr, setPvErr] = useState("");
+  const [open, setOpen] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState<Done | null>(null);
+  const [jobOpen, setJobOpen] = useState<number | null>(null);
+  const body = useMemo(() => ({ value: v, accounts: accountsBody(sel), distribute: sel.distribute, cleanup }), [v, sel, cleanup]);
+
+  const load = () => {
+    setPvBusy(true); setPvErr(""); setPv(null);
+    post<Preview>({ step: "preview", ...body }).then(setPv).catch((e) => setPvErr(tx(String(e?.message || e)))).finally(() => setPvBusy(false));
+  };
+  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function submit() {
+    setBusy(true); setErr("");
+    try {
+      const r = await post<Done>({ step: "commit", ...body });
+      setDone(r); onDone(true);
+    } catch (e: any) { setErr(tx(String(e?.message || e))); }
+    setBusy(false);
+  }
+
+  const accountsOf = (rows: { advertiser_id: string; advertiser_name?: string }[]) => [...new Map(rows.map((r) => [r.advertiser_id, r.advertiser_name ?? r.advertiser_id])).entries()];
+
+  if (done) {
+    const names = new Map((pv?.copies ?? []).map((c) => [c.copy, c.name]));
+    const groups = new Map<string, Item[]>();
+    for (const i of done.items) {
+      const k = i.copy != null ? `c${i.copy}` : `a${i.advertiser_id}`;
+      groups.set(k, [...(groups.get(k) ?? []), i]);
+    }
+    return (
+      <Card title={done.reused ? t("Tugasan ini sudah dihantar") : t("Tugasan dicipta")}
+        hint={done.mode === "live" && !done.demo ? t("Dihantar ke TikTok — satu salinan demi satu.") : t("Mod ujian — direkod dalam log sahaja, tiada apa dihantar ke TikTok.")}>
+        <div className="space-y-2">
+          {[...groups.entries()].map(([k, items]) => {
+            const ok = items.filter((i) => i.status === "success").length;
+            const bad = items.filter((i) => i.status === "failed").length;
+            const run = items.some((i) => i.status === "pending" || i.status === "processing");
+            const title = k.startsWith("c") ? names.get(Number(k.slice(1))) ?? items[0].object_name ?? "" : t("Salin video/imej");
+            return (
+              <div key={k} className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs">
+                {bad ? <XCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden="true" /> : run ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-fg" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold text-ink">{title}</span>
+                  <span className="block text-muted-fg">{items[0].advertiser_id} · {t("{ok}/{n} langkah", { ok, n: items.length })}{bad ? ` · ${items.find((i) => i.status === "failed")?.error ?? ""}` : ""}</span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn" onClick={() => setJobOpen(done.job_id)}>{t("Buka tugasan")}</button>
+          <button type="button" className="btn-ghost" onClick={onAgain}><Plus className="h-4 w-4" aria-hidden="true" />{t("Cipta lagi")}</button>
+          <button type="button" className="btn-ghost" onClick={onSaveTemplate}><Save className="h-4 w-4" aria-hidden="true" />{t("Simpan sebagai templat")}</button>
+        </div>
+        {jobOpen != null && <JobDrawer id={jobOpen} onClose={() => setJobOpen(null)} autoRun />}
+      </Card>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {pvBusy && <p className="flex items-center gap-2 text-xs text-muted-fg"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Menyemak setiap salinan dengan TikTok…")}</p>}
+      {pvErr && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">
+          <XCircle className="h-4 w-4" aria-hidden="true" /><span className="flex-1">{pvErr}</span>
+          <button type="button" className="btn-ghost !py-1 text-xs" onClick={load}>{t("Semak semula")}</button>
+        </div>
+      )}
+      {pv && (
+        <>
+          <ModeBanner mode={pv.gate.mode} demo={pv.gate.demo} inline />
+          <AccessNote access={pv.access} />
+          <Card title={t("Ringkasan")} hint={t("{n} salinan dalam {a} akaun · {s} langkah", { n: pv.copies.length, a: accountsOf(pv.copies).length, s: pv.items })}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[560px] text-left text-xs">
+                <thead className="text-muted-fg">
+                  <tr className="border-b border-line">
+                    <th className="py-1.5 pr-3 font-semibold">{t("Akaun iklan")}</th>
+                    <th className="py-1.5 pr-3 font-semibold">{t("Nama Kempen")}</th>
+                    <th className="py-1.5 pr-3 font-semibold">{t("Identiti")}</th>
+                    <th className="py-1.5 pr-3 font-semibold">{t("Kreatif")}</th>
+                    <th className="py-1.5 font-semibold">{t("Wilayah")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pv.copies.map((c) => (
+                    <tr key={c.copy} className="border-b border-line/60">
+                      <td className="py-1.5 pr-3 text-ink">{c.advertiser_name}</td>
+                      <td className="py-1.5 pr-3 font-semibold text-ink">{c.name}</td>
+                      <td className="py-1.5 pr-3 text-ink">{c.identity}</td>
+                      <td className="py-1.5 pr-3 text-ink">{t("{p} siaran · {v} video · {c} karusel", { p: c.posts, v: c.videos, c: c.carousels })}</td>
+                      <td className="py-1.5 text-ink">{c.locations}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+          {pv.assets.length > 0 && (
+            <Card title={t("Disalin ke akaun lain dahulu ({n})", { n: pv.assets.length })}
+              hint={t("Video dan imej karusel ada ID berbeza dalam setiap akaun iklan — ia dimuat naik melalui URL ke akaun itu sebelum salinan yang menggunakannya.")}>
+              <ul className="space-y-1 text-xs">
+                {pv.assets.map((a, i) => (
+                  <li key={i} className="flex items-center gap-2"><Copy className="h-3.5 w-3.5 shrink-0 text-muted-fg" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate text-ink">{a.name}</span>
+                    <span className="text-muted-fg">{a.kind === "video" ? (a.library ? t("Pustaka Video") : t("video")) : t("imej")} → {a.advertiser_name}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          <Card title={t("Amaran")}>
+            <ul className="space-y-1.5 text-xs text-ink">
+              {pv.warnings.map((w) => <li key={w} className="flex gap-2"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />{w}</li>)}
+            </ul>
+          </Card>
+          <section className="glass rounded-2xl p-4">
+            <p className="font-bold text-ink">{t("Permintaan tepat ke TikTok")}</p>
+            <div className="mt-2 space-y-1.5">
+              {pv.assets.length > 0 && (
+                <ReqGroup id="assets" open={open} setOpen={setOpen} title={t("Salin video/imej ({n})", { n: pv.assets.length })}
+                  reqs={pv.assets.map((a, i) => ({ step: `a${i}`, name: `${a.name} → ${a.advertiser_name}`, path: a.path, body: a.body, note: null }))} />
+              )}
+              {pv.copies.map((c) => (
+                <ReqGroup key={c.copy} id={`c${c.copy}`} open={open} setOpen={setOpen} title={`${c.advertiser_name} · ${c.name} (${c.requests.length})`} reqs={c.requests} />
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] text-muted-fg">{t("ID kempen, ad group, CTA, video yang disalin dan kulit video diisi semasa setiap langkah dijalankan.")}</p>
+          </section>
+          <label className="flex items-start gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink">
+            <input type="checkbox" className="mt-0.5" checked={cleanup} onChange={(e) => setCleanup(e.target.checked)} />
+            <span>{t("Padam kempen jika ad group atau iklan gagal")}<span className="block text-[11px] text-muted-fg">{t("Setiap salinan berasingan. Mod sebenar sahaja. Tanpa ini, kempen yang separuh siap kekal dijeda — tiada belanja.")}</span></span>
+          </label>
+          <p className="flex items-center gap-2 text-xs text-muted-fg"><Ban className="h-3.5 w-3.5" aria-hidden="true" />{t("Batch yang sudah dihantar tidak boleh dibatalkan.")}</p>
+          {!pv.gate.allowed && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gateText(pv.gate.reasonKey, pv.gate.reason)}</p>}
+          {err && <p className="rounded-xl bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">{err}</p>}
+        </>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+        <button type="button" className="btn-ghost" disabled={busy} onClick={onBack}><ChevronLeft className="h-4 w-4" aria-hidden="true" />{t("Sebelumnya")}</button>
+        <button type="button" className="btn" disabled={!pv || busy || pvBusy || !pv.gate.allowed || pv.access?.decision === "deny"} onClick={submit}>
+          {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{commitText(pv?.access, t("Hantar {n} salinan", { n: pv?.copies.length ?? 0 }), t)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ReqGroup({ id, title, reqs, open, setOpen }: { id: string; title: string; reqs: Req[]; open: string; setOpen: (s: string) => void }) {
+  const on = open === id;
+  return (
+    <div className="rounded-xl border border-line bg-white">
+      <button type="button" className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-semibold text-ink" onClick={() => setOpen(on ? "" : id)} aria-expanded={on}>
+        <span className="min-w-0 truncate">{title}</span>
+        <ChevronDown className={`h-4 w-4 shrink-0 transition ${on ? "rotate-180" : ""}`} aria-hidden="true" />
+      </button>
+      {on && (
+        <div className="space-y-2 border-t border-line p-2">
+          {reqs.map((r) => (
+            <div key={r.step} className="rounded-lg border border-line">
+              <p className="border-b border-line bg-slate-50 px-3 py-1.5 text-xs"><b>{r.name}</b> · <span className="font-mono">POST {r.path}</span></p>
+              {r.note && <p className="px-3 pt-1.5 text-[11px] text-muted-fg">{r.note}</p>}
+              <pre className="max-h-64 overflow-auto px-3 py-2 text-[11px] leading-snug text-ink">{JSON.stringify(r.body, null, 2)}</pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

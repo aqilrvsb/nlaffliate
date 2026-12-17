@@ -33,6 +33,7 @@ import { Switch } from "./gmvCreatePage";
 import { getJson } from "./gmvCreate";
 import { confirmDialog } from "@/lib/swal";
 import { dailyBudgetError, lifetimeBudgetError, money, scheduleDays } from "@/lib/adsBudgetMin";
+import { BatchAccountsStep, BatchConfirm, batchIssues, emptySel, type BatchMatchState, type BatchSel } from "./adsBatchCreate";
 
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
 type Ctx = WizContext & { gate: Gate; rid: { campaign: string; adgroup: string } };
@@ -158,7 +159,7 @@ function Field({ label, req, hint, count, children }: { label: string; req?: boo
   );
 }
 
-function Card({ id, title, hint, right, children }: { id?: string; title: string; hint?: ReactNode; right?: ReactNode; children: ReactNode }) {
+export function Card({ id, title, hint, right, children }: { id?: string; title: string; hint?: ReactNode; right?: ReactNode; children: ReactNode }) {
   return (
     <section id={id} className="glass scroll-mt-24 rounded-2xl p-4">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
@@ -712,7 +713,7 @@ function parseAuth(text: string): { valid: string[]; bad: string[] } {
 
 /* ── The page ────────────────────────────────────────────────────── */
 
-export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
+export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => void; batch?: boolean }) {
   const t = useT();
   const tx = useText();
   const gateText = useGateText();
@@ -744,6 +745,13 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const [done, setDone] = useState<Done | null>(null);
   const [jobOpen, setJobOpen] = useState<number | null>(null);
   const [special, setSpecial] = useState(false);
+  // Batch Cipta (key ads-batch): steps 5 Akaun + 6 Sahkan replace step 5.
+  const STEPS_ = batch ? [...STEPS.slice(0, 4), "Akaun", "Sahkan"] : STEPS;
+  const LAST = STEPS_.length - 1;
+  const [bsel, setBsel] = useState<BatchSel>(() => emptySel(""));
+  const [bmatch, setBmatch] = useState<BatchMatchState | null>(null);
+  const [bdone, setBdone] = useState(false);
+  useEffect(() => { if (batch) { setBsel(emptySel(adv)); setBmatch(null); } }, [adv, batch]);
 
   const data = scope.data;
   const account = data?.accounts.find((a) => a.id === adv);
@@ -906,6 +914,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
       if (v.adgroup.landing !== "PROFILE" && !k.dynamic_cta && !k.ctas.length) out.push(t("Pilih CTA."));
       if (!displayNameOk(k.display_name)) out.push(t("Nama paparan: 1–40 aksara Inggeris atau 1–20 aksara CJK."));
     }
+    if (s === 4 && batch) out.push(...batchIssues(bsel, bmatch, t, tx));
     return out;
   }
 
@@ -923,7 +932,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
       }
     }
     setIssues([]); setStep(to);
-    if (to === 4) void preview(v);
+    if (to === 4 && !batch) void preview(v);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function submit() {
@@ -936,7 +945,7 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
     setBusy(false);
   }
   function again() {
-    setDone(null); setPv(null); setIssues([]); setStep(0);
+    setDone(null); setPv(null); setIssues([]); setStep(0); setBdone(false);
     setV((o2) => (o2 ? { ...o2, rid: { campaign: newRid(), adgroup: newRid() }, campaign: { ...o2.campaign, name: `${t(OBJ[o2.objective].label)} ${ddmm()}` } } : o2));
   }
   function loadTemplate(x: Tpl) {
@@ -1016,16 +1025,16 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const lab = "text-xs font-semibold text-muted-fg";
   const stepper = (
     <ol className="flex flex-wrap items-center gap-1 text-xs">
-      {STEPS.map((s, i) => (
+      {STEPS_.map((s, i) => (
         <li key={s} className="flex items-center gap-1">
-          <button type="button" disabled={!v || busy || !!done || i > step} onClick={() => go(i)}
+          <button type="button" disabled={!v || busy || !!done || bdone || i > step} onClick={() => go(i)}
             className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${i === step ? "bg-primary text-primary-fg" : i < step ? "bg-primary/10 text-primary hover:bg-primary/20" : "bg-slate-100 text-muted-fg"}`}>
             <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${i === step ? "bg-white/25" : i < step ? "bg-primary text-primary-fg" : "bg-slate-300 text-white"}`}>
               {i < step ? <Check className="h-2.5 w-2.5" aria-hidden="true" /> : i + 1}
             </span>
             {t(s)}
           </button>
-          {i < STEPS.length - 1 && <ChevronRight className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />}
+          {i < STEPS_.length - 1 && <ChevronRight className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />}
         </li>
       ))}
     </ol>
@@ -1044,10 +1053,12 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-extrabold text-ink">{t("Cipta Iklan")}</h1>
-          <p className="text-xs text-muted-fg">{t("Kempen, ad group dan iklan TikTok dalam satu aliran — disemak sebelum dihantar.")}</p>
+          <h1 className="text-lg font-extrabold text-ink">{batch ? t("Batch Cipta") : t("Cipta Iklan")}</h1>
+          <p className="text-xs text-muted-fg">{batch
+            ? t("Satu borang iklan disalin ke satu atau lebih akaun iklan — 1–10 salinan setiap akaun, dijalankan satu demi satu.")
+            : t("Kempen, ad group dan iklan TikTok dalam satu aliran — disemak sebelum dihantar.")}</p>
         </div>
-        <button type="button" className="btn-ghost" disabled={!v || !!done} onClick={() => setPicker("tpl")}>
+        <button type="button" className="btn-ghost" disabled={!v || !!done || bdone} onClick={() => setPicker("tpl")}>
           <FileDown className="h-4 w-4" aria-hidden="true" />{t("Import Templat")}
         </button>
       </div>
@@ -1681,7 +1692,14 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
       )}
 
       {/* ── Step 5: confirm ── */}
-      {step === 4 && v && ctx && (
+      {batch && step === 4 && v && ctx && (
+        <BatchAccountsStep v={v} primary={adv} accounts={data.accounts} sel={bsel} setSel={setBsel} match={bmatch} setMatch={setBmatch} />
+      )}
+      {batch && step === 5 && v && ctx && (
+        <BatchConfirm v={v} sel={bsel} cleanup={v.cleanup} setCleanup={(b) => setTop({ cleanup: b })} onBack={() => go(4)}
+          onDone={setBdone} onAgain={again} onSaveTemplate={() => setPicker("save-full")} />
+      )}
+      {step === 4 && !batch && v && ctx && (
         done ? (
           <Card title={done.reused ? t("Tugasan ini sudah dihantar") : t("Tugasan dicipta")}
             hint={done.mode === "live" && !done.demo ? t("Dihantar ke TikTok.") : t("Mod ujian — direkod dalam log sahaja, tiada apa dihantar ke TikTok.")}>
@@ -1775,10 +1793,10 @@ export function AdsCreateTab({ goTab }: { goTab: (k: string) => void }) {
       )}
 
       {/* ── Footer ── */}
-      {v && ctx && !done && (
+      {v && ctx && !done && !(batch && step === LAST) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <button type="button" className="btn-ghost" disabled={step === 0 || busy} onClick={() => go(step - 1)}><ChevronLeft className="h-4 w-4" aria-hidden="true" />{t("Sebelumnya")}</button>
-          {step < 4 ? (
+          {step < LAST ? (
             <button type="button" className="btn" disabled={ctxRes.loading} onClick={() => go(step + 1)}>{t("Seterusnya")}<ChevronRight className="h-4 w-4" aria-hidden="true" /></button>
           ) : (
             <button type="button" className="btn" disabled={!pv || busy || pvBusy || !pv.gate.allowed || pv.access?.decision === "deny"} onClick={submit}>

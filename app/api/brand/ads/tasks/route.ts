@@ -57,9 +57,16 @@ export async function GET(req: Request) {
     )
     .all<Record<string, unknown>>(bid, platform, `{${kinds.join(",")}}`);
   return NextResponse.json(
-    { jobs: jobs.map((j) => ({ ...j, config: parsed(j.config), first_result: parsed(j.first_result) })) },
+    { jobs: jobs.map((j) => ({ ...j, config: slim(parsed(j.config)), first_result: parsed(j.first_result) })) },
     { headers: { "Cache-Control": "no-store" } }
   );
+}
+
+/** The list doesn't need each copy's full form (Batch Cipta / Cipta Iklan) — the drawer reads it. */
+function slim(c: unknown) {
+  if (!c || typeof c !== "object") return c;
+  const { values: _v, assets: _a, value: _one, ...rest } = c as Record<string, unknown>; // eslint-disable-line @typescript-eslint/no-unused-vars
+  return rest;
 }
 
 async function jobDetail(bid: number, id: number) {

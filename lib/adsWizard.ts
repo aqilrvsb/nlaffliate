@@ -926,7 +926,11 @@ export async function planWizard(bid: number, raw: any, opts: { check?: boolean 
 
 /* ── One step, as it runs ───────────────────────────────────────── */
 
-export type WizChain = { campaign_id: string | null; adgroup_id: string | null; ad_id: string | null; cta_id: string | null; covers: Record<string, string>; rehearsal: boolean };
+export type WizChain = {
+  campaign_id: string | null; adgroup_id: string | null; ad_id: string | null; cta_id: string | null; covers: Record<string, string>; rehearsal: boolean;
+  /** Batch Create: videos / images this task copied into the account (placeholder VCOPY_<id> / ICOPY_<id> → new ID). */
+  assets?: Record<string, string>;
+};
 
 const swapIds = (x: unknown, ids: WizChain): unknown => {
   if (typeof x === "string") {
@@ -934,6 +938,7 @@ const swapIds = (x: unknown, ids: WizChain): unknown => {
     if (x === NEW_ADGROUP) return ids.adgroup_id || x;
     if (x === NEW_CTA) return ids.cta_id || x;
     if (x.startsWith("COVER_")) return ids.covers[x.slice(6)] || x;
+    if (x.startsWith("VCOPY_") || x.startsWith("ICOPY_")) return ids.assets?.[x] || x;
     return x;
   }
   if (Array.isArray(x)) return x.map((y) => swapIds(y, ids));
@@ -980,7 +985,9 @@ export async function wizStepRequest(bid: number, plan: WizPlan, step: string, i
     if (!hit) throw new Error("TikTok tidak memulangkan cadangan CTA dinamik — matikan Dynamic CTA dan pilih CTA tetap.");
     return { ...s, body: { advertiser_id: v.advertiser_id, creative_portfolio_type: "CTA", portfolio_content: [hit] } };
   }
-  const vid = step.slice("cover:".length);
+  const ref = step.slice("cover:".length);
+  const vid = ref.startsWith("VCOPY_") ? ids.assets?.[ref] ?? "" : ref;
+  if (!vid) throw new Error("Video ini belum disalin ke akaun iklan ini — langkah salinan video perlu berjaya dahulu.");
   const d = await withTtContext(bid, "ui", 15_000, () => ttFetch("/file/video/ad/info/", { token, bigIntSafe: true, query: { advertiser_id: v.advertiser_id, video_ids: [vid] } }));
   const url = httpsOrNull(listOf(d, "list")[0]?.video_cover_url);
   if (!url) throw new Error("Kulit video ini tidak dapat dibaca dari TikTok — cuba semula sebentar lagi.");

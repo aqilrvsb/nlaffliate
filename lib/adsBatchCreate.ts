@@ -1,0 +1,426 @@
+import db from "@/lib/db";
+import { decryptToken, ttFetch } from "@/lib/tiktokAds";
+import { withTtContext } from "@/lib/ttLimit";
+import { type Actor } from "@/lib/adsWrite";
+import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { httpsOrNull } from "@/lib/adsSmartCreative";
+import { storageAdmin } from "@/lib/storage";
+import { VIDEO_BUCKET } from "@/lib/adsVideos";
+import { cleanWiz, planWizard, wizardContext, wizardLookup, type WizContext, type WizPlan, type WizRegion } from "@/lib/adsWizard";
+import { NAME_MAX, OBJ, goalOptions, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
+
+/**
+ * Batch Create (key ads-batch) — the Create Ad wizard copied into one or more ad accounts.
+ *   Steps 1–4 are Create Ad's; step 5 picks the accounts (the first is the primary; same currency only) and
+ *   1–10 copies per account; step 6 confirms. One task: each account's asset copies first, then its copies one
+ *   by one (campaign → ad group → (CTA) → (covers) → ads → (start)). A failed copy stops only that copy.
+ * Cross-account: identities / pixels / Instant Pages / apps / audiences are matched by name (TikTok account by
+ * @username) — anything not found is flagged "Pilih" (or the account removed). Videos and carousel images have
+ * per-account IDs: a copy already made (ads_asset_copies) or the same Pustaka Video already pushed is reused,
+ * otherwise the task re-uploads it by URL into that account before the copies that use it.
+ * Copies get "-1", "-2", … on the campaign, ad group and ad names. "Distribute videos evenly" splits the posts /
+ * videos of an account across its copies.
+ */
+
+export const BATCH_LIMITS = { accounts: 10, copies: 10, total: 30, items: 400 } as const;
+
+export type BatchOv = { identity_id?: string; pixel_id?: string; page_id?: string; app_id?: string; drop_aud?: boolean; drop_loc?: boolean };
+export type BatchAccountIn = { advertiser_id: string; copies: number; ov: BatchOv };
+type Status = "ok" | "select" | "missing";
+type Opt = { id: string; name: string };
+export type BatchMatch = {
+  advertiser_id: string; name: string; currency: string; primary: boolean;
+  /** The account can't take a copy at all (other currency, unreadable). */
+  error: string | null;
+  identity: { status: Status; id: string | null; options: Opt[]; note: string | null };
+  pixel: { status: Status; id: string | null; options: Opt[]; event_ok: boolean } | null;
+  page: { status: Status; id: string | null; options: Opt[] } | null;
+  app: { status: Status; id: string | null; options: Opt[] } | null;
+  audiences: { missing: Opt[] };
+  locations: { unsupported: Opt[] };
+  videos: { src: string; name: string; target: string | null }[];
+  images: { src: string; target: string | null }[];
+};
+/** One asset the task copies into an account (config.assets[i]). lib = the Pustaka Video row it came from. */
+export type BatchAsset = { adv: string; adv_name: string; kind: "video" | "image"; src: string; src_adv: string; lib: number | null; name: string };
+export type BatchCopy = { adv: string; adv_name: string; copy: number; of: number; value: WizValue };
+
+const VPH = "VCOPY_";
+const IPH = "ICOPY_";
+const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+
+async function token(bid: number): Promise<string> {
+  const conn = await getConn(bid);
+  if (!conn?.access_token_enc) throw new Error(NO_SCOPE);
+  return decryptToken(conn.access_token_enc);
+}
+
+/** Copies this task (or an earlier one) already made into `adv`: source ID → target ID (live copies only). */
+async function knownCopies(bid: number, kind: "video" | "image", srcAdv: string, ids: string[], adv: string): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT ON (source_id) source_id, target_id FROM ads_asset_copies
+        WHERE brand_user_id = ? AND kind = ? AND source_advertiser_id = ? AND advertiser_id = ? AND source_id = ANY(?::text[])
+        ORDER BY source_id, id DESC`
+    )
+    .all<{ source_id: string; target_id: string }>(bid, kind, srcAdv, adv, ids);
+  return new Map(rows.map((r) => [r.source_id, r.target_id]));
+}
+
+/** Source videos that came from Pustaka Video: their library row, and its TikTok ID in `adv` if already pushed there. */
+async function libraryTargets(bid: number, srcAdv: string, ids: string[], adv: string): Promise<Map<string, { lib: number; target: string | null }>> {
+  if (!ids.length) return new Map();
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT ON (p.tiktok_video_id) p.tiktok_video_id AS src, p.video_id::int AS lib,
+              (SELECT q.tiktok_video_id FROM ads_video_pushes q
+                WHERE q.brand_user_id = p.brand_user_id AND q.video_id = p.video_id AND q.advertiser_id = ? AND q.tiktok_video_id IS NOT NULL
+                ORDER BY q.id DESC LIMIT 1) AS target
+         FROM ads_video_pushes p JOIN ads_videos v ON v.id = p.video_id
+        WHERE p.brand_user_id = ? AND p.advertiser_id = ? AND p.tiktok_video_id = ANY(?::text[]) AND v.status = 'ready'
+        ORDER BY p.tiktok_video_id, p.id DESC`
+    )
+    .all<{ src: string; lib: number; target: string | null }>(adv, bid, srcAdv, ids);
+  return new Map(rows.map((r) => [r.src, { lib: Number(r.lib), target: r.target }]));
+}
+
+const objectiveType = (v: WizValue) => String(OBJ[v.objective][v.ad_type === "SMART_PLUS" ? "smart" : "manual"]?.objective_type ?? "TRAFFIC");
+
+async function regionIds(bid: number, adv: string, v: WizValue): Promise<WizRegion[]> {
+  const d = await wizardLookup(bid, adv, "regions", { objective: objectiveType(v) });
+  return (d?.regions ?? []) as WizRegion[];
+}
+
+/**
+ * Step 5: how the confirmed form fits each picked account. The primary account is the form itself.
+ * Reads each account's context once (cached 15 min) and its region list (cached 24 h).
+ */
+export async function matchAccounts(bid: number, raw: any, picked: string[]): Promise<{ primary: string; accounts: BatchMatch[] }> {
+  const v = cleanWiz(raw);
+  const primary = v.advertiser_id;
+  const conn = await getConn(bid);
+  if (!conn) throw new Error("Sambung akaun iklan TikTok dahulu di tab Sambungan.");
+  const accs = new Map((await smartAccounts(bid, !!conn.demo)).map((a) => [a.advertiser_id, a]));
+  const p = accs.get(primary);
+  if (!p) throw new Error("Akaun iklan ini bukan milik brand ini.");
+  const list = [primary, ...[...new Set(picked.map((x) => str(x).trim()))].filter((x) => x && x !== primary)];
+  if (list.length > BATCH_LIMITS.accounts) throw new Error(`Maksimum ${BATCH_LIMITS.accounts} akaun iklan.`);
+  if (list.some((a) => !accs.has(a))) throw new Error("Akaun iklan ini bukan milik brand ini.");
+
+  const pctx = await wizardContext(bid, primary);
+  if (!pctx) throw new Error("Akaun iklan utama tidak dapat dibaca.");
+  const k = v.creative, g = v.adgroup;
+  const pIdent = pctx.identities.find((i) => i.identity_id === k.identity_id && i.identity_type === k.identity_mode) ?? null;
+  const goal = goalOptions(v.objective, g.landing, v.ad_type).find((x) => x.goal === g.goal);
+  const pPixel = pctx.pixels.find((x) => x.pixel_id === g.pixel_id) ?? null;
+  const pageKind = g.landing === "INSTANT_PAGE" ? "INSTANT_PAGE" : g.landing === "INSTANT_FORM" ? "INSTANT_FORM" : null;
+  const pPage = pageKind ? pctx.pages.find((x) => x.page_id === k.page_id) ?? null : null;
+  const pApp = v.objective === "APP" ? pctx.apps.find((x) => x.app_id === g.app_id) ?? null : null;
+  const audName = new Map(pctx.audiences.map((a) => [a.id, a.name]));
+  const regionName = new Map((await regionIds(bid, primary, v).catch(() => [] as WizRegion[])).map((r) => [r.id, r.name]));
+  const srcVideos = k.videos.map((x) => x.video_id);
+  const srcImages = [...new Set(k.carousels.flatMap((c) => c.images.map((i) => i.image_id)))];
+
+  const out: BatchMatch[] = [];
+  for (const adv of list) {
+    const a = accs.get(adv)!;
+    const isPrimary = adv === primary;
+    const m: BatchMatch = {
+      advertiser_id: adv, name: a.advertiser_name || adv, currency: a.currency || "MYR", primary: isPrimary, error: null,
+      identity: { status: "ok", id: k.identity_id, options: [], note: null }, pixel: null, page: null, app: null,
+      audiences: { missing: [] }, locations: { unsupported: [] },
+      videos: k.videos.map((x) => ({ src: x.video_id, name: x.name, target: isPrimary ? x.video_id : null })),
+      images: srcImages.map((id) => ({ src: id, target: isPrimary ? id : null })),
+    };
+    out.push(m);
+    if (isPrimary) {
+      if (goal?.pixel) m.pixel = { status: "ok", id: g.pixel_id, options: [], event_ok: true };
+      if (pageKind) m.page = { status: "ok", id: k.page_id, options: [] };
+      if (v.objective === "APP") m.app = { status: "ok", id: g.app_id, options: [] };
+      continue;
+    }
+    if ((a.currency || "MYR") !== (p.currency || "MYR")) { m.error = `Mata wang ${a.currency} — hanya akaun ${p.currency || "MYR"} boleh ditambah.`; continue; }
+    let ctx: WizContext | null = null;
+    try { ctx = await wizardContext(bid, adv); } catch (e: any) { m.error = String(e?.message || e).slice(0, 200); continue; }
+    if (!ctx) { m.error = "Akaun iklan ini tidak dapat dibaca."; continue; }
+    if (ctx.errors.length && !ctx.identities.length) { m.error = ctx.errors[0]; continue; }
+
+    // Identity: a TikTok account by @username (its posts are the same posts); a custom identity by name.
+    const same = ctx.identities.filter((i) => i.identity_type === k.identity_mode);
+    const hit = k.identity_mode === "CUSTOMIZED_USER"
+      ? same.find((i) => pIdent && lc(i.name) === lc(pIdent.name))
+      : same.find((i) => pIdent?.username && lc(i.username) === lc(pIdent.username)) ?? same.find((i) => pIdent && !pIdent.username && lc(i.name) === lc(pIdent.name));
+    const postsTied = (k.identity_mode === "TT_USER" || k.identity_mode === "BC_AUTH_TT") ? k.posts.length > 0 : k.identity_mode === "AUTH_CODE";
+    m.identity = hit
+      ? { status: "ok", id: hit.identity_id, options: [], note: null }
+      : postsTied
+        ? { status: "missing", id: null, options: [], note: identityMissing(k.identity_mode, pIdent?.username ?? pIdent?.name ?? null) }
+        : same.length
+          ? { status: "select", id: null, options: same.map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name })), note: null }
+          : { status: "missing", id: null, options: [], note: "Tiada identiti jenis ini dalam akaun iklan ini." };
+
+    if (goal?.pixel) {
+      const px = ctx.pixels.find((x) => pPixel && lc(x.name) === lc(pPixel.name));
+      const opts = ctx.pixels.map((x) => ({ id: x.pixel_id, name: x.name }));
+      m.pixel = px
+        ? { status: "ok", id: px.pixel_id, options: opts, event_ok: !px.events.length || px.events.includes(g.event) }
+        : { status: opts.length ? "select" : "missing", id: null, options: opts, event_ok: true };
+    }
+    if (pageKind) {
+      const pages = ctx.pages.filter((x) => x.kind === pageKind);
+      const hitPage = pages.find((x) => pPage && lc(x.name) === lc(pPage.name));
+      const opts = pages.map((x) => ({ id: x.page_id, name: x.name }));
+      m.page = hitPage ? { status: "ok", id: hitPage.page_id, options: opts } : { status: opts.length ? "select" : "missing", id: null, options: opts };
+    }
+    if (v.objective === "APP") {
+      const hitApp = ctx.apps.find((x) => x.app_id === g.app_id) ?? ctx.apps.find((x) => pApp && lc(x.name) === lc(pApp.name) && x.platform === pApp.platform);
+      const opts = ctx.apps.map((x) => ({ id: x.app_id, name: `${x.name} (${x.platform})` }));
+      m.app = hitApp ? { status: "ok", id: hitApp.app_id, options: opts } : { status: opts.length ? "select" : "missing", id: null, options: opts };
+    }
+    const tAud = new Map(ctx.audiences.map((x) => [lc(x.name), x.id]));
+    m.audiences.missing = [...new Set([...g.aud_include, ...g.aud_exclude])]
+      .filter((id) => !tAud.has(lc(audName.get(id) ?? id))).map((id) => ({ id, name: audName.get(id) ?? id }));
+    try {
+      const have = new Set((await regionIds(bid, adv, v)).map((r) => r.id));
+      if (have.size) m.locations.unsupported = g.locations.filter((id) => !have.has(id)).map((id) => ({ id, name: regionName.get(id) ?? id }));
+    } catch { /* region list unreadable: TikTok checks the locations when the ad group is made */ }
+
+    const copied = await knownCopies(bid, "video", primary, srcVideos, adv);
+    const lib = await libraryTargets(bid, primary, srcVideos, adv);
+    for (const x of m.videos) x.target = copied.get(x.src) ?? lib.get(x.src)?.target ?? null;
+    const imgs = await knownCopies(bid, "image", primary, srcImages, adv);
+    for (const x of m.images) x.target = imgs.get(x.src) ?? null;
+  }
+  return { primary, accounts: out };
+}
+
+function identityMissing(mode: IdentityMode, who: string | null): string {
+  if (mode === "AUTH_CODE") return `Siaran Spark (kod kebenaran) ${who ? `@${who} ` : ""}belum dibenarkan dalam akaun iklan ini — buang akaun ini atau masukkan kod kebenaran di TikTok Ads Manager dahulu.`;
+  return `Akaun TikTok ${who ? `@${who} ` : ""}tidak dipautkan dalam akaun iklan ini — siaran TikTok yang dipilih hanya boleh diiklankan oleh akaun itu. Buang akaun ini atau pautkan akaun TikTok itu dahulu.`;
+}
+
+const suffixed = (name: string, n: number | null) => {
+  if (n == null || !name) return name;
+  const tail = `-${n}`;
+  return `${name.slice(0, NAME_MAX - tail.length)}${tail}`;
+};
+const shiftRid = (rid: string, g: number) => (g === 0 ? rid : (BigInt(rid) + BigInt(g)).toString());
+
+/** Copy i of c gets every c-th creative (or one each, cycling, when there are fewer creatives than copies). */
+function share<T>(list: T[], i: number, c: number): T[] {
+  if (c <= 1 || !list.length) return list;
+  if (list.length < c) return [list[i % list.length]];
+  return list.filter((_, j) => j % c === i);
+}
+
+/**
+ * Every copy's form, the assets each account needs, and the match (for the page). Throws (with the account's name)
+ * on anything still unresolved — the page shows the same checks before it lets the person continue.
+ */
+export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[], distribute: boolean) {
+  const v = cleanWiz(raw);
+  const byAdv = new Map<string, BatchAccountIn>();
+  for (const a of Array.isArray(picked) ? picked : []) {
+    const id = str(a?.advertiser_id).trim();
+    const copies = Number(a?.copies);
+    if (!id) continue;
+    if (!Number.isInteger(copies) || copies < 1 || copies > BATCH_LIMITS.copies) throw new Error(`Salinan setiap akaun: 1–${BATCH_LIMITS.copies}.`);
+    byAdv.set(id, { advertiser_id: id, copies, ov: (a?.ov && typeof a.ov === "object" ? a.ov : {}) as BatchOv });
+  }
+  if (!byAdv.has(v.advertiser_id)) byAdv.set(v.advertiser_id, { advertiser_id: v.advertiser_id, copies: 1, ov: {} });
+  const total = [...byAdv.values()].reduce((n, a) => n + a.copies, 0);
+  if (total > BATCH_LIMITS.total) throw new Error(`Maksimum ${BATCH_LIMITS.total} salinan sekali gus.`);
+  const { primary, accounts } = await matchAccounts(bid, v, [...byAdv.keys()]);
+
+  const copies: BatchCopy[] = [];
+  const assets: BatchAsset[] = [];
+  let g = 0;
+  for (const m of accounts) {
+    const want = byAdv.get(m.advertiser_id)!;
+    const ov = want.ov;
+    const who = m.name;
+    // Errors are "<account> · <message>" so each part translates on its own (lib/i18n translateText).
+    if (m.error) throw new Error(`${who} · ${m.error}`);
+    const pickOpt = (f: { status: Status; id: string | null; options: Opt[] } | null, chosen: string | undefined, what: "Pixel" | "Instant Page" | "Instant Form" | "Aplikasi") => {
+      if (!f) return null;
+      if (f.status === "ok") return chosen && f.options.some((o) => o.id === chosen) ? chosen : f.id;
+      if (f.status === "missing") throw new Error(`${who} · ${what} tiada dalam akaun iklan ini — buang akaun ini.`);
+      if (!chosen || !f.options.some((o) => o.id === chosen)) throw new Error(`${who} · ${what === "Aplikasi" ? "Pilih aplikasi." : `Pilih ${what}.`}`);
+      return chosen;
+    };
+    if (m.identity.status === "missing") throw new Error(`${who} · ${m.identity.note ?? "Identiti tiada dalam akaun iklan ini."}`);
+    const identityId = m.identity.status === "ok" ? m.identity.id! : (() => {
+      if (!ov.identity_id || !m.identity.options.some((o) => o.id === ov.identity_id)) throw new Error(`${who} · Pilih identiti.`);
+      return ov.identity_id;
+    })();
+    const pixelId = pickOpt(m.pixel, ov.pixel_id, "Pixel");
+    const pageId = pickOpt(m.page, ov.page_id, v.adgroup.landing === "INSTANT_FORM" ? "Instant Form" : "Instant Page");
+    const appId = pickOpt(m.app, ov.app_id, "Aplikasi");
+    if (m.audiences.missing.length && !ov.drop_aud)
+      throw new Error(`${who} · Audiens tiada dalam akaun ini (${m.audiences.missing.map((x) => x.name).join(", ")}) — buang audiens itu untuk akaun ini.`);
+    if (m.locations.unsupported.length && !ov.drop_loc)
+      throw new Error(`${who} · Lokasi tidak disokong (${m.locations.unsupported.map((x) => x.name).join(", ")}) — buang lokasi itu atau buang akaun ini.`);
+
+    // Per-account form fields (the copies of one account differ only in names, request IDs and shared videos).
+    const base: WizValue = JSON.parse(JSON.stringify(v));
+    base.advertiser_id = m.advertiser_id;
+    if (!m.primary) {
+      const ctx = await wizardContext(bid, m.advertiser_id);
+      const ident = ctx?.identities.find((i) => i.identity_id === identityId && i.identity_type === v.creative.identity_mode);
+      base.creative.identity_id = identityId;
+      base.creative.identity_bc_id = ident?.bc_id ?? null;
+      base.creative.identity_name = ident ? (ident.username ? `${ident.name} (@${ident.username})` : ident.name) : base.creative.identity_name;
+      if (pixelId) base.adgroup.pixel_id = pixelId;
+      if (pageId) base.creative.page_id = pageId;
+      if (appId) {
+        base.adgroup.app_id = appId;
+        base.adgroup.app_platform = ctx?.apps.find((x) => x.app_id === appId)?.platform ?? base.adgroup.app_platform;
+      }
+      if (ctx) {
+        const pctx = await wizardContext(bid, primary);
+        const pName = new Map((pctx?.audiences ?? []).map((x) => [x.id, lc(x.name)]));
+        const tId = new Map(ctx.audiences.map((x) => [lc(x.name), x.id]));
+        const mapAud = (ids: string[]) => ids.map((id) => tId.get(pName.get(id) ?? "")).filter((x): x is string => !!x);
+        base.adgroup.aud_include = mapAud(v.adgroup.aud_include);
+        base.adgroup.aud_exclude = mapAud(v.adgroup.aud_exclude);
+      }
+      const bad = new Set(m.locations.unsupported.map((x) => x.id));
+      base.adgroup.locations = v.adgroup.locations.filter((id) => !bad.has(id));
+      if (!base.adgroup.locations.length) throw new Error(`${who} · Tiada lokasi yang disokong — buang akaun ini.`);
+      const vt = new Map(m.videos.map((x) => [x.src, x.target]));
+      base.creative.videos = v.creative.videos.map((x) => ({ ...x, video_id: vt.get(x.video_id) ?? `${VPH}${x.video_id}` }));
+      const it = new Map(m.images.map((x) => [x.src, x.target]));
+      base.creative.carousels = v.creative.carousels.map((c) => ({ ...c, images: c.images.map((i) => ({ ...i, image_id: it.get(i.image_id) ?? `${IPH}${i.image_id}` })) }));
+    }
+
+    const n = want.copies;
+    for (let i = 0; i < n; i++) {
+      const c: WizValue = JSON.parse(JSON.stringify(base));
+      const tag = n > 1 ? i + 1 : null;
+      c.campaign.name = suffixed(v.campaign.name, tag);
+      c.adgroup.name = suffixed(v.adgroup.name, tag);
+      if (v.creative.ad_name) c.creative.ad_name = suffixed(v.creative.ad_name, tag);
+      c.rid = { campaign: shiftRid(v.rid.campaign, g), adgroup: shiftRid(v.rid.adgroup, g) };
+      if (distribute && n > 1) {
+        // Posts, Spark items and videos are split across this account's copies, in the order they were picked.
+        const all = [
+          ...c.creative.posts.map((x) => ({ t: "p" as const, x })),
+          ...c.creative.auth_items.map((x) => ({ t: "a" as const, x })),
+          ...c.creative.videos.map((x) => ({ t: "v" as const, x })),
+        ];
+        const mine = share(all, i, n);
+        c.creative.posts = mine.filter((y) => y.t === "p").map((y) => y.x as WizValue["creative"]["posts"][number]);
+        c.creative.auth_items = mine.filter((y) => y.t === "a").map((y) => y.x as string);
+        c.creative.videos = mine.filter((y) => y.t === "v").map((y) => y.x as WizValue["creative"]["videos"][number]);
+      }
+      copies.push({ adv: m.advertiser_id, adv_name: m.name, copy: g, of: n, value: c });
+      g++;
+    }
+
+    // The assets this account's copies use that aren't in it yet — copied once, before its first copy.
+    if (!m.primary) {
+      const used = new Set(copies.filter((x) => x.adv === m.advertiser_id).flatMap((x) => [
+        ...x.value.creative.videos.map((y) => y.video_id), ...x.value.creative.carousels.flatMap((cr) => cr.images.map((im) => im.image_id)),
+      ]));
+      const lib = await libraryTargets(bid, primary, v.creative.videos.map((x) => x.video_id), m.advertiser_id);
+      for (const x of v.creative.videos)
+        if (used.has(`${VPH}${x.video_id}`) && !assets.some((a) => a.adv === m.advertiser_id && a.kind === "video" && a.src === x.video_id))
+          assets.push({ adv: m.advertiser_id, adv_name: m.name, kind: "video", src: x.video_id, src_adv: primary, lib: lib.get(x.video_id)?.lib ?? null, name: x.name || x.video_id });
+      for (const im of m.images)
+        if (used.has(`${IPH}${im.src}`) && !assets.some((a) => a.adv === m.advertiser_id && a.kind === "image" && a.src === im.src))
+          assets.push({ adv: m.advertiser_id, adv_name: m.name, kind: "image", src: im.src, src_adv: primary, lib: null, name: `image_${im.src}` });
+    }
+  }
+  return { base: v, primary, copies, assets, accounts };
+}
+
+/** Plan every copy against its own account (check = the preview / commit checks: identity, pixel, page, app, audiences, name). */
+export async function planBatch(bid: number, raw: any, picked: BatchAccountIn[], distribute: boolean, opts: { check?: boolean } = {}) {
+  const b = await buildCopies(bid, raw, picked, distribute);
+  const plans: { copy: BatchCopy; plan: WizPlan }[] = [];
+  for (const c of b.copies) {
+    try {
+      plans.push({ copy: c, plan: await planWizard(bid, c.value, { check: opts.check }) });
+    } catch (e: any) {
+      throw new Error(`${c.adv_name} · ${c.value.campaign.name} · ${String(e?.message || e)}`);
+    }
+  }
+  const items = b.assets.length + plans.reduce((n, p) => n + p.plan.steps.length + (p.plan.value.campaign.enable ? 1 : 0), 0);
+  if (items > BATCH_LIMITS.items) throw new Error(`Terlalu banyak langkah (${items}) — kurangkan salinan atau video (maksimum ${BATCH_LIMITS.items}).`);
+  return { ...b, plans, items };
+}
+
+/* ── Asset copies, as the task runs them ───────────────────────── */
+
+/** The upload request for one asset copy. live: reads the source (TikTok) or signs the Pustaka Video file first. */
+export async function assetStepRequest(bid: number, a: BatchAsset, live: boolean): Promise<{ path: string; body: Record<string, unknown>; name: string }> {
+  const stamp = Date.now().toString(36).slice(-6);
+  const stem = (s: string) => s.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[^\w.\- ]+/g, "_").slice(0, 90) || "video";
+  if (a.kind === "video") {
+    let url = "<pautan video sumber — dibaca semasa langkah ini dijalankan>";
+    let name = a.name;
+    let ext = "mp4";
+    if (a.lib != null) {
+      const row = await db.prepare("SELECT name, path FROM ads_videos WHERE id = ? AND brand_user_id = ?").get<{ name: string; path: string }>(a.lib, bid);
+      if (!row) throw new Error("Video Pustaka Video ini sudah dipadam.");
+      name = row.name;
+      ext = row.path.split(".").pop() || "mp4";
+      if (live) {
+        const { data } = await storageAdmin().storage.from(VIDEO_BUCKET).createSignedUrl(row.path, 900);
+        if (!data?.signedUrl) throw new Error("Storan tidak dapat menyediakan pautan video.");
+        url = data.signedUrl;
+      }
+    } else if (live) {
+      const tok = await token(bid);
+      const d = await withTtContext(bid, "ui", 15_000, () => ttFetch("/file/video/ad/info/", { token: tok, bigIntSafe: true, query: { advertiser_id: a.src_adv, video_ids: [a.src] } }));
+      const x = (Array.isArray(d?.list) ? d.list : [])[0];
+      const got = httpsOrNull(x?.preview_url);
+      if (!got) throw new Error("Video sumber tidak dapat dibaca dari TikTok — cuba semula sebentar lagi.");
+      url = got;
+      if (x?.file_name) name = str(x.file_name);
+      const fx = str(x?.format).toLowerCase();
+      if (/^(mp4|mov|mpeg|avi)$/.test(fx)) ext = fx;
+    }
+    return {
+      path: "/file/video/ad/upload/", name,
+      body: { advertiser_id: a.adv, upload_type: "UPLOAD_BY_URL", video_url: url, file_name: `${stem(name)}_${stamp}.${ext}` },
+    };
+  }
+  let url = "<pautan imej sumber — dibaca semasa langkah ini dijalankan>";
+  if (live) {
+    const tok = await token(bid);
+    const d = await withTtContext(bid, "ui", 15_000, () => ttFetch("/file/image/ad/info/", { token: tok, bigIntSafe: true, query: { advertiser_id: a.src_adv, image_ids: [a.src] } }));
+    const x = (Array.isArray(d?.list) ? d.list : [])[0];
+    const got = httpsOrNull(x?.image_url);
+    if (!got) throw new Error("Imej sumber tidak dapat dibaca dari TikTok — cuba semula sebentar lagi.");
+    url = got;
+  }
+  return { path: "/file/image/ad/upload/", name: a.name, body: { advertiser_id: a.adv, upload_type: "UPLOAD_BY_URL", image_url: url, file_name: `${stem(a.name)}_${stamp}` } };
+}
+
+/** The new asset's ID in TikTok's answer to an upload. */
+export function assetNewId(kind: "video" | "image", data: any): string | null {
+  const d = Array.isArray(data) ? data[0] : Array.isArray(data?.list) ? data.list[0] : data;
+  const v = kind === "video" ? d?.video_id : d?.image_id ?? d?.id;
+  return v != null && str(v) ? str(v) : null;
+}
+
+/** Remember a live copy (reused by later batches); a Pustaka Video copy also shows in its Push Log. */
+export async function recordAssetCopy(bid: number, actor: Actor, jobId: number, a: BatchAsset, target: string, auditId: number | null) {
+  await db
+    .prepare(
+      `INSERT INTO ads_asset_copies (brand_user_id, kind, source_advertiser_id, source_id, advertiser_id, target_id, job_id) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(bid, a.kind, a.src_adv, a.src, a.adv, target, jobId);
+  if (a.kind === "video" && a.lib != null)
+    await db
+      .prepare(
+        `INSERT INTO ads_video_pushes (brand_user_id, video_id, video_name, advertiser_id, advertiser_name, mode, status, tiktok_video_id, error, audit_id, created_by, created_by_name)
+         SELECT ?, v.id, v.name, ?, ?, 'live', 'success', ?, NULL, ?, ?, ? FROM ads_videos v WHERE v.id = ? AND v.brand_user_id = ?`
+      )
+      .run(bid, a.adv, a.adv_name, target, auditId || null, actor.id, actor.name, a.lib, bid);
+}
+
+export const isAssetStep = (step: string) => step.startsWith("vcopy:") || step.startsWith("icopy:");
+export const assetPlaceholder = (step: string) => (step.startsWith("vcopy:") ? VPH : IPH) + step.slice(6);

@@ -548,6 +548,7 @@ export default function BrandShell({
           {active.key === "gmv-batch" && <GmvBatchTab goTab={goTab} />}
           {active.key === "run-smart" && <AdsCampaignsTab goTab={goTab} />}
           {active.key === "ads-create" && <AdsCreateTab goTab={goTab} />}
+          {active.key === "ads-batch" && <AdsCreateTab key="ads-batch" goTab={goTab} batch />}
           {active.key === "asset-videos" && <AssetVideosTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}

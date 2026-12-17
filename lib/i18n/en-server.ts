@@ -254,6 +254,18 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Bajet minimum TikTok ialah (.+) sehari\.$/, "TikTok's minimum budget is $1 a day."],
   [/^Muat naik gagal \(HTTP (\d+)\)$/, "Upload failed (HTTP $1)"],
   [/^ID siaran mesti nombor sahaja: (.+)$/, "Post IDs must be numbers only: $1"],
+  // Batch Cipta (lib/adsBatchCreate.ts) — "<account> · <message>"; each part translates on its own
+  [/^Maksimum (\d+) akaun iklan\.$/, "Up to $1 ad accounts."],
+  [/^Salinan setiap akaun: 1–(\d+)\.$/, "Copies per account: 1–$1."],
+  [/^Maksimum (\d+) salinan sekali gus\.$/, "Up to $1 copies at once."],
+  [/^Mata wang (\S+) — hanya akaun (\S+) boleh ditambah\.$/, "Currency $1 — only $2 accounts can be added."],
+  [/^Audiens tiada dalam akaun ini \((.+)\) — buang audiens itu untuk akaun ini\.$/, "Audiences not in this account ($1) — remove them for this account."],
+  [/^Lokasi tidak disokong \((.+)\) — buang lokasi itu atau buang akaun ini\.$/, "Locations not supported ($1) — remove them or remove this account."],
+  [/^Terlalu banyak langkah \((\d+)\) — kurangkan salinan atau video \(maksimum (\d+)\)\.$/, "Too many steps ($1) — use fewer copies or videos (max $2)."],
+  [/^Siaran Spark \(kod kebenaran\) (.*?)belum dibenarkan dalam akaun iklan ini — buang akaun ini atau masukkan kod kebenaran di TikTok Ads Manager dahulu\.$/,
+    "Spark posts (authorization code) $1aren't authorized in this ad account — remove this account or enter the authorization code in TikTok Ads Manager first."],
+  [/^Akaun TikTok (.*?)tidak dipautkan dalam akaun iklan ini — siaran TikTok yang dipilih hanya boleh diiklankan oleh akaun itu\. Buang akaun ini atau pautkan akaun TikTok itu dahulu\.$/,
+    "TikTok account $1isn't linked in this ad account — the selected TikTok posts can only be advertised by that account. Remove this account or link that TikTok account first."],
   [/^Bajet sepanjang hayat minimum TikTok untuk (\d+) hari ialah (.+) \((.+) × (\d+)\)\.$/, "TikTok's minimum lifetime budget for $1 days is $2 ($3 × $4)."],
   // Auto Rules: Copy & Rebuild protection days (lib/adsRuleEngine.ts)
   [/^Hari perlindungan Salin & Bina Semula sehingga (\S+)\.$/, "Copy & Rebuild protection days until $1."],

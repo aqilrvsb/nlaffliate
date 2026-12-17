@@ -12,6 +12,7 @@ import {
   cleanupRequest, existingWizObject, planWizard, verifyWizStep, wizStepAfter, wizStepObjectType, wizStepRequest,
   type WizChain, type WizPlan,
 } from "@/lib/adsWizard";
+import { assetNewId, assetPlaceholder, assetStepRequest, isAssetStep, recordAssetCopy, type BatchAsset, type BatchCopy } from "@/lib/adsBatchCreate";
 
 /**
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
@@ -39,11 +40,11 @@ type Payload =
   /** Ads → Campaigns bulk bar (Manual or Smart+ campaign; status / budget), planned when the item runs. */
   | { kind: "ads_bulk"; op: BulkOp; ctype: AdsCtype }
   /** One Ads campaign action with a fixed value (the undo of an Ads bulk edit; start_new = start the campaign a TTAM create made). */
-  | { kind: "ads_action"; ctype: AdsCtype; action: AdsAction; value: any; step?: "start_new" }
+  | { kind: "ads_action"; ctype: AdsCtype; action: AdsAction; value: any; step?: "start_new"; copy?: number }
   /** One step of a TTAM (Manual) create: campaign → ad group → ad, each with the IDs the steps before returned. */
   | { kind: "ttam_create"; step: TtamStep; value: any }
   /** One step of a Create Ad wizard task (campaign / adgroup / cta / cover:<video> / ad:<n> / aco / cleanup); the value is the job's config.value. */
-  | { kind: "wiz_create"; step: string };
+  | { kind: "wiz_create"; step: string; copy?: number; asset?: number };
 
 export const MAX_BULK = 50;
 const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
@@ -190,9 +191,32 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
         auditId: r.auditId, action: "create", before: {}, after, warnings: p.step === "campaign" ? plan.warnings : [],
       };
     }
+    if (p.kind === "wiz_create" && isAssetStep(p.step)) {
+      // Batch Create: copy one video / carousel image into this account (its copies use the new ID).
+      const a = (obj<{ assets?: BatchAsset[] } | null>(job.config)?.assets ?? [])[p.asset ?? -1];
+      if (!a) throw new Error("Aset ini tiada lagi dalam tugasan — mulakan semula dari Batch Cipta.");
+      const g = await writeGate(bid, "smart_plus");
+      const live = g.mode === "live" && !g.demo;
+      const s = await assetStepRequest(bid, a, live);
+      const after = { asset: s.name, kind: a.kind === "video" ? "video" : "image", from_advertiser: a.src_adv };
+      const r = await runWrite({
+        bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: "asset", objectId: "new", objectName: s.name,
+        action: "upload", before: {}, after, warnings: [], path: s.path, body: s.body,
+        verify: async (_token, data) => ({ id: assetNewId(a.kind, data) }), batchId: job.id,
+      });
+      const v = (r.verified ?? {}) as { id?: string | null };
+      if (r.status === "ok" && v.id) await recordAssetCopy(bid, actor, job.id, a, v.id, r.auditId || null);
+      const noId = r.status === "ok" && !v.id;
+      const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
+      return {
+        ok, result: { status: r.status, step: p.step, id: v.id ?? null, name: s.name },
+        error: ok ? null : noId ? "TikTok menerima muat naik tetapi tidak memulangkan ID — klik Cuba semula." : r.message || r.status,
+        auditId: r.auditId, action: "upload", before: {}, after, warnings: [],
+      };
+    }
     if (p.kind === "wiz_create") {
-      const cfg = obj<{ value?: unknown } | null>(job.config) ?? {};
-      const plan: WizPlan = await planWizard(bid, cfg.value);
+      const cfg = obj<{ value?: unknown; values?: unknown[] } | null>(job.config) ?? {};
+      const plan: WizPlan = await planWizard(bid, p.copy != null ? cfg.values?.[p.copy] : cfg.value);
       const ids = chain ?? NO_CHAIN;
       const g = await writeGate(bid, "smart_plus");
       const live = g.mode === "live" && !g.demo;
@@ -385,19 +409,28 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
     }
     let chain: Chain | null = null;
     if (pl.kind === "ttam_create" || pl.kind === "wiz_create" || (pl.kind === "ads_action" && pl.step === "start_new")) {
+      // Batch Create: each copy is its own chain (plus the asset copies of its account).
+      const copy = pl.kind === "wiz_create" || pl.kind === "ads_action" ? pl.copy : undefined;
       const prev = await db
         .prepare(
           `SELECT payload->>'step' AS step, result->>'status' AS st, result->>'id' AS id FROM ads_batch_items
-            WHERE job_id = ? AND seq < ? AND status = 'success' AND payload->>'kind' IN ('ttam_create', 'wiz_create') ORDER BY seq`
+            WHERE job_id = ? AND seq < ? AND status = 'success' AND payload->>'kind' IN ('ttam_create', 'wiz_create')
+              AND (COALESCE(payload->>'copy', '') = ?
+                   OR (advertiser_id = ? AND (payload->>'step' LIKE 'vcopy:%' OR payload->>'step' LIKE 'icopy:%')))
+            ORDER BY seq`
         )
-        .all<{ step: string; st: string | null; id: string | null }>(jobId, it.seq);
+        .all<{ step: string; st: string | null; id: string | null }>(jobId, it.seq, copy == null ? "" : String(copy), it.advertiser_id);
       const by = new Map(prev.map((x) => [x.step, x]));
       const firstAd = prev.find((x) => x.step === "ad" || x.step === "aco" || x.step.startsWith("ad:"));
       const covers: Record<string, string> = {};
-      for (const x of prev) if (x.step.startsWith("cover:") && x.id) covers[x.step.slice(6)] = x.id;
+      const assets: Record<string, string> = {};
+      for (const x of prev) {
+        if (x.step.startsWith("cover:") && x.id) covers[x.step.slice(6)] = x.id;
+        if (isAssetStep(x.step) && x.id) assets[assetPlaceholder(x.step)] = x.id;
+      }
       chain = {
         campaign_id: by.get("campaign")?.id ?? null, adgroup_id: by.get("adgroup")?.id ?? null, ad_id: firstAd?.id ?? null,
-        cta_id: by.get("cta")?.id ?? null, covers, rehearsal: prev.some((x) => x.st === "dry_run"),
+        cta_id: by.get("cta")?.id ?? null, covers, assets, rehearsal: prev.some((x) => x.st === "dry_run"),
       };
     }
     if (pl.kind === "ads_action" && pl.step === "start_new") {
@@ -432,12 +465,24 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
 
     // A single create is a chain (create → pause); in Batch Create a failed plan doesn't stop the others.
     if (job.kind === "create" && !isBatch && !r.ok && (pl.kind === "gmv_create" || pl.kind === "ttam_create" || pl.kind === "wiz_create")) {
-      await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'")
-        .run("Langkah sebelumnya gagal.", jobId);
+      const copy = pl.kind === "wiz_create" ? pl.copy : undefined;
+      if (pl.kind === "wiz_create" && isAssetStep(pl.step)) {
+        // Batch Create: an asset that didn't copy stops that account's copies; the other accounts go on.
+        await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending' AND advertiser_id = ?")
+          .run("Salinan video/imej ke akaun ini gagal.", jobId, it.advertiser_id);
+      } else if (copy != null) {
+        await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending' AND COALESCE(payload->>'copy', '') = ?")
+          .run("Langkah sebelumnya gagal.", jobId, String(copy));
+      } else {
+        await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'")
+          .run("Langkah sebelumnya gagal.", jobId);
+      }
       // Create Ad wizard, "delete the campaign if the ad group or ad fails": a live chain whose campaign exists.
       const cfg = obj<{ cleanup?: boolean } | null>(job.config);
-      if (pl.kind === "wiz_create" && pl.step !== "campaign" && pl.step !== "cleanup" && cfg?.cleanup && chain && !chain.rehearsal && chain.campaign_id) {
-        const done = await db.prepare("SELECT 1 AS x FROM ads_batch_items WHERE job_id = ? AND payload->>'step' = 'cleanup'").get(jobId);
+      if (pl.kind === "wiz_create" && pl.step !== "campaign" && pl.step !== "cleanup" && !isAssetStep(pl.step) && cfg?.cleanup && chain && !chain.rehearsal && chain.campaign_id) {
+        const done = await db
+          .prepare("SELECT 1 AS x FROM ads_batch_items WHERE job_id = ? AND payload->>'step' = 'cleanup' AND COALESCE(payload->>'copy', '') = ?")
+          .get(jobId, copy == null ? "" : String(copy));
         if (!done)
           await db
             .prepare(
@@ -445,7 +490,9 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
                VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM ads_batch_items WHERE job_id = ?), ?, 'campaign', ?, ?, 'delete', ?::text::jsonb,
                        '{"operation_status":"DISABLE"}'::jsonb, '{"operation_status":"DELETE"}'::jsonb)`
             )
-            .run(jobId, bid, jobId, it.advertiser_id, chain.campaign_id, job.title ?? null, JSON.stringify({ kind: "wiz_create", step: "cleanup" }));
+            .run(jobId, bid, jobId, it.advertiser_id, chain.campaign_id,
+              (copy != null ? obj<{ values?: { campaign?: { name?: string } }[] }>(job.config)?.values?.[copy]?.campaign?.name : null) ?? job.title ?? null,
+              JSON.stringify({ kind: "wiz_create", step: "cleanup", ...(copy != null ? { copy } : {}) }));
       }
     }
     if (job.kind === "copy") {
@@ -483,6 +530,8 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
 }
 
 export async function cancelJob(bid: number, jobId: number) {
+  const j = await db.prepare("SELECT config FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ config: unknown }>(jobId, bid);
+  if (obj<{ batch_create?: boolean } | null>(j?.config)?.batch_create) throw new Error("Batch Cipta yang sudah dihantar tidak boleh dibatalkan.");
   const n = await db.prepare("UPDATE ads_batch_jobs SET status = 'cancelled', finished_at = now() WHERE id = ? AND brand_user_id = ? AND status IN ('pending', 'processing') RETURNING id").get(jobId, bid);
   if (!n) throw new Error("Tugasan ini sudah selesai.");
   await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'").run("Dibatalkan.", jobId);
@@ -491,9 +540,10 @@ export async function cancelJob(bid: number, jobId: number) {
 
 /** Put failed items (or one) back to pending. Copy & Rebuild is a chain — start a new one instead. */
 export async function retryJob(bid: number, jobId: number, itemId: number | null) {
-  const job = await db.prepare("SELECT kind, status FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ kind: string; status: string }>(jobId, bid);
+  const job = await db.prepare("SELECT kind, status, config FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ kind: string; status: string; config: unknown }>(jobId, bid);
   if (!job) throw new Error("Tugasan tidak dijumpai.");
   if (job.kind === "copy") throw new Error("Salin & Bina Semula tidak boleh dicuba semula — mulakan semula dari senarai kempen.");
+  if (obj<{ batch_create?: boolean } | null>(job.config)?.batch_create) return retryBatchCreate(jobId, itemId);
   const cleaned = await db
     .prepare("SELECT 1 AS x FROM ads_batch_items WHERE job_id = ? AND payload->>'step' = 'cleanup' AND status = 'success'")
     .get(jobId);
@@ -541,6 +591,43 @@ export async function retryJob(bid: number, jobId: number, itemId: number | null
     await db
       .prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ?")
       .run(jobId, "Langkah sebelumnya gagal.");
+  await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', finished_at = NULL WHERE id = ?").run(jobId);
+}
+
+/**
+ * Batch Cipta: retry per copy. A copy whose half-built campaign was already deleted (cleanup) can't be retried.
+ * A campaign / ad group TikTok rejected gets a new request_id in that copy's form; the items the failure
+ * cancelled (rest of that copy, or that account's copies after a failed asset copy) are put back.
+ */
+async function retryBatchCreate(jobId: number, itemId: number | null) {
+  const failed = await db
+    .prepare(
+      `SELECT id, advertiser_id, payload->>'step' AS step, payload->>'copy' AS copy, audit_id FROM ads_batch_items
+        WHERE job_id = ? AND status = 'failed' AND (?::bigint IS NULL OR id = ?::bigint)`
+    )
+    .all<{ id: number; advertiser_id: string; step: string | null; copy: string | null; audit_id: number | null }>(jobId, itemId, itemId);
+  const cleaned = new Set((await db
+    .prepare("SELECT payload->>'copy' AS copy FROM ads_batch_items WHERE job_id = ? AND payload->>'step' = 'cleanup' AND status = 'success'")
+    .all<{ copy: string | null }>(jobId)).map((x) => x.copy ?? ""));
+  const go = failed.filter((f) => f.step === "cleanup" || !cleaned.has(f.copy ?? ""));
+  if (!go.length)
+    throw new Error(failed.length ? "Kempen salinan ini sudah dipadam selepas langkah yang gagal — cipta semula dari Batch Cipta." : "Tiada item gagal untuk dicuba semula.");
+  await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE id = ANY(?::bigint[])").run(`{${go.map((x) => Number(x.id)).join(",")}}`);
+  for (const f of go) {
+    if (f.copy != null && (f.step === "campaign" || f.step === "adgroup") && f.audit_id) {
+      const a = await db.prepare("SELECT status, response_code FROM ads_write_audit WHERE id = ?").get<{ status: string; response_code: number | null }>(f.audit_id);
+      if (a?.status === "error" && a.response_code != null && Number(a.response_code) !== 0)
+        await db
+          .prepare(`UPDATE ads_batch_jobs SET config = jsonb_set(config, ARRAY['values', ?::text, 'rid', ?::text], to_jsonb(?::text), true) WHERE id = ?`)
+          .run(f.copy, f.step, newRequestId(), jobId);
+    }
+    if (f.step && (f.step.startsWith("vcopy:") || f.step.startsWith("icopy:")))
+      await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ? AND advertiser_id = ?")
+        .run(jobId, "Salinan video/imej ke akaun ini gagal.", f.advertiser_id);
+    else if (f.copy != null)
+      await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ? AND COALESCE(payload->>'copy', '') = ?")
+        .run(jobId, "Langkah sebelumnya gagal.", f.copy);
+  }
   await db.prepare("UPDATE ads_batch_jobs SET status = 'processing', finished_at = NULL WHERE id = ?").run(jobId);
 }
 
@@ -660,6 +747,55 @@ export async function createWizardJob(bid: number, actor: Actor, plan: WizPlan):
   return createJob(bid, actor, {
     platform: "smart_plus", kind: "create", title: v.campaign.name,
     config: { advertiser_id: adv, wizard: true, ad_type: v.ad_type, objective: v.objective, start_now: v.campaign.enable, cleanup: v.cleanup, value: v },
+    items,
+  });
+}
+
+/**
+ * Ads → Batch Cipta (key ads-batch) as one task: per account (in the order picked) the videos / images it needs
+ * copied in, then each copy's steps (campaign → ad group → (CTA) → (covers) → ads → (start)). Every copy's form
+ * is in config.values[copy]; items carry only their step and copy. A failed copy stops only that copy; a failed
+ * asset copy stops that account's copies. A submitted batch can't be cancelled (as AdRate).
+ */
+export async function createBatchWizardJob(bid: number, actor: Actor, b: {
+  title: string; base_rid: string; cleanup: boolean; distribute: boolean; primary: string;
+  copies: { copy: BatchCopy; plan: WizPlan }[]; assets: BatchAsset[];
+}): Promise<number> {
+  const items: NewItem[] = [];
+  const advs = [...new Set(b.copies.map((c) => c.copy.adv))];
+  for (const adv of advs) {
+    b.assets.forEach((a, i) => {
+      if (a.adv !== adv) return;
+      items.push({
+        advertiser_id: adv, object_type: "asset", object_id: null, object_name: a.name, action: "upload",
+        payload: { kind: "wiz_create", step: `${a.kind === "video" ? "vcopy" : "icopy"}:${a.src}`, asset: i } as Payload,
+        before: {}, after: { asset: a.name, kind: a.kind, from_advertiser: a.src_adv },
+      });
+    });
+    for (const { copy: c, plan } of b.copies.filter((x) => x.copy.adv === adv)) {
+      for (const s of plan.steps)
+        items.push({
+          advertiser_id: adv, object_type: wizStepObjectType(s.step), object_id: null, object_name: s.name, action: s.kind === "cover" ? "upload" : "create",
+          payload: { kind: "wiz_create", step: s.step, copy: c.copy } as Payload, before: {}, after: wizStepAfter(plan, s.step),
+        });
+      const v = plan.value;
+      if (v.campaign.enable)
+        items.push({
+          advertiser_id: adv, object_type: "campaign", object_id: null, object_name: v.campaign.name, action: "status",
+          payload: { kind: "ads_action", ctype: v.ad_type === "SMART_PLUS" ? "SMART" : "MANUAL", action: "status", value: { operation_status: "ENABLE" }, step: "start_new", copy: c.copy } as Payload,
+          before: { operation_status: "DISABLE" }, after: { operation_status: "ENABLE" },
+        });
+    }
+  }
+  const first = b.copies[0]?.plan.value;
+  return createJob(bid, actor, {
+    platform: "smart_plus", kind: "create", title: b.title,
+    config: {
+      advertiser_id: b.primary, wizard: true, batch_create: true, base_rid: b.base_rid, ad_type: first?.ad_type, objective: first?.objective,
+      start_now: !!first?.campaign.enable, cleanup: b.cleanup, distribute: b.distribute,
+      accounts: advs.map((adv) => ({ advertiser_id: adv, name: b.copies.find((x) => x.copy.adv === adv)?.copy.adv_name ?? adv, copies: b.copies.filter((x) => x.copy.adv === adv).length })),
+      values: b.copies.map((x) => x.plan.value), assets: b.assets,
+    },
     items,
   });
 }

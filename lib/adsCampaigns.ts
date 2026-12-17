@@ -48,7 +48,7 @@ export function toMyt(utc: string | null | undefined): string | null {
   return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
 }
 
-type RawManual = {
+export type RawManual = {
   campaign_id: string; name: string; objective: string; status: string; secondary_status: string | null;
   budget: number | null; budget_mode: string | null; cbo: boolean; modify_time: string | null; create_time: string | null;
 };
@@ -74,7 +74,7 @@ const DEMO_MANUAL = [
   { obj: "VIDEO_VIEWS", name: "Manual — Tontonan Video Raya", budget: 70, mode: "BUDGET_MODE_DAY", status: "DISABLE" },
   { obj: "REACH", name: "Manual — Capaian Lembah Klang", budget: 900, mode: "BUDGET_MODE_TOTAL", status: "ENABLE" },
 ];
-function demoManual(adv: string, idx: number, today: string): AdsCampaign[] {
+export function demoManual(adv: string, idx: number, today: string): AdsCampaign[] {
   const tail = adv.replace(/\D/g, "").slice(-3) || String(idx + 1);
   const picks = idx === 0 ? DEMO_MANUAL.slice(0, 3) : idx === 1 ? DEMO_MANUAL.slice(3) : [];
   return picks.map((p, i) => {
@@ -108,7 +108,7 @@ async function demoCampaigns(bid: number, advs: string[], today: string): Promis
 type AccountRead = { campaigns: AdsCampaign[]; error: string | null };
 
 /** GMV Max campaigns of this account we already sync (never listed as Manual here). */
-async function gmvIds(bid: number, adv: string): Promise<Set<string>> {
+export async function gmvIds(bid: number, adv: string): Promise<Set<string>> {
   const rows = await db
     .prepare("SELECT DISTINCT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ?")
     .all<{ campaign_id: string }>(bid, adv)
@@ -213,7 +213,7 @@ export async function adsCampaignState(bid: number, adv: string, ctype: AdsCtype
   return { level: "campaign", source: "tiktok", currency: acc.currency, c };
 }
 
-async function readManual(token: string, adv: string, cid: string): Promise<RawManual | null> {
+export async function readManual(token: string, adv: string, cid: string): Promise<RawManual | null> {
   const d = await ttFetch("/campaign/get/", { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { campaign_ids: [cid] }, page_size: 1 } });
   const x = d.list?.[0];
   return x ? parseManual(x) : null;

@@ -14,6 +14,7 @@ import { ErrorBox, Loading, useJson } from "./kit";
 import { BeforeAfter, StatusChip, actionLabel, money } from "./tabsAds";
 import { AdCreatives, TtamLink } from "./smartCreatives";
 import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
+import { AdgroupSettings } from "./adsManualUi";
 
 /** The campaign's creative extras (playable videos, identities, forms, per-creative metrics). */
 type Extra = { data: SpCreativeExtra | null; loading: boolean };
@@ -104,15 +105,15 @@ function StatusButton({ status, can, onClick }: { status: string; can: boolean; 
   );
 }
 
-/* ── A Smart+ campaign's ad groups / ads (loaded when opened; Ads → Kempen drawer) ── */
+/* ── A campaign's ad groups / ads (loaded when opened; Ads → Kempen drawer). Smart+ or, with manual, a regular campaign ── */
 
-export function CampaignDetail({ c, per, can, reloadKey, onAct, onReview }: {
+export function CampaignDetail({ c, per, can, reloadKey, onAct, onReview, manual }: {
   c: SpCampaign; per: number | null; can: boolean; reloadKey: number;
-  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
+  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void; manual?: boolean;
 }) {
   const t = useT();
   const tx = useText();
-  const q = `advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}`;
+  const q = `advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}${manual ? "&ctype=MANUAL" : ""}`;
   const { data, loading, error, reload } = useJson<SpDetail>(`/api/brand/ads/smart?${q}&k=${reloadKey}`);
   // Creatives load after the ad list (same campaign, read once it is open; cached on the server).
   const hasAds = !!data && !data.error && data.ads.length > 0;
@@ -133,18 +134,18 @@ export function CampaignDetail({ c, per, can, reloadKey, onAct, onReview }: {
       )}
       {data.adgroups.map((g) => (
         <AdgroupBlock key={g.adgroup_id} g={g} c={c} per={per} can={can} ads={data.ads.filter((a) => a.adgroup_id === g.adgroup_id)}
-          changes={data.last_changes} extra={extra} onAct={onAct} onReview={onReview} />
+          changes={data.last_changes} extra={extra} onAct={onAct} onReview={onReview} manual={manual} />
       ))}
     </div>
   );
 }
 
-function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview }: {
+function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview, manual }: {
   g: SpAdgroup; c: SpCampaign; per: number | null; can: boolean; ads: SpAd[]; changes: Record<string, SpChange>; extra: Extra;
-  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
+  onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void; manual?: boolean;
 }) {
   const t = useT();
-  const base = { adv: c.advertiser_id, currency: c.currency };
+  const base = { adv: c.advertiser_id, currency: c.currency, ...(manual ? { ctype: "MANUAL" as const } : {}) };
   const ownBudget = !c.cbo && g.budget != null;
   return (
     <div className="rounded-lg border border-line bg-slate-50/70 p-2.5 sm:p-3">
@@ -154,6 +155,7 @@ function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview }: 
           <p className="pv break-words font-semibold text-ink">{g.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-fg">
             <StatusChip s={g.status} />
+            {(g.review === "rejected" || g.review === "review") && <ReviewChip r={g.review} />}
             {g.optimization_goal && <span>{t("Matlamat")}: {g.optimization_goal}</span>}
             <span>· {t("Bajet")}: {ownBudget ? money(g.budget, c.currency) : t("ikut kempen")}</span>
           </p>
@@ -166,11 +168,14 @@ function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview }: 
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}
             </button>
           )}
-          <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "rename", current: { name: g.name } })}>
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
-          </button>
+          {!manual && (
+            <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "rename", current: { name: g.name } })}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
+            </button>
+          )}
         </div>
       </div>
+      {g.info && <AdgroupSettings info={g.info} bidType={g.bid_type} cur={c.currency} />}
       <div className="mt-2 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
         <MetricBlock label={t("Hari ini")} m={g.today} cur={c.currency} per={per} />
         <MetricBlock label={t("7 hari")} m={g.d7} cur={c.currency} per={per} />
@@ -178,19 +183,20 @@ function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview }: 
       <LastChange c={changes[g.adgroup_id]} />
       <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-fg"><span>ID {g.adgroup_id}</span><TtamLink adv={c.advertiser_id} /></p>
       <div className="mt-2 space-y-2">
-        {ads.length ? ads.map((a) => <AdBlock key={a.ad_id} a={a} c={c} can={can} change={changes[a.ad_id]} extra={extra} onAct={onAct} onReview={onReview} />)
+        {ads.length ? ads.map((a) => <AdBlock key={a.ad_id} a={a} c={c} per={per} can={can} change={changes[a.ad_id]} extra={extra} onAct={onAct} onReview={onReview} />)
           : <p className="text-xs text-muted-fg">{t("Tiada iklan dalam ad group ini.")}</p>}
       </div>
     </div>
   );
 }
 
-function AdBlock({ a, c, can, change, extra, onAct, onReview }: {
-  a: SpAd; c: SpCampaign; can: boolean; change: SpChange | undefined; extra: Extra;
+function AdBlock({ a, c, per, can, change, extra, onAct, onReview }: {
+  a: SpAd; c: SpCampaign; per: number | null; can: boolean; change: SpChange | undefined; extra: Extra;
   onAct: (t: Target) => void; onReview: (adv: string, ad: SpAd) => void;
 }) {
   const t = useT();
-  const base = { adv: c.advertiser_id, currency: c.currency, level: "ad" as const, id: a.ad_id, name: a.name };
+  const base = { adv: c.advertiser_id, currency: c.currency, level: "ad" as const, id: a.ad_id, name: a.name,
+    ...(a.manual ? { ctype: "MANUAL" as const } : {}) };
   return (
     <div className="rounded-lg border border-line bg-white p-2.5 sm:p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -209,13 +215,21 @@ function AdBlock({ a, c, can, change, extra, onAct, onReview }: {
               <button type="button" className={BTN} onClick={() => onReview(c.advertiser_id, a)}>
                 <Info className="h-3.5 w-3.5" aria-hidden="true" />{t("Sebab ditolak")}
               </button>
-              <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "appeal" })}>
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />{t("Rayu")}
-              </button>
+              {!a.manual && (
+                <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "appeal" })}>
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />{t("Rayu")}
+                </button>
+              )}
             </>
           )}
         </div>
       </div>
+      {a.today && a.d7 && (
+        <div className="mt-2 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+          <MetricBlock label={t("Hari ini")} m={a.today} cur={c.currency} per={per} />
+          <MetricBlock label={t("7 hari")} m={a.d7} cur={c.currency} per={per} />
+        </div>
+      )}
       <AdCreatives a={a} adv={c.advertiser_id} cur={c.currency} extra={extra.data} extraLoading={extra.loading} can={can}
         onToggle={(cr, on) => onAct({ ...base, action: "creative_status", current: { creative: cr.label },
           value: { material_id: cr.material_id, operation_status: on ? "DISABLE" : "ENABLE" } })} />
@@ -464,7 +478,7 @@ export function ReviewModal({ adv, ad, onClose }: { adv: string; ad: SpAd; onClo
   const tx = useText();
   const lang = useLang();
   const { data, loading, error, reload } = useJson<{ reasons: string[]; suggestions: string[]; source: string }>(
-    `/api/brand/ads/smart/review?advertiser_id=${encodeURIComponent(adv)}&ad_id=${encodeURIComponent(ad.ad_id)}&lang=${lang === "en" ? "en" : "ms"}`);
+    `/api/brand/ads/smart/review?advertiser_id=${encodeURIComponent(adv)}&ad_id=${encodeURIComponent(ad.ad_id)}&lang=${lang === "en" ? "en" : "ms"}${ad.manual ? "&ctype=MANUAL" : ""}`);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);

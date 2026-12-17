@@ -161,7 +161,7 @@ function AdFacts({ a, extra }: { a: SpAd; extra: SpCreativeExtra | null }) {
 }
 
 /** TikTok's official preview link (asked for on click; valid 30 days). */
-function OfficialPreview({ adv, adId }: { adv: string; adId: string }) {
+function OfficialPreview({ adv, adId, manual }: { adv: string; adId: string; manual?: boolean }) {
   const t = useT();
   const tx = useText();
   const [st, setSt] = useState<{ busy: boolean; link: string | null; note: string | null }>({ busy: false, link: null, note: null });
@@ -169,7 +169,7 @@ function OfficialPreview({ adv, adId }: { adv: string; adId: string }) {
     setSt({ busy: true, link: null, note: null });
     try {
       const r = await fetch("/api/brand/ads/smart/creatives", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ advertiser_id: adv, ad_id: adId }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ advertiser_id: adv, ad_id: adId, ...(manual ? { ctype: "MANUAL" } : {}) }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof j.error === "string" ? tx(j.error) : t("Gagal memuatkan data."));
@@ -317,13 +317,13 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
     <div className="mt-2">
       <AdFacts a={a} extra={extra} />
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <OfficialPreview adv={adv} adId={a.ad_id} />
+        <OfficialPreview adv={adv} adId={a.ad_id} manual={a.manual} />
         <TtamLink adv={adv} />
       </div>
       {a.creatives.length > 0 && (
         <div className="mt-2.5">
           <p className={SUB}>
-            {t("Kreatif ({on}/{n} hidup)", { on: enabled, n: a.creatives.length })}
+            {a.manual ? t("Kreatif") : t("Kreatif ({on}/{n} hidup)", { on: enabled, n: a.creatives.length })}
             {extra && <span className="font-normal normal-case"> · {t("metrik 7 hari ({from}–{to})", { from: dm(extra.from), to: dm(extra.to) })}</span>}
           </p>
           <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3 xl:grid-cols-4">
@@ -361,16 +361,18 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
                     <p className="pv line-clamp-2 break-words text-xs font-semibold text-ink" title={cr.label}>{cr.label}</p>
                     <p className="text-[11px] text-muted-fg">{kind}</p>
                     {extra ? <MetricList m={m} cur={cur} card /> : extraLoading ? <p className="text-xs text-muted-fg">{t("Memuatkan metrik…")}</p> : null}
-                    <button type="button" className="btn-ghost mt-auto !px-2 !py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100"
-                      disabled={!can || !cr.material_id || last} onClick={() => onToggle(cr, on)}>
-                      {on ? t("Matikan") : t("Hidupkan")}
-                    </button>
+                    {!a.manual && (
+                      <button type="button" className="btn-ghost mt-auto !px-2 !py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100"
+                        disabled={!can || !cr.material_id || last} onClick={() => onToggle(cr, on)}>
+                        {on ? t("Matikan") : t("Hidupkan")}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
-          {can && enabled <= 1 && a.creatives.length > 1 && (
+          {!a.manual && can && enabled <= 1 && a.creatives.length > 1 && (
             <p className="mt-1.5 text-xs text-muted-fg">{t("Sekurang-kurangnya satu kreatif mesti kekal hidup dalam iklan ini.")}</p>
           )}
           {others.length > 0 && (

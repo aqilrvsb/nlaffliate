@@ -497,7 +497,7 @@ function AdsDrawer({ c, per, accName, can, reloadKey, onClose, onAct, onCampaign
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
-  // CampaignDetail (Smart+ ad groups / ads / creatives) takes the Smart+ campaign shape.
+  // CampaignDetail (ad groups / ads / creatives of either type) takes the Smart+ campaign shape.
   const sp: SpCampaign = {
     advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, name: c.name, objective: c.objective, status: c.status,
     secondary_status: c.secondary_status, budget: c.budget, budget_mode: c.budget_mode, cbo: c.cbo, currency: c.currency,
@@ -544,14 +544,10 @@ function AdsDrawer({ c, per, accName, can, reloadKey, onClose, onAct, onCampaign
               </div>
             </div>
           </section>
-          {c.ctype === "SMART" ? (
-            <section className="rounded-2xl border border-line bg-white p-4">
-              <p className="text-sm font-extrabold text-ink">{t("Ad group & iklan")}</p>
-              <CampaignDetail c={sp} per={per} can={can} reloadKey={reloadKey} onAct={onAct} onReview={onReview} />
-            </section>
-          ) : (
-            <Note>{t("Ad group dan iklan kempen Manual boleh dilihat di TikTok Ads Manager. Di sini: status, bajet dan nama kempen.")}</Note>
-          )}
+          <section className="rounded-2xl border border-line bg-white p-4">
+            <p className="text-sm font-extrabold text-ink">{t("Ad group & iklan")}</p>
+            <CampaignDetail c={sp} per={per} can={can} reloadKey={reloadKey} onAct={onAct} onReview={onReview} manual={c.ctype === "MANUAL"} />
+          </section>
         </div>
       </div>
     </div>

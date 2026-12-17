@@ -43,11 +43,27 @@ export type SpAd = {
   /** Optional: absent in detail payloads cached before these were read. */
   texts?: string[]; ctas?: string[]; cta_dynamic?: boolean; identity?: SpIdentityRef | null;
   landing?: string[]; utm?: { key: string; value: string }[]; page_ids?: string[]; disclaimer?: string | null;
+  /** Manual (regular) ads only: the ad's own today / 7-day metrics. */
+  today?: SpMetric; d7?: SpMetric;
+  /** Manual ads only: one ad = one creative (no per-creative switch), edited with /ad/update/. */
+  manual?: boolean;
+};
+/** Manual (regular) ad groups only: delivery settings shown in the drawer (read from /adgroup/get/). */
+export type SpAdgroupInfo = {
+  promotion_type: string | null; placement_type: string | null; placements: string[];
+  schedule_type: string | null; start: string | null; end: string | null;
+  bid: number | null; billing_event: string | null; pacing: string | null; dayparting: boolean;
+  locations: string[]; age_groups: string[]; gender: string | null; languages: string[];
+  audiences: number; excluded_audiences: number; interests: number; auto_targeting: boolean | null;
+  scheduled_budget: number | null;
 };
 export type SpAdgroup = {
   adgroup_id: string; campaign_id: string; name: string; status: string; secondary_status: string | null;
   budget: number | null; budget_mode: string | null; optimization_goal: string | null; bid_type: string | null;
   today: SpMetric; d7: SpMetric;
+  /** Manual ad groups only. */
+  info?: SpAdgroupInfo;
+  review?: SpReview;
 };
 export type SpChange = { at: string; action: string; who: string; mode: string };
 export type SpCampaign = {
@@ -121,7 +137,7 @@ export async function dropSmartCache(bid: number, adv: string) {
 
 /* ── TikTok parsing ─────────────────────────────────────────────── */
 
-type RawCampaign = Omit<SpCampaign, "advertiser_id" | "currency" | "today" | "d7" | "last_change">;
+export type RawCampaign = Omit<SpCampaign, "advertiser_id" | "currency" | "today" | "d7" | "last_change">;
 const parseCampaign = (x: any): RawCampaign => {
   const budget = nOrNull(x.budget);
   const mode = x.budget_mode ? str(x.budget_mode) : null;
@@ -188,16 +204,28 @@ export async function pages(path: string, token: string, query: Record<string, u
 
 const REPORT_METRICS = ["spend", "impressions", "clicks", "reach", "result"];
 
-/** Today + 7-day metrics per campaign or ad group of one account (BASIC auction report). */
-export async function reportBy(token: string, adv: string, level: "campaign" | "adgroup", today: string) {
-  const key = level === "campaign" ? "campaign_id" : "adgroup_id";
-  const q = (from: string) => ({
+/**
+ * Today + 7-day metrics per campaign, ad group or ad of one account (BASIC auction report).
+ * `campaignIds` narrows the report to those campaigns (falls back to the whole account if TikTok refuses the filter).
+ */
+export async function reportBy(token: string, adv: string, level: "campaign" | "adgroup" | "ad", today: string, campaignIds?: string[]) {
+  const key = level === "campaign" ? "campaign_id" : level === "adgroup" ? "adgroup_id" : "ad_id";
+  const q = (from: string, filtered: boolean) => ({
     advertiser_id: adv, report_type: "BASIC", service_type: "AUCTION",
-    data_level: level === "campaign" ? "AUCTION_CAMPAIGN" : "AUCTION_ADGROUP",
+    data_level: level === "campaign" ? "AUCTION_CAMPAIGN" : level === "adgroup" ? "AUCTION_ADGROUP" : "AUCTION_AD",
     dimensions: [key], metrics: REPORT_METRICS, start_date: from, end_date: today, page_size: 1000,
+    ...(filtered ? { filtering: [{ field_name: "campaign_ids", filter_type: "IN", filter_value: JSON.stringify(campaignIds) }] } : {}),
   });
+  const get = async (from: string) => {
+    if (!campaignIds?.length) return ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(from, false) });
+    try {
+      return await ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(from, true) });
+    } catch {
+      return ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(from, false) });
+    }
+  };
   const read = async (from: string) => {
-    const d = await ttFetch("/report/integrated/get/", { token, bigIntSafe: true, query: q(from) });
+    const d = await get(from);
     const m = new Map<string, SpMetric>();
     for (const r of d.list ?? []) {
       const x = r.metrics ?? {};
@@ -211,6 +239,7 @@ export async function reportBy(token: string, adv: string, level: "campaign" | "
 /* ── Demo data (BRD-REVIEW / demo brands only; nothing goes to TikTok) ── */
 
 export const hash = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+export { identityOf, listOf };
 const DEMO_CAMPAIGNS = [
   { obj: "LEAD_GENERATION", name: "Leads — Borang Daftar Ejen Disember", budget: 120, status: "ENABLE" },
   { obj: "TRAFFIC", name: "Traffic — Laman Promosi Hujung Tahun", budget: null, status: "ENABLE" },
@@ -431,8 +460,12 @@ export async function loadSmartDetail(bid: number, adv: string, cid: string): Pr
 
 export type SpState =
   | { level: "campaign"; source: "tiktok" | "demo"; currency: string; c: RawCampaign }
-  | { level: "adgroup"; source: "tiktok" | "demo"; currency: string; g: Omit<SpAdgroup, "today" | "d7">; campaign: RawCampaign | null }
-  | { level: "ad"; source: "tiktok" | "demo"; currency: string; a: SpAd };
+  | { level: "adgroup"; source: "tiktok" | "demo"; currency: string; g: Omit<SpAdgroup, "today" | "d7">; campaign: RawCampaign | null;
+      /** Manual only: TikTok's full ad group object (edits through full-replacement /adgroup/update/). */
+      raw?: Record<string, unknown> }
+  | { level: "ad"; source: "tiktok" | "demo"; currency: string; a: SpAd;
+      /** Manual only: TikTok's full ad object (edits through full-replacement /ad/update/). */
+      raw?: Record<string, unknown> };
 
 export const NO_SCOPE = "Token TikTok ini belum ada kebenaran Smart+ — sila sambung semula akaun iklan TikTok.";
 
@@ -506,7 +539,7 @@ export type SpPlan = {
   path: string; body: Record<string, unknown>; objectType: string; objectName: string; state: SpState;
 };
 
-const EMOJI = /\p{Extended_Pictographic}/u;
+export const EMOJI = /\p{Extended_Pictographic}/u;
 const nameOf = (s: SpState) => (s.level === "campaign" ? s.c.name : s.level === "adgroup" ? s.g.name : s.a.name);
 const statusOf = (s: SpState) => (s.level === "campaign" ? s.c.status : s.level === "adgroup" ? s.g.status : s.a.status);
 const ALREADY: Record<SpLevel, [string, string]> = {
@@ -622,7 +655,7 @@ export async function verifySmart(token: string, adv: string, level: SpLevel, id
 /* ── Why was an ad rejected (read) ──────────────────────────────── */
 
 /** Collect TikTok's reasons / suggestions from the review-info answer, whatever its nesting. */
-function collectReasons(v: unknown, out: { reasons: string[]; suggestions: string[] }, depth = 0) {
+export function collectReasons(v: unknown, out: { reasons: string[]; suggestions: string[] }, depth = 0) {
   if (depth > 8 || v == null) return;
   if (Array.isArray(v)) { for (const x of v) collectReasons(x, out, depth + 1); return; }
   if (typeof v !== "object") return;

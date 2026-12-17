@@ -37,21 +37,21 @@ export type SpCreativeExtra = {
   notes: string[];
 };
 
-const BUNDLE_TTL_MIN = 15;
-const PREVIEW_TTL_MIN = 24 * 60;
-const FULL_METRICS = [
+export const BUNDLE_TTL_MIN = 15;
+export const PREVIEW_TTL_MIN = 24 * 60;
+export const FULL_METRICS = [
   "spend", "impressions", "clicks", "ctr", "conversion", "cost_per_conversion",
   "video_play_actions", "video_watched_2s", "video_watched_6s", "video_views_p100",
 ];
-const BASE_METRICS = ["spend", "impressions", "clicks", "ctr"];
+export const BASE_METRICS = ["spend", "impressions", "clicks", "ctr"];
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 const num = (v: unknown) => (v == null || v === "" || v === "-" ? 0 : Number(v) || 0);
 const numOrNull = (v: unknown) => (v == null || v === "" || v === "-" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-const httpsOrNull = (v: unknown) => (typeof v === "string" && /^https:\/\//i.test(v) ? v : null);
+export const httpsOrNull = (v: unknown) => (typeof v === "string" && /^https:\/\//i.test(v) ? v : null);
 const chunks = <T,>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-function metricRow(adId: string, materialId: string, type: string | null, x: any): SpCrMetric {
+export function metricRow(adId: string, materialId: string, type: string | null, x: any): SpCrMetric {
   const spend = num(x.spend), impressions = num(x.impressions), clicks = num(x.clicks), conversions = num(x.conversion);
   const ctr = numOrNull(x.ctr);
   return {
@@ -66,7 +66,7 @@ function metricRow(adId: string, materialId: string, type: string | null, x: any
 
 /* ── Demo (made-up ids: placeholders + simulated numbers) ───────── */
 
-function demoExtra(ads: SpAd[], from: string, to: string): SpCreativeExtra {
+export function demoExtra(ads: SpAd[], from: string, to: string): SpCreativeExtra {
   const identities: Record<string, SpCrIdentity> = {};
   const forms: Record<string, string> = {};
   const metrics: SpCrMetric[] = [];
@@ -93,7 +93,7 @@ function demoExtra(ads: SpAd[], from: string, to: string): SpCreativeExtra {
 
 /* ── Real reads ─────────────────────────────────────────────────── */
 
-async function readVideos(token: string, adv: string, ids: string[], out: SpCreativeExtra) {
+export async function readVideos(token: string, adv: string, ids: string[], out: SpCreativeExtra) {
   for (const part of chunks(ids, 60)) {
     const d = await ttFetch("/file/video/ad/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, video_ids: part } });
     for (const v of (Array.isArray(d?.list) ? d.list : Array.isArray(d) ? d : [])) {
@@ -103,7 +103,7 @@ async function readVideos(token: string, adv: string, ids: string[], out: SpCrea
   }
 }
 
-async function readImages(token: string, adv: string, ids: string[], out: SpCreativeExtra) {
+export async function readImages(token: string, adv: string, ids: string[], out: SpCreativeExtra) {
   for (const part of chunks(ids, 100)) {
     const d = await ttFetch("/file/image/ad/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, image_ids: part } });
     for (const im of (Array.isArray(d?.list) ? d.list : [])) {
@@ -113,7 +113,7 @@ async function readImages(token: string, adv: string, ids: string[], out: SpCrea
   }
 }
 
-async function readIdentities(token: string, adv: string, refs: { type: string; bc: string | null }[], out: SpCreativeExtra) {
+export async function readIdentities(token: string, adv: string, refs: { type: string; bc: string | null }[], out: SpCreativeExtra) {
   for (const r of refs) {
     const d = await ttFetch("/identity/get/", {
       token, bigIntSafe: true,
@@ -132,7 +132,7 @@ async function readIdentities(token: string, adv: string, refs: { type: string; 
 }
 
 /** Instant Form names only (title). No lead data is read anywhere. */
-async function readForms(token: string, adv: string, wanted: Set<string>, out: SpCreativeExtra) {
+export async function readForms(token: string, adv: string, wanted: Set<string>, out: SpCreativeExtra) {
   for (let page = 1; page <= 3; page++) {
     const d = await ttFetch("/page/get/", { token, bigIntSafe: true, query: { advertiser_id: adv, business_types: ["LEAD_GEN"], page, page_size: 100 } });
     for (const p of (Array.isArray(d?.list) ? d.list : [])) {

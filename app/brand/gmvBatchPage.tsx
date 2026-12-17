@@ -48,7 +48,7 @@ function Steps({ step }: { step: 1 | 2 | 3 }) {
   const t = useT();
   const items: [string, string][] = [
     [t("Bina Pelan"), t("Pilih produk dan kumpulkan")],
-    [t("Tetapan"), t("Tetapkan parameter global dan pelan")],
+    [t("Konfigurasikan"), t("Tetapkan parameter global dan pelan")],
     [t("Semak & Hantar"), t("Semak dan hantar tugasan")],
   ];
   return (
@@ -371,7 +371,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
   const stepBuild = (
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="glass min-w-0 rounded-2xl p-4">
-        <h2 className="font-bold text-ink">{t("Produk")}</h2>
+        <h2 className="font-bold text-ink">{t("Senarai Produk")}</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="block min-w-0">
             <span className="label">{t("Kebenaran TikTok")}</span>
@@ -482,7 +482,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
               <button type="button" className="btn !px-3 !py-1.5 text-sm" disabled={!sel.length || plans.length >= MAX_PLANS} onClick={addSeparate}>
-                <Plus className="h-4 w-4" aria-hidden="true" />{t("Tambah sebagai {n} pelan berasingan", { n: Math.min(sel.length, Math.max(0, MAX_PLANS - plans.length)) })}
+                <Plus className="h-4 w-4" aria-hidden="true" />{sel.length ? t("Tambah sebagai {n} pelan berasingan", { n: Math.min(sel.length, Math.max(0, MAX_PLANS - plans.length)) }) : t("Tambah sebagai pelan berasingan")}
               </button>
               <button type="button" className="btn-ghost !px-3 !py-1.5 text-sm" disabled={sel.length < 2 || sel.length > MAX_PER_PLAN || plans.length >= MAX_PLANS} onClick={addGroup}>
                 <Layers className="h-4 w-4" aria-hidden="true" />{t("Gabung jadi 1 pelan")}
@@ -780,7 +780,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
               <span className="chip bg-emerald-100 text-emerald-800">{t("{n} pelan sedia", { n: okN })}</span>
               {badN > 0 && <span className="chip bg-red-100 text-red-800">{t("{n} pelan ada ralat", { n: badN })}</span>}
             </div>
-            <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+            <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2 [&>div]:min-w-0">
               <div className="flex gap-2"><dt className="text-muted-fg">{t("Akaun Iklan")}:</dt><dd className="pv min-w-0 truncate font-semibold text-ink">{account ? acctLabel(account) : adv}</dd></div>
               <div className="flex gap-2"><dt className="text-muted-fg">{t("Kedai")}:</dt><dd className="pv min-w-0 truncate font-semibold text-ink">{storeName}</dd></div>
               <div className="flex gap-2"><dt className="text-muted-fg">{t("Jadual kempen")}:</dt><dd className="font-semibold text-ink">{sched === "window" ? `${start.replace("T", " ")} → ${end.replace("T", " ")}` : t("Berterusan")}</dd></div>

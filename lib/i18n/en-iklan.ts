@@ -412,6 +412,9 @@ export const EN_IKLAN: Record<string, string> = {
   // P1.5 Batch Create
   "Cuba semula": "Retry",
   "Bina Pelan": "Build Plans",
+  "Konfigurasikan": "Configure",
+  "Senarai Produk": "Products",
+  "Tambah sebagai pelan berasingan": "Add as separate plans",
   "Pilih produk dan kumpulkan": "Select products and group",
   "Tetapkan parameter global dan pelan": "Set global and plan parameters",
   "Semak & Hantar": "Review & Submit",

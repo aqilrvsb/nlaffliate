@@ -75,6 +75,34 @@ export async function GET(req: Request) {
 
   // ?set=prodpage[&kw=word]: WP-18 paged / searched /store/product/get/ — counts only (page sizes, totals, whether
   // every keyword hit contains the word, exact-SPU lookup), plus how many campaigns TikTok lists that reports lack. READ only.
+  // ?set=vbo[&pixel=<id>&event=<OPTIMIZATION_EVENT>]: WP-22 — the pixels' events (names + value-related fields only) and
+  // TikTok's VBO eligibility (/tool/vbo_status/) for Smart+ Sales-Website with that pixel + event. READ only.
+  if (url.searchParams.get("set") === "vbo") {
+    const px = await run("pixels", "/pixel/list/", { advertiser_id: adv, page: 1, page_size: 20 });
+    const pixels = (Array.isArray(px?.pixels) ? px.pixels : []).map((p: any) => ({
+      pixel_id: String(p?.pixel_id ?? ""), events: (Array.isArray(p?.events) ? p.events : []).map((e: any) => {
+        const keep: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(e ?? {})) if (typeof v !== "object" && !/code|name/i.test(k)) keep[k] = v;
+        return keep;
+      }),
+    }));
+    out.pixel_list = pixels;
+    const pixel = url.searchParams.get("pixel") || pixels[0]?.pixel_id || "";
+    const event = url.searchParams.get("event") || "SHOPPING";
+    for (const automation of ["UPGRADED_SMART_PLUS", "MANUAL"]) {
+      try {
+        const r = await ttFetchMeta("/tool/vbo_status/", { token, bigIntSafe: true, timeoutMs: 15_000, query: {
+          advertiser_id: adv, objective_type: "WEB_CONVERSIONS", promotion_type: "WEBSITE", placements: ["PLACEMENT_TIKTOK"],
+          pixel_id: pixel, optimization_event: event, campaign_automation_type: automation, budget_optimize_on: false } });
+        out[`vbo_${automation}`] = { ok: true, request_id: r.requestId, data: r.data };
+      } catch (e: any) {
+        out[`vbo_${automation}`] = { ok: false, code: e instanceof TikTokError ? e.code : null, message: String(e?.message || e).slice(0, 300),
+          request_id: e instanceof TikTokError ? e.requestId : null };
+      }
+    }
+    return NextResponse.json(out);
+  }
+
   if (url.searchParams.get("set") === "prodpage") {
     const got = await createContext(bid, adv);
     if (!got || got.ctx.source === "none") {

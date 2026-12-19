@@ -1907,4 +1907,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Video Pustaka Video yang dipilih sudah dipadam atau diarkib — pilih semula.": "A selected Video Library video was deleted or archived — pick again.",
   "Durasi melebihi 10 minit — maksimum TikTok 10 minit": "Duration is over 10 minutes — TikTok's maximum is 10 minutes",
   "{name} tidak patuh spesifikasi video TikTok ({note}) — TikTok mungkin menolak iklan ini.": "{name} doesn't meet TikTok's video spec ({note}) — TikTok may reject this ad.",
+  "Isi margin di Profil untuk lihat ROI pulang modal.": "Set your margin in Profile to see the break-even ROI.",
+  "Pulang modal +20%: {v}": "Break-even +20%: {v}",
+  "Anggaran: margin {m}%, yuran TikTok Shop MY, harga purata produk {p}.": "Estimate: {m}% margin, TikTok Shop MY fees, average product price {p}.",
+  "Anggaran: margin {m}%, yuran TikTok Shop MY (tiada harga produk — yuran setiap pesanan tidak dikira).": "Estimate: {m}% margin, TikTok Shop MY fees (no product price — the per-order fee isn't counted).",
 };

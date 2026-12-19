@@ -14,6 +14,7 @@ import { useGateText } from "./adsAccessUi";
 import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { at, ddmm, getJson, storeReason } from "./gmvCreate";
 import { Choice, Section, Switch } from "./gmvCreatePage";
+import { BreakEvenHint, avgPrice, useBrandMargin } from "./breakEven";
 
 /**
  * IKLAN → GMV Max → Batch Cipta (key gmv-batch), as AdRate's 3-step wizard:
@@ -86,6 +87,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
   const tx = useText();
   const gateText = useGateText();
   const scope = useJson<ScopeResp>("/api/brand/ads/scope?for=gmv");
+  const margin = useBrandMargin();
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   // Authorization, account, shop
@@ -742,6 +744,8 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
                     )}
                   </label>
                 </div>
+                <BreakEvenHint m={margin} cur={cur} aov={avgPrice(p.spus.map((s) => byspu.get(s)?.price))} roas={p.roas}
+                  onSet={(v) => setPlan(p.key, { roas: v, roasSet: true })} />
                 {r === "busy" && <p className="mt-1 flex items-center gap-2 text-xs text-muted-fg"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Membaca cadangan TikTok…")}</p>}
                 {r === null && <p className="mt-1 text-xs text-muted-fg">{t("Tiada cadangan TikTok untuk pilihan ini — isi sendiri.")}</p>}
                 {(low || high) && (

@@ -28,6 +28,7 @@ export type Sunset = {
 };
 
 export const SUNSET_CREATE_MSG = "TikTok tidak lagi menerima kempen Manual untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 — pilih Smart+.";
+export const SUNSET_SKIP_MSG = "Dilangkau — TikTok tidak benarkan lagi salin kempen Manual Jualan/Prospek/Aplikasi mulai 1 Jan 2027. Cipta semula sebagai Smart+ di Cipta Iklan.";
 export const SUNSET_COPY_MSG = "TikTok tidak benarkan lagi salin/tambah iklan dalam kempen Manual Jualan/Prospek/Aplikasi mulai 1 Jan 2027. Cipta semula sebagai Smart+ di Cipta Iklan.";
 
 const DAY = 86_400_000;

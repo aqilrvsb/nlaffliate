@@ -125,7 +125,8 @@ function applyAdType(v: WizValue, a: AdType, ctx: Ctx): WizValue {
 function rebaseRaw(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) => string): WizValue {
   const d = ddmm();
   const objective: ObjKey = prev?.objective ?? "SALES_WEB";
-  const ad_type: AdType = prev?.ad_type ?? (ctx.sunset?.passed ? "SMART_PLUS" : "MANUAL");
+  // A fresh form opens on Smart+ (owner, 19 Dec 2026); a template / "Cipta semula" keeps its own type.
+  const ad_type: AdType = prev?.ad_type ?? "SMART_PLUS";
   const landing = prev && LANDINGS[objective].some((l) => l.key === prev.adgroup.landing) ? prev.adgroup.landing : LANDINGS[objective][0]?.key ?? "WEBSITE";
   const goal = goalOptions(objective, landing, ad_type)[0]?.goal ?? "";
   const pixel = ctx.pixels[0] ?? null;

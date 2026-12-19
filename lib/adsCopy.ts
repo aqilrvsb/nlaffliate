@@ -9,7 +9,7 @@ import { loadManualDetail } from "@/lib/adsManual";
 import { demoAdRaw, demoAdgroupRaw } from "@/lib/adsManualEdit";
 import { wizardContext, type WizContext } from "@/lib/adsWizard";
 import { NAME_MAX } from "@/lib/adsWizardSpec";
-import { SUNSET_COPY_MSG, isSunsetCampaign, manualSunset } from "@/lib/adsSunset";
+import { SUNSET_COPY_MSG, SUNSET_SKIP_MSG, isSunsetCampaign, manualSunset } from "@/lib/adsSunset";
 import { knownCopies, libraryTargets, type BatchAsset } from "@/lib/adsBatchCreate";
 
 /**
@@ -70,6 +70,8 @@ export type CopyPlan = {
   source: { advertiser_id: string; name: string }; budget: number | null; lifetime: boolean;
   /** Identity checks per target account; `blocked` = rows that still need a choice (the copy can't be sent until 0). */
   identity: IdTarget[]; blocked: number;
+  /** Picked campaigns left out (TikTok's Manual Sales / App / Lead cut-off) — the rest are copied. */
+  skipped: { campaign_id: string; name: string }[];
 };
 
 export const NEW_CAMPAIGN = "NEW_CAMPAIGN_ID";
@@ -798,9 +800,16 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
   }
   // TikTok retires legacy Manual Sales / App / Lead (non-Search) on 1 Jan 2027: new campaigns, and new ad groups /
   // ads under existing ones. Blocked here (preview and commit), before anything is written.
-  const legacy = [...trees.values()].filter((t) => t.ctype === "MANUAL" && isSunsetCampaign(t.campaign));
+  // Several picked: the refused ones are left out and the rest copied; all refused: the reason.
+  const legacy = [...trees.entries()].filter(([, t]) => t.ctype === "MANUAL" && isSunsetCampaign(t.campaign));
   const sunset = legacy.length ? await manualSunset(bid, !!conn.demo) : null;
-  if (sunset?.passed) throw new Error(`${str(legacy[0].campaign.campaign_name) || str(legacy[0].campaign.campaign_id)} · ${SUNSET_COPY_MSG}`);
+  const skipped: { campaign_id: string; name: string }[] = [];
+  if (sunset?.passed) {
+    const nm = (id: string, t: SrcTree) => str(t.campaign.campaign_name) || id;
+    if (legacy.length === trees.size) throw new Error(`${nm(legacy[0][0], legacy[0][1])} · ${SUNSET_COPY_MSG}`);
+    for (const [id, t] of legacy) { trees.delete(id); skipped.push({ campaign_id: id, name: nm(id, t) }); }
+  }
+  const picked = uniq.filter((c) => trees.has(c.campaign_id));
   const allVideos = new Set<string>(), allImages = new Set<string>();
   for (const t of trees.values())
     for (const a of t.ads) {
@@ -813,7 +822,8 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
     }
 
   const acc: Acc = { assets: new Map(), ctas: new Map(), warnings: new Set() };
-  if (sunset) acc.warnings.add(`Kempen Manual Jualan/Prospek/Aplikasi: TikTok berhenti menerima salinan mulai 1 Jan 2027 (${sunset.days} hari lagi) — selepas itu cipta semula sebagai Smart+.`);
+  for (const s of skipped) acc.warnings.add(`${s.name} · ${SUNSET_SKIP_MSG}`);
+  if (sunset && !sunset.passed) acc.warnings.add(`Kempen Manual Jualan/Prospek/Aplikasi: TikTok berhenti menerima salinan mulai 1 Jan 2027 (${sunset.days} hari lagi) — selepas itu cipta semula sebagai Smart+.`);
   const units: CopyUnit[] = [];
   const per: Record<string, PerCopy> = raw?.per_copy && typeof raw.per_copy === "object" ? raw.per_copy : {};
   const idIn = raw?.identity_map && typeof raw.identity_map === "object" ? raw.identity_map : {};
@@ -834,7 +844,7 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
       pick: Object.fromEntries(Object.entries(idIn[tg.advertiser_id] && typeof idIn[tg.advertiser_id] === "object" ? idIn[tg.advertiser_id] : {})
         .filter(([, v]) => typeof v === "string" && /^[\w.-]{1,80}$/.test(v as string)).map(([k, v]) => [String(k), String(v)])),
     };
-    for (const c of uniq) {
+    for (const c of picked) {
       const tree = trees.get(c.campaign_id)!;
       const srcName = str(tree.campaign.campaign_name) || c.campaign_id;
       const copies = mode === "adgroup" ? 1 : tg.copies;
@@ -887,6 +897,7 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
     budget: budgets.length ? Math.max(...budgets) || null : null,
     lifetime: [...trees.values()].some((t) => /TOTAL/.test(str(t.campaign.budget_mode))),
     identity, blocked: identity.reduce((n, x) => n + x.items.filter((i) => i.status === "select" || i.status === "missing").length, 0),
+    skipped,
   };
 }
 

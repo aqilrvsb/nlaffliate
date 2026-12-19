@@ -45,6 +45,8 @@ type Preview = {
   ctas: { advertiser_id: string; advertiser_name: string; name: string; path: string; body: unknown }[];
   items: number; base_rid: string;
   identity?: { adv: string; adv_name: string; items: IdRow[] }[]; blocked?: number;
+  /** Picked campaigns TikTok no longer lets us copy (Manual Sales / App / Lead after 1 Jan 2027). */
+  skipped?: { campaign_id: string; name: string }[];
 };
 type Item = { seq: number; advertiser_id: string; object_type: string; object_id: string | null; object_name: string | null; status: string; error: string | null; copy: number | null; step: string | null };
 type Done = { job_id: number; reused: boolean; items: Item[]; mode?: string; demo?: boolean };
@@ -295,6 +297,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     const agCopies = sum((pv?.copies ?? []).map((c) => c.requests.filter((r) => r.step.startsWith("adgroup:")).length));
     const blocked = pv?.blocked ?? 0;
     const sendLabel = mode === "adgroup" ? t("Hantar {n} salinan ad group", { n: agCopies }) : t("Hantar {n} salinan", { n: pv?.copies.length ?? 0 });
+    const skippedN = pv?.skipped?.length ?? 0;
     return (
       <div className="space-y-4">
         {pvBusy && <p className="flex items-center gap-2 text-xs text-muted-fg"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Membaca kempen sumber dan menyemak setiap akaun sasaran…")}</p>}
@@ -432,7 +435,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setStage("form"); setPv(null); }}><ChevronLeft className="h-4 w-4" aria-hidden="true" />{t("Sebelumnya")}</button>
           <button type="button" className="btn" disabled={!pv || busy || pvBusy || blocked > 0 || !pv.gate.allowed || pv.access?.decision === "deny"} onClick={submit}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{commitText(pv?.access, sendLabel, t)}
+            {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{commitText(pv?.access, sendLabel, t)}{skippedN > 0 && <span className="font-normal opacity-90">· {t("{n} dilangkau", { n: skippedN })}</span>}
           </button>
         </div>
       </div>

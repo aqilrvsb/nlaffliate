@@ -120,7 +120,7 @@ export async function POST(req: Request) {
       })),
       assets, ctas, items: plan.items, base_rid: rid,
       identity: plan.identity.map((x) => ({ ...x, items: x.items.map((i) => ({ ...i, source: serverText(i.source), reason: serverText(i.reason) })) })),
-      blocked: plan.blocked,
+      blocked: plan.blocked, skipped: plan.skipped,
     }, { headers: { "Cache-Control": "no-store" } });
   }
   if (plan.blocked) return NextResponse.json({ error: t("Pilih identiti untuk setiap baris bertanda dalam Semakan identiti dahulu.") }, { status: 400 });

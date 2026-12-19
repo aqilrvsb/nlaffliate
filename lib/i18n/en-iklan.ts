@@ -1793,4 +1793,5 @@ export const EN_IKLAN: Record<string, string> = {
   "Manual tamat 1 Jan 2027 ({n} hari lagi) — guna Smart+": "Manual ends 1 Jan 2027 ({n} days left) — use Smart+",
   "TikTok tidak lagi menerima kempen Manual untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 — pilih Smart+.": "TikTok no longer accepts Manual campaigns for the Sales, App and Lead objectives from 1 Jan 2027 — choose Smart+.",
   "TikTok tidak benarkan lagi salin/tambah iklan dalam kempen Manual Jualan/Prospek/Aplikasi mulai 1 Jan 2027. Cipta semula sebagai Smart+ di Cipta Iklan.": "TikTok no longer allows copying or adding ads in Manual Sales/Lead/App campaigns from 1 Jan 2027. Recreate it as Smart+ in Create Ad.",
+  "Dilangkau — TikTok tidak benarkan lagi salin kempen Manual Jualan/Prospek/Aplikasi mulai 1 Jan 2027. Cipta semula sebagai Smart+ di Cipta Iklan.": "Skipped — TikTok no longer allows copying Manual Sales/Lead/App campaigns from 1 Jan 2027. Recreate it as Smart+ in Create Ad.",
 };

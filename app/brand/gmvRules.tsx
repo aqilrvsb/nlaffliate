@@ -59,17 +59,26 @@ const API = "/api/brand/ads/rules";
 /** Tasks & Logs → "Pasang peraturan pada kempen baharu": the campaigns a Create / Batch Create task made, read once
  *  by the new-rule editor as its targets (sessionStorage). */
 export const RULE_PREFILL_KEY = "nl-rule-prefill";
-export type RulePrefill = { advertiser_id: string; store_id: string; campaign_ids: string[]; job: number };
-function takePrefill(): RulePrefill | null {
+export type RulePrefill = { advertiser_id: string; store_id: string; campaign_ids: string[]; job: number; at?: number };
+const PREFILL_TTL_MS = 30 * 60_000;
+/** Read after mount (never during render — the server has no sessionStorage) and kept until the rule is saved or
+ *  the editor is left, so a refresh of the form keeps the targets. Older than 30 minutes = dropped. */
+function readPrefill(): RulePrefill | null {
   try {
     const raw = sessionStorage.getItem(RULE_PREFILL_KEY);
-    sessionStorage.removeItem(RULE_PREFILL_KEY);
     const x = raw ? JSON.parse(raw) : null;
-    if (!x?.advertiser_id || !x?.store_id || !Array.isArray(x.campaign_ids) || !x.campaign_ids.length) return null;
+    if (!x?.advertiser_id || !x?.store_id || !Array.isArray(x.campaign_ids) || !x.campaign_ids.length
+      || (x.at != null && Date.now() - Number(x.at) > PREFILL_TTL_MS)) {
+      if (raw) sessionStorage.removeItem(RULE_PREFILL_KEY);
+      return null;
+    }
     return { advertiser_id: String(x.advertiser_id), store_id: String(x.store_id), campaign_ids: x.campaign_ids.map(String), job: Number(x.job) || 0 };
   } catch {
     return null;
   }
+}
+function dropPrefill() {
+  try { sessionStorage.removeItem(RULE_PREFILL_KEY); } catch { /* private mode */ }
 }
 async function post<T = any>(body: unknown): Promise<T> {
   const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -856,7 +865,14 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
   const [err, setErr] = useState("");
   const [dry, setDry] = useState<DryResp | null>(null);
   const [dryBusy, setDryBusy] = useState(false);
-  const [prefill] = useState<RulePrefill | null>(() => (isNew && typeof window !== "undefined" ? takePrefill() : null));
+  const [prefill, setPrefill] = useState<RulePrefill | null>(null);
+  useEffect(() => {
+    if (!isNew) return;
+    const p = readPrefill();
+    if (p) setPrefill(p);
+  }, [isNew]);
+  /** Back to the list: a waiting prefill is used up. */
+  const leave = () => { dropPrefill(); nav({ edit: null }); };
   const [prefillNote, setPrefillNote] = useState("");
   /** A scenario / template picked while a prefill is waiting: the new campaigns become its targets (Product only). */
   const pickNew = (x: RuleInput, note: boolean) => {
@@ -890,7 +906,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
           {t("Pilih senario atau templat — {n} kempen baharu dari tugasan #{id} akan diisi sebagai sasaran.", { n: prefill.campaign_ids.length, id: prefill.job })}
         </p>
       )}
-      <ScenarioPicker onBack={() => nav({ edit: null })} onPick={pickNew} />
+      <ScenarioPicker onBack={leave} onPick={pickNew} />
     </>
   );
 
@@ -916,7 +932,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
     try {
       const j = await post<{ id: number }>({ op: "save", id: isNew ? undefined : Number(edit), rule: r });
       toast(isNew ? t("Peraturan disimpan (dimatikan). Hidupkan di senarai apabila sedia.") : t("Peraturan dikemas kini"));
-      nav({ edit: null });
+      leave();
       void j;
     } catch (e: any) {
       setErr(String(e?.message || e));
@@ -938,7 +954,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-ghost" onClick={() => nav({ edit: null })}><ArrowLeft className="h-4 w-4" aria-hidden="true" />{t("Kembali ke senarai")}</button>
+        <button type="button" className="btn-ghost" onClick={leave}><ArrowLeft className="h-4 w-4" aria-hidden="true" />{t("Kembali ke senarai")}</button>
         <h2 className="flex-1 text-lg font-extrabold text-ink">{isNew ? t("Cipta peraturan") : t("Edit peraturan")}</h2>
         <span className="chip bg-primary/10 text-primary">{t(SCOPE_LABEL[r.scope])}</span>
       </div>
@@ -1049,7 +1065,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
 
       {err && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{err}</p>}
       <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap justify-end gap-2 rounded-xl bg-white/90 px-1 py-3 backdrop-blur">
-        <button type="button" className="btn-ghost" onClick={() => nav({ edit: null })}>{t("Batal")}</button>
+        <button type="button" className="btn-ghost" onClick={leave}>{t("Batal")}</button>
         <button type="button" className="btn" disabled={busy} onClick={() => void save()}>
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Simpan peraturan")}
         </button>

@@ -737,7 +737,7 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
       if (mine.length === 1) store = mine[0].store_id;
     }
     if (!adv || !store) { toast(t("Kedai kempen ini tidak dapat dikenal pasti — pilih sasaran sendiri dalam peraturan."), "error"); return; }
-    const out: RulePrefill = { advertiser_id: adv, store_id: store, campaign_ids: [...new Set(madeCamps)], job: id };
+    const out: RulePrefill = { advertiser_id: adv, store_id: store, campaign_ids: [...new Set(madeCamps)], job: id, at: Date.now() };
     try { sessionStorage.setItem(RULE_PREFILL_KEY, JSON.stringify(out)); } catch { toast(t("Pelayar menyekat storan sesi — cuba lagi."), "error"); return; }
     router.push("/brand?tab=gmv-rules&edit=new");
   }

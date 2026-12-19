@@ -6,7 +6,7 @@ import { serverT, serverText } from "@/lib/i18nServer";
 import { adsWriteModeFor, type Actor } from "@/lib/adsWrite";
 import { brandLinks } from "@/lib/adsControl";
 import { localParts } from "@/lib/roiProtection";
-import { RuleError, cleanRule, importCode, smartGenerate, SCOPE_MAX_CAMPAIGNS, type RuleInput } from "@/lib/adsRules";
+import { RuleError, cleanRule, importCode, smartGenerate, SCOPE_MAX_CAMPAIGNS, targetPairs, targetsReady, type RuleInput } from "@/lib/adsRules";
 import {
   RULE_COLS, approve, checkWebhook, dryRun, loadRule, notify, postWebhook, previewApprovals, reject, rulesMode, saveWebhook,
   setRulesMode, toRule, webhookInfo, type RuleRow, type WebhookKind,
@@ -44,18 +44,20 @@ async function auth() {
   return { bid: ctx.brandUserId, me, actor };
 }
 
-/** Targets must be the brand's own account + store, and campaigns of that store and type. */
+/** Every target pair must be the brand's own account + store; picked campaigns must be of that store and type. */
 async function checkTargets(bid: number, r: RuleInput): Promise<string | null> {
-  const t = r.targets;
-  if (!t.advertiser_id && !t.store_id && !t.campaign_ids?.length) return null;
-  if (!t.advertiser_id || !t.store_id) return "Pilih akaun iklan dan kedai.";
+  const pairs = targetPairs(r.targets);
+  if (!pairs.length) return null;
   const conn = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
   if (!conn) return "Sambung akaun iklan TikTok dahulu di tab Sambungan.";
   const links = await brandLinks(bid, !!conn.demo);
-  if (!links.some((l) => l.advertiser_id === t.advertiser_id && l.store_id === t.store_id)) return "Akaun iklan atau kedai ini bukan milik brand ini.";
-  const cids = t.campaign_ids ?? [];
-  if (cids.length) {
-    const type = r.rule_type === "gmv_max_live" ? "LIVE" : "PRODUCT";
+  const type = r.rule_type === "gmv_max_live" ? "LIVE" : "PRODUCT";
+  for (const t of pairs) {
+    if (!t.advertiser_id || !t.store_id) return "Pilih akaun iklan dan kedai.";
+    if (!links.some((l) => l.advertiser_id === t.advertiser_id && l.store_id === t.store_id)) return "Akaun iklan atau kedai ini bukan milik brand ini.";
+    const cids = t.all ? [] : t.campaign_ids;
+    if (cids.length > SCOPE_MAX_CAMPAIGNS[r.scope]) return "Terlalu banyak kempen untuk skop ini.";
+    if (!cids.length) continue;
     const rows = await db
       .prepare(
         `SELECT DISTINCT campaign_id FROM tiktok_gmv_campaign_daily
@@ -64,7 +66,6 @@ async function checkTargets(bid: number, r: RuleInput): Promise<string | null> {
       .all<{ campaign_id: string }>(bid, t.advertiser_id, t.store_id, !!conn.demo, type, cids);
     if (rows.length !== cids.length) return "Sebahagian kempen sasaran bukan dari kedai ini atau jenis kempen ini.";
   }
-  if (cids.length > SCOPE_MAX_CAMPAIGNS[r.scope]) return "Terlalu banyak kempen untuk skop ini.";
   return null;
 }
 
@@ -223,7 +224,7 @@ export async function POST(req: Request) {
       if (b?.id) {
         const cur = await loadRule(bid, Number(b.id));
         if (!cur) return fail("Peraturan tidak dijumpai.", 404);
-        const noTargets = !r.targets.advertiser_id || !r.targets.store_id || !r.targets.campaign_ids?.length;
+        const noTargets = !targetsReady(r.targets);
         await db
           .prepare(
             `UPDATE ads_rules SET rule_type = ?, scope = ?, name = ?, trigger_mode = ?, check_interval_min = ?, effective_start = ?, effective_end = ?,
@@ -242,8 +243,10 @@ export async function POST(req: Request) {
       const r = await loadRule(bid, Number(b?.id));
       if (!r) return fail("Peraturan tidak dijumpai.", 404);
       const on = !!b?.enabled;
-      if (on && (!r.targets.advertiser_id || !r.targets.store_id || !r.targets.campaign_ids?.length))
+      if (on && !targetPairs(r.targets).length)
         return fail("Tiada kedai atau kempen sasaran — peraturan tidak akan berjalan. Edit peraturan dan pilih sasaran dahulu.");
+      if (on && !targetsReady(r.targets))
+        return fail("Setiap akaun iklan & kedai perlu \"Semua kempen\" atau sekurang-kurangnya satu kempen. Edit peraturan dahulu.");
       if (on) {
         const bad = await checkTargets(bid, r);
         if (bad) return fail(bad);
@@ -311,7 +314,7 @@ export async function POST(req: Request) {
       if (!r) return fail("Peraturan tidak dijumpai.", 404);
       const d = await dryRun(r);
       return ok({
-        ...d, error: serverText(d.error),
+        ...d, error: serverText(d.error), warnings: d.warnings.map((w) => serverText(w) ?? w),
         rows: d.rows.map((x) => ({ ...x, note: serverText(x.note), snaps: x.snaps.map((g) => g.map((c) => ({ ...c, note: serverText(c.note ?? null) }))) })),
       });
     }

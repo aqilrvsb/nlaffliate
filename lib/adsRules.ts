@@ -3,7 +3,7 @@
  *
  * Shape (AdRate parity spec §2.1 / §2.7):
  *   Rule → basic info (type, scope, trigger mode, check interval, effective window + time zone, priority)
- *        → targets (ad account + store + campaigns)
+ *        → targets: (ad account, store) pairs, each "all campaigns (new ones too)" or picked campaigns
  *        → branches[] in order; an object belongs to the FIRST branch whose conditions match.
  *          branch = condition group (AND / OR, nested groups) + actions[] + match mode (All / Any / Top N).
  *
@@ -60,7 +60,10 @@ export type Action = {
 };
 export type TopN = { count: number; metric: string; window: WindowKey; gran?: Gran; hours?: number | null; custom?: DayRange | null; order: "desc" | "asc" };
 export type Branch = { conditions: Group; actions: Action[]; match: MatchMode; top_n?: TopN | null };
-export type Targets = { advertiser_id?: string | null; store_id?: string | null; campaign_ids?: string[] };
+/** One (ad account, store) of a rule: every campaign of the rule's type in that store (new ones too), or picked ones. */
+export type TargetPair = { advertiser_id: string; store_id: string; all: boolean; campaign_ids: string[] };
+/** Saved as { pairs }. Rules saved before multi-store targets have the single-pair fields (read by targetPairs). */
+export type Targets = { pairs?: TargetPair[]; advertiser_id?: string | null; store_id?: string | null; campaign_ids?: string[] };
 
 export type RuleInput = {
   name: string;
@@ -88,8 +91,28 @@ export const SCENARIOS: { scope: RuleScope; label: string; text: string; live: b
   { scope: "live_room", label: "Pencetus Bilik LIVE", text: "Bertindak ke atas kempen LIVE ikut prestasi bilik LIVE.", live: true, product: false },
 ];
 export const SCOPE_LABEL: Record<RuleScope, string> = { campaign: "Kempen", product: "Produk", creative: "Kreatif", live_room: "Bilik LIVE" };
-/** Max campaigns per rule (Target Scope Selection). */
-export const SCOPE_MAX_CAMPAIGNS: Record<RuleScope, number> = { campaign: 10, product: 1, creative: 1, live_room: 1 };
+/** Max picked campaigns per (ad account, store) pair (Target Scope Selection). "All campaigns" has no pick limit. */
+export const SCOPE_MAX_CAMPAIGNS: Record<RuleScope, number> = { campaign: 10, product: 10, creative: 10, live_room: 10 };
+/** Max (ad account, store) pairs one rule covers. */
+export const MAX_PAIRS = 10;
+
+/** The rule's (ad account, store) pairs, whichever shape it was saved in. */
+export function targetPairs(t: Targets | null | undefined): TargetPair[] {
+  if (!t) return [];
+  if (Array.isArray(t.pairs)) return t.pairs.map((p) => ({
+    advertiser_id: String(p?.advertiser_id ?? ""), store_id: String(p?.store_id ?? ""), all: !!p?.all,
+    campaign_ids: Array.isArray(p?.campaign_ids) ? p.campaign_ids.map(String) : [],
+  }));
+  if (!t.advertiser_id && !t.store_id && !t.campaign_ids?.length) return [];
+  return [{ advertiser_id: String(t.advertiser_id ?? ""), store_id: String(t.store_id ?? ""), all: false, campaign_ids: (t.campaign_ids ?? []).map(String) }];
+}
+/** A pair the engine can run: account + store chosen, and "all campaigns" or at least one campaign. */
+export const pairReady = (p: TargetPair) => !!p.advertiser_id && !!p.store_id && (p.all || p.campaign_ids.length > 0);
+/** Every pair is complete (and there is at least one): the rule can be switched on. */
+export function targetsReady(t: Targets | null | undefined): boolean {
+  const ps = targetPairs(t);
+  return ps.length > 0 && ps.every(pairReady);
+}
 export const scopeTypes = (s: RuleScope): RuleType[] =>
   s === "campaign" ? ["gmv_max_product", "gmv_max_live"] : s === "live_room" ? ["gmv_max_live"] : ["gmv_max_product"];
 export const TYPE_LABEL: Record<RuleType, string> = { gmv_max_product: "Product", gmv_max_live: "LIVE" };
@@ -430,14 +453,23 @@ export function cleanRule(raw: any): RuleInput {
   const priority = intIn(raw?.priority ?? 0, 0, 999) ?? bad("Keutamaan mesti 0–999.");
   const unconditional = scope === "campaign" && !!raw?.unconditional;
 
-  const t = raw?.targets ?? {};
-  const cids = [...new Set((Array.isArray(t.campaign_ids) ? t.campaign_ids : []).map(String))] as string[];
-  if (cids.some((c) => !ID.test(c))) bad("ID kempen sasaran tidak sah.");
-  if (cids.length > SCOPE_MAX_CAMPAIGNS[scope]) bad("Terlalu banyak kempen untuk skop ini.");
-  const adv = t.advertiser_id ? String(t.advertiser_id) : null;
-  const store = t.store_id ? String(t.store_id) : null;
-  if ((adv && !ID.test(adv)) || (store && !ID.test(store))) bad("Sasaran tidak sah.");
-  const targets: Targets = { advertiser_id: adv, store_id: store, campaign_ids: cids };
+  const rawPairs = targetPairs(raw?.targets ?? {});
+  if (rawPairs.length > MAX_PAIRS) bad("Maksimum {n} akaun iklan & kedai bagi setiap peraturan.", { n: MAX_PAIRS });
+  const pairs: TargetPair[] = [];
+  const seen = new Set<string>();
+  for (const p of rawPairs) {
+    // A row with no account chosen yet is dropped; a chosen account without campaigns is kept (the rule cannot be switched on).
+    if (!p.advertiser_id && !p.store_id) continue;
+    if (!ID.test(p.advertiser_id) || !ID.test(p.store_id)) bad("Sasaran tidak sah.");
+    const key = `${p.advertiser_id}:${p.store_id}`;
+    if (seen.has(key)) bad("Akaun iklan & kedai yang sama dipilih dua kali.");
+    seen.add(key);
+    const cids = p.all ? [] : [...new Set(p.campaign_ids)];
+    if (cids.some((c) => !ID.test(c))) bad("ID kempen sasaran tidak sah.");
+    if (cids.length > SCOPE_MAX_CAMPAIGNS[scope]) bad("Terlalu banyak kempen untuk skop ini.");
+    pairs.push({ advertiser_id: p.advertiser_id, store_id: p.store_id, all: p.all, campaign_ids: cids });
+  }
+  const targets: Targets = { pairs };
 
   const rawBranches: any[] = Array.isArray(raw?.branches) ? raw.branches : [];
   if (!rawBranches.length) bad("Tambah sekurang-kurangnya satu cabang.");
@@ -643,7 +675,7 @@ export function blankRule(scope: RuleScope): RuleInput {
   const rule_type: RuleType = scope === "live_room" ? "gmv_max_live" : "gmv_max_product";
   return {
     name: "", rule_type, scope, trigger_mode: "repeat", check_interval_min: 30, effective_start: null, effective_end: null,
-    timezone: "Asia/Kuala_Lumpur", priority: 0, targets: { advertiser_id: null, store_id: null, campaign_ids: [] }, unconditional: false,
+    timezone: "Asia/Kuala_Lumpur", priority: 0, targets: { pairs: [] }, unconditional: false,
     branches: [one(AND(c("cost", "greater", 0)), [{ code: scope === "product" ? "notify:webhook" : scope === "creative" ? "creative:remove" : "DISABLE" }])],
     protect_roi: true, template: null,
   };
@@ -686,7 +718,7 @@ export type SmartInput = {
 };
 export function smartGenerate(i: SmartInput, targets: Targets): RuleInput[] {
   const base = (name: string, scope: RuleScope, extra: Partial<RuleInput>): RuleInput => ({
-    ...blankRule(scope), name, rule_type: "gmv_max_product", targets: { ...targets, campaign_ids: (targets.campaign_ids ?? []).slice(0, SCOPE_MAX_CAMPAIGNS[scope]) },
+    ...blankRule(scope), name, rule_type: "gmv_max_product", targets: { advertiser_id: targets.advertiser_id, store_id: targets.store_id, campaign_ids: (targets.campaign_ids ?? []).slice(0, SCOPE_MAX_CAMPAIGNS[scope]) },
     template: "smart_generate", ...extra,
   });
   const cap = Math.max(0, Math.round((i.start_budget * 3 - i.extra_budget) * 100) / 100);
@@ -712,7 +744,7 @@ export function smartGenerate(i: SmartInput, targets: Targets): RuleInput[] {
   if (i.creative) {
     for (const cid of (targets.campaign_ids ?? []).slice(0, 10)) {
       out.push(base("Uji & tapis kreatif", "creative", {
-        trigger_mode: "repeat", check_interval_min: 60, targets: { ...targets, campaign_ids: [cid] },
+        trigger_mode: "repeat", check_interval_min: 60, targets: { advertiser_id: targets.advertiser_id, store_id: targets.store_id, campaign_ids: [cid] },
         branches: [
           one(AND(c("creative_delivery_status", "enum_not_equal", "EXCLUDED"), c("cost", "greater_or_equal", i.creative.test_spend), c("roi", "less", i.creative.remove_below_roi)), [{ code: "creative:remove" }]),
           one(AND(c("creative_delivery_status", "enum_equal", "EXCLUDED"), c("roi", "greater", i.creative.remove_below_roi, "last_7day")), [{ code: "creative:add_back" }]),

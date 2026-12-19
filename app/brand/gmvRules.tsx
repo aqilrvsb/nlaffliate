@@ -22,10 +22,11 @@ import { DateRangeButton, InfoTip } from "./iklan";
 import { confirmDialog, toast } from "@/lib/swal";
 import { GMV_RULE_ACTIONS, GMV_RULE_SCOPES, RULE_RESULTS } from "@/lib/gmvRuleActions";
 import {
-  ACTION_LABEL, COMPARES, ENUM_OPS, ID_OPS, METRIC, NUM_OPS, ROI_RISK_ACTIONS, SCENARIOS, SCOPE_LABEL, SCOPE_MAX_CAMPAIGNS,
+  ACTION_LABEL, COMPARES, ENUM_OPS, ID_OPS, MAX_PAIRS, METRIC, NUM_OPS, ROI_RISK_ACTIONS, SCENARIOS, SCOPE_LABEL, SCOPE_MAX_CAMPAIGNS,
   SESSION_CREATE, STR_OPS, TEMPLATES, TIMEZONES, TYPE_LABEL, UNAVAILABLE_TIP, VALUE_ACTIONS, WINDOWS,
   actionText, actionsFor, blankRule, condsOf, condText, exportCode, fromTemplate, hourlyOk, isGroup, metricsFor, ruleScore, ruleSummary,
-  scopeTypes, type Action, type Branch, type Cond, type Group, type MetricDef, type RuleInput, type RuleScope, type RuleType,
+  pairReady, scopeTypes, targetPairs, targetsReady,
+  type Action, type Branch, type Cond, type Group, type MetricDef, type RuleInput, type RuleScope, type RuleType, type TargetPair, type Targets,
 } from "@/lib/adsRules";
 
 /* ── Shared ─────────────────────────────────────────────────────── */
@@ -42,8 +43,8 @@ type ListResp = { rules: RuleRow[]; mode: Mode; write_mode: WriteMode; gmv_enabl
 type Link = { advertiser_id: string; advertiser_name: string; store_id: string; store_name: string; currency: string };
 type Camp = { campaign_id: string; campaign_name: string | null; operation_status: string | null; promotion_type: string; bid_type: string | null; roas_bid: number | null; last_day: string };
 type Snap = { metric: string; label: string; op: string; threshold: number | string; actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null; cond?: Cond };
-type DryRow = { id: string; name: string; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null };
-type DryResp = { rows: DryRow[]; error: string | null; demo: boolean; tz: string | null; today: string | null };
+type DryRow = { id: string; name: string; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null; where?: string | null };
+type DryResp = { rows: DryRow[]; error: string | null; warnings?: string[]; demo: boolean; tz: string | null; today: string | null };
 
 const API = "/api/brand/ads/rules";
 async function post<T = any>(body: unknown): Promise<T> {
@@ -221,8 +222,10 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
 
   const [rowErr, setRowErr] = useState<{ id: number; msg: string } | null>(null);
   async function toggle(r: RuleRow, on: boolean) {
-    if (on && (!r.targets?.advertiser_id || !r.targets?.store_id || !r.targets?.campaign_ids?.length)) {
-      toast(t("Peraturan ini belum ada sasaran. Buka peraturan dan pilih akaun iklan, kedai dan kempen dahulu."), "error");
+    if (on && !targetsReady(r.targets)) {
+      toast(targetPairs(r.targets).length
+        ? t("Setiap akaun iklan & kedai perlu \"Semua kempen\" atau sekurang-kurangnya satu kempen. Edit peraturan dahulu.")
+        : t("Peraturan ini belum ada sasaran. Buka peraturan dan pilih akaun iklan, kedai dan kempen dahulu."), "error");
       return;
     }
     if (on) {
@@ -345,7 +348,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
             <tbody className="divide-y divide-line/60">
               {rows.map((r) => {
                 const sc = ruleScore(r);
-                const noTargets = !r.targets?.advertiser_id || !r.targets?.store_id || !r.targets?.campaign_ids?.length;
+                const noTargets = !targetsReady(r.targets);
                 return (
                   <tr key={r.id} className="align-top">
                     <td className="px-3 py-3">
@@ -378,8 +381,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                       {(() => { const sum = ruleSummary(r, t); return <p className="line-clamp-3" title={sum}>{sum}</p>; })()}
                     </td>
                     <td className="px-3 py-3 text-xs">
-                      {noTargets ? <span className="chip bg-red-100 text-red-800">{t("Tiada sasaran")}</span>
-                        : <span>{t("{n} kempen", { n: r.targets.campaign_ids!.length })}</span>}
+                      <TargetCell tg={r.targets} />
                     </td>
                     <td className="px-3 py-3">
                       <button type="button" className="font-semibold tabular-nums text-primary hover:underline" title={t("Lihat log pelaksanaan peraturan ini")}
@@ -485,10 +487,30 @@ function useTargets(adv: string | null | undefined, store: string | null | undef
   return useJson<{ links: Link[]; campaigns: Camp[]; demo?: boolean }>(`${API}?view=targets${q}`);
 }
 
-function TargetPicker({ value, onChange, type, max }: {
-  value: { advertiser_id?: string | null; store_id?: string | null; campaign_ids?: string[] };
-  onChange: (v: { advertiser_id: string | null; store_id: string | null; campaign_ids: string[] }) => void;
-  type: "PRODUCT" | "LIVE" | null; max: number;
+/** The rule list's target cell: pairs, "all campaigns" and picked campaigns. */
+function TargetCell({ tg }: { tg: Targets | null | undefined }) {
+  const t = useT();
+  const ps = targetPairs(tg);
+  if (!targetsReady(tg)) return <span className="chip bg-red-100 text-red-800">{ps.length ? t("Sasaran belum lengkap") : t("Tiada sasaran")}</span>;
+  const all = ps.filter((p) => p.all).length;
+  const n = ps.reduce((a, p) => a + (p.all ? 0 : p.campaign_ids.length), 0);
+  return (
+    <span>
+      {ps.length > 1 && <span className="block font-semibold">{t("{n} akaun iklan & kedai", { n: ps.length })}</span>}
+      {all > 0 && <span className="block">{ps.length > 1 ? t("Semua kempen ({n} kedai)", { n: all }) : t("Semua kempen")}</span>}
+      {n > 0 && <span className="block">{t("{n} kempen", { n })}</span>}
+    </span>
+  );
+}
+
+type PairValue = { advertiser_id?: string | null; store_id?: string | null; campaign_ids?: string[]; all?: boolean };
+type PairOut = { advertiser_id: string | null; store_id: string | null; campaign_ids: string[]; all: boolean };
+
+/** One ad account + store, then "all campaigns (new ones too)" (allOpt) or picked campaigns. */
+function TargetPicker({ value, onChange, type, max, allOpt, exclude = [] }: {
+  value: PairValue; onChange: (v: PairOut) => void; type: "PRODUCT" | "LIVE" | null; max: number;
+  /** Offer "all campaigns" (rule editor). */ allOpt?: boolean;
+  /** "adv:store" keys chosen in other rows. */ exclude?: string[];
 }) {
   const t = useT();
   const { data, loading, error, reload } = useTargets(value.advertiser_id, value.store_id);
@@ -496,26 +518,47 @@ function TargetPicker({ value, onChange, type, max }: {
   const links = data?.links ?? [];
   const cur = links.findIndex((l) => l.advertiser_id === value.advertiser_id && l.store_id === value.store_id);
   const ids = value.campaign_ids ?? [];
-  const camps = (data?.campaigns ?? []).filter((c) => (!type || c.promotion_type === type) && (!q || `${c.campaign_name} ${c.campaign_id}`.toLowerCase().includes(q.toLowerCase())));
+  const all = !!allOpt && !!value.all;
+  const ofType = (data?.campaigns ?? []).filter((c) => !type || c.promotion_type === type);
+  const camps = ofType.filter((c) => !q || `${c.campaign_name} ${c.campaign_id}`.toLowerCase().includes(q.toLowerCase()));
   if (error) return <ErrorBox text={error} retry={reload} />;
   if (loading && !data) return <Loading />;
   if (!links.length) return <p className="text-sm text-muted-fg">{t("Sambung akaun iklan TikTok dahulu di tab Sambungan.")}</p>;
+  const base = { advertiser_id: value.advertiser_id ?? null, store_id: value.store_id ?? null };
   const pick = (id: string) => {
     const on = ids.includes(id);
     const next = on ? ids.filter((x) => x !== id) : max === 1 ? [id] : [...ids, id].slice(0, max);
-    onChange({ advertiser_id: value.advertiser_id ?? null, store_id: value.store_id ?? null, campaign_ids: next });
+    onChange({ ...base, campaign_ids: next, all: false });
   };
   return (
     <div className="space-y-2">
       <select className={field} value={cur >= 0 ? String(cur) : ""} aria-label={t("Akaun iklan & kedai")}
         onChange={(e) => {
           const l = links[Number(e.target.value)];
-          onChange({ advertiser_id: l?.advertiser_id ?? null, store_id: l?.store_id ?? null, campaign_ids: [] });
+          onChange({ advertiser_id: l?.advertiser_id ?? null, store_id: l?.store_id ?? null, campaign_ids: [], all: false });
         }}>
         <option value="">{t("Pilih akaun iklan & kedai")}</option>
-        {links.map((l, i) => <option key={`${l.advertiser_id}-${l.store_id}`} value={i}>{l.advertiser_name} · {l.store_name}</option>)}
+        {links.map((l, i) => (i === cur || !exclude.includes(`${l.advertiser_id}:${l.store_id}`)) &&
+          <option key={`${l.advertiser_id}-${l.store_id}`} value={i}>{l.advertiser_name} · {l.store_name}</option>)}
       </select>
-      {cur >= 0 && (
+      {cur >= 0 && allOpt && (
+        <div className="flex flex-col gap-1.5 text-sm sm:flex-row sm:flex-wrap sm:gap-x-4" role="radiogroup" aria-label={t("Kempen sasaran")}>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input type="radio" className="mt-0.5 h-4 w-4" checked={all} onChange={() => onChange({ ...base, campaign_ids: [], all: true })} />
+            <span>{t("Semua kempen {k} dalam kedai ini (kempen baharu ikut serta)", { k: type ?? "" })}</span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input type="radio" className="mt-0.5 h-4 w-4" checked={!all} onChange={() => onChange({ ...base, campaign_ids: [], all: false })} />
+            <span>{t("Pilih kempen")}</span>
+          </label>
+        </div>
+      )}
+      {cur >= 0 && all && (
+        <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          {t("{n} kempen {k} sekarang (60 hari lepas, tidak termasuk yang dipadam). Kempen baharu disemak sebaik sahaja segerak kami melihatnya (~10 minit).", { n: ofType.length, k: type ?? "" })}
+        </p>
+      )}
+      {cur >= 0 && !all && (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[180px] flex-1">
@@ -543,6 +586,46 @@ function TargetPicker({ value, onChange, type, max }: {
             {!camps.length && <li className="px-3 py-4 text-center text-xs text-muted-fg">{t("Tiada kempen {k} dalam 60 hari lepas.", { k: type ?? "" })}</li>}
           </ul>
         </>
+      )}
+    </div>
+  );
+}
+
+const EMPTY_PAIR: TargetPair = { advertiser_id: "", store_id: "", all: false, campaign_ids: [] };
+
+/** Rule targets: up to MAX_PAIRS (ad account, store) rows, each "all campaigns" or picked campaigns. */
+function MultiTargetPicker({ value, onChange, type, max }: { value: Targets; onChange: (v: Targets) => void; type: "PRODUCT" | "LIVE" | null; max: number }) {
+  const t = useT();
+  const pairs = targetPairs(value);
+  const rows = pairs.length ? pairs : [EMPTY_PAIR];
+  const setRow = (i: number, v: PairOut) =>
+    onChange({ pairs: rows.map((x, j) => (j === i ? { advertiser_id: v.advertiser_id ?? "", store_id: v.store_id ?? "", all: v.all, campaign_ids: v.campaign_ids } : x)) });
+  const keys = rows.map((p) => `${p.advertiser_id}:${p.store_id}`);
+  const last = rows[rows.length - 1];
+  return (
+    <div className="space-y-3">
+      {rows.map((p, i) => (
+        <div key={i} className={rows.length > 1 ? "rounded-xl border border-line p-3" : ""}>
+          {rows.length > 1 && (
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted-fg">{t("Akaun iklan & kedai {n}", { n: i + 1 })}</p>
+              <IconBtn label={t("Buang akaun iklan & kedai ini")} danger onClick={() => onChange({ pairs: rows.filter((_, j) => j !== i) })}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </IconBtn>
+            </div>
+          )}
+          <TargetPicker value={p} onChange={(v) => setRow(i, v)} type={type} max={max} allOpt exclude={keys.filter((_, j) => j !== i)} />
+        </div>
+      ))}
+      {rows.length < MAX_PAIRS && (
+        <button type="button" className="btn-ghost !py-1.5 text-sm" disabled={!last.advertiser_id}
+          title={!last.advertiser_id ? t("Pilih akaun iklan & kedai dahulu") : undefined}
+          onClick={() => onChange({ pairs: [...rows, EMPTY_PAIR] })}>
+          <Plus className="h-4 w-4" aria-hidden="true" />{t("Tambah akaun iklan & kedai")}
+        </button>
+      )}
+      {rows.filter(pairReady).length > 1 && (
+        <p className="text-xs text-muted-fg">{t("Mod padanan \"Satu sahaja setiap semakan\" dan Top N dikira bagi setiap akaun iklan & kedai.")}</p>
       )}
     </div>
   );
@@ -651,6 +734,11 @@ function DryTable({ d }: { d: DryResp }) {
   const would = d.rows.filter((r) => r.would).length;
   return (
     <div className="space-y-2">
+      {(d.warnings ?? []).map((w, i) => (
+        <p key={i} className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{w}
+        </p>
+      ))}
       <p className="text-sm text-ink">
         {t("{w} daripada {n} sasaran akan dicetuskan sekarang.", { w: would, n: d.rows.length })}{" "}
         <span className="text-xs text-muted-fg">{t("Hari akaun: {d} ({z})", { d: d.today ?? "—", z: d.tz ?? "—" })}{d.demo ? ` · ${t("Data demo")}` : ""}</span>
@@ -661,9 +749,12 @@ function DryTable({ d }: { d: DryResp }) {
             <tr><th className="px-3 py-2">{t("Sasaran")}</th><th className="px-3 py-2">{t("Cabang")}</th><th className="px-3 py-2">{t("Dicetuskan?")}</th><th className="px-3 py-2">{t("Syarat: ambang → nilai sebenar")}</th></tr>
           </thead>
           <tbody className="divide-y divide-line/60">
-            {d.rows.map((r) => (
-              <tr key={r.id} className="align-top">
-                <td className="max-w-[220px] px-3 py-2"><span className="pv block truncate font-semibold text-ink">{r.name}</span><span className="text-xs text-muted-fg">{r.id}</span></td>
+            {d.rows.map((r, i) => (
+              <tr key={`${r.where ?? ""}:${r.id}:${i}`} className="align-top">
+                <td className="max-w-[220px] px-3 py-2">
+                  <span className="pv block truncate font-semibold text-ink">{r.name}</span><span className="text-xs text-muted-fg">{r.id}</span>
+                  {r.where && <span className="pv block truncate text-xs text-muted-fg" title={r.where}>{r.where}</span>}
+                </td>
                 <td className="px-3 py-2 tabular-nums">{r.branch == null ? "—" : r.branch + 1}</td>
                 <td className="px-3 py-2">
                   {r.would ? <span className="chip bg-emerald-100 text-emerald-800">{t("Ya")}</span> : <span className="chip bg-slate-100 text-slate-700">{t("Tidak")}</span>}
@@ -743,10 +834,12 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
   const sc = ruleScore(r);
 
   async function save() {
-    if (!r?.targets?.advertiser_id || !r.targets.store_id || !r.targets.campaign_ids?.length) {
+    if (!targetsReady(r?.targets)) {
       const ok = await confirmDialog({
         title: t("Tiada sasaran"),
-        text: t("Peraturan ini belum ada sasaran — ia tidak akan berjalan. Simpan juga?"),
+        text: targetPairs(r?.targets).some((p) => p.advertiser_id)
+          ? t("Sebahagian akaun iklan & kedai belum ada kempen — peraturan tidak boleh dihidupkan sehingga lengkap. Simpan juga?")
+          : t("Peraturan ini belum ada sasaran — ia tidak akan berjalan. Simpan juga?"),
         confirmText: t("Simpan juga"), cancelText: t("Batal"),
       });
       if (!ok) return;
@@ -792,7 +885,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
           {types.length > 1 && (
             <div className="md:col-span-2">
               <span className="text-sm font-semibold text-ink">{t("Jenis kempen")}</span>
-              <Choice name="rtype" value={r.rule_type} onChange={(v) => set({ rule_type: v, targets: { ...r.targets, campaign_ids: [] }, branches: r.branches.map((b) => sanitizeBranch(b, r.scope, v)) })}
+              <Choice name="rtype" value={r.rule_type} onChange={(v) => set({ rule_type: v, targets: { pairs: targetPairs(r.targets).map((p) => ({ ...p, campaign_ids: [] })) }, branches: r.branches.map((b) => sanitizeBranch(b, r.scope, v)) })}
                 options={types.map((x) => ({ key: x, label: TYPE_LABEL[x] }))} />
             </div>
           )}
@@ -828,8 +921,8 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
         </div>
       </Section>
 
-      <Section title={t("Sasaran")} hint={t("Satu akaun iklan dan kedai. Skop {s}: maksimum {n} kempen.", { s: t(SCOPE_LABEL[r.scope]), n: SCOPE_MAX_CAMPAIGNS[r.scope] })}>
-        <TargetPicker value={r.targets} onChange={(v) => set({ targets: v })} type={type} max={SCOPE_MAX_CAMPAIGNS[r.scope]} />
+      <Section title={t("Sasaran")} hint={t("Satu atau lebih akaun iklan & kedai (maksimum {p}). Bagi setiap satu: semua kempen (kempen baharu ikut serta) atau pilih maksimum {n} kempen.", { p: MAX_PAIRS, n: SCOPE_MAX_CAMPAIGNS[r.scope] })}>
+        <MultiTargetPicker value={r.targets} onChange={(v) => set({ targets: v })} type={type} max={SCOPE_MAX_CAMPAIGNS[r.scope]} />
       </Section>
 
       <Section title={t("Syarat & tindakan")} hint={t("Cabang disemak ikut susunan. Setiap sasaran ikut cabang pertama yang syaratnya dipenuhi.")}>

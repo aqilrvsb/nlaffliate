@@ -7,7 +7,7 @@ import { copyProtectedUntil, createCopyJob, planCopy } from "@/lib/adsBatch";
 import { localParts, validTz } from "@/lib/roiProtection";
 import { decryptToken, encryptToken } from "@/lib/tiktokAds";
 import {
-  METRIC, WINDOWS, COMPARES, condText, condsOf, isGroup, ruleSummary, ACTION_LABEL,
+  METRIC, WINDOWS, COMPARES, condText, condsOf, isGroup, ruleSummary, ACTION_LABEL, pairReady, targetPairs,
   type Action, type Branch, type Cond, type DayRange, type Group, type RuleInput, type RuleScope,
 } from "@/lib/adsRules";
 import {
@@ -18,6 +18,8 @@ import {
 /**
  * Auto Rules engine (P2, GMV Max).
  *
+ *  - Targets are (ad account, store) pairs, each "all campaigns of the rule's type (new ones too)" or picked
+ *    campaigns. A check runs every pair; Any / Top N pick per pair (Top N ranks within one account + store).
  *  - A check ("tick") runs one rule: fresh numbers (lib/adsRuleData.ts), branches in order (an object
  *    belongs to the first branch whose conditions match), then the branch's match mode (All / Any / Top N),
  *    then every action on every selected object — unless a skip applies (each logged as Skipped):
@@ -266,44 +268,79 @@ async function prefetch(ctx: DataCtx, r: RuleInput) {
 
 /* ── One check ─────────────────────────────────────────────────── */
 
-type Assigned = { obj: Obj; branch: number; snaps: CondSnap[] };
-export type DryRow = { id: string; name: string; branch: number | null; would: boolean; snaps: CondSnap[][]; note: string | null };
+type Assigned = { obj: Obj; branch: number; snaps: CondSnap[]; ctx: DataCtx };
+export type DryRow = { id: string; name: string; branch: number | null; would: boolean; snaps: CondSnap[][]; note: string | null; where: string | null };
 
 type Prepared = {
   ctx: DataCtx; objects: Obj[]; assigned: Assigned[]; perBranch: Assigned[][]; snapsByObj: Map<string, CondSnap[][]>;
   states: Map<string, CampaignState | null>; sessions: Map<string, BoostSession[]>;
 };
 
-async function linkOf(bid: number, adv: string, store: string) {
-  const conn = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
-  if (!conn) return null;
-  const links = await brandLinks(bid, !!conn.demo);
-  const l = links.find((x) => x.advertiser_id === adv && x.store_id === store);
-  if (!l) return null;
-  const tz = await db.prepare("SELECT timezone FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ?").get<{ timezone: string | null }>(bid, adv);
-  return { ...l, demo: !!conn.demo, tz: validTz(tz?.timezone) };
+/** One data context of a check: one pair (campaign scope), or one campaign of a pair (product, creative, LIVE room). */
+type Unit = { pair: number; adv: string; store: string; tz: string; cids: string[]; where: string | null };
+/** "All campaigns" reads at most this many campaigns per pair; product / creative / LIVE-room checks at most MAX_UNITS campaigns per check. */
+const MAX_ALL_CAMPAIGNS = 200, MAX_UNITS = 30;
+const NO_TARGET = "Tiada sasaran — pilih akaun iklan, kedai dan kempen dahulu.";
+const GONE = "Akaun iklan atau kedai sasaran tidak lagi disambung untuk brand ini.";
+
+/** Every campaign of one type in one ad account + store seen in the last 60 days, not deleted ("all campaigns, new ones too"). */
+async function storeCampaigns(bid: number, adv: string, store: string, demo: boolean, type: "PRODUCT" | "LIVE"): Promise<string[]> {
+  const rows = await db
+    .prepare(
+      `SELECT campaign_id FROM (SELECT DISTINCT ON (campaign_id) campaign_id, operation_status FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND demo = ? AND promotion_type = ? AND stat_date >= ?::date - 60
+          ORDER BY campaign_id, stat_date DESC) x
+        WHERE operation_status IS DISTINCT FROM 'DELETE' ORDER BY campaign_id LIMIT ?`
+    )
+    .all<{ campaign_id: string }>(bid, adv, store, demo, type, localParts(new Date(), "Asia/Kuala_Lumpur").day, MAX_ALL_CAMPAIGNS);
+  return rows.map((r) => String(r.campaign_id));
 }
 
-/** Load numbers, objects and branch assignment (no skips, no actions). */
-async function prepare(r: RuleRow): Promise<Prepared | { error: string }> {
-  const t = r.targets ?? {};
-  const cids = t.campaign_ids ?? [];
-  if (!t.advertiser_id || !t.store_id || !cids.length) return { error: "Tiada sasaran — pilih akaun iklan, kedai dan kempen dahulu." };
-  const link = await linkOf(r.brand_user_id, t.advertiser_id, t.store_id);
-  if (!link) return { error: "Akaun iklan atau kedai sasaran tidak lagi disambung untuk brand ini." };
+/** The rule's pairs as data contexts to check. Pairs no longer connected are reported in `errors` and left out. */
+async function ruleUnits(r: RuleRow): Promise<{ units: Unit[]; errors: string[] }> {
+  const pairs = targetPairs(r.targets).filter(pairReady);
+  if (!pairs.length) return { units: [], errors: [NO_TARGET] };
+  const conn = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(r.brand_user_id);
+  if (!conn) return { units: [], errors: [GONE] };
+  const demo = !!conn.demo;
+  const links = await brandLinks(r.brand_user_id, demo);
   const type = r.rule_type === "gmv_max_live" ? "LIVE" : "PRODUCT";
-  const ctx = await dataContext(r.brand_user_id, t.advertiser_id, t.store_id, link.tz, type, r.scope, cids, neededMetrics(r));
+  const units: Unit[] = [];
+  const errors = new Set<string>();
+  for (const [i, p] of pairs.entries()) {
+    const l = links.find((x) => x.advertiser_id === p.advertiser_id && x.store_id === p.store_id);
+    if (!l) { errors.add(GONE); continue; }
+    const tz = await db.prepare("SELECT timezone FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ?").get<{ timezone: string | null }>(r.brand_user_id, p.advertiser_id);
+    const cids = p.all ? await storeCampaigns(r.brand_user_id, p.advertiser_id, p.store_id, demo, type) : p.campaign_ids;
+    const where = pairs.length > 1 ? `${l.advertiser_name || p.advertiser_id} · ${l.store_name || p.store_id}` : null;
+    const base = { pair: i, adv: p.advertiser_id, store: p.store_id, tz: validTz(tz?.timezone), where };
+    if (!cids.length) continue;
+    if (r.scope === "campaign") units.push({ ...base, cids });
+    else for (const cid of cids) units.push({ ...base, cids: [cid] });
+  }
+  if (units.length > MAX_UNITS) {
+    errors.add("Terlalu banyak kempen untuk satu semakan — hanya 30 kempen pertama disemak.");
+    units.length = MAX_UNITS;
+  }
+  if (!units.length && !errors.size) errors.add("Tiada kempen dalam kedai sasaran buat masa ini.");
+  return { units, errors: [...errors] };
+}
+
+/** Load numbers, objects and branch assignment for one unit (no skips, no actions). */
+async function prepare(r: RuleRow, u: Unit): Promise<Prepared> {
+  const cids = u.cids;
+  const type = r.rule_type === "gmv_max_live" ? "LIVE" : "PRODUCT";
+  const ctx = await dataContext(r.brand_user_id, u.adv, u.store, u.tz, type, r.scope, cids, neededMetrics(r));
   await prefetch(ctx, r);
   const objects = await loadObjects(ctx, widestDays(r));
   const states = new Map<string, CampaignState | null>();
   const sessions = new Map<string, BoostSession[]>();
-  // Creative scope: heating sessions are part of the conditions (Heat Session Status, Heating Budget…).
   // Heating conditions (Heat Session Status, Heating Budget…) need the campaign's boost sessions: one session-list
   // read per check, only for creative rules that test them. Every other session lookup waits for an action (a write).
   const usesHeat = r.scope === "creative" && !r.unconditional && r.branches.some((b) => condsOf(b.conditions).some((c) => METRIC[c.metric]?.group === "heat"));
   if (usesHeat) {
     const cid = cids[0];
-    const s = await campaignState(r.brand_user_id, t.advertiser_id, cid);
+    const s = await campaignState(r.brand_user_id, u.adv, cid);
     states.set(cid, s);
     sessions.set(cid, s ? (await listSessions(r.brand_user_id, s)).sessions : []);
   }
@@ -332,14 +369,23 @@ async function prepare(r: RuleRow): Promise<Prepared | { error: string }> {
       if (ok) { hit = i; break; }
     }
     snapsByObj.set(o.id, all);
-    if (hit !== null) assigned.push({ obj: o, branch: hit, snaps: all[hit] });
+    if (hit !== null) assigned.push({ obj: o, branch: hit, snaps: all[hit], ctx });
   }
   const perBranch = r.branches.map((_, i) => assigned.filter((a) => a.branch === i));
   return { ctx, objects, assigned, perBranch, snapsByObj, states, sessions };
 }
 
-/** Match mode: All → every match; Any → one; Top N → rank by the sort metric (per ad account = the rule's one account). */
-async function select(ctx: DataCtx, b: Branch, list: Assigned[]): Promise<Assigned[]> {
+/** Prepared units grouped by pair (Any / Top N pick per pair). */
+function byPair(preps: { u: Unit; p: Prepared }[]): { u: Unit; p: Prepared }[][] {
+  const m = new Map<number, { u: Unit; p: Prepared }[]>();
+  for (const x of preps) m.set(x.u.pair, [...(m.get(x.u.pair) ?? []), x]);
+  return [...m.values()];
+}
+/** One object across units (a product or video can sit in two campaigns). */
+const objKey = (o: Obj) => `${o.campaign_id}:${o.id}`;
+
+/** Match mode: All → every match; Any → one; Top N → rank by the sort metric. `list` = one pair's matches (per account + store). */
+async function select(b: Branch, list: Assigned[]): Promise<Assigned[]> {
   if (b.match === "any_match") return list.slice(0, 1);
   if (b.match !== "top_n_match" || !b.top_n) return list;
   const tn = b.top_n;
@@ -347,7 +393,7 @@ async function select(ctx: DataCtx, b: Branch, list: Assigned[]): Promise<Assign
   const scored = await Promise.all(list.map(async (a) => ({
     a,
     v: m?.windowed
-      ? await windowValue(ctx, a.obj, tn.metric, { gran: tn.gran ?? "daily", hours: tn.hours, range: tn.window === "custom" && tn.custom ? tn.custom : WINDOWS.find((w) => w.key === tn.window)?.range ?? { from: 0, to: 0 } })
+      ? await windowValue(a.ctx, a.obj, tn.metric, { gran: tn.gran ?? "daily", hours: tn.hours, range: tn.window === "custom" && tn.custom ? tn.custom : WINDOWS.find((w) => w.key === tn.window)?.range ?? { from: 0, to: 0 } })
       : (a.obj.attrs[tn.metric] == null ? null : Number(a.obj.attrs[tn.metric])),
   })));
   scored.sort((x, y) => {
@@ -358,20 +404,27 @@ async function select(ctx: DataCtx, b: Branch, list: Assigned[]): Promise<Assign
 }
 
 /** Condition Dry Run: actual vs threshold per object, which branch matched and whether it would act. Never writes. */
-export async function dryRun(r: RuleRow): Promise<{ rows: DryRow[]; error: string | null; demo: boolean; tz: string | null; today: string | null }> {
-  const p = await prepare(r);
-  if ("error" in p) return { rows: [], error: p.error, demo: false, tz: null, today: null };
+export async function dryRun(r: RuleRow): Promise<{ rows: DryRow[]; error: string | null; warnings: string[]; demo: boolean; tz: string | null; today: string | null }> {
+  const { units, errors } = await ruleUnits(r);
+  if (!units.length) return { rows: [], error: errors[0] ?? NO_TARGET, warnings: [], demo: false, tz: null, today: null };
+  const preps: { u: Unit; p: Prepared }[] = [];
+  for (const u of units) preps.push({ u, p: await prepare(r, u) });
   const chosen = new Set<string>();
-  for (let i = 0; i < r.branches.length; i++) for (const a of await select(p.ctx, r.branches[i], p.perBranch[i])) chosen.add(a.obj.id);
-  const rows: DryRow[] = p.objects.map((o) => {
+  for (const group of byPair(preps))
+    for (let i = 0; i < r.branches.length; i++)
+      for (const a of await select(r.branches[i], group.flatMap((x) => x.p.perBranch[i]))) chosen.add(objKey(a.obj));
+  const rows: DryRow[] = preps.flatMap(({ u, p }) => p.objects.map((o) => {
     const a = p.assigned.find((x) => x.obj.id === o.id);
+    const would = chosen.has(objKey(o));
     return {
-      id: o.id, name: o.name, branch: a ? a.branch : null, would: chosen.has(o.id), snaps: p.snapsByObj.get(o.id) ?? [],
-      note: a && !chosen.has(o.id) ? "Dipadankan tetapi tidak dipilih oleh mod padanan (Any / Top N)." : null,
+      id: o.id, name: o.name, branch: a ? a.branch : null, would, snaps: p.snapsByObj.get(o.id) ?? [], where: u.where,
+      note: a && !would ? "Dipadankan tetapi tidak dipilih oleh mod padanan (Any / Top N)." : null,
     };
-  });
+  }));
   rows.sort((x, y) => Number(y.would) - Number(x.would) || (x.branch ?? 99) - (y.branch ?? 99));
-  return { rows: rows.slice(0, 300), error: null, demo: p.ctx.demo, tz: p.ctx.tz, today: p.ctx.today };
+  const first = preps[0].p.ctx;
+  const tzs = new Set(preps.map((x) => x.p.ctx.tz));
+  return { rows: rows.slice(0, 300), error: null, warnings: errors, demo: first.demo, tz: tzs.size > 1 ? null : first.tz, today: tzs.size > 1 ? null : first.today };
 }
 
 /* ── Executions ─────────────────────────────────────────────────── */
@@ -387,10 +440,10 @@ async function logExec(e: ExecIn): Promise<number> {
   if (e.result === "skipped") {
     const last = await db
       .prepare(
-        `SELECT id, result, reason FROM ads_rule_executions WHERE rule_id = ? AND object_id = ? AND action_code = ? AND account_day = ?::date
+        `SELECT id, result, reason FROM ads_rule_executions WHERE rule_id = ? AND campaign_id = ? AND object_id = ? AND action_code = ? AND account_day = ?::date
           ORDER BY executed_at DESC LIMIT 1`
       )
-      .get<{ id: number; result: string; reason: string | null }>(e.rule.id, e.o.id, e.logCode ?? e.action.code, e.ctx.today);
+      .get<{ id: number; result: string; reason: string | null }>(e.rule.id, e.o.campaign_id, e.o.id, e.logCode ?? e.action.code, e.ctx.today);
     if (last && last.result === "skipped" && (last.reason ?? null) === (e.reason ?? null)) return Number(last.id);
   }
   const r = await db
@@ -455,10 +508,10 @@ async function toPlannerCall(r: RuleRow, ctx: DataCtx, o: Obj, a: Action, state:
       if (st !== "EXCLUDED") return { skip: "Hanya video yang dibuang boleh dipulihkan." };
       const recent = await db
         .prepare(
-          `SELECT 1 AS x FROM ads_rule_executions WHERE rule_id = ? AND object_id = ? AND action_code = 'creative:remove'
+          `SELECT 1 AS x FROM ads_rule_executions WHERE rule_id = ? AND campaign_id = ? AND object_id = ? AND action_code = 'creative:remove'
              AND result = 'success' AND executed_at > now() - interval '2 hours' LIMIT 1`
         )
-        .get(r.id, o.id);
+        .get(r.id, o.campaign_id, o.id);
       if (recent) return { skip: "Dibuang oleh peraturan ini kurang 2 jam lalu — tidak ditambah semula secara automatik." };
     }
     return { action: "creative", value: { item_id: o.id, op: code === "creative:remove" ? "REMOVE" : "ADD" } };
@@ -505,16 +558,16 @@ const codesOf = (code: string) => code === "creative_session:update_heat"
 async function actionSkip(r: RuleRow, o: Obj, ctx: DataCtx, code: string): Promise<string | null> {
   if (r.trigger_mode === "stop_once_daily") {
     const done = await db
-      .prepare(`SELECT 1 AS x FROM ads_rule_executions WHERE rule_id = ? AND object_id = ? AND action_code = ANY(?::text[]) AND account_day = ?::date AND result = 'success' LIMIT 1`)
-      .get(r.id, o.id, codesOf(code), ctx.today);
+      .prepare(`SELECT 1 AS x FROM ads_rule_executions WHERE rule_id = ? AND campaign_id = ? AND object_id = ? AND action_code = ANY(?::text[]) AND account_day = ?::date AND result = 'success' LIMIT 1`)
+      .get(r.id, o.campaign_id, o.id, codesOf(code), ctx.today);
     if (done) return "Sudah dilaksana hari ini (sekali sehari bagi setiap sasaran).";
   }
   const recent = await db
     .prepare(
-      `SELECT 1 AS x FROM ads_rule_executions WHERE rule_id = ? AND object_id = ? AND action_code = ANY(?::text[]) AND result = 'success'
+      `SELECT 1 AS x FROM ads_rule_executions WHERE rule_id = ? AND campaign_id = ? AND object_id = ? AND action_code = ANY(?::text[]) AND result = 'success'
          AND executed_at > now() - make_interval(mins => ?) LIMIT 1`
     )
-    .get(r.id, o.id, codesOf(code), Math.max(1, r.check_interval_min - 1));
+    .get(r.id, o.campaign_id, o.id, codesOf(code), Math.max(1, r.check_interval_min - 1));
   if (recent) return "Perlindungan selang: peraturan ini sudah bertindak ke atas sasaran ini dalam selang semakan yang sama.";
   return null;
 }
@@ -538,9 +591,10 @@ async function skipReason(r: RuleRow, o: Obj, acted: Map<string, number>): Promi
   return null;
 }
 
-/** Replace campaigns rebuilt by Copy & Rebuild with their copies in this rule's targets. */
+/** Replace campaigns rebuilt by Copy & Rebuild with their copies in this rule's picked campaigns ("all campaigns" finds copies itself). */
 async function followRebuilds(r: RuleRow): Promise<RuleRow> {
-  const cids = r.targets.campaign_ids ?? [];
+  const pairs = targetPairs(r.targets);
+  const cids = pairs.flatMap((p) => (p.all ? [] : p.campaign_ids));
   if (!cids.length) return r;
   const rows = await db
     .prepare(
@@ -552,8 +606,7 @@ async function followRebuilds(r: RuleRow): Promise<RuleRow> {
     .all<{ src: string; nc: string }>(r.brand_user_id, cids);
   if (!rows.length) return r;
   const map = new Map(rows.map((x) => [x.src, x.nc]));
-  const next = [...new Set(cids.map((c) => map.get(c) ?? c))];
-  const targets = { ...r.targets, campaign_ids: next };
+  const targets = { pairs: pairs.map((p) => (p.all ? p : { ...p, campaign_ids: [...new Set(p.campaign_ids.map((c) => map.get(c) ?? c))] })) };
   await db.prepare("UPDATE ads_rules SET targets = ?::text::jsonb, updated_at = now() WHERE id = ?").run(JSON.stringify(targets), r.id);
   return { ...r, targets };
 }
@@ -601,38 +654,44 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
   };
 
   let r: RuleRow;
-  let p: Awaited<ReturnType<typeof prepare>>;
+  const preps: { u: Unit; p: Prepared }[] = [];
+  let unitErrors: string[] = [];
   try {
     r = await followRebuilds(rule);
-    p = await prepare(r);
+    const { units, errors } = await ruleUnits(r);
+    unitErrors = errors;
+    if (!units.length) return finish("skipped", errors[0] ?? NO_TARGET);
+    for (const u of units) preps.push({ u, p: await prepare(r, u) });
   } catch (e: any) {
     return finish("error", String(e?.message || e));
   }
-  if ("error" in p) return finish("skipped", p.error);
-  const { ctx } = p;
-  objects = p.objects.length;
-  matched = p.assigned.length;
+  objects = preps.reduce((n, x) => n + x.p.objects.length, 0);
+  matched = preps.reduce((n, x) => n + x.p.assigned.length, 0);
 
   const actor: Actor = { id: r.created_by ?? bid, name: `Peraturan Auto: ${r.name}`.slice(0, 120), role: "rule" };
   const notifyHits: string[] = [];
   const roiSkips: string[] = [];
   const doneThisRun = new Set<string>();
 
-  const stateOf = async (cid: string) => {
-    if (!p.states.has(cid)) p.states.set(cid, await campaignState(bid, ctx.adv, cid));
-    return p.states.get(cid) ?? null;
+  // Campaign IDs are unique across ad accounts: one state / session cache for the whole check.
+  const states = new Map<string, CampaignState | null>(preps.flatMap((x) => [...x.p.states]));
+  const sessions = new Map<string, BoostSession[]>(preps.flatMap((x) => [...x.p.sessions]));
+  const stateOf = async (adv: string, cid: string) => {
+    if (!states.has(cid)) states.set(cid, await campaignState(bid, adv, cid));
+    return states.get(cid) ?? null;
   };
   // Boost sessions: read only when a session action is about to be planned.
   const sessOf = async (cid: string, state: CampaignState) => {
-    if (!p.sessions.has(cid)) p.sessions.set(cid, (await listSessions(bid, state)).sessions);
-    return p.sessions.get(cid) ?? [];
+    if (!sessions.has(cid)) sessions.set(cid, (await listSessions(bid, state)).sessions);
+    return sessions.get(cid) ?? [];
   };
 
-  for (let bi = 0; bi < r.branches.length; bi++) {
+  for (const group of byPair(preps)) for (let bi = 0; bi < r.branches.length; bi++) {
     const branch = r.branches[bi];
-    const pick = await select(ctx, branch, p.perBranch[bi]);
+    const pick = await select(branch, group.flatMap((x) => x.p.perBranch[bi]));
     for (const a of pick) {
       const o = a.obj;
+      const ctx = a.ctx;
       const objSkip = await skipReason(r, o, acted);
       for (const act of branch.actions) {
         const base = { rule: r, runId, ctx, o, branch: bi, action: act, snaps: a.snaps };
@@ -647,7 +706,7 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
         const dupKey = `${targetKey(r.scope, o)}|${act.code}`;
         if (doneThisRun.has(dupKey)) { await logExec({ ...base, result: "skipped", reason: "Sasaran ini sudah ditindak dalam semakan ini." }); continue; }
         try {
-          const state = await stateOf(o.campaign_id);
+          const state = await stateOf(ctx.adv, o.campaign_id);
           if (!state) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
           if (state.status === "DELETE") { await logExec({ ...base, result: "skipped", reason: "Kempen ini sudah dipadam." }); continue; }
 
@@ -712,7 +771,7 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
             });
             if (ok) await dropCampaignCache(bid, ctx.adv).catch(() => null);
             // A change already made: the next action on this campaign plans against fresh state.
-            if (ok && w.status === "ok") p.states.delete(o.campaign_id);
+            if (ok && w.status === "ok") states.delete(o.campaign_id);
             if (!ok) continue;
           }
           doneThisRun.add(dupKey); acted.set(targetKey(r.scope, o), r.priority); actions++;
@@ -736,7 +795,7 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
     const pend = await db.prepare("SELECT COUNT(*)::int AS n FROM ads_rule_executions WHERE run_id = ? AND result = 'pending_approval'").get<{ n: number }>(runId);
     if (pend?.n) await notify(bid, { kind: "rule_pending", title: "Peraturan \"{r}\": {n} cadangan menunggu kelulusan anda", params: { r: r.name, n: pend.n }, link: "/brand?tab=gmv-log&pending=1", ruleId: r.id });
   }
-  return finish("ok", null);
+  return finish("ok", unitErrors.length ? unitErrors.join(" · ") : null);
 }
 
 async function propose(r: RuleRow, ctx: DataCtx, o: Obj, state: CampaignState, action: string, value: unknown, before: unknown, after: unknown, warnings: string[]): Promise<number> {

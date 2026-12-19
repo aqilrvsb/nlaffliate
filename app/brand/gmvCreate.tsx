@@ -11,6 +11,7 @@ import type { CreateType, IdentityOpt, ProductOpt, Recommend, StoreOpt, Usage } 
 import { BeforeAfter, money } from "./tabsAds";
 import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 import { useEscClose } from "./kit";
+import { ShopProductsMore, useShopProducts } from "./useShopProducts";
 
 /**
  * "Kempen baharu" — GMV Max create wizard: 1 jenis + akaun + kedai → 2 apa dipromosi →
@@ -21,7 +22,10 @@ import { useEscClose } from "./kit";
 type Gate = { allowed: boolean; reason: string; reasonKey?: string | null; mode: string; demo: boolean };
 type Info = { source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string; gate: Gate };
 type StoresPayload = Info & { stores: StoreOpt[]; request_id?: string };
-type StorePayload = Info & { store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; usage?: Usage; recommend?: Recommend };
+type StorePayload = Info & {
+  store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; products_total_page?: number; products_total?: number | null;
+  usage?: Usage; recommend?: Recommend;
+};
 type Preview = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
   request: { path: string; body: unknown }; gate: Gate; recommend: Recommend; currency: string; tz: string; source: string; access?: AccessInfo;
@@ -83,6 +87,7 @@ export function CreateWizard({ accounts, onClose, onDone, initialType }: {
   const [pmode, setPmode] = useState<"ALL" | "CUSTOM">("CUSTOM");
   const [spus, setSpus] = useState<string[]>([]);
   const [q, setQ] = useState("");
+  const shop = useShopProducts(adv, storeId, type === "PRODUCT" ? sp : null, q);
   const [aff, setAff] = useState(true);
   // Step 3
   const [rec, setRec] = useState<Recommend>(null);
@@ -213,11 +218,9 @@ export function CreateWizard({ accounts, onClose, onDone, initialType }: {
     return "";
   }, [step, adv, stores, storeId, sp, type, liveId, pmode, spus, budget, roas, name, startOn, start, endOn, end, t]);
 
-  const prods = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    const list = (sp?.products ?? []).filter((p) => !s || p.title.toLowerCase().includes(s) || p.spu.includes(s));
-    return [...list].sort((a, b) => Number(b.usable) - Number(a.usable));
-  }, [sp, q]);
+  const prods = useMemo(() => shop.products.filter(shop.match).sort((a, b) => Number(b.usable) - Number(a.usable)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [shop.products, shop.match]);
   const liveList = useMemo(() => [...(sp?.identities ?? [])].sort((a, b) => Number(b.live_ok) - Number(a.live_ok)), [sp]);
   const vidList = useMemo(() => (sp?.identities ?? []).filter((i) => i.product_ok), [sp]);
 
@@ -345,7 +348,7 @@ export function CreateWizard({ accounts, onClose, onDone, initialType }: {
                     </label>
                     <span className="shrink-0 text-xs font-semibold text-muted-fg">{t("{n}/50 dipilih", { n: spus.length })}</span>
                   </div>
-                  {!prods.length && <p className="text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
+                  {!prods.length && !shop.searchBusy && <p className="text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
                   <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
                     {prods.map((p) => {
                       const on = spus.includes(p.spu);
@@ -371,6 +374,7 @@ export function CreateWizard({ accounts, onClose, onDone, initialType }: {
                       );
                     })}
                   </div>
+                  <ShopProductsMore shop={shop} />
                 </div>
               )}
               <fieldset>

@@ -1096,7 +1096,10 @@ export async function createCreateJob(bid: number, actor: Actor, adv: string, na
       advertiser_id: adv, object_type: "campaign", object_id: null, object_name: name, action: "status",
       payload: { kind: "gmv_action", action: "status", value: { operation_status: "DISABLE" }, step: "pause_new" } as Payload,
     });
-  return createJob(bid, actor, { platform: "gmv_max", kind: "create", title: name, config: { advertiser_id: adv, pause_after: pauseAfter }, items });
+  return createJob(bid, actor, {
+    platform: "gmv_max", kind: "create", title: name, items,
+    config: { advertiser_id: adv, store_id: value?.store_id ? String(value.store_id) : null, pause_after: pauseAfter },
+  });
 }
 
 /**
@@ -1210,11 +1213,14 @@ export async function createBatchWizardJob(bid: number, actor: Actor, b: {
  * Batch Create: one task, one item per plan, from the confirmed review. Each plan is re-planned fresh when it runs
  * and goes through runWrite (gate, limiter, audit). A failed plan doesn't stop the others; it can be retried alone.
  */
-export const MAX_PLANS = 30;
+export const MAX_PLANS = 100;
+/** Distinct products across one batch: the review reads them 10 per TikTok request, inside the route's 60 s. */
+export const MAX_BATCH_PRODUCTS = 300;
 export async function createBatchCreateJob(bid: number, actor: Actor, adv: string, title: string,
   plans: { name: string; value: any; after: unknown; warnings: string[] }[]): Promise<number> {
   return createJob(bid, actor, {
-    platform: "gmv_max", kind: "create", title, config: { advertiser_id: adv, batch: true, plans: plans.length },
+    platform: "gmv_max", kind: "create", title,
+    config: { advertiser_id: adv, store_id: plans[0]?.value?.store_id ? String(plans[0].value.store_id) : null, batch: true, plans: plans.length },
     items: plans.map((p) => ({
       advertiser_id: adv, object_type: "campaign", object_id: null, object_name: p.name, action: "create",
       payload: { kind: "gmv_create", value: p.value, step: "batch_plan" } as Payload, before: {}, after: p.after, warnings: p.warnings,

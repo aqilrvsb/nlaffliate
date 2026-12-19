@@ -189,23 +189,49 @@ async function demoProducts(bid: number): Promise<ProductOpt[]> {
   return list;
 }
 
-/** Up to 300 GMV Max-eligible products of the shop, best sellers first. */
-export async function listProducts(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<ProductOpt[]> {
-  if (conn.demo) return demoProducts(bid);
-  if (!conn.token || !store.bc_id) return [];
+export type ProductPage = { products: ProductOpt[]; page: number; total_page: number; total: number | null };
+export const PRODUCT_PAGE_SIZE = 100;
+export const FIRST_PRODUCT_PAGES = 3;
+
+/** One page (100) of the shop's GMV Max-eligible products, best sellers first. keyword: product name, or an exact
+ *  SPU ID. Every product of the shop can be reached page by page (the first load stops at FIRST_PRODUCT_PAGES). */
+export async function productPage(bid: number, adv: string, conn: Conn, store: StoreOpt, opts: { page?: number; keyword?: string } = {}): Promise<ProductPage> {
+  const page = Math.min(500, Math.max(1, Math.floor(Number(opts.page) || 1)));
+  const kw = (opts.keyword ?? "").trim().slice(0, 100);
+  if (conn.demo) {
+    const s = kw.toLowerCase();
+    const all = (await demoProducts(bid)).filter((p) => !s || p.title.toLowerCase().includes(s) || p.spu.toLowerCase().includes(s));
+    return { products: page === 1 ? all : [], page, total_page: 1, total: all.length };
+  }
+  if (!conn.token || !store.bc_id) return { products: [], page, total_page: 1, total: 0 };
+  const filtering: Record<string, unknown> = { ad_creation_eligible: "GMV_MAX" };
+  if (/^\d{10,25}$/.test(kw)) filtering.item_group_ids = [kw];
+  else if (kw) filtering.product_name = kw;
+  const d = await tt(bid, () => ttFetch("/store/product/get/", {
+    token: conn.token!, bigIntSafe: true,
+    query: { advertiser_id: adv, bc_id: store.bc_id, store_id: store.store_id, filtering,
+      sort_field: "historical_sales", sort_type: "DESC", page, page_size: PRODUCT_PAGE_SIZE },
+  }));
+  const tn = Number(d.page_info?.total_number);
+  return {
+    products: (d.store_products ?? []).map(toProduct), page,
+    total_page: Math.max(1, Number(d.page_info?.total_page ?? 1) || 1), total: Number.isFinite(tn) ? tn : null,
+  };
+}
+
+/** The first FIRST_PRODUCT_PAGES pages (up to 300 products, best sellers first) + how many pages the shop has. */
+export async function listProducts(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<Omit<ProductPage, "page">> {
   const out: ProductOpt[] = [];
-  await tt(bid, async () => {
-    for (let page = 1; page <= 3; page++) {
-      const d = await ttFetch("/store/product/get/", {
-        token: conn.token!, bigIntSafe: true,
-        query: { advertiser_id: adv, bc_id: store.bc_id, store_id: store.store_id, filtering: { ad_creation_eligible: "GMV_MAX" },
-          sort_field: "historical_sales", sort_type: "DESC", page, page_size: 100 },
-      });
-      for (const p of d.store_products ?? []) out.push(toProduct(p));
-      if (Number(d.page_info?.total_page ?? 1) <= page) break;
-    }
-  });
-  return out;
+  let total_page = 1;
+  let total: number | null = null;
+  for (let page = 1; page <= FIRST_PRODUCT_PAGES; page++) {
+    const d = await productPage(bid, adv, conn, store, { page });
+    out.push(...d.products);
+    total_page = d.total_page;
+    total = d.total;
+    if (d.total_page <= page) break;
+  }
+  return { products: out, total_page, total };
 }
 
 /** The chosen products, read fresh (10 SPUs per request, the endpoint's limit). */

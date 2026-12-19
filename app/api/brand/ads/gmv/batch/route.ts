@@ -4,7 +4,7 @@ import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
 import { writeGate } from "@/lib/adsWrite";
 import { newRequestId, planCreateMany } from "@/lib/adsCreate";
-import { MAX_PLANS, createBatchCreateJob } from "@/lib/adsBatch";
+import { MAX_BATCH_PRODUCTS, MAX_PLANS, createBatchCreateJob } from "@/lib/adsBatch";
 import { decideAccess } from "@/lib/adsAccess";
 
 export const runtime = "nodejs";
@@ -15,7 +15,7 @@ export const maxDuration = 60;
  * Batch Create (GMV Max, Product): many campaigns of one ad account and shop, one per plan.
  *   POST { step: "preview" | "commit", advertiser_id, store_id, global, plans[] }
  *     global: identity_ids, affiliate_posts, schedule ("continuous" | "window"), start_local, end_local, promotion_days
- *     plans:  { key, name, spus[], budget, roas_bid }  (1–30 plans, a product in one plan only)
+ *     plans:  { key, name, spus[], budget, roas_bid }  (1–MAX_PLANS plans, ≤ MAX_BATCH_PRODUCTS products, a product in one plan only)
  *   preview → every plan checked against TikTok now (shared reads, nothing written): after, warnings, exact request
  *             or the plan's error; plus the gate.
  *   commit  → every plan re-checked; when all pass, ONE task (Tasks & Logs → Batch Tasks) with one item per plan.
@@ -34,7 +34,7 @@ function parse(b: any): { adv: string; store: string; global: any; plans: PlanIn
   if (!adv || !store) return "Permintaan tidak sah.";
   const raw = Array.isArray(b?.plans) ? b.plans : [];
   if (!raw.length) return "Tambah sekurang-kurangnya satu pelan.";
-  if (raw.length > MAX_PLANS) return "Maksimum 30 pelan dalam satu batch.";
+  if (raw.length > MAX_PLANS) return "Maksimum 100 pelan dalam satu batch.";
   const plans: PlanIn[] = [];
   const keys = new Set<string>();
   for (const p of raw) {
@@ -45,6 +45,7 @@ function parse(b: any): { adv: string; store: string; global: any; plans: PlanIn
     if (spus.some((s) => !SPU_RX.test(s))) return "Permintaan tidak sah.";
     plans.push({ key, name: String(p?.name ?? "").trim(), spus, budget: Number(p?.budget), roas_bid: Number(p?.roas_bid) });
   }
+  if (new Set(plans.flatMap((p) => p.spus)).size > MAX_BATCH_PRODUCTS) return "Maksimum 300 produk dalam satu batch.";
   const g = b?.global ?? {};
   return { adv, store, plans, global: {
     identity_ids: Array.isArray(g.identity_ids) ? g.identity_ids.map((x: unknown) => String(x)).slice(0, 20) : [],

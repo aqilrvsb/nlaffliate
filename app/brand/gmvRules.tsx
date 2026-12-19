@@ -41,7 +41,12 @@ type RuleRow = RuleInput & {
 };
 type ListResp = { rules: RuleRow[]; mode: Mode; write_mode: WriteMode; gmv_enabled: boolean; webhook: Webhook };
 type Link = { advertiser_id: string; advertiser_name: string; store_id: string; store_name: string; currency: string };
-type Camp = { campaign_id: string; campaign_name: string | null; operation_status: string | null; promotion_type: string; bid_type: string | null; roas_bid: number | null; last_day: string };
+type Camp = {
+  campaign_id: string; campaign_name: string | null; operation_status: string | null; promotion_type: string; bid_type: string | null;
+  roas_bid: number | null; last_day: string | null;
+  /** Listed by TikTok but not in our reports yet (just made / not spent yet). */
+  fresh?: boolean;
+};
 type Snap = { metric: string; label: string; op: string; threshold: number | string; actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null; span?: string | null; cond?: Cond };
 type DryRow = { id: string; name: string; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null; where?: string | null };
 type DryResp = {
@@ -50,6 +55,22 @@ type DryResp = {
 };
 
 const API = "/api/brand/ads/rules";
+
+/** Tasks & Logs → "Pasang peraturan pada kempen baharu": the campaigns a Create / Batch Create task made, read once
+ *  by the new-rule editor as its targets (sessionStorage). */
+export const RULE_PREFILL_KEY = "nl-rule-prefill";
+export type RulePrefill = { advertiser_id: string; store_id: string; campaign_ids: string[]; job: number };
+function takePrefill(): RulePrefill | null {
+  try {
+    const raw = sessionStorage.getItem(RULE_PREFILL_KEY);
+    sessionStorage.removeItem(RULE_PREFILL_KEY);
+    const x = raw ? JSON.parse(raw) : null;
+    if (!x?.advertiser_id || !x?.store_id || !Array.isArray(x.campaign_ids) || !x.campaign_ids.length) return null;
+    return { advertiser_id: String(x.advertiser_id), store_id: String(x.store_id), campaign_ids: x.campaign_ids.map(String), job: Number(x.job) || 0 };
+  } catch {
+    return null;
+  }
+}
 async function post<T = any>(body: unknown): Promise<T> {
   const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
@@ -580,7 +601,10 @@ function TargetPicker({ value, onChange, type, max, allOpt, exclude = [] }: {
                     <input type={max === 1 ? "radio" : "checkbox"} className="mt-0.5 h-4 w-4" checked={on} disabled={full} onChange={() => pick(c.campaign_id)} />
                     <span className="min-w-0 flex-1">
                       <span className="pv block truncate font-semibold text-ink">{c.campaign_name || c.campaign_id}</span>
-                      <span className="block text-xs text-muted-fg">{c.campaign_id} · {c.promotion_type} · {c.operation_status === "ENABLE" ? t("Aktif") : t("Dijeda")}</span>
+                      <span className="block text-xs text-muted-fg">
+                        {c.campaign_id} · {c.promotion_type} · {c.operation_status === "ENABLE" ? t("Aktif") : t("Dijeda")}
+                        {c.fresh && <> · <span className="font-semibold text-primary">{t("Baharu — belum ada data laporan")}</span></>}
+                      </span>
                     </span>
                   </label>
                 </li>
@@ -832,6 +856,22 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
   const [err, setErr] = useState("");
   const [dry, setDry] = useState<DryResp | null>(null);
   const [dryBusy, setDryBusy] = useState(false);
+  const [prefill] = useState<RulePrefill | null>(() => (isNew && typeof window !== "undefined" ? takePrefill() : null));
+  const [prefillNote, setPrefillNote] = useState("");
+  /** A scenario / template picked while a prefill is waiting: the new campaigns become its targets (Product only). */
+  const pickNew = (x: RuleInput, note: boolean) => {
+    if (prefill && typeOf(x.rule_type) === "PRODUCT") {
+      const max = SCOPE_MAX_CAMPAIGNS[x.scope];
+      const ids = prefill.campaign_ids.slice(0, max);
+      x = { ...x, targets: { pairs: [{ advertiser_id: prefill.advertiser_id, store_id: prefill.store_id, all: false, campaign_ids: ids }] } };
+      setPrefillNote(prefill.campaign_ids.length > max
+        ? t("Sasaran diisi dari tugasan #{id}: {n} daripada {m} kempen baharu (maksimum {n} bagi setiap kedai). Pilih \"Semua kempen\" untuk merangkumi semuanya.", { id: prefill.job, n: ids.length, m: prefill.campaign_ids.length })
+        : t("Sasaran diisi dari tugasan #{id}: {n} kempen baharu.", { id: prefill.job, n: ids.length }));
+    } else if (prefill) {
+      setPrefillNote(t("Kempen baharu dari tugasan #{id} ialah Product GMV Max — sasaran tidak diisi untuk peraturan LIVE.", { id: prefill.job }));
+    }
+    setR(x); setRoiNote(note);
+  };
 
   useEffect(() => {
     if (loaded?.rule) {
@@ -843,7 +883,16 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
 
   if (!isNew && loading && !r) return <div className="glass rounded-2xl p-4"><Loading /></div>;
   if (!isNew && error) return <ErrorBox text={error} retry={reload} />;
-  if (!r) return <ScenarioPicker onBack={() => nav({ edit: null })} onPick={(x, note) => { setR(x); setRoiNote(note); }} />;
+  if (!r) return (
+    <>
+      {prefill && (
+        <p className="mb-3 rounded-xl bg-primary/5 px-3 py-2 text-sm text-ink" role="status">
+          {t("Pilih senario atau templat — {n} kempen baharu dari tugasan #{id} akan diisi sebagai sasaran.", { n: prefill.campaign_ids.length, id: prefill.job })}
+        </p>
+      )}
+      <ScenarioPicker onBack={() => nav({ edit: null })} onPick={pickNew} />
+    </>
+  );
 
   const set = (patch: Partial<RuleInput>) => { setR({ ...r, ...patch }); setDry(null); };
   const types = scopeTypes(r.scope);
@@ -941,6 +990,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
       </Section>
 
       <Section title={t("Sasaran")} hint={t("Satu atau lebih akaun iklan & kedai (maksimum {p}). Bagi setiap satu: semua kempen (kempen baharu ikut serta) atau pilih maksimum {n} kempen.", { p: MAX_PAIRS, n: SCOPE_MAX_CAMPAIGNS[r.scope] })}>
+        {prefillNote && <p className="mb-2 rounded-lg bg-primary/5 px-3 py-2 text-xs text-ink" role="status">{prefillNote}</p>}
         <MultiTargetPicker value={r.targets} onChange={(v) => set({ targets: v })} type={type} max={SCOPE_MAX_CAMPAIGNS[r.scope]} />
       </Section>
 

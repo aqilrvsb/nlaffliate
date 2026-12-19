@@ -675,8 +675,8 @@ export function ruleScore(r: Pick<RuleInput, "branches" | "trigger_mode" | "chec
     if (cs.some((c) => c.metric === "roi" && c.window === "today" && c.gran === "daily") && r.check_interval_min < 30) fastRoi = true;
     if (!r.protect_roi && codes.some((c) => ROI_RISK_ACTIONS.has(c))) roiOff = true;
     if (r.scope === "campaign" && codes.some((c) => LEARNING_RISK_ACTIONS.has(c))) {
-      // Guarded: a campaign-age condition, or at least 50 orders in some window.
-      const aged = cs.some((c) => c.metric === "running_hours" && (c.op === "greater" || c.op === "greater_or_equal"));
+      // Guarded: campaign age of at least 72 hours (3 days), or at least 50 orders in some window.
+      const aged = cs.some((c) => c.metric === "running_hours" && (c.op === "greater" || c.op === "greater_or_equal") && c.compare === "value" && Number(c.value) >= 72);
       const sold = cs.some((c) => c.metric === "orders" && (c.op === "greater" || c.op === "greater_or_equal") && c.compare === "value" && Number(c.value) >= 50);
       if (!aged && !sold) noLearn = true;
     }
@@ -695,7 +695,7 @@ export function ruleScore(r: Pick<RuleInput, "branches" | "trigger_mode" | "chec
   return { score: Math.max(0, score), reasons };
 }
 
-/* ── Templates (AdRate parity spec §2.4, exact defaults) ──────── */
+/* ── Templates (AdRate parity spec §2.4 defaults; the pause templates also wait out the 72-hour learning phase) ── */
 
 const c = (metric: string, op: Op, value: number | string, window: WindowKey = "today"): Cond => ({ metric, gran: "daily", window, compare: "value", op, value });
 const AND = (...items: Cond[]): Group => ({ logic: "AND", items });
@@ -709,7 +709,7 @@ export const TEMPLATES: Template[] = [
   {
     key: "high_spend_low_roi_pause", label: "Jeda auto kos tinggi ROI rendah", scope: "campaign", rule_type: "gmv_max_product", roiNote: true,
     rule: { rule_type: "gmv_max_product", scope: "campaign", trigger_mode: "stop_once_daily", check_interval_min: 30, unconditional: false,
-      branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("cost", "greater", 50), c("roi", "less", 1)), [{ code: "DISABLE" }])] },
+      branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("running_hours", "greater_or_equal", 72), c("cost", "greater", 50), c("roi", "less", 1)), [{ code: "DISABLE" }])] },
   },
   {
     key: "high_roi_budget_up", label: "Naik bajet auto ROI tinggi", scope: "campaign", rule_type: "gmv_max_product", roiNote: false,
@@ -719,7 +719,7 @@ export const TEMPLATES: Template[] = [
   {
     key: "zero_order_cost_control", label: "Kawalan kos tanpa pesanan", scope: "campaign", rule_type: "gmv_max_product", roiNote: true,
     rule: { rule_type: "gmv_max_product", scope: "campaign", trigger_mode: "stop_once_daily", check_interval_min: 30, unconditional: false,
-      branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("cost", "greater_or_equal", 30), c("orders", "equal", 0)), [{ code: "DISABLE" }])] },
+      branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("running_hours", "greater_or_equal", 72), c("cost", "greater_or_equal", 30), c("orders", "equal", 0)), [{ code: "DISABLE" }])] },
   },
   {
     key: "low_traffic_product_boost", label: "Boost produk trafik rendah", scope: "product", rule_type: "gmv_max_product", roiNote: true,

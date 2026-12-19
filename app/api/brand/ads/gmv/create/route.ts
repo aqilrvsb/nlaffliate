@@ -5,7 +5,7 @@ import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
 import { writeGate } from "@/lib/adsWrite";
 import {
-  createContext, createdToday, listIdentities, listPosts, listProducts, listStores, newRequestId, planCreate, recommendNew, shopUsage,
+  createContext, createdToday, listIdentities, listPosts, listProducts, listStores, newRequestId, planCreate, productPage, recommendNew, shopUsage,
 } from "@/lib/adsCreate";
 import { createCreateJob, runJob } from "@/lib/adsBatch";
 import { createProposal, decideAccess } from "@/lib/adsAccess";
@@ -70,6 +70,11 @@ export async function GET(req: Request) {
       const keyword = (u.searchParams.get("keyword") ?? "").trim().slice(0, 100);
       return NextResponse.json({ posts: await listPosts(bid, adv, conn, store, spus, keyword) });
     }
+    if (part === "products") {
+      // One more page of the shop's products, or a search over all of them (name or exact SPU ID).
+      const keyword = (u.searchParams.get("keyword") ?? "").trim().slice(0, 100);
+      return NextResponse.json(await productPage(bid, adv, conn, store, { page: Number(u.searchParams.get("page") ?? 1), keyword }));
+    }
     if (part === "recommend") {
       const identity = u.searchParams.get("identity_id");
       return NextResponse.json({ recommend: await recommendNew(bid, adv, conn, store, type, identity && SPU_RX.test(identity) ? identity : null, spus) });
@@ -78,9 +83,11 @@ export async function GET(req: Request) {
     const identities = await listIdentities(bid, adv, conn, store);
     if (type === "LIVE") return NextResponse.json({ ...info, store, identities });
     const usage = await shopUsage(bid, adv, conn, store);
-    const products = await listProducts(bid, adv, conn, store);
+    const pl = await listProducts(bid, adv, conn, store);
     const recommend = await recommendNew(bid, adv, conn, store, "PRODUCT", null, []);
-    return NextResponse.json({ ...info, store, identities, products, usage, recommend });
+    return NextResponse.json({
+      ...info, store, identities, products: pl.products, products_total_page: pl.total_page, products_total: pl.total, usage, recommend,
+    });
   } catch {
     return NextResponse.json({ error: t("Tidak dapat membaca data TikTok. Cuba lagi sebentar.") }, { status: 502 });
   }

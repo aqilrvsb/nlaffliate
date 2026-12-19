@@ -4,7 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import { adsWriteModeFor, type Actor } from "@/lib/adsWrite";
-import { brandLinks } from "@/lib/adsControl";
+import { brandLinks, unsyncedCampaigns } from "@/lib/adsControl";
 import { localParts } from "@/lib/roiProtection";
 import { RuleError, cleanRule, importCode, smartGenerate, SCOPE_MAX_CAMPAIGNS, targetPairs, targetsReady, type RuleInput } from "@/lib/adsRules";
 import {
@@ -64,7 +64,12 @@ async function checkTargets(bid: number, r: RuleInput): Promise<string | null> {
           WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND demo = ? AND promotion_type = ? AND campaign_id = ANY(?::text[])`
       )
       .all<{ campaign_id: string }>(bid, t.advertiser_id, t.store_id, !!conn.demo, type, cids);
-    if (rows.length !== cids.length) return "Sebahagian kempen sasaran bukan dari kedai ini atau jenis kempen ini.";
+    if (rows.length !== cids.length) {
+      // Not in our reports yet: a campaign TikTok lists for this account (single-shop accounts only) of this type.
+      const have = new Set(rows.map((x) => x.campaign_id));
+      const fresh = new Set((await unsyncedCampaigns(bid, t.advertiser_id, t.store_id)).filter((c) => c.promotion_type === type).map((c) => c.campaign_id));
+      if (cids.some((id) => !have.has(id) && !fresh.has(id))) return "Sebahagian kempen sasaran bukan dari kedai ini atau jenis kempen ini.";
+    }
   }
   return null;
 }
@@ -120,8 +125,16 @@ export async function GET(req: Request) {
              WHERE operation_status IS DISTINCT FROM 'DELETE'
              ORDER BY (operation_status = 'ENABLE') DESC, last_day DESC, campaign_name`
           )
-          .all(bid, adv, store, !!conn.demo, myDay())
+          .all<Record<string, unknown>>(bid, adv, store, !!conn.demo, myDay())
       : [];
+    // Campaigns made minutes ago (Cipta / Batch Cipta) appear here before the report sync has them.
+    if (adv && store && !conn.demo && links.some((l) => l.advertiser_id === adv && l.store_id === store)) {
+      for (const c of await unsyncedCampaigns(bid, adv, store))
+        campaigns.unshift({
+          campaign_id: c.campaign_id, campaign_name: c.campaign_name, operation_status: c.operation_status, promotion_type: c.promotion_type,
+          bid_type: null, roas_bid: null, last_day: null, fresh: true,
+        });
+    }
     return ok({ links, campaigns, demo: !!conn.demo });
   }
 

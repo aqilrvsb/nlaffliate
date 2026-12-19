@@ -15,6 +15,7 @@ import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "
 import { at, ddmm, getJson, storeReason } from "./gmvCreate";
 import { Choice, Section, Switch } from "./gmvCreatePage";
 import { BreakEvenHint, avgPrice, useBrandMargin } from "./breakEven";
+import { ShopProductsMore, useShopProducts } from "./useShopProducts";
 
 /**
  * IKLAN → GMV Max → Batch Cipta (key gmv-batch), as AdRate's 3-step wizard:
@@ -32,7 +33,10 @@ type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: s
 type Gate = { allowed: boolean; reason: string | null; reasonKey?: string | null; mode: string; demo: boolean };
 type Info = { source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string; gate: Gate };
 type StoresPayload = Info & { stores: StoreOpt[] };
-type StorePayload = Info & { store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; usage?: Usage; recommend?: Recommend };
+type StorePayload = Info & {
+  store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; products_total_page?: number; products_total?: number | null;
+  usage?: Usage; recommend?: Recommend;
+};
 type Plan = { key: string; spus: string[]; name: string; nameAuto: boolean; budget: string; budgetSet: boolean; roas: string; roasSet: boolean };
 type Range = { start: string; end: string };
 type PlanResult = {
@@ -42,8 +46,9 @@ type PlanResult = {
 type Review = { results: PlanResult[]; gate: Gate; currency: string; tz: string | null; source: string | null };
 type Filter = "all" | "usable" | "occupied" | "unavailable";
 
-const MAX_PLANS = 30;
+const MAX_PLANS = 100; // = lib/adsBatch.ts MAX_PLANS
 const MAX_PER_PLAN = 50;
+const MAX_BATCH_PRODUCTS = 300; // = lib/adsBatch.ts MAX_BATCH_PRODUCTS
 
 function Steps({ step }: { step: 1 | 2 | 3 }) {
   const t = useT();
@@ -180,16 +185,17 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
     return () => { gone = true; };
   }, [adv, storeId, t, tx]);
 
-  const products = useMemo(() => sp?.products ?? [], [sp]);
+  const shop = useShopProducts(adv, storeId, sp, q);
+  const products = shop.products;
   const byspu = useMemo(() => new Map(products.map((p) => [p.spu, p])), [products]);
   const inPlan = useMemo(() => new Set(plans.flatMap((p) => p.spus)), [plans]);
   const status = (p: ProductOpt): Exclude<Filter, "all"> => (p.usable ? "usable" : p.reason === "OCCUPIED" ? "occupied" : "unavailable");
-  const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return products
-      .filter((p) => (!s || p.title.toLowerCase().includes(s) || p.spu.includes(s)) && (filter === "all" || status(p) === filter))
-      .sort((a, b) => Number(b.usable) - Number(a.usable));
-  }, [products, q, filter]);
+  const shown = useMemo(() => products
+    .filter((p) => shop.match(p) && (filter === "all" || status(p) === filter))
+    .sort((a, b) => Number(b.usable) - Number(a.usable)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [products, shop.match, filter]);
+  const batchProducts = useMemo(() => new Set(plans.flatMap((p) => p.spus)).size, [plans]);
   const pickable = shown.filter((p) => p.usable && !inPlan.has(p.spu));
   const allShownPicked = pickable.length > 0 && pickable.every((p) => sel.includes(p.spu));
 
@@ -454,7 +460,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
               </label>
               <span className="font-semibold text-muted-fg">{t("{n} dipilih", { n: sel.length })}</span>
             </div>
-            {!shown.length && <p className="py-3 text-sm text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
+            {!shown.length && !shop.searchBusy && <p className="py-3 text-sm text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
             <div className="max-h-[26rem] space-y-1 overflow-y-auto pr-1">
               {shown.map((p) => {
                 const used = inPlan.has(p.spu);
@@ -477,15 +483,19 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
                 );
               })}
             </div>
+            <ShopProductsMore shop={shop} />
             <div className="flex flex-wrap gap-2 pt-1">
-              <button type="button" className="btn !px-3 !py-1.5 text-sm" disabled={!sel.length || plans.length >= MAX_PLANS} onClick={addSeparate}>
+              <button type="button" className="btn !px-3 !py-1.5 text-sm" disabled={!sel.length || plans.length >= MAX_PLANS || batchProducts + sel.length > MAX_BATCH_PRODUCTS} onClick={addSeparate}>
                 <Plus className="h-4 w-4" aria-hidden="true" />{sel.length ? t("Tambah sebagai {n} pelan berasingan", { n: Math.min(sel.length, Math.max(0, MAX_PLANS - plans.length)) }) : t("Tambah sebagai pelan berasingan")}
               </button>
-              <button type="button" className="btn-ghost !px-3 !py-1.5 text-sm" disabled={sel.length < 2 || sel.length > MAX_PER_PLAN || plans.length >= MAX_PLANS} onClick={addGroup}>
+              <button type="button" className="btn-ghost !px-3 !py-1.5 text-sm" disabled={sel.length < 2 || sel.length > MAX_PER_PLAN || plans.length >= MAX_PLANS || batchProducts + sel.length > MAX_BATCH_PRODUCTS} onClick={addGroup}>
                 <Layers className="h-4 w-4" aria-hidden="true" />{t("Gabung jadi 1 pelan")}
               </button>
             </div>
-            {plans.length >= MAX_PLANS && <p className="text-xs text-amber-900">{t("Maksimum 30 pelan dalam satu batch.")}</p>}
+            {plans.length >= MAX_PLANS && <p className="text-xs text-amber-900">{t("Maksimum {n} pelan dalam satu batch.", { n: MAX_PLANS })}</p>}
+            {plans.length < MAX_PLANS && sel.length > 0 && batchProducts + sel.length > MAX_BATCH_PRODUCTS && (
+              <p className="text-xs text-amber-900">{t("Maksimum {n} produk dalam satu batch.", { n: MAX_BATCH_PRODUCTS })}</p>
+            )}
             {sel.length > MAX_PER_PLAN && <p className="text-xs text-amber-900">{t("Maksimum 50 produk dalam satu kempen.")}</p>}
           </div>
         ) : null)}
@@ -885,6 +895,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
           {t("{n} pelan dijalankan satu demi satu di latar belakang — anda boleh tutup halaman ini.", { n: done.total })}
         </span>
       </p>
+      <p className="text-xs text-muted-fg">{t("Selepas kempen dicipta, buka tugasan ini dan tekan \"Pasang peraturan\" untuk terus menyasarkan kempen baharu dengan Peraturan Auto.")}</p>
       {rv && (rv.gate.mode !== "live" || rv.gate.demo) && (
         <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t("Mod ujian — tiada kempen dicipta di TikTok. Setiap pelan hanya direkod dalam log.")}

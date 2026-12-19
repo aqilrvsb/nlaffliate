@@ -234,6 +234,8 @@ export const EN_SERVER: Record<string, string> = {
   "Salin & Bina Semula untuk kempen ini masih berjalan — tunggu tugasan itu selesai.": "A Copy & Rebuild of this campaign is still running — wait for that task to finish.",
   "ROI target kempen sumber tidak diketahui — tetapkan ROI target salinan.": "The source campaign's ROI target is unknown — set the copy's ROI target.",
   "Kempen sumber tidak aktif — Salin & Bina Semula hanya untuk kempen yang sedang berjalan.": "The source campaign is not active — Copy & Rebuild only runs on campaigns that are running.",
+  "Maksimum 100 pelan dalam satu batch.": "Maximum 100 plans per batch.",
+  "Maksimum 300 produk dalam satu batch.": "Maximum 300 products per batch.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

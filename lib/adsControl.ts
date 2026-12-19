@@ -172,6 +172,42 @@ async function tiktokCampaigns(bid: number, token: string, adv: string): Promise
   return list;
 }
 
+/**
+ * Campaigns TikTok lists for one account + shop that our synced reports have not shown yet (made minutes ago, or
+ * not spent yet), so a rule can target them at once. TikTok's list has no shop ID, so this only answers for an
+ * account linked to exactly ONE shop of the brand (otherwise the shop could be wrong). Same 2-minute cache as
+ * Run Iklan. Never throws; demo / no token / no GMV Max scope → [].
+ */
+export async function unsyncedCampaigns(bid: number, adv: string, store: string): Promise<{
+  campaign_id: string; campaign_name: string; operation_status: string; promotion_type: "LIVE" | "PRODUCT";
+}[]> {
+  try {
+    const conn = await db
+      .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+      .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+    if (!conn || conn.demo || !conn.access_token_enc) return [];
+    const links = await brandLinks(bid, false);
+    const mine = links.filter((l) => l.advertiser_id === adv);
+    if (mine.length !== 1 || mine[0].store_id !== store) return [];
+    if (!(await scopeOk(bid, "gmv_max")).ok) return [];
+    const list = await tiktokCampaigns(bid, decryptToken(conn.access_token_enc), adv);
+    if (!list?.length) return [];
+    const known = new Set(
+      (await db
+        .prepare(
+          `SELECT DISTINCT campaign_id FROM tiktok_gmv_campaign_daily
+            WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND campaign_id = ANY(?::text[])`
+        )
+        .all<{ campaign_id: string }>(bid, adv, list.map((c) => c.campaign_id))).map((r) => r.campaign_id)
+    );
+    return list
+      .filter((c) => !known.has(c.campaign_id) && c.operation_status !== "DELETE")
+      .map((c) => ({ campaign_id: c.campaign_id, campaign_name: c.campaign_name || c.campaign_id, operation_status: c.operation_status, promotion_type: c.type }));
+  } catch {
+    return [];
+  }
+}
+
 /** Drop the cached TikTok campaign list of an account (after a write). */
 export async function dropCampaignCache(bid: number, adv: string) {
   await db.prepare("DELETE FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ?").run(bid, `${adv}:campaigns`).catch(() => null);

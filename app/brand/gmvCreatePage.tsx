@@ -13,6 +13,7 @@ import { AccessNote, ProposedNote, commitText, useGateText, type AccessInfo } fr
 import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { Avatar, at, ddmm, getJson, storeReason } from "./gmvCreate";
 import { BreakEvenHint, avgPrice, useBrandMargin } from "./breakEven";
+import { ShopProductsMore, useShopProducts } from "./useShopProducts";
 
 /**
  * IKLAN → GMV Max → Cipta Kempen (key gmv-create). One page, as AdRate: Authorization & ad account → TikTok
@@ -25,7 +26,10 @@ type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: s
 type Gate = { allowed: boolean; reason: string; reasonKey?: string | null; mode: string; demo: boolean };
 type Info = { source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string; gate: Gate };
 type StoresPayload = Info & { stores: StoreOpt[]; request_id?: string; today?: { n: number; tests: number } };
-type StorePayload = Info & { store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; usage?: Usage; recommend?: Recommend };
+type StorePayload = Info & {
+  store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; products_total_page?: number; products_total?: number | null;
+  usage?: Usage; recommend?: Recommend;
+};
 type Preview = {
   before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[];
   request: { path: string; body: unknown }; gate: Gate; recommend: Recommend; currency: string; tz: string; source: string; access?: AccessInfo;
@@ -119,6 +123,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const [pscope, setPscope] = useState<PScope>("GROUPS");
   const [spus, setSpus] = useState<string[]>([]);
   const [q, setQ] = useState("");
+  const shop = useShopProducts(adv, storeId, type === "PRODUCT" ? sp : null, q);
   const [creative, setCreative] = useState<"AUTO" | "MANUAL">("AUTO");
   const [vidIds, setVidIds] = useState<string[]>([]);
   const [aff, setAff] = useState(true);
@@ -294,7 +299,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
   };
 
   // Suggested name, until the person edits it.
-  const prodTitle = useMemo(() => new Map((sp?.products ?? []).map((p) => [p.spu, p.title])), [sp]);
+  const prodTitle = useMemo(() => new Map(shop.products.map((p) => [p.spu, p.title])), [shop.products]);
   useEffect(() => {
     if (!nameAuto || !sp) return;
     if (type === "LIVE") {
@@ -381,20 +386,18 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
   const closeModal = () => { if (!busy) { setPv(null); setDone(null); } };
   useEscClose(closeModal, false, !!pv);
 
-  const prods = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    const list = (sp?.products ?? []).filter((p) => !s || p.title.toLowerCase().includes(s) || p.spu.includes(s));
-    return [...list].sort((a, b) => Number(b.usable) - Number(a.usable));
-  }, [sp, q]);
+  const prods = useMemo(() => shop.products.filter(shop.match).sort((a, b) => Number(b.usable) - Number(a.usable)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [shop.products, shop.match]);
   const liveList = useMemo(() => [...(sp?.identities ?? [])].sort((a, b) => Number(b.live_ok) - Number(a.live_ok)), [sp]);
   // Order value for "ROI pulang modal": the chosen products' price (all available products when none are picked);
   // for LIVE, the brand's 30-day average LIVE order value.
   const aov = useMemo(() => {
     if (type !== "PRODUCT") return margin.live_aov ?? null;
-    const list = sp?.products ?? [];
+    const list = shop.products;
     const chosen = spus.length ? list.filter((p) => spus.includes(p.spu)) : list.filter((p) => p.usable);
     return avgPrice(chosen.map((p) => p.price));
-  }, [type, sp, spus, margin.live_aov]);
+  }, [type, shop.products, spus, margin.live_aov]);
   const vidList = useMemo(() => (sp?.identities ?? []).filter((i) => i.product_ok), [sp]);
   const okStores = (stores?.stores ?? []).filter((s) => s.usable);
   const hiddenStores = (stores?.stores ?? []).filter((s) => !s.usable);
@@ -589,7 +592,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                       </label>
                       <span className="shrink-0 text-xs font-semibold text-muted-fg">{t("{n}/50 dipilih", { n: spus.length })}</span>
                     </div>
-                    {!prods.length && <p className="text-sm text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
+                    {!prods.length && !shop.searchBusy && <p className="text-sm text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
                     <div className="grid max-h-80 gap-1 overflow-y-auto pr-1 md:grid-cols-2">
                       {prods.map((p) => {
                         const on = spus.includes(p.spu);
@@ -612,6 +615,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                         );
                       })}
                     </div>
+                    <ShopProductsMore shop={shop} />
                   </div>
                 )}
 

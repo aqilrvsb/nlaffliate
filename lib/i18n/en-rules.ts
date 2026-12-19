@@ -489,4 +489,9 @@ export const EN_RULES: Record<string, string> = {
   "Tiada syarat \"Status penghantaran kreatif ≠ Dikecualikan\" — tambah supaya video yang sudah dibuang tidak dikira semula.": "No \"Creative delivery status ≠ Excluded\" condition — add it so videos already removed are not counted again.",
   "Fasa pembelajaran": "Learning phase",
   "Kempen baharu masih belajar dalam 3 hari pertama atau sebelum 50 pesanan. Elak jeda atau potong bajet dalam tempoh itu — tambah syarat Jam berjalan ≥ 72 atau Pesanan ≥ 50 untuk tindakan agresif.": "A new campaign is still learning in its first 3 days or before 50 orders. Avoid pausing or cutting its budget then — add a Running hours ≥ 72 or Orders ≥ 50 condition to aggressive actions.",
+  "Sasaran diisi dari tugasan #{id}: {n} daripada {m} kempen baharu (maksimum {n} bagi setiap kedai). Pilih \"Semua kempen\" untuk merangkumi semuanya.": "Targets filled from task #{id}: {n} of {m} new campaigns (up to {n} per shop). Choose \"All campaigns\" to cover them all.",
+  "Sasaran diisi dari tugasan #{id}: {n} kempen baharu.": "Targets filled from task #{id}: {n} new campaigns.",
+  "Kempen baharu dari tugasan #{id} ialah Product GMV Max — sasaran tidak diisi untuk peraturan LIVE.": "The new campaigns from task #{id} are Product GMV Max — targets aren't filled in for a LIVE rule.",
+  "Pilih senario atau templat — {n} kempen baharu dari tugasan #{id} akan diisi sebagai sasaran.": "Pick a scenario or template — {n} new campaigns from task #{id} will be filled in as its targets.",
+  "Baharu — belum ada data laporan": "New — no report data yet",
 };

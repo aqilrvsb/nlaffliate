@@ -16,7 +16,7 @@ import { useLang, useT, useText } from "@/lib/lang";
 import { Loading, ErrorBox, addDays, todayMY, useJson, useEscClose } from "./kit";
 import { BeforeAfter, HistorySection } from "./tabsAds";
 import { confirmDialog, toast } from "@/lib/swal";
-import { RuleExecPanel } from "./gmvRules";
+import { RULE_PREFILL_KEY, RuleExecPanel, type RulePrefill } from "./gmvRules";
 import { RECREATE_KEY, type Recreate } from "./adsCreatePage";
 
 /* ── Date range button: one button, a two-month calendar (one month on phones), MYT dates ── */
@@ -391,12 +391,12 @@ export function NextPhase({ k, goTab }: { k: string; goTab: (k: string) => void 
 /* ── Tasks & Logs ───────────────────────────────────────────────── */
 
 export type Job = {
-  id: number; kind: "create" | "bulk" | "copy" | "undo"; title: string | null; actor_name: string | null; actor_role: string | null;
+  id: number; kind: "create" | "bulk" | "copy" | "undo"; title: string | null; actor_name: string | null; actor_role: string | null; platform?: string;
   status: JobStatus; mode: string | null; total: number; done: number; failed: number; undo_of: number | null;
   created_at: string; finished_at: string | null;
   first_object_id: string | null; first_object_name: string | null; first_advertiser_id: string | null;
   first_result: { campaign_id?: string; campaign_name?: string } | null;
-  config?: { new_name?: string; new_campaign_id?: string | null; source_name?: string; protect_until?: string; not_copied?: string[]; batch?: boolean; plans?: number; ads_copy?: boolean; material_copy?: boolean } | null;
+  config?: { advertiser_id?: string; store_id?: string | null; new_name?: string; new_campaign_id?: string | null; source_name?: string; protect_until?: string; not_copied?: string[]; batch?: boolean; plans?: number; ads_copy?: boolean; material_copy?: boolean } | null;
 };
 export type JobDetail = { job: Job & { undone_by?: number | null }; items: Item[] };
 
@@ -721,6 +721,27 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
     router.push(`/brand?${q.toString()}`);
   }
 
+  // GMV Max Cipta / Batch Cipta: the campaigns this task made → a new rule with them as its targets (WP-18).
+  const madeCamps = data && data.job.platform === "gmv_max" && data.job.kind === "create"
+    ? data.items.filter((i) => i.status === "success" && i.action === "create" && typeof i.result?.campaign_id === "string")
+      .map((i) => String(i.result!.campaign_id))
+    : [];
+  async function bindRule() {
+    const cfg = data?.job.config ?? {};
+    const adv = String(cfg.advertiser_id || data?.items[0]?.advertiser_id || "");
+    let store = cfg.store_id ? String(cfg.store_id) : "";
+    if (!store) {
+      // Older tasks: the account's only linked shop.
+      const r = await fetch("/api/brand/ads/rules?view=targets").then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      const mine = ((r?.links ?? []) as { advertiser_id: string; store_id: string }[]).filter((l) => l.advertiser_id === adv);
+      if (mine.length === 1) store = mine[0].store_id;
+    }
+    if (!adv || !store) { toast(t("Kedai kempen ini tidak dapat dikenal pasti — pilih sasaran sendiri dalam peraturan."), "error"); return; }
+    const out: RulePrefill = { advertiser_id: adv, store_id: store, campaign_ids: [...new Set(madeCamps)], job: id };
+    try { sessionStorage.setItem(RULE_PREFILL_KEY, JSON.stringify(out)); } catch { toast(t("Pelayar menyekat storan sesi — cuba lagi."), "error"); return; }
+    router.push("/brand?tab=gmv-rules&edit=new");
+  }
+
   useEscClose(onClose);
   const title = t("Tugasan #{id}", { id });
   const j = data?.job;
@@ -776,6 +797,11 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
               {!running && j.failed > 0 && (j.kind !== "copy" || j.config?.ads_copy || j.config?.material_copy) && j.status !== "cancelled" && (
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void act("retry")} disabled={!!busy}>
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Cuba semula yang gagal")}
+                </button>
+              )}
+              {!running && madeCamps.length > 0 && (
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void bindRule()} disabled={!!busy}>
+                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />{t("Pasang peraturan pada {n} kempen baharu", { n: madeCamps.length })}
                 </button>
               )}
               {!running && j.kind === "bulk" && j.done > 0 && (

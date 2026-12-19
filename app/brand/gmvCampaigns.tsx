@@ -11,7 +11,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock, Plus, RefreshCw, Search, Pencil, Trash2, CopyPlus, Play, Pause, X, SlidersHorizontal, ChevronLeft, ChevronRight,
-  ChevronDown, Loader2, AlertTriangle, Package, Film, LayoutGrid, CircleHelp,
+  ChevronDown, Loader2, AlertTriangle, Package, Film, LayoutGrid, CircleHelp, ArrowUp, ArrowDown, ArrowUpDown,
 } from "lucide-react";
 import { fmtRM, fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
@@ -49,6 +49,39 @@ const ZERO: Sum = { spend: 0, net: 0, orders: 0, gmv: 0 };
 const roiOf = (s: Sum) => (s.spend > 0 ? s.gmv / s.spend : null);
 const fmtRoi = (n: number | null) => (n == null ? "—" : n.toFixed(2));
 const cpo = (s: Sum) => (s.orders > 0 ? s.spend / s.orders : null);
+
+/* ── Sortable column headers (click: high → low first; text columns A → Z first; empty values always last) ── */
+type Sort<K extends string> = { k: K; dir: 1 | -1 };
+const nextSort = <K extends string>(s: Sort<K>, k: K, text: boolean): Sort<K> =>
+  (s.k === k ? { k, dir: (s.dir * -1) as 1 | -1 } : { k, dir: text ? 1 : -1 });
+function bySort<T>(dir: 1 | -1, get: (x: T) => number | string | null) {
+  return (a: T, b: T) => {
+    const va = get(a), vb = get(b);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    return (typeof va === "string" || typeof vb === "string" ? String(va).localeCompare(String(vb)) : va - vb) * dir;
+  };
+}
+function SortTh<K extends string>({ k, sort, onSort, text = false, right = false, className, label, extra }: {
+  k: K; sort: Sort<K>; onSort: (s: Sort<K>) => void; text?: boolean; right?: boolean; className: string; label: string; extra?: React.ReactNode;
+}) {
+  const on = sort.k === k;
+  return (
+    <th scope="col" className={`${className} ${right ? "text-right" : ""}`} aria-sort={on ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
+      <span className={`inline-flex items-center gap-1 ${right ? "flex-row-reverse" : ""}`}>
+        <button type="button" className={`inline-flex items-center gap-1 font-semibold hover:text-ink ${on ? "text-ink" : ""} ${right ? "flex-row-reverse" : ""}`}
+          onClick={() => onSort(nextSort(sort, k, text))}>
+          {label}
+          {on ? (sort.dir === 1 ? <ArrowUp className="h-3 w-3" aria-hidden="true" /> : <ArrowDown className="h-3 w-3" aria-hidden="true" />)
+            : <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />}
+        </button>
+        {extra}
+      </span>
+    </th>
+  );
+}
+type CampSortK = "name" | "status" | "budget" | "roas_bid" | "spend" | "orders" | "gmv" | "roi";
 const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 const PAGE = 20;
 
@@ -117,7 +150,9 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   const brandOnly = role !== "marketer";
 
   const refresh = () => { reload(); setHistKey((k) => k + 1); };
+  const [csort, setCsort] = useState<Sort<CampSortK>>({ k: "spend", dir: -1 });
   useEffect(() => { setPage(0); setSel(new Set()); }, [scope, type, status, q]);
+  useEffect(() => { setPage(0); }, [csort]);
 
   const list = useMemo(() => {
     if (!data || !scope) return [];
@@ -127,8 +162,24 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
       .filter((c) => c.advertiser_id === scope.adv && (!scope.store || !c.store_id || c.store_id === scope.store)
         && c.type === type && c.status !== "DELETE" && (!status || c.status === status)
         && (!s || c.name.toLowerCase().includes(s) || c.campaign_id.includes(s)))
-      .sort((a, b) => (m[b.campaign_id]?.spend ?? 0) - (m[a.campaign_id]?.spend ?? 0) || a.name.localeCompare(b.name));
-  }, [data, scope, type, status, q, range.data]);
+      .sort((a, b) => {
+        const z: Sum = { spend: 0, net: 0, orders: 0, gmv: 0 };
+        const sa = m[a.campaign_id] ?? z, sb = m[b.campaign_id] ?? z;
+        const get = (c: GmvCampaign, s: Sum): number | string | null => {
+          switch (csort.k) {
+            case "name": return c.name.toLowerCase();
+            case "status": return c.status;
+            case "budget": return c.budget_rm ?? c.budget;
+            case "roas_bid": return c.bid_type === "NO_BID" ? null : c.roas_bid;
+            case "spend": return s.spend;
+            case "orders": return s.orders;
+            case "gmv": return s.gmv;
+            case "roi": return roiOf(s);
+          }
+        };
+        return bySort<[GmvCampaign, Sum]>(csort.dir, ([c, s]) => get(c, s))([a, sa], [b, sb]) || a.name.localeCompare(b.name);
+      });
+  }, [data, scope, type, status, q, range.data, csort]);
 
   if (loading && !data) return <Loading />;
   if (error && !data) return <ErrorBox text={error} retry={reload} />;
@@ -247,16 +298,15 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                             })} />
                         </th>
                       )}
-                      <th className={th}>{t("Nama kempen")}</th>
-                      <th className={th}>{t("Status")}</th>
-                      <th className={th}>{t("Bajet")}</th>
-                      <th className={th}>{t("Sasaran ROAS")}</th>
-                      <th className={`${th} text-right`}>{t("Belanja")}</th>
-                      <th className={`${th} text-right`}>{t("Pesanan")}</th>
-                      <th className={`${th} text-right`}>{t("Hasil")}</th>
-                      <th className={`${th} text-right`}>
-                        <span className="inline-flex items-center gap-1">ROI<InfoTip label={t("Maksud {h}", { h: "ROI" })} text={t("Hasil ÷ Belanja untuk julat tarikh yang dipilih (dari data GMV Max, dalam RM).")} /></span>
-                      </th>
+                      <SortTh k="name" text sort={csort} onSort={setCsort} className={th} label={t("Nama kempen")} />
+                      <SortTh k="status" text sort={csort} onSort={setCsort} className={th} label={t("Status")} />
+                      <SortTh k="budget" sort={csort} onSort={setCsort} className={th} label={t("Bajet")} />
+                      <SortTh k="roas_bid" sort={csort} onSort={setCsort} className={th} label={t("Sasaran ROAS")} />
+                      <SortTh k="spend" right sort={csort} onSort={setCsort} className={th} label={t("Belanja")} />
+                      <SortTh k="orders" right sort={csort} onSort={setCsort} className={th} label={t("Pesanan")} />
+                      <SortTh k="gmv" right sort={csort} onSort={setCsort} className={th} label={t("Hasil")} />
+                      <SortTh k="roi" right sort={csort} onSort={setCsort} className={th} label="ROI"
+                        extra={<InfoTip label={t("Maksud {h}", { h: "ROI" })} text={t("Hasil ÷ Belanja untuk julat tarikh yang dipilih (dari data GMV Max, dalam RM).")} />} />
                       <th className={th}>{t("Tindakan")}</th>
                     </tr>
                   </thead>
@@ -694,7 +744,7 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
                   ))}
                 </div>
                 <div className="mt-3">
-                  {one.data && one.data.daily.length ? <TrendChart rows={one.data.daily} /> : !one.loading && <p className="text-xs text-muted-fg">{t("Tiada data harian dalam julat ini.")}</p>}
+                  {one.data && one.data.daily.length ? <TrendChart rows={one.data.daily} target={c.roas_bid} /> : !one.loading && <p className="text-xs text-muted-fg">{t("Tiada data harian dalam julat ini.")}</p>}
                 </div>
               </>
             )}
@@ -774,19 +824,36 @@ function ConfigGrid({ d }: { d: Config }) {
   );
 }
 
-function ProductTable({ rows }: { rows: RangeOne["products"] }) {
+type ProdSortK = "name" | "status" | "spend" | "orders" | "cpo" | "gmv" | "roi";
+function ProductTable({ rows: raw }: { rows: RangeOne["products"] }) {
   const t = useT();
   const [open, setOpen] = useState<string | null>(null);
+  const [sort, setSort] = useState<Sort<ProdSortK>>({ k: "spend", dir: -1 });
+  const rows = useMemo(() => [...raw].sort(bySort<RangeOne["products"][number]>(sort.dir, (p) => {
+    switch (sort.k) {
+      case "name": return (p.name ?? p.spu).toLowerCase();
+      case "status": return p.status;
+      case "spend": return p.total.spend;
+      case "orders": return p.total.orders;
+      case "cpo": return cpo(p.total);
+      case "gmv": return p.total.gmv;
+      case "roi": return roiOf(p.total);
+    }
+  })), [raw, sort]);
   if (!rows.length) return <p className="text-xs text-muted-fg">{t("Tiada data produk dalam julat ini.")}</p>;
+  const th = "px-2 py-2 font-semibold";
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[640px] text-sm">
         <thead className="text-left text-xs text-muted-fg">
           <tr>
-            <th className="px-2 py-2 font-semibold">{t("Produk")}</th><th className="px-2 py-2 font-semibold">{t("Status")}</th>
-            <th className="px-2 py-2 text-right font-semibold">{t("Belanja")}</th><th className="px-2 py-2 text-right font-semibold">{t("Pesanan")}</th>
-            <th className="px-2 py-2 text-right font-semibold">{t("Kos / pesanan")}</th><th className="px-2 py-2 text-right font-semibold">{t("Hasil")}</th>
-            <th className="px-2 py-2 text-right font-semibold">ROI</th>
+            <SortTh k="name" text sort={sort} onSort={setSort} className={th} label={t("Produk")} />
+            <SortTh k="status" text sort={sort} onSort={setSort} className={th} label={t("Status")} />
+            <SortTh k="spend" right sort={sort} onSort={setSort} className={th} label={t("Belanja")} />
+            <SortTh k="orders" right sort={sort} onSort={setSort} className={th} label={t("Pesanan")} />
+            <SortTh k="cpo" right sort={sort} onSort={setSort} className={th} label={t("Kos / pesanan")} />
+            <SortTh k="gmv" right sort={sort} onSort={setSort} className={th} label={t("Hasil")} />
+            <SortTh k="roi" right sort={sort} onSort={setSort} className={th} label="ROI" />
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
@@ -897,10 +964,17 @@ function CreativeMix({ rows }: { rows: RangeOne["creatives"] }) {
   );
 }
 
-/* ── Daily trend: Spend and Revenue on one RM axis (no second axis) ── */
+/* ── Daily trend: one measure per chart, one axis each (never two y-scales) ──
+ * "Belanja & Hasil" = two RM lines on one RM axis; "Pesanan" = daily order columns; "ROI" = the daily ROI line
+ * (gaps on days with no spend) with the campaign's ROI target as a dashed reference. */
 
 const SPEND_C = "#2563eb";
 const GMV_C = "#d97706";
+const ORD_C = "#0d9488";
+const ROI_C = "#7c3aed";
+
+type TrendMetric = "money" | "orders" | "roi";
+type TrendRow = Sum & { d: string };
 
 function niceMax(v: number) {
   if (v <= 0) return 1;
@@ -909,7 +983,29 @@ function niceMax(v: number) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
 
-function TrendChart({ rows, small = false }: { rows: (Sum & { d: string })[]; small?: boolean }) {
+/** The trend chart with its measure switch (Belanja & Hasil · Pesanan · ROI). */
+function TrendChart({ rows, small = false, target = null }: { rows: TrendRow[]; small?: boolean; target?: number | null }) {
+  const t = useT();
+  const [m, setM] = useState<TrendMetric>("money");
+  const opts: { k: TrendMetric; label: string }[] = [
+    { k: "money", label: t("Belanja & Hasil") }, { k: "orders", label: t("Pesanan") }, { k: "roi", label: "ROI" },
+  ];
+  return (
+    <div>
+      <div className="mb-1.5 inline-flex rounded-lg border border-line bg-white p-0.5 text-xs" role="tablist" aria-label={t("Ukuran carta")}>
+        {opts.map((o) => (
+          <button key={o.k} type="button" role="tab" aria-selected={m === o.k} onClick={() => setM(o.k)}
+            className={`rounded-md px-2.5 py-1 font-semibold ${m === o.k ? "bg-primary text-white" : "text-muted-fg hover:text-ink"}`}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <TrendPlot rows={rows} small={small} metric={m} target={target} />
+    </div>
+  );
+}
+
+function TrendPlot({ rows, small, metric, target }: { rows: TrendRow[]; small: boolean; metric: TrendMetric; target: number | null }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(600);
@@ -924,11 +1020,37 @@ function TrendChart({ rows, small = false }: { rows: (Sum & { d: string })[]; sm
   const H = small ? 140 : 210;
   const pad = { l: 56, r: 12, t: 12, b: 26 };
   const iw = w - pad.l - pad.r, ih = H - pad.t - pad.b;
-  const max = niceMax(Math.max(...rows.map((r) => Math.max(r.spend, r.gmv)), 0));
-  const x = (i: number) => pad.l + (rows.length === 1 ? iw / 2 : (i / (rows.length - 1)) * iw);
+
+  // The series of this measure (null = no value that day, e.g. ROI with no spend).
+  const series: { key: string; label: string; color: string; val: (r: TrendRow) => number | null }[] =
+    metric === "money"
+      ? [{ key: "spend", label: `${t("Belanja")} (RM)`, color: SPEND_C, val: (r) => r.spend }, { key: "gmv", label: `${t("Hasil")} (RM)`, color: GMV_C, val: (r) => r.gmv }]
+      : metric === "orders"
+        ? [{ key: "orders", label: t("Pesanan"), color: ORD_C, val: (r) => r.orders }]
+        : [{ key: "roi", label: "ROI", color: ROI_C, val: (r) => roiOf(r) }];
+  const vals = rows.flatMap((r) => series.map((s) => s.val(r) ?? 0));
+  const tgt = metric === "roi" && target != null && target > 0 ? target : null;
+  const max = niceMax(Math.max(...vals, tgt ?? 0, metric === "orders" ? 4 : 0, 0));
+  const slot = rows.length ? iw / rows.length : iw;
+  const x = (i: number) => (metric === "orders"
+    ? pad.l + slot * (i + 0.5)
+    : pad.l + (rows.length === 1 ? iw / 2 : (i / (rows.length - 1)) * iw));
   const y = (v: number) => pad.t + ih - (v / max) * ih;
-  const path = (k: "spend" | "gmv") => rows.map((r, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(r[k]).toFixed(1)}`).join("");
+  const path = (val: (r: TrendRow) => number | null) => {
+    let d = "";
+    let pen = false;
+    rows.forEach((r, i) => {
+      const v = val(r);
+      if (v == null) { pen = false; return; }
+      d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+      pen = true;
+    });
+    return d;
+  };
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
+  const tickTxt = (v: number) => (metric === "roi"
+    ? (max <= 5 ? v.toFixed(1) : String(Math.round(v)))
+    : v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v)));
   const xs = rows.length <= 2 ? rows.map((_, i) => i) : [0, Math.floor((rows.length - 1) / 2), rows.length - 1];
   function move(e: React.MouseEvent<SVGSVGElement>) {
     const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
@@ -938,37 +1060,55 @@ function TrendChart({ rows, small = false }: { rows: (Sum & { d: string })[]; sm
     setHi(best);
   }
   const h = hi != null ? rows[hi] : null;
+  const barW = Math.max(2, Math.min(28, slot - 2));
+  const aria = metric === "money" ? t("Trend harian belanja dan hasil") : metric === "orders" ? t("Pesanan harian") : t("ROI harian");
   return (
     <div ref={box} className="relative">
       <div className="mb-1 flex flex-wrap items-center gap-4 text-xs text-ink">
-        <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: SPEND_C }} />{t("Belanja")} (RM)</span>
-        <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: GMV_C }} />{t("Hasil")} (RM)</span>
+        {series.length > 1 && series.map((s) => (
+          <span key={s.key} className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: s.color }} />{s.label}</span>
+        ))}
+        {series.length === 1 && <span className="font-semibold">{metric === "orders" ? t("Pesanan sehari") : t("ROI sehari (hasil ÷ belanja)")}</span>}
+        {tgt != null && (
+          <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-slate-500" />{t("ROI target {v}", { v: fmtRoi(tgt) })}</span>
+        )}
       </div>
-      <svg width={w} height={H} role="img" aria-label={t("Trend harian belanja dan hasil")} onMouseMove={move} onClick={move} onMouseLeave={() => setHi(null)} className="block">
+      <svg width={w} height={H} role="img" aria-label={aria} onMouseMove={move} onClick={move} onMouseLeave={() => setHi(null)} className="block">
         {ticks.map((v) => (
           <g key={v}>
             <line x1={pad.l} x2={w - pad.r} y1={y(v)} y2={y(v)} stroke="currentColor" className="text-slate-200" strokeWidth={1} />
-            <text x={pad.l - 6} y={y(v) + 3} textAnchor="end" className="fill-slate-500 text-[10px] tabular-nums">{v >= 1000 ? `${Math.round(v / 100) / 10}k` : Math.round(v)}</text>
+            <text x={pad.l - 6} y={y(v) + 3} textAnchor="end" className="fill-slate-500 text-[10px] tabular-nums">{tickTxt(v)}</text>
           </g>
         ))}
         {xs.map((i) => (
-          <text key={i} x={x(i)} y={H - 8} textAnchor={i === 0 && rows.length > 1 ? "start" : i === rows.length - 1 && rows.length > 1 ? "end" : "middle"} className="fill-slate-500 text-[10px] tabular-nums">{dm(rows[i].d)}</text>
+          <text key={i} x={x(i)} y={H - 8}
+            textAnchor={metric !== "orders" && i === 0 && rows.length > 1 ? "start" : metric !== "orders" && i === rows.length - 1 && rows.length > 1 ? "end" : "middle"}
+            className="fill-slate-500 text-[10px] tabular-nums">{dm(rows[i].d)}</text>
         ))}
-        {h && <line x1={x(hi!)} x2={x(hi!)} y1={pad.t} y2={pad.t + ih} stroke="currentColor" className="text-slate-300" strokeWidth={1} />}
-        <path d={path("spend")} fill="none" stroke={SPEND_C} strokeWidth={2} strokeLinejoin="round" />
-        <path d={path("gmv")} fill="none" stroke={GMV_C} strokeWidth={2} strokeLinejoin="round" />
-        {rows.length === 1 && (
-          <>
-            <circle cx={x(0)} cy={y(rows[0].spend)} r={4} fill={SPEND_C} />
-            <circle cx={x(0)} cy={y(rows[0].gmv)} r={4} fill={GMV_C} />
-          </>
-        )}
-        {h && (
-          <>
-            <circle cx={x(hi!)} cy={y(h.spend)} r={4.5} fill={SPEND_C} stroke="white" strokeWidth={2} />
-            <circle cx={x(hi!)} cy={y(h.gmv)} r={4.5} fill={GMV_C} stroke="white" strokeWidth={2} />
-          </>
-        )}
+        {h && metric !== "orders" && <line x1={x(hi!)} x2={x(hi!)} y1={pad.t} y2={pad.t + ih} stroke="currentColor" className="text-slate-300" strokeWidth={1} />}
+        {tgt != null && <line x1={pad.l} x2={w - pad.r} y1={y(tgt)} y2={y(tgt)} stroke="#64748b" strokeWidth={1.5} strokeDasharray="5 4" />}
+        {metric === "orders"
+          ? rows.map((r, i) => {
+              const top = y(r.orders);
+              const bh = pad.t + ih - top;
+              if (bh <= 0) return null;
+              const rad = Math.min(4, bh, barW / 2);
+              const x0 = x(i) - barW / 2;
+              // Rounded top, square base on the axis.
+              const d = `M${x0},${pad.t + ih}V${top + rad}Q${x0},${top} ${x0 + rad},${top}H${x0 + barW - rad}Q${x0 + barW},${top} ${x0 + barW},${top + rad}V${pad.t + ih}Z`;
+              return <path key={r.d} d={d} fill={ORD_C} opacity={hi == null || hi === i ? 1 : 0.55} />;
+            })
+          : series.map((s) => <path key={s.key} d={path(s.val)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" />)}
+        {metric !== "orders" && series.map((s) => rows.map((r, i) => {
+          const v = s.val(r);
+          // A lone point (one day, or a day between gaps) still shows as a dot.
+          const lone = v != null && (rows.length === 1 || ((i === 0 || s.val(rows[i - 1]) == null) && (i === rows.length - 1 || s.val(rows[i + 1]) == null)));
+          return lone ? <circle key={`${s.key}${r.d}`} cx={x(i)} cy={y(v!)} r={4} fill={s.color} /> : null;
+        }))}
+        {h && metric !== "orders" && series.map((s) => {
+          const v = s.val(h);
+          return v == null ? null : <circle key={s.key} cx={x(hi!)} cy={y(v)} r={4.5} fill={s.color} stroke="white" strokeWidth={2} />;
+        })}
       </svg>
       {h && (
         <div className="pointer-events-none absolute top-6 z-10 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-white shadow-lg"

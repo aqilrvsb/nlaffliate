@@ -1022,6 +1022,9 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     if (s === 3) {
       const k = v.creative;
       if (!k.identity_id) out.push(t("Pilih identiti."));
+      // Same rule as the server (lib/adsWizard.ts): caught here, not only at Sahkan.
+      if (k.mode === "ACO" && k.identity_mode === "CUSTOMIZED_USER" && (v.adgroup.placement === "AUTO" || v.adgroup.placements.includes("PLACEMENT_TIKTOK")))
+        out.push(t("Identiti tersuai tidak lagi diterima TikTok untuk penempatan TikTok/Automatik — pilih Pangle sahaja, atau guna akaun TikTok (Spark Ads)."));
       if (k.identity_mode === "AUTH_CODE" && authBad.length) out.push(t("ID siaran mesti nombor sahaja: {ids}", { ids: authBad.slice(0, 5).join(", ") }));
       if (k.identity_mode === "AUTH_CODE" && k.auth_items.length > LIMITS.posts) out.push(t("Maksimum {n} siaran.", { n: LIMITS.posts }));
       if (!assetCount) out.push(t("Pilih sekurang-kurangnya satu siaran TikTok, video atau karusel."));

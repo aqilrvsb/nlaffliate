@@ -2,26 +2,30 @@
 
 import { CirclePlus, ExternalLink } from "lucide-react";
 import { useT } from "@/lib/lang";
-import { TTAM_SIGNUP_URL, isRealAdv, ttamBillingInfoUrl, ttamPaymentUrl } from "@/lib/ttamUrls";
+import { TTAM_SIGNUP_URL, isRealAdv, ttamAccountSettingsUrl, ttamPaymentUrl } from "@/lib/ttamUrls";
 
 const LINK = "inline-flex items-center gap-1 whitespace-nowrap font-semibold text-primary hover:underline";
 
-/** "Tetapan bil" / "Tambah baki" links into TikTok Ads Manager for one ad account. Nothing for demo accounts. */
+/**
+ * Links into TikTok Ads Manager for one ad account. Nothing for demo accounts.
+ *   (default)  "Pengebilan & baki" (billing page) + "Tetapan akaun" (account details & verification)
+ *   only=info  "Tetapan bil" → the billing page (a new account's contract is completed there)
+ *   only=topup "Tambah baki" → the billing page
+ */
 export function BillingLinks({ adv, only, className = "" }: { adv: string; only?: "info" | "topup"; className?: string }) {
   const t = useT();
   if (!isRealAdv(adv)) return null;
+  const label = only === "info" ? "Tetapan bil" : only === "topup" ? "Tambah baki" : "Pengebilan & baki";
   return (
     <span className={`flex flex-wrap gap-x-3 gap-y-0.5 text-xs ${className}`}>
-      {only !== "topup" && (
-        <a href={ttamBillingInfoUrl(adv)} target="_blank" rel="noopener noreferrer" className={LINK}
-          title={t("Buka maklumat bil akaun ini di TikTok Ads Manager")}>
-          {t("Tetapan bil")}<ExternalLink className="h-3 w-3" aria-hidden="true" />
-        </a>
-      )}
-      {only !== "info" && (
-        <a href={ttamPaymentUrl(adv)} target="_blank" rel="noopener noreferrer" className={LINK}
-          title={t("Buka halaman bayaran akaun ini di TikTok Ads Manager")}>
-          {t("Tambah baki")}<ExternalLink className="h-3 w-3" aria-hidden="true" />
+      <a href={ttamPaymentUrl(adv)} target="_blank" rel="noopener noreferrer" className={LINK}
+        title={t("Buka Pengebilan akaun ini di TikTok Ads Manager (kaedah bayaran, maklumat bil, tambah baki)")}>
+        {t(label)}<ExternalLink className="h-3 w-3" aria-hidden="true" />
+      </a>
+      {!only && (
+        <a href={ttamAccountSettingsUrl(adv)} target="_blank" rel="noopener noreferrer" className={LINK}
+          title={t("Buka Tetapan akaun ini di TikTok Ads Manager (butiran akaun, pengesahan akaun iklan)")}>
+          {t("Tetapan akaun")}<ExternalLink className="h-3 w-3" aria-hidden="true" />
         </a>
       )}
     </span>

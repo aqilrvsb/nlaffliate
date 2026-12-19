@@ -31,7 +31,7 @@ import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAcces
 import { InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { Switch } from "./gmvCreatePage";
 import { getJson } from "./gmvCreate";
-import { confirmDialog } from "@/lib/swal";
+import { confirmDialog, toast } from "@/lib/swal";
 import { dailyBudgetError, lifetimeBudgetError, money, scheduleDays } from "@/lib/adsBudgetMin";
 import { BatchAccountsStep, BatchConfirm, batchIssues, emptySel, type BatchMatchState, type BatchSel } from "./adsBatchCreate";
 
@@ -44,11 +44,13 @@ type Preview = {
 };
 type Item = { seq: number; object_type: string; object_id: string | null; object_name: string | null; status: string; error: string | null; result: any };
 type Done = { job_id: number; reused: boolean; items: Item[]; mode?: string; demo?: boolean };
-type Tpl = { id: number; kind: "full" | "targeting"; name: string; payload: any; created_by_name: string | null; created_at: string };
+export type Tpl = { id: number; kind: "full" | "targeting"; name: string; payload: any; created_by_name: string | null; created_at: string };
 
 const API = "/api/brand/ads/wizard";
 /** Log Aktiviti → "Laras & cipta semula": the task's form, read once by Cipta Iklan / Batch Cipta (sessionStorage). */
 export const RECREATE_KEY = "nl.iklan.recreate";
+/** Templat → "Guna": the template to fill in, read once by Cipta Iklan (sessionStorage). */
+export const USE_TPL_KEY = "nl.iklan.usetpl";
 export type Recreate = {
   job: number; adv: string; batch: boolean; value: any;
   accounts: { advertiser_id: string; copies: number }[] | null; distribute: boolean;
@@ -790,6 +792,19 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     if (redo && data?.accounts.some((a) => a.id === redo.adv)) setAdv(redo.adv);
   }, [redo, data]);
 
+  // "Guna" on the Templat page: that template, filled in once an ad account's form is ready.
+  const [useTpl, setUseTpl] = useState<Tpl | null>(null);
+  useEffect(() => {
+    if (batch) return;
+    try {
+      const raw = sessionStorage.getItem(USE_TPL_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(USE_TPL_KEY);
+      const x = JSON.parse(raw) as Tpl;
+      if (x && (x.kind === "full" || x.kind === "targeting") && x.payload) setUseTpl(x);
+    } catch { /* private mode */ }
+  }, [batch]);
+
   // A new account (or a fresh read) → the form for that account, keeping what isn't tied to it.
   const ctxKey = ctx ? `${adv}:${ctx.rid.campaign}` : "";
   useEffect(() => {
@@ -820,6 +835,12 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     }
     setAgainFrom(redo.job); setRedo(null);
   }, [redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!useTpl || redo || !ctx || ctxRes.loading || !v || v.advertiser_id !== adv) return;
+    loadTemplate(useTpl);
+    toast(t("Templat \"{n}\" diisi — semak setiap langkah sebelum cipta.", { n: useTpl.name }));
+    setUseTpl(null);
+  }, [useTpl, redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setTop = (p: Partial<WizValue>) => setV((o) => (o ? { ...o, ...p } : o));
   const setC = (p: Partial<WizValue["campaign"]>) => setV((o) => (o ? { ...o, campaign: { ...o.campaign, ...p } } : o));
@@ -1108,6 +1129,13 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       </div>
       {stepper}
       {ctx?.gate && <ModeBanner mode={ctx.gate.mode} demo={ctx.gate.demo} />}
+      {useTpl && (
+        <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900" role="status">
+          <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="flex-1">{t("Templat \"{n}\" akan diisi sebaik anda pilih akaun iklan.", { n: useTpl.name })}</span>
+          <button type="button" className="font-semibold underline" onClick={() => setUseTpl(null)}>{t("Batal")}</button>
+        </p>
+      )}
       {againFrom != null && (
         <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900" role="status">
           <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />

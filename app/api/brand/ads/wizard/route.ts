@@ -24,7 +24,7 @@ const NO_CHAIN = { campaign_id: null, adgroup_id: null, ad_id: null, cta_id: nul
  *   GET  ?part=templates[&kind=full|targeting]     → this brand's saved templates
  *   POST { step: "preview", value }                → the exact requests (placeholder IDs), summary, warnings. Nothing is written.
  *   POST { step: "commit",  value }                → one task (Tasks & Logs) run now through lib/adsBatch.ts → lib/adsWrite.ts
- *   POST { step: "save_template", kind, name, payload } / { step: "delete_template", id }
+ *   POST { step: "save_template", kind, name, payload } / { step: "rename_template", id, name } / { step: "delete_template", id }
  * Reads happen only when a person opens the page / a picker. Writes only on "Hantar".
  */
 export async function GET(req: Request) {
@@ -39,7 +39,7 @@ export async function GET(req: Request) {
     const rows = await db
       .prepare(
         `SELECT id, kind, name, payload, created_by_name, created_at FROM ads_templates
-          WHERE brand_user_id = ? AND (?::text IS NULL OR kind = ?::text) ORDER BY created_at DESC LIMIT 100`
+          WHERE brand_user_id = ? AND (?::text IS NULL OR kind = ?::text) ORDER BY created_at DESC LIMIT 200`
       )
       .all(bid, kind === "full" || kind === "targeting" ? kind : null, kind === "full" || kind === "targeting" ? kind : null);
     return NextResponse.json({ templates: rows }, { headers: { "Cache-Control": "no-store" } });
@@ -88,6 +88,15 @@ export async function POST(req: Request) {
       )
       .get<{ id: number }>(bid, kind, name, payload, me.id, me.name);
     return NextResponse.json({ ok: true, id: row?.id ?? null });
+  }
+  if (b?.step === "rename_template") {
+    const id = Number(b?.id);
+    const name = String(b?.name ?? "").trim().slice(0, 120);
+    if (!Number.isFinite(id) || id <= 0) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
+    if (!name) return NextResponse.json({ error: t("Beri nama templat.") }, { status: 400 });
+    const row = await db.prepare("UPDATE ads_templates SET name = ? WHERE id = ? AND brand_user_id = ? RETURNING id").get<{ id: number }>(name, id, bid);
+    if (!row) return NextResponse.json({ error: t("Templat tidak dijumpai.") }, { status: 404 });
+    return NextResponse.json({ ok: true });
   }
   if (b?.step === "delete_template") {
     const id = Number(b?.id);

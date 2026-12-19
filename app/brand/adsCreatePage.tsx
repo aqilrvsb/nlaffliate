@@ -36,7 +36,7 @@ import { dailyBudgetError, lifetimeBudgetError, money, scheduleDays } from "@/li
 import { BatchAccountsStep, BatchConfirm, batchIssues, emptySel, type BatchMatchState, type BatchSel } from "./adsBatchCreate";
 
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
-type Ctx = WizContext & { gate: Gate; rid: { campaign: string; adgroup: string } };
+type Ctx = WizContext & { gate: Gate; rid: { campaign: string; adgroup: string }; sunset?: { passed: boolean; days: number; test: boolean } };
 type Req = { step: string; kind: string; name: string; path: string; body: unknown; note: string | null };
 type Preview = {
   after: Record<string, unknown>; warnings: string[]; access: AccessInfo; gate: Gate; requests: Req[];
@@ -95,10 +95,37 @@ function identFields(i: WizIdentity | null) {
 }
 
 /** A fresh value for an account (keeps the non-account parts of `prev` — a template or the form before the account changed). */
+/** After TikTok's Manual cut-off (1 Jan 2027) Sales / App / Lead can only be Smart+: such a form (a template, "Cipta semula") becomes Smart+. */
 function rebase(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) => string): WizValue {
+  const out = rebaseRaw(prev, adv, ctx, t);
+  return ctx.sunset?.passed && out.ad_type === "MANUAL" && OBJ[out.objective].sunset ? applyAdType(out, "SMART_PLUS", ctx) : out;
+}
+
+/** The form switched to Manual / Smart+, keeping what both share. After the cut-off Manual can't keep Sales / App / Lead. */
+function applyAdType(v: WizValue, a: AdType, ctx: Ctx): WizValue {
+  let objective: ObjKey = a === "SMART_PLUS" && !OBJ[v.objective].smart ? "SALES_WEB" : v.objective;
+  if (a === "MANUAL" && ctx.sunset?.passed && OBJ[objective].sunset)
+    objective = OBJECTIVES.find((o) => o.manual && !o.blocked && !o.sunset)?.key ?? objective;
+  const landing = LANDINGS[objective].some((l) => l.key === v.adgroup.landing) ? v.adgroup.landing : LANDINGS[objective][0].key;
+  return {
+    ...v, ad_type: a, objective,
+    adgroup: {
+      ...v.adgroup, landing, goal: goalOptions(objective, landing, a)[0]?.goal ?? "",
+      budget_mode: a === "SMART_PLUS" ? (v.adgroup.budget_mode === "BUDGET_MODE_TOTAL" ? "BUDGET_MODE_TOTAL" : "BUDGET_MODE_DYNAMIC_DAILY_BUDGET") : v.adgroup.budget_mode === "BUDGET_MODE_DYNAMIC_DAILY_BUDGET" ? "BUDGET_MODE_DAY" : v.adgroup.budget_mode,
+      auto_targeting: a === "SMART_PLUS",
+    },
+    creative: {
+      ...v.creative, mode: a === "SMART_PLUS" ? "STANDARD" : v.creative.mode, dynamic_cta: a === "SMART_PLUS" ? true : v.creative.dynamic_cta,
+      ...(a === "SMART_PLUS" && v.creative.mode === "ACO"
+        ? { identity_mode: "TT_USER" as IdentityMode, ...identFields(firstIdentity(ctx, "TT_USER")) } : {}),
+    },
+  };
+}
+
+function rebaseRaw(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) => string): WizValue {
   const d = ddmm();
   const objective: ObjKey = prev?.objective ?? "SALES_WEB";
-  const ad_type: AdType = prev?.ad_type ?? "MANUAL";
+  const ad_type: AdType = prev?.ad_type ?? (ctx.sunset?.passed ? "SMART_PLUS" : "MANUAL");
   const landing = prev && LANDINGS[objective].some((l) => l.key === prev.adgroup.landing) ? prev.adgroup.landing : LANDINGS[objective][0]?.key ?? "WEBSITE";
   const goal = goalOptions(objective, landing, ad_type)[0]?.goal ?? "";
   const pixel = ctx.pixels[0] ?? null;
@@ -837,8 +864,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   }, [redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!useTpl || redo || !ctx || ctxRes.loading || !v || v.advertiser_id !== adv) return;
-    loadTemplate(useTpl);
-    toast(useTpl.kind === "full"
+    if (!loadTemplate(useTpl)) toast(useTpl.kind === "full"
       ? t("Templat \"{n}\" diisi — pilih semula video, kemudian semak setiap langkah sebelum cipta.", { n: useTpl.name })
       : t("Templat \"{n}\" diisi — semak setiap langkah sebelum cipta.", { n: useTpl.name }));
     setUseTpl(null);
@@ -1015,20 +1041,25 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     }
     setV((o2) => (o2 ? { ...o2, rid: { campaign: newRid(), adgroup: newRid() }, campaign: { ...o2.campaign, name: `${t(OBJ[o2.objective].label)} ${ddmm()}` } } : o2));
   }
-  function loadTemplate(x: Tpl) {
-    if (!ctx) return;
+  /** Fills the form from a template / "Cipta semula". true = it was Manual Sales / App / Lead and became Smart+ (already told). */
+  function loadTemplate(x: Tpl): boolean {
+    if (!ctx) return false;
     const { _names: _n, ...p } = x.payload ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
     if (x.kind === "targeting") {
       const tg: Record<string, unknown> = {};
       for (const k of TARGETING_KEYS) if (k in p) tg[k] = p[k];
       setG({ ...(tg as Partial<WizValue["adgroup"]>), aud_include: (p.aud_include ?? []).filter((a: string) => ctx.audiences.some((y) => y.id === a)),
         aud_exclude: (p.aud_exclude ?? []).filter((a: string) => ctx.audiences.some((y) => y.id === a)) });
-      return;
+      return false;
     }
     const merged = { ...p, advertiser_id: adv, rid: { campaign: newRid(), adgroup: newRid() } } as WizValue;
-    if (!merged.campaign || !merged.adgroup || !merged.creative) return;
-    setV(rebase(merged, adv, { ...ctx, rid: merged.rid }, t));
+    if (!merged.campaign || !merged.adgroup || !merged.creative) return false;
+    const next = rebase(merged, adv, { ...ctx, rid: merged.rid }, t);
+    setV(next);
     setIssues([]); setPv(null); setStep(1);
+    const converted = (merged.ad_type ?? "MANUAL") === "MANUAL" && next.ad_type === "SMART_PLUS";
+    if (converted) toast(t("Tetapan ini guna Manual untuk Jualan/Aplikasi/Prospek — TikTok tidak lagi menerimanya mulai 1 Jan 2027, jadi ditukar ke Smart+. Semak setiap langkah sebelum cipta."));
+    return converted;
   }
   const tplNames = () => v ? {
     locations: v.adgroup.locations.map((id) => regions?.rows.find((r) => r.id === id)?.name ?? "").filter(Boolean),
@@ -1048,21 +1079,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
 
   const changeAdType = (a: AdType) => {
     if (!v || !ctx) return;
-    const objective = a === "SMART_PLUS" && !OBJ[v.objective].smart ? "SALES_WEB" : v.objective;
-    const landing = LANDINGS[objective].some((l) => l.key === v.adgroup.landing) ? v.adgroup.landing : LANDINGS[objective][0].key;
-    setV({
-      ...v, ad_type: a, objective,
-      adgroup: {
-        ...v.adgroup, landing, goal: goalOptions(objective, landing, a)[0]?.goal ?? "",
-        budget_mode: a === "SMART_PLUS" ? (v.adgroup.budget_mode === "BUDGET_MODE_TOTAL" ? "BUDGET_MODE_TOTAL" : "BUDGET_MODE_DYNAMIC_DAILY_BUDGET") : v.adgroup.budget_mode === "BUDGET_MODE_DYNAMIC_DAILY_BUDGET" ? "BUDGET_MODE_DAY" : v.adgroup.budget_mode,
-        auto_targeting: a === "SMART_PLUS",
-      },
-      creative: {
-        ...v.creative, mode: a === "SMART_PLUS" ? "STANDARD" : v.creative.mode, dynamic_cta: a === "SMART_PLUS" ? true : v.creative.dynamic_cta,
-        ...(a === "SMART_PLUS" && v.creative.mode === "ACO"
-          ? { identity_mode: "TT_USER" as IdentityMode, ...identFields(firstIdentity(ctx, "TT_USER")) } : {}),
-      },
-    });
+    setV(applyAdType(v, a, ctx));
   };
   const changeObjective = (k: ObjKey) => {
     if (!v) return;
@@ -1198,7 +1215,9 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
           </Card>
           {v && ctx && (
             <>
-              <Card title={t("Jenis Iklan")}>
+              <Card title={t("Jenis Iklan")} hint={ctx.sunset?.passed
+                ? <span className="text-amber-700">{t("Mulai 1 Jan 2027 TikTok hanya terima Manual untuk Trafik dan Interaksi Komuniti — Jualan, Aplikasi dan Prospek guna Smart+.")}{ctx.sunset.test ? ` (${t("jam ujian demo")})` : ""}</span>
+                : undefined}>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {([["MANUAL", "Manual", "Kawalan manual penuh", Layers], ["SMART_PLUS", "Smart+", "Penghantaran dioptimumkan automatik", Sparkles]] as const).map(([k, l, h, Icon]) => (
                     <button key={k} type="button" onClick={() => changeAdType(k)} aria-pressed={v.ad_type === k}
@@ -1212,17 +1231,24 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
               <Card title={t("Objektif")}>
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {OBJECTIVES.map((x) => {
-                    const off = !!x.blocked || (smart && !x.smart);
+                    const gone = !smart && x.sunset && !!ctx.sunset?.passed;
+                    const off = !!x.blocked || (smart && !x.smart) || gone;
                     return (
                       <button key={x.key} type="button" disabled={off} onClick={() => changeObjective(x.key)} aria-pressed={v.objective === x.key}
-                        title={x.blocked ? t(x.blocked) : smart && !x.smart ? t("Objektif ini tiada dalam Smart+ — pilih Manual.") : undefined}
+                        title={x.blocked ? t(x.blocked) : smart && !x.smart ? t("Objektif ini tiada dalam Smart+ — pilih Manual.") : gone ? t("TikTok tidak lagi menerima kempen Manual untuk objektif ini mulai 1 Jan 2027 — pilih Smart+.") : undefined}
                         className={`flex items-start gap-3 rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${v.objective === x.key ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-line hover:bg-slate-50"}`}>
                         <span className="mt-0.5 text-primary">{objIcon(x.icon)}</span>
                         <span className="min-w-0">
                           <span className="block font-bold text-ink">{t(x.label)}</span>
                           <span className="block text-xs text-muted-fg">{t(x.hint)}</span>
                           {x.blocked && <span className="mt-1 block text-[11px] text-amber-700">{t("Belum disokong di sini")}</span>}
-                          {!smart && x.sunset && !x.blocked && <span className="mt-1 block text-[11px] text-amber-700">{t("Manual tamat 1 Jan 2027 — guna Smart+")}</span>}
+                          {!smart && x.sunset && !x.blocked && (
+                            <span className="mt-1 block text-[11px] text-amber-700">
+                              {gone ? t("Manual ditamatkan TikTok — guna Smart+")
+                                : ctx.sunset?.days ? t("Manual tamat 1 Jan 2027 ({n} hari lagi) — guna Smart+", { n: ctx.sunset.days })
+                                : t("Manual tamat 1 Jan 2027 — guna Smart+")}
+                            </span>
+                          )}
                         </span>
                       </button>
                     );

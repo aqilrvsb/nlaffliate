@@ -9,6 +9,7 @@ import { loadManualDetail } from "@/lib/adsManual";
 import { demoAdRaw, demoAdgroupRaw } from "@/lib/adsManualEdit";
 import { wizardContext, type WizContext } from "@/lib/adsWizard";
 import { NAME_MAX } from "@/lib/adsWizardSpec";
+import { SUNSET_COPY_MSG, isSunsetCampaign, manualSunset } from "@/lib/adsSunset";
 import { knownCopies, libraryTargets, type BatchAsset } from "@/lib/adsBatchCreate";
 
 /**
@@ -60,6 +61,8 @@ export type CopyStep = { step: string; kind: "campaign" | "adgroup" | "ads" | "f
 export type CopyUnit = {
   copy: number; adv: string; adv_name: string; ctype: AdsCtype; source_campaign_id: string; source_name: string;
   name: string; existing: string | null; adgroups: number; ads: number; identity: string; pixel: string | null; steps: CopyStep[];
+  /** A legacy Manual Sales / App / Lead campaign — TikTok stops accepting its creates on 1 Jan 2027 (lib/adsSunset.ts). */
+  sunset?: boolean;
 };
 export type CtaCopy = { adv: string; adv_name: string; src: string; src_adv: string };
 export type CopyPlan = {
@@ -667,6 +670,7 @@ function buildUnit(u: UnitIn): CopyUnit {
     copy: u.copy, adv: m.tgt, adv_name: m.tgtName, ctype: tree.ctype, source_campaign_id: str(c.campaign_id), source_name: str(c.campaign_name),
     name: u.existing ? u.existing.name : u.name, existing: u.existing?.id ?? null, adgroups: groupCount, ads: adCount,
     identity: firstIdentity, pixel: firstPixel ? m.dst.pixels.find((p) => p.pixel_id === firstPixel)?.name ?? firstPixel : null, steps,
+    sunset: !smart && isSunsetCampaign(c),
   };
 }
 
@@ -792,6 +796,11 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
     try { trees.set(c.campaign_id, await readTree(bid, srcAdv, c.ctype, c.campaign_id)); }
     catch (e: any) { throw new Error(`${src.advertiser_name || srcAdv} · ${c.campaign_id} · ${String(e?.message || e)}`); }
   }
+  // TikTok retires legacy Manual Sales / App / Lead (non-Search) on 1 Jan 2027: new campaigns, and new ad groups /
+  // ads under existing ones. Blocked here (preview and commit), before anything is written.
+  const legacy = [...trees.values()].filter((t) => t.ctype === "MANUAL" && isSunsetCampaign(t.campaign));
+  const sunset = legacy.length ? await manualSunset(bid, !!conn.demo) : null;
+  if (sunset?.passed) throw new Error(`${str(legacy[0].campaign.campaign_name) || str(legacy[0].campaign.campaign_id)} · ${SUNSET_COPY_MSG}`);
   const allVideos = new Set<string>(), allImages = new Set<string>();
   for (const t of trees.values())
     for (const a of t.ads) {
@@ -804,6 +813,7 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
     }
 
   const acc: Acc = { assets: new Map(), ctas: new Map(), warnings: new Set() };
+  if (sunset) acc.warnings.add(`Kempen Manual Jualan/Prospek/Aplikasi: TikTok berhenti menerima salinan mulai 1 Jan 2027 (${sunset.days} hari lagi) — selepas itu cipta semula sebagai Smart+.`);
   const units: CopyUnit[] = [];
   const per: Record<string, PerCopy> = raw?.per_copy && typeof raw.per_copy === "object" ? raw.per_copy : {};
   const idIn = raw?.identity_map && typeof raw.identity_map === "object" ? raw.identity_map : {};

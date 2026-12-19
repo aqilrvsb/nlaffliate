@@ -252,7 +252,7 @@ function HistoryPanel({ reloadKey, onOpen }: { reloadKey: number; onOpen: (id: n
               <td className="px-3 py-2.5 font-mono text-xs">#{j.id}</td>
               <td className="px-3 py-2.5"><span className="flex flex-wrap items-center gap-1.5">{what(j.content)}<DryRunChip mode={j.mode} /></span></td>
               <td className="pv max-w-[220px] px-3 py-2.5 [overflow-wrap:anywhere]">{j.source?.name || j.source?.advertiser_id || "—"}</td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-xs">{t("{n} akaun", { n: j.targets })}</td>
+              <td className="whitespace-nowrap px-3 py-2.5 text-xs">{j.targets === 1 ? t("1 akaun") : t("{n} akaun", { n: j.targets })}</td>
               <td className="px-3 py-2.5 text-xs tabular-nums">{t("{d} siap · {f} gagal · {n} jumlah", { d: j.done, f: j.failed, n: j.total })}</td>
               <td className="pv px-3 py-2.5 text-xs">{j.actor_name || "—"}</td>
               <td className="whitespace-nowrap px-3 py-2.5 text-xs">{j.created_at}</td>

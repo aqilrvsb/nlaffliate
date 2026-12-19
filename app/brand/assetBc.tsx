@@ -145,6 +145,8 @@ function PickRunModal(p: {
   jobs: (ids: string[]) => Job[];
   /** Optional pre-check before the confirm: drops pairs that already exist (counted as skipped). */
   prepare?: (ids: string[]) => Promise<{ jobs: Job[]; skipped: number }>;
+  /** Pairs the current picks would send / skip (shown in the request footer). Default: every pick is sent. */
+  count?: (ids: string[]) => { send: number; skipped: number };
   send: (part: Job[]) => Promise<{ results: PairResult[] }>;
   ask: (ids: string[], n: number, skipped: number) => { title: string; text: string; confirmText: string };
   runLabel: string; runIcon: ReactNode; danger?: boolean;
@@ -259,7 +261,10 @@ function PickRunModal(p: {
           )}
         </div>
         <details className="rounded-xl border border-line bg-slate-50 px-3 py-2 text-xs">
-          <summary className="cursor-pointer font-semibold text-ink">{t("Permintaan tepat ke TikTok")} <span className="font-normal text-muted-fg">· {t("Permintaan: {n}", { n: Math.max(1, p.jobs(sel).length) })}</span></summary>
+          <summary className="cursor-pointer font-semibold text-ink">{t("Permintaan tepat ke TikTok")} <span className="font-normal text-muted-fg">· {(() => {
+            const c = p.count ? p.count(sel) : { send: p.jobs(sel).length, skipped: 0 };
+            return c.skipped ? t("Permintaan: {n} ({k} dilangkau)", { n: c.send, k: c.skipped }) : t("Permintaan: {n}", { n: c.send });
+          })()}</span></summary>
           <p className="mt-2 font-mono text-[11px] text-ink">POST {p.preview.path}</p>
           <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-white p-2 font-mono text-[11px] text-ink">{JSON.stringify(p.preview.body, null, 2)}</pre>
         </details>
@@ -537,6 +542,10 @@ function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, me
   const done = () => { onDone(); if (one && admin) accMembers.reload(); if (userId) memAccs.reload(); };
   const common = { meta, admin, nameOf, onDone: done, onClose };
   const skipNote = (k: number) => (k ? ` ${t("{n} pasangan sudah diikat — dilangkau.", { n: k })}` : "");
+  // Several accounts: the pairs already bound (re-checked before sending), so the footer counts only what is sent.
+  const bound = useJson<{ pairs: { advertiser_id: string; user_id: string }[] }>(
+    dlg.kind === "bind_accounts" && dlg.advs.length > 1 && admin ? q({ view: "bound", bc_id: bc.bc_id, advertiser_ids: dlg.advs.join(",") }) : null);
+  const boundSet = useMemo(() => new Set((bound.data?.pairs ?? []).map((x) => `${x.advertiser_id}|${x.user_id}`)), [bound.data]);
 
   const items = useMemo((): Item[] | null => {
     switch (dlg.kind) {
@@ -576,6 +585,11 @@ function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, me
         pickLabel={t("Ahli Business Center")} items={items} error={accMembers.error} retry={accMembers.reload}
         max={Math.max(1, Math.floor(P / n))}
         jobs={(ids) => dlg.advs.flatMap((advertiser_id) => ids.map((user_id) => ({ advertiser_id, user_id })))}
+        count={(ids) => {
+          const all = dlg.advs.flatMap((advertiser_id) => ids.map((user_id) => `${advertiser_id}|${user_id}`));
+          const send = all.filter((k) => !boundSet.has(k)).length;
+          return { send, skipped: all.length - send };
+        }}
         prepare={async (ids) => {
           const all = dlg.advs.flatMap((advertiser_id) => ids.map((user_id) => ({ advertiser_id, user_id })));
           const r = await fetch(q({ view: "bound", bc_id: bc.bc_id, advertiser_ids: dlg.advs.join(",") }));

@@ -105,6 +105,9 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const [pv, setPv] = useState<Preview | null>(null);
   const [pvBusy, setPvBusy] = useState(false);
   const [pvErr, setPvErr] = useState("");
+  /** The preview was refused because TikTok retired the source's Manual objective (lib/adsSunset.ts). */
+  const [pvSunset, setPvSunset] = useState(false);
+  const pvFail = (e: any) => { const m = String(e?.message || e); setPvSunset(m.includes("Cipta semula sebagai Smart+")); setPvErr(tx(m)); };
   const [open, setOpen] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -226,7 +229,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     setIssues(bad);
     if (bad.length || !camps.data) return;
     setStage("preview"); setPvBusy(true); setPvErr(""); setPv(null); setErr("");
-    post<Preview>({ step: "preview", ...body(camps.data.rid) }).then(setPv).catch((e) => setPvErr(tx(String(e?.message || e)))).finally(() => setPvBusy(false));
+    post<Preview>({ step: "preview", ...body(camps.data.rid) }).then(setPv).catch(pvFail).finally(() => setPvBusy(false));
   }
   /** An identity chosen in Semakan identiti: the preview is read again with it (the old one stays on screen meanwhile). */
   function pickIdentity(adv: string, key: string, id: string) {
@@ -234,7 +237,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     const next: IdMap = { ...idMap, [adv]: { ...(idMap[adv] ?? {}), [key]: id } };
     setIdMap(next);
     setPvBusy(true); setPvErr(""); setErr("");
-    post<Preview>({ step: "preview", ...body(camps.data.rid, next) }).then(setPv).catch((e) => setPvErr(tx(String(e?.message || e)))).finally(() => setPvBusy(false));
+    post<Preview>({ step: "preview", ...body(camps.data.rid, next) }).then(setPv).catch(pvFail).finally(() => setPvBusy(false));
   }
   async function submit() {
     if (!pv) return;
@@ -298,7 +301,9 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
         {pvErr && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">
             <XCircle className="h-4 w-4" aria-hidden="true" /><span className="flex-1 [overflow-wrap:anywhere]">{pvErr}</span>
-            <button type="button" className="btn-ghost !py-1 text-xs" onClick={preview}>{t("Semak semula")}</button>
+            {pvSunset
+              ? <button type="button" className="btn !py-1 text-xs" onClick={() => goTab("ads-create")}>{t("Buka Cipta Iklan")}</button>
+              : <button type="button" className="btn-ghost !py-1 text-xs" onClick={preview}>{t("Semak semula")}</button>}
           </div>
         )}
         {pv && (

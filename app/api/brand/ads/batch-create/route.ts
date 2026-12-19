@@ -72,7 +72,7 @@ export async function POST(req: Request) {
     t("Batch Cipta membuat {n} kempen dalam {a} akaun iklan, satu demi satu. Salinan yang gagal tidak menghentikan salinan lain.", { n, a: new Set(batch.copies.map((c) => c.adv)).size }),
     ...(batch.assets.length ? [t("{n} video/imej disalin dahulu ke akaun lain (muat naik melalui URL) sebelum salinan yang menggunakannya.", { n: batch.assets.length })] : []),
     t("Batch yang sudah dihantar tidak boleh dibatalkan."),
-    ...first.warnings.map((w) => t(w)),
+    ...first.warnings.map((w) => serverText(w) ?? w),
     ...access.notes,
   ];
 

@@ -327,6 +327,9 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   ...ADS_STEP_LABELS.map(([bm, en]): [RegExp, string] => [new RegExp(`^${bm}: `), `${en}: `]),
   // Shop sync steps keep their English label: "<label>: masa tamat"
   [/^([A-Za-z_ ]+): masa tamat$/, "$1: timed out"],
+  // TikTok Manual sunset (lib/adsSunset.ts) — countdown warnings in Cipta Iklan / Salin Iklan previews
+  [/^TikTok berhenti menerima kempen Manual \(legacy\) untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 \((\d+) hari lagi\) — selepas tarikh itu gunakan Smart\+\.$/, "TikTok stops accepting Manual (legacy) campaigns for the Sales, App and Lead objectives from 1 Jan 2027 ($1 days left) — after that, use Smart+."],
+  [/^Kempen Manual Jualan\/Prospek\/Aplikasi: TikTok berhenti menerima salinan mulai 1 Jan 2027 \((\d+) hari lagi\) — selepas itu cipta semula sebagai Smart\+\.$/, "Manual Sales/Lead/App campaign: TikTok stops accepting copies from 1 Jan 2027 ($1 days left) — after that, recreate it as Smart+."],
   // Lib shopJoin reason with amounts
   [/^Bajet harian kempen habis \(RM([\d.,]+) \/ RM([\d.,]+)\)$/, "Campaign daily budget used up (RM$1 / RM$2)"],
   // Generic TikTok answer + our "(kod N, request_id …)" suffix

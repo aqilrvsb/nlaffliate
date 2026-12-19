@@ -1,6 +1,7 @@
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
+import { SUNSET_CREATE_MSG, manualSunset } from "@/lib/adsSunset";
 import { EMOJI, NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { newRequestId } from "@/lib/adsCreate";
 import { readManual } from "@/lib/adsCampaigns";
@@ -864,6 +865,10 @@ async function nameTaken(token: string, v: WizValue): Promise<boolean> {
  * (identity, pixel, page, app, audiences) and that the campaign name is free. The task re-plans each step without them.
  */
 export async function planWizard(bid: number, raw: any, opts: { check?: boolean } = {}): Promise<WizPlan> {
+  // TikTok retires legacy Manual Sales / App / Lead on 1 Jan 2027 — checked first (preview, commit and every task step).
+  const rawObj = OBJ[raw?.objective as ObjKey] ?? OBJ.SALES_WEB;
+  const sunset = raw?.ad_type !== "SMART_PLUS" && rawObj.sunset ? await manualSunset(bid, !!(await getConn(bid))?.demo) : null;
+  if (sunset?.passed) throw new Error(SUNSET_CREATE_MSG);
   const v = cleanWiz(raw);
   const { conn, demo, acc } = await ownAccount(bid, v.advertiser_id);
   const cur = acc.currency || "MYR";
@@ -889,8 +894,8 @@ export async function planWizard(bid: number, raw: any, opts: { check?: boolean 
   const warnings: string[] = [
     "Kempen dicipta dalam keadaan dijeda dahulu, kemudian ad group dan iklan di bawahnya. Jika mana-mana langkah gagal, rantai berhenti dan kempen kekal dijeda — tiada belanja.",
   ];
-  if (!smart && o.sunset)
-    warnings.push("TikTok berhenti menerima kempen Manual (legacy) untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 — selepas tarikh itu gunakan Smart+.");
+  if (sunset)
+    warnings.push(`TikTok berhenti menerima kempen Manual (legacy) untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 (${sunset.days} hari lagi) — selepas tarikh itu gunakan Smart+.`);
   if (v.cleanup) warnings.push("Jika ad group atau iklan gagal, kempen baharu ini dipadam secara automatik (mod sebenar sahaja).");
   if (v.campaign.enable) warnings.push("Kempen dihidupkan sebaik semua langkah berjaya; iklan mula berbelanja selepas TikTok meluluskannya.");
   else warnings.push("Kempen kekal dijeda selepas dicipta — hidupkan di senarai Kempen bila sedia.");

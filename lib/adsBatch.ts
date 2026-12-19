@@ -17,6 +17,7 @@ import {
   copyAssetPlaceholder, copyMadeId, ctaStepRequest, existingCopyObject, isCopyAssetStep, swapCopyIds,
   type AdsCopyConfig, type CopyChain, type CopyPlan as AdsCopyPlan,
 } from "@/lib/adsCopy";
+import { SUNSET_COPY_MSG, manualSunset } from "@/lib/adsSunset";
 import { materialItems, runMaterialItem, type MaterialPayload, type MaterialPlan } from "@/lib/adsMaterial";
 
 /**
@@ -170,6 +171,9 @@ type ItemOut = { ok: boolean; result: unknown; error: string | null; auditId: nu
 const NO_ID = "TikTok menerima permintaan tetapi tidak memulangkan ID — klik Cuba semula untuk menyemak semula.";
 
 /** One Salin Iklan step: the exact request built at preview time, IDs from the steps before swapped in, through runWrite. */
+/** The legacy (non-Smart+) create endpoints TikTok retires for Manual Sales / App / Lead. */
+const LEGACY_CREATE_RX = /^\/(campaign|adgroup|ad|ad\/aco)\/create\/$/;
+
 async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, p: Extract<Payload, { kind: "ads_copy" }>, ch0: CopyChain | null): Promise<ItemOut> {
   const cfg = obj<AdsCopyConfig | null>(job.config);
   if (!cfg?.ads_copy) throw new Error("Tugasan ini bukan Salin Iklan.");
@@ -177,6 +181,9 @@ async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, 
   const live = g.mode === "live" && !g.demo;
   // The whole task runs in one mode: a rehearsal's placeholder IDs never reach TikTok, and a live task isn't half-rehearsed.
   if (live !== !!cfg.live) throw new Error("Mod kawalan iklan berubah semasa tugasan ini — mulakan semula dari Salin Iklan.");
+  // A task started before 1 Jan 2027: TikTok no longer accepts legacy Manual Sales / App / Lead creates after it.
+  if (p.path && LEGACY_CREATE_RX.test(p.path) && (cfg.units ?? []).find((u) => u.copy === p.copy)?.sunset
+    && (await manualSunset(bid, !!g.demo)).passed) throw new Error(SUNSET_COPY_MSG);
   const ch = ch0 ?? NO_COPY_CHAIN;
   const done = (r: Awaited<ReturnType<typeof runWrite>>, id: string | null, extra: Record<string, unknown>, action: string, before: unknown, after: unknown): ItemOut => {
     const noId = r.status === "ok" && !id;

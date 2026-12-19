@@ -21,9 +21,10 @@ import type {
 import {
   ACO_IDENTITY_MODES, AGE_GROUPS, AG_BUDGET_DEFAULT, AG_BUDGET_MODES, AG_SECTIONS, ALL_HOURS, CAMP_BUDGET_MODES, CLICK_WINDOWS,
   CONVERSION_EVENTS, DEFAULT_AGES, GENDERS, LANDINGS, LIMITS, NAME_MAX, NETWORKS, OBJ, OBJECTIVES, OSES, PLACEMENTS, PRICE_MAX,
-  PRICE_MIN, PRICE_TOP, SPECIAL_INDUSTRIES, SPENDING_POWER, SP_BUDGET_MODES, STANDARD_IDENTITY_MODES, TIKTOK_OPTIONAL, VIEW_WINDOWS,
-  WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, ttLen,
-  type AdType, type IdentityMode, type Landing, type ObjKey, type WizCarousel, type WizImage, type WizPost, type WizValue, type WizVideo,
+  PRICE_MIN, PRICE_TOP, ROAS_MAX, ROAS_MIN, SPECIAL_INDUSTRIES, SPENDING_POWER, SP_BUDGET_MODES, STANDARD_IDENTITY_MODES, TIKTOK_OPTIONAL,
+  VALUE_STRATEGIES, VIEW_WINDOWS, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, ttLen,
+  type AdType, type IdentityMode, type Landing, type ObjKey, type VboCheck, type WizCarousel, type WizImage, type WizPost, type WizValue,
+  type WizVideo,
 } from "@/lib/adsWizardSpec";
 import { ErrorBox, Loading, useJson, useEscClose } from "./kit";
 import { ModeBanner } from "./tabsAds";
@@ -182,7 +183,8 @@ function rebaseRaw(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) 
     adgroup: {
       name: `Ad group ${d}`, enable: true, landing, goal, pixel_id: pixel?.pixel_id ?? "", event: pixel?.events[0] ?? "SHOPPING",
       app_id: ctx.apps[0]?.app_id ?? "", app_platform: ctx.apps[0]?.platform ?? "",
-      bid: "AUTO", bid_price: null, pacing: "PACING_MODE_SMOOTH", placement: "AUTO", placements: ["PLACEMENT_TIKTOK"],
+      bid: "AUTO", bid_price: null, pacing: "PACING_MODE_SMOOTH", deep_bid: "VO_HIGHEST_VALUE", roas_bid: null,
+      placement: "AUTO", placements: ["PLACEMENT_TIKTOK"],
       locations: ctx.currency === "MYR" ? ["1733045"] : [], languages: [], gender: "GENDER_UNLIMITED", ages: [...DEFAULT_AGES],
       spending_power: "ALL", os: "", network: [], price_min: null, price_max: null, aud_include: [], aud_exclude: [], interests: [],
       auto_targeting: ad_type === "SMART_PLUS",
@@ -857,6 +859,8 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   const [langs, setLangs] = useState<WizLanguage[] | null>(null);
   const [ints, setInts] = useState<WizInterest[] | null>(null);
   const [lookErr, setLookErr] = useState<Record<string, string>>({});
+  // WP-22: TikTok's Value optimization answer for the chosen Pixel + event (key = account|pixel|event|smart|cbo).
+  const [vbo, setVbo] = useState<{ key: string; res: VboCheck | null; err: string } | null>(null);
   // Confirm
   const [pv, setPv] = useState<Preview | null>(null);
   const [pvBusy, setPvBusy] = useState(false);
@@ -990,6 +994,25 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     if (!ints) loadPart("interests");
   }, [step, v?.objective, v?.ad_type, adv]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Value optimization (Sales-Website): ask TikTok whether this Pixel + event qualifies; the option shows only then.
+  const vboKey = v && step === 2 && v.objective === "SALES_WEB" && v.adgroup.landing === "WEBSITE" && v.adgroup.pixel_id && v.adgroup.event
+    ? [adv, v.adgroup.pixel_id, v.adgroup.event, v.ad_type === "SMART_PLUS" ? 1 : 0, cboOf(v) ? 1 : 0].join("|") : "";
+  const loadVbo = useCallback((key: string) => {
+    const [, pixel, event, sp, cb] = key.split("|");
+    setVbo({ key, res: null, err: "" });
+    getJson<VboCheck>(`${API}?advertiser_id=${encodeURIComponent(adv)}&part=vbo&pixel_id=${encodeURIComponent(pixel)}&event=${encodeURIComponent(event)}&smart=${sp}&cbo=${cb}`)
+      .then((d) => setVbo((o) => (o?.key === key ? { key, res: d, err: "" } : o)))
+      .catch((e) => setVbo((o) => (o?.key === key ? { key, res: null, err: e?.message ? tx(e.message) : t("Gagal memuatkan data.") } : o)));
+  }, [adv, t, tx]);
+  useEffect(() => { if (vboKey && vbo?.key !== vboKey) loadVbo(vboKey); }, [vboKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const vboRes = vboKey && vbo?.key === vboKey ? vbo.res : null;
+  // A Value goal that no longer qualifies (or lost its Pixel / Sales-Website) goes back to Conversion.
+  useEffect(() => {
+    if (!v || v.adgroup.goal !== "VALUE" || step !== 2) return;
+    if (!vboKey || (vboRes && !vboRes.eligible)) setG({ goal: "CONVERT" });
+    else if (vboRes && !vboRes.strategies.includes(v.adgroup.deep_bid)) setG({ deep_bid: vboRes.strategies[0] });
+  }, [vboKey, vboRes]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const lifeOn = !!v && (cboOf(v) ? (v.ad_type === "SMART_PLUS" ? v.campaign.sp_budget_mode : v.campaign.budget_mode) : v.adgroup.budget_mode) === "BUDGET_MODE_TOTAL";
   useEffect(() => {
     if (lifeOn) setV((o) => (o && o.adgroup.schedule !== "SCHEDULE_START_END" ? { ...o, adgroup: { ...o.adgroup, schedule: "SCHEDULE_START_END" } } : o));
@@ -1019,8 +1042,10 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
           v.adgroup.end ? v.adgroup.end.replace("T", " ") + ":00" : null))
       : dailyBudgetError(cur, v.adgroup.budget))
     : null;
-  const goals = v ? goalOptions(v.objective, v.adgroup.landing, v.ad_type) : [];
+  const goals = v ? goalOptions(v.objective, v.adgroup.landing, v.ad_type).filter((g) => g.goal !== "VALUE" || vboRes?.eligible || v.adgroup.goal === "VALUE") : [];
   const goal = goals.find((g) => g.goal === v?.adgroup.goal) ?? goals[0];
+  const valueGoal = goal?.goal === "VALUE";
+  const valueOffered = !!v && v.objective === "SALES_WEB" && v.adgroup.landing === "WEBSITE";
   const pixel = ctx?.pixels.find((p) => p.pixel_id === v?.adgroup.pixel_id) ?? null;
   const events = pixel?.events.length
     ? pixel.events.map((e) => ({ key: e, label: CONVERSION_EVENTS.find((c) => c.key === e)?.label ?? e }))
@@ -1067,7 +1092,13 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       if (goal?.pixel && !g.pixel_id) add("g-pixel", t("Pilih Pixel."));
       if (goal?.pixel && !g.event) add("g-event", t("Pilih acara penukaran."));
       if (v.objective === "APP" && !g.app_id) add("g-app", t("Pilih aplikasi."));
-      if (g.bid === "MANUAL" && !(g.bid_price != null && g.bid_price > 0)) add("g-bid", t("Masukkan harga bida."));
+      if (valueGoal) {
+        if (g.deep_bid === "VO_MIN_ROAS" && !(g.roas_bid != null && g.roas_bid >= ROAS_MIN && g.roas_bid <= ROAS_MAX))
+          add("g-roas", t("Masukkan sasaran ROAS antara 0.01 dan 1000."));
+        const mode = cbo ? (smart ? v.campaign.sp_budget_mode : v.campaign.budget_mode) : g.budget_mode;
+        if (g.deep_bid === "VO_MIN_ROAS" && mode !== "BUDGET_MODE_DYNAMIC_DAILY_BUDGET")
+          add("g-roas", t("ROAS Minimum perlukan Bajet Harian Dinamik — tukar jenis bajet, atau pilih Nilai Tertinggi."));
+      } else if (g.bid === "MANUAL" && !(g.bid_price != null && g.bid_price > 0)) add("g-bid", t("Masukkan harga bida."));
       if (g.placement === "MANUAL" && !g.placements.length) add("g-place", t("Pilih sekurang-kurangnya satu penempatan."));
       if (!g.locations.length) add("g-region", t("Pilih sekurang-kurangnya satu wilayah."));
       if (g.price_min != null && g.price_max != null && g.price_min >= g.price_max) add("g-price", t("Harga peranti minimum mesti lebih rendah daripada maksimum."));
@@ -1531,6 +1562,20 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   </Field>
                 </div>
               )}
+              {valueOffered && v.adgroup.pixel_id && (
+                vboKey && vbo?.key === vboKey && !vbo.res && !vbo.err ? (
+                  <p className="flex items-center gap-2 text-xs text-muted-fg"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Menyemak kelayakan Nilai (ROAS)…")}</p>
+                ) : vbo?.key === vboKey && vbo.err ? (
+                  <p className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <span className="flex-1">{vbo.err}</span>
+                    <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => loadVbo(vboKey)}>{t("Cuba lagi")}</button>
+                  </p>
+                ) : vboRes?.eligible ? (
+                  <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">{t("Pixel ini layak untuk Nilai (ROAS) — pilih dalam Matlamat Pengoptimuman untuk mengoptimumkan nilai pembelian.")}</p>
+                ) : vboRes ? (
+                  <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-muted-fg">{vboRes.reason ? tx(vboRes.reason) : null}</p>
+                ) : null
+              )}
               {v.objective === "APP" && (
                 <Field label={t("Aplikasi")} req fid="g-app">
                   {ctx.apps.length ? (
@@ -1544,6 +1589,27 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
             </Card>
 
             <Card id="ag-bidding" title={t("Strategi Bida")}>
+              {valueGoal ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label={t("Strategi Bida")} req>
+                      <Seg value={v.adgroup.deep_bid} onChange={(x) => setG({ deep_bid: x })}
+                        options={VALUE_STRATEGIES.map((s) => ({ ...s, disabled: !!vboRes && !vboRes.strategies.includes(s.key) }))} />
+                    </Field>
+                    {v.adgroup.deep_bid === "VO_MIN_ROAS" && (
+                      <Field label={t("Sasaran ROAS")} req fid="g-roas" hint={t("Contoh: 2 = jualan {c} 2 bagi setiap {c} 1 belanja. Julat 0.01–1000.", { c: cur })}>
+                        <NumInput value={v.adgroup.roas_bid} onChange={(n) => setG({ roas_bid: n })} placeholder="2.00" label={t("Sasaran ROAS")} />
+                      </Field>
+                    )}
+                  </div>
+                  <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-ink">
+                    {v.adgroup.deep_bid === "VO_MIN_ROAS"
+                      ? t("ROAS Minimum: TikTok cuba kekalkan purata ROAS pada atau melebihi sasaran. Sasaran terlalu tinggi boleh menghentikan penghantaran. Perlukan Bajet Harian Dinamik.")
+                      : t("Nilai Tertinggi: TikTok membelanjakan bajet sepenuhnya untuk mendapatkan nilai pembelian paling tinggi. Tiada sasaran ROAS diperlukan.")}
+                  </p>
+                </>
+              ) : (
+              <>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label={t("Strategi Bida")} req>
                   <Seg value={v.adgroup.bid} onChange={(x) => setG({ bid: x })} options={[{ key: "AUTO", label: "Bida Automatik" }, { key: "MANUAL", label: "Bida Manual" }]} />
@@ -1559,6 +1625,8 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   <Seg value={v.adgroup.pacing} onChange={(x) => setG({ pacing: x })}
                     options={[{ key: "PACING_MODE_SMOOTH", label: "Standard" }, { key: "PACING_MODE_FAST", label: "Dipercepat", disabled: v.adgroup.bid === "AUTO" || cbo }]} />
                 </Field>
+              )}
+              </>
               )}
             </Card>
 
@@ -2010,6 +2078,8 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   ["Bajet", cbo ? `${v.campaign.budget != null ? money(cur, v.campaign.budget) : "—"} · ${t("kempen")}` : `${v.adgroup.budget != null ? money(cur, v.adgroup.budget) : "—"} · ${t("ad group")}`],
                   ["Nama Ad Group", v.adgroup.name],
                   ["Matlamat Pengoptimuman", goal ? `${t(goal.label)} (${goal.goal})` : "—"],
+                  ...(valueGoal ? [["Strategi Bida", v.adgroup.deep_bid === "VO_MIN_ROAS"
+                    ? `${t("ROAS Minimum")} · ${t("Sasaran ROAS")} ${v.adgroup.roas_bid ?? "—"}` : t("Nilai Tertinggi")]] : []),
                   ["Wilayah", v.adgroup.locations.map((id) => regions?.rows.find((r) => r.id === id)?.name ?? id).join(", ")],
                   ["Identiti", v.creative.identity_name || v.creative.identity_id],
                   ["Kreatif", t("{p} siaran · {v} video · {c} karusel", { p: v.creative.posts.length + v.creative.auth_items.length, v: v.creative.videos.length, c: v.creative.carousels.length })],

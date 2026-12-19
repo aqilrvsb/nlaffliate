@@ -286,6 +286,11 @@ export const EN_SERVER: Record<string, string> = {
   "Smart Fix tidak dapat disemak — sambungan TikTok tiada.": "Smart Fix couldn't be checked — the TikTok connection is missing.",
   "Smart Fix selesai tetapi TikTok tidak memulangkan ID video yang dibaiki — semak pustaka video akaun iklan.": "Smart Fix finished but TikTok returned no fixed video ID — check the ad account's video library.",
   "Smart Fix TikTok gagal membaiki video ini.": "TikTok Smart Fix could not fix this video.",
+  "Masukkan sasaran ROAS antara 0.01 dan 1000.": "Enter a ROAS target between 0.01 and 1000.",
+  "ROAS Minimum perlukan Bajet Harian Dinamik — tukar jenis bajet, atau pilih Nilai Tertinggi.": "Minimum ROAS needs a Dynamic Daily Budget — change the budget type, or choose Highest Value.",
+  "Pixel ini belum layak untuk Nilai (ROAS) — TikTok perlukan sekurang-kurangnya 20 pembelian yang menghantar nilai & mata wang dalam 7 hari berturut-turut.": "This Pixel doesn't qualify for Value (ROAS) yet — TikTok needs at least 20 purchases that send value & currency within 7 consecutive days.",
+  "Pilih Pixel dan acara penukaran dahulu.": "Choose a Pixel and conversion event first.",
+  "Strategi bida ini tidak tersedia untuk Pixel ini — pilih strategi lain.": "This bid strategy isn't available for this Pixel — choose another one.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */
@@ -320,6 +325,8 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   // Pustaka Video push (lib/adsVideos.ts)
   [/^Fail melebihi (\d+) MB\.$/, "File exceeds $1 MB."],
   [/^Storan (\d+) GB penuh — padam video lama dahulu\.$/, "$1 GB storage is full — delete old videos first."],
+  // Create Ad — Value (ROAS) eligibility read failed (lib/adsWizard.ts vboCheck)
+  [/^Tidak dapat menyemak kelayakan Nilai \(ROAS\) dengan TikTok: (.+)$/s, "Couldn't check Value (ROAS) eligibility with TikTok: $1"],
   [/^Maksimum (\d+) tolakan setiap tugasan \(video × akaun iklan\)\.$/, "Up to $1 pushes per task (video × ad account)."],
   [/^Smart Fix TikTok gagal membaiki video ini: (.+)$/s, "TikTok Smart Fix could not fix this video: $1"],
   [/^Smart Fix tidak dapat disemak: (.+)$/s, "Smart Fix could not be checked: $1"],

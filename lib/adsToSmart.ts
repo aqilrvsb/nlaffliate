@@ -149,14 +149,16 @@ export async function smartDraft(bid: number, adv: string, cid: string, gid?: st
   if (media.images) notes.push({ code: "images", n: media.images });
   if (!media.videos.length && !media.posts.length) notes.push({ code: "no_media" });
 
-  if (posNum(g.roas_bid)) notes.push({ code: "roas" });
   if (str(g.schedule_type) === "SCHEDULE_START_END") notes.push({ code: "schedule_end" });
 
   const landing = landingOf(objective, g);
   const goals = goalOptions(objective, landing, "SMART_PLUS");
   const goal = goals.some((x) => x.goal === str(g.optimization_goal)) ? str(g.optimization_goal) : goals[0]?.goal ?? "";
+  // Value optimization (Sales-Website) carries with its strategy and ROAS target; elsewhere a ROAS target can't.
+  const valueGoal = goal === "VALUE";
+  if (posNum(g.roas_bid) && !valueGoal) notes.push({ code: "roas" });
   // Bid: the form sends it as conversion_bid_price for an OCPM goal, bid_price otherwise — carry the same kind only
-  // (a CPC bid is not a cost per result). A target ROAS doesn't carry (the form has no value bid yet).
+  // (a CPC bid is not a cost per result).
   const ocpm = (goals.find((x) => x.goal === goal)?.billing ?? "OCPM") === "OCPM";
   const cost = ocpm
     ? posNum(g.conversion_bid_price) ? Number(g.conversion_bid_price) : null
@@ -206,7 +208,10 @@ export async function smartDraft(bid: number, adv: string, cid: string, gid?: st
       name: str(g.adgroup_name) || "Ad group", enable: true, landing,
       goal,
       pixel_id: str(g.pixel_id), event: str(g.optimization_event) || "SHOPPING", app_id: str(g.app_id), app_platform: "",
-      bid: cost != null ? "MANUAL" : "AUTO", bid_price: cost, pacing: str(g.pacing) === "PACING_MODE_FAST" ? "PACING_MODE_FAST" : "PACING_MODE_SMOOTH",
+      bid: cost != null && !valueGoal ? "MANUAL" : "AUTO", bid_price: valueGoal ? null : cost,
+      pacing: str(g.pacing) === "PACING_MODE_FAST" ? "PACING_MODE_FAST" : "PACING_MODE_SMOOTH",
+      deep_bid: valueGoal && str(g.deep_bid_type) === "VO_MIN_ROAS" ? "VO_MIN_ROAS" : "VO_HIGHEST_VALUE",
+      roas_bid: valueGoal && posNum(g.roas_bid) ? Number(g.roas_bid) : null,
       placement: manualPl ? "MANUAL" : "AUTO", placements: manualPl && pl.length ? pl : ["PLACEMENT_TIKTOK"],
       locations: strs(g.location_ids), languages: strs(g.languages), gender, ages: agesOut, spending_power: spending,
       os: os.length === 1 ? os[0] : "", network, price_min: null, price_max: null, aud_include: aud, aud_exclude: exc, interests,

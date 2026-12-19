@@ -106,9 +106,16 @@ export const LANDINGS: Record<ObjKey, { key: Landing; label: string; hint: strin
 
 /** Optimization goal options: [goal, billing_event, label, needs a Pixel]. */
 export type GoalOpt = { goal: string; billing: "OCPM" | "CPC" | "CPM" | "CPV"; label: string; pixel: boolean };
+/**
+ * Value optimization (WP-22): Sales-Website only, and only when TikTok says the Pixel + event qualifies (/tool/vbo_status/ —
+ * the page hides the option until then, and preview / commit check it again).
+ */
+export const VALUE_GOAL: GoalOpt = { goal: "VALUE", billing: "OCPM", label: "Nilai (ROAS)", pixel: true };
 export function goalOptions(obj: ObjKey, landing: Landing, adType: AdType): GoalOpt[] {
   const conv: GoalOpt = { goal: "CONVERT", billing: "OCPM", label: "Penukaran", pixel: true };
-  if (obj === "SALES_WEB" || obj === "WEB_CONV")
+  if (obj === "SALES_WEB")
+    return landing === "WEBSITE" ? [conv, VALUE_GOAL] : [{ goal: "CLICK", billing: "CPC", label: "Klik", pixel: false }];
+  if (obj === "WEB_CONV")
     return landing === "WEBSITE" ? [conv] : [{ goal: "CLICK", billing: "CPC", label: "Klik", pixel: false }];
   if (obj === "LEAD")
     return landing === "INSTANT_FORM" ? [{ goal: "LEAD_GENERATION", billing: "OCPM", label: "Prospek", pixel: false }] : [conv];
@@ -152,6 +159,15 @@ export const CONVERSION_EVENTS: { key: string; label: string }[] = [
 ];
 
 export type BidStrategy = "AUTO" | "MANUAL";
+/** Value optimization bid strategies (deep_bid_type). Highest Value needs no target; Minimum ROAS needs roas_bid. */
+export type ValueStrategy = "VO_HIGHEST_VALUE" | "VO_MIN_ROAS";
+export const VALUE_STRATEGIES: { key: ValueStrategy; label: string }[] = [
+  { key: "VO_HIGHEST_VALUE", label: "Nilai Tertinggi" },
+  { key: "VO_MIN_ROAS", label: "ROAS Minimum" },
+];
+export const ROAS_MIN = 0.01, ROAS_MAX = 1000;
+/** TikTok's answer for one Pixel + event (+ Smart+/Manual, CBO). reason: why not (BM, shown as is). */
+export type VboCheck = { eligible: boolean; strategies: ValueStrategy[]; reason: string | null };
 export type Pacing = "PACING_MODE_SMOOTH" | "PACING_MODE_FAST";
 export type PlacementMode = "AUTO" | "MANUAL";
 export const PLACEMENTS: { key: string; label: string }[] = [
@@ -335,6 +351,8 @@ export type WizValue = {
     name: string; enable: boolean;
     landing: Landing; goal: string; pixel_id: string; event: string; app_id: string; app_platform: string;
     bid: BidStrategy; bid_price: number | null; pacing: Pacing;
+    /** goal VALUE only: the value bid strategy and (Minimum ROAS) the ROAS target. */
+    deep_bid: ValueStrategy; roas_bid: number | null;
     placement: PlacementMode; placements: string[];
     locations: string[]; languages: string[]; gender: string; ages: string[]; spending_power: "ALL" | "HIGH";
     os: string; network: string[]; price_min: number | null; price_max: number | null;

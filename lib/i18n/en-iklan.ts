@@ -2174,4 +2174,13 @@ export const EN_IKLAN: Record<string, string> = {
   "Jenis tindakan": "Action",
   "Jenis iklan": "Ad type",
   "ID video": "Video ID",
+  "Nilai (ROAS)": "Value (ROAS)",
+  "Nilai Tertinggi": "Highest Value",
+  "ROAS Minimum": "Minimum ROAS",
+  "Strategi bida": "Bid strategy",
+  "Contoh: 2 = jualan {c} 2 bagi setiap {c} 1 belanja. Julat 0.01–1000.": "Example: 2 = {c} 2 in sales for every {c} 1 spent. Range 0.01–1000.",
+  "ROAS Minimum: TikTok cuba kekalkan purata ROAS pada atau melebihi sasaran. Sasaran terlalu tinggi boleh menghentikan penghantaran. Perlukan Bajet Harian Dinamik.": "Minimum ROAS: TikTok tries to keep the average ROAS at or above the target. A target set too high can stop delivery. Needs a Dynamic Daily Budget.",
+  "Nilai Tertinggi: TikTok membelanjakan bajet sepenuhnya untuk mendapatkan nilai pembelian paling tinggi. Tiada sasaran ROAS diperlukan.": "Highest Value: TikTok spends the full budget to get the highest purchase value. No ROAS target needed.",
+  "Menyemak kelayakan Nilai (ROAS)…": "Checking Value (ROAS) eligibility…",
+  "Pixel ini layak untuk Nilai (ROAS) — pilih dalam Matlamat Pengoptimuman untuk mengoptimumkan nilai pembelian.": "This Pixel qualifies for Value (ROAS) — choose it under Optimization Goal to optimize for purchase value.",
 };

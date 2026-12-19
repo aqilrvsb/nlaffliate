@@ -104,7 +104,10 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
   const [dialog, setDialog] = useState<null | { kind: "import" } | { kind: "smart" } | { kind: "dry"; rule: RuleRow } | { kind: "export"; rule: RuleRow }>(null);
   const refresh = () => { setK((x) => x + 1); setPicked(new Set()); };
 
-  const all = data?.rules ?? [];
+  // A deleted rule leaves the list at once, so its Padam cannot be clicked again while the list refetches.
+  const [gone, setGone] = useState<Set<number>>(new Set());
+  useEffect(() => { setGone(new Set()); }, [data]);
+  const all = (data?.rules ?? []).filter((r) => !gone.has(r.id));
   const rows = all.filter((r) =>
     (!f.scope || r.scope === f.scope) && (!f.status || (f.status === "on" ? r.enabled : !r.enabled)) &&
     (!f.runs || (f.runs === "hit" ? daysAgo(r.last_triggered_at) <= 7 : daysAgo(r.last_triggered_at) > 7)) &&
@@ -155,7 +158,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
     let okN = 0, bad = 0;
     for (const r of sel) {
       try {
-        if (kind === "delete") await post({ op: "delete", id: r.id });
+        if (kind === "delete") { await post({ op: "delete", id: r.id }); setGone((g) => new Set(g).add(r.id)); }
         else if (r.enabled !== (kind === "on")) {
           if (kind === "on" && !r.targets?.advertiser_ids?.length) { bad++; continue; }
           await post({ op: "toggle", id: r.id, enabled: kind === "on" });
@@ -190,6 +193,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
     setBusy(r.id);
     try {
       await post({ op: "delete", id: r.id });
+      setGone((g) => new Set(g).add(r.id));
       toast(t("Peraturan dipadam"));
       refresh();
     } catch (e: any) {

@@ -325,7 +325,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
         <p className="min-w-[200px] flex-1 text-sm text-muted-fg">{t("Peraturan menyemak kempen, produk, kreatif dan bilik LIVE GMV Max mengikut jadual, kemudian bertindak apabila syarat dipenuhi.")}</p>
         <button type="button" className="btn-ghost" onClick={() => setDialog({ kind: "smart" })}><Sparkles className="h-4 w-4" aria-hidden="true" />{t("Jana Pintar")}</button>
         <button type="button" className="btn-ghost" onClick={() => setDialog({ kind: "import" })}><Upload className="h-4 w-4" aria-hidden="true" />{t("Import")}</button>
-        <button type="button" className="btn" onClick={() => nav({ edit: "new" })}><Plus className="h-4 w-4" aria-hidden="true" />{t("Cipta peraturan")}</button>
+        <button type="button" className="btn" onClick={() => { dropPrefill(); nav({ edit: "new" }); }}><Plus className="h-4 w-4" aria-hidden="true" />{t("Cipta peraturan")}</button>
       </div>
       <ModeBanners mode={d.mode} write={d.write_mode} gmv={d.gmv_enabled} goTab={goTab} />
       {pendingTotal > 0 && (

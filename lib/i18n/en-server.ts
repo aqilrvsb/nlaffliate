@@ -257,6 +257,8 @@ export const EN_SERVER: Record<string, string> = {
   "Nama terlalu panjang.": "The name is too long.",
   "Masa jadual tidak sah (mungkin sudah lepas) — pilih masa baharu.": "The schedule time isn't valid (it may have passed) — pick a new time.",
   "TikTok tidak lagi menerima tetapan ini untuk jenis kempen ini — cipta semula sebagai Smart+.": "TikTok no longer accepts this setting for this campaign type — recreate it as Smart+.",
+  "Produk atau video ini tidak aktif atau tiada stok — pilih produk atau video lain.": "This product or video isn't active or is out of stock — pick another product or video.",
+  "Bajet atau bida sudah diubah terlalu kerap hari ini — cuba lagi esok.": "The budget or bid has been changed too many times today — try again tomorrow.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */
@@ -277,6 +279,7 @@ const ADS_STEP_LABELS: [string, string][] = [
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   // Salin Iklan pre-send check (lib/adsCopy.ts preSendChecks) — "<account> · <this>"
+  [/^Kebenaran Spark siaran (\d+) tamat pada ([\d/]+) \(kurang 3 hari lagi\) — iklan salinan akan berhenti selepas itu; minta kod kebenaran baharu lebih awal\.$/, "The Spark authorization for post $1 ends on $2 (less than 3 days away) — the copied ads will stop after that; ask for a new authorization code early."],
   [/^Kebenaran Spark siaran (\d+) tamat pada ([\d/]+) — minta kod kebenaran baharu daripada pemilik video \(Aset → Spark Ads\)\.$/, "The Spark authorization for post $1 ended on $2 — ask the video owner for a new authorization code (Assets → Spark Ads)."],
   // Salin Iklan (lib/adsCopy.ts) — "<account> · <campaign> · <message>"; each part translates on its own
   [/^Bajet ad group "(.+)" \(([A-Z]{3} [\d.]+)\) melebihi bajet kempen \(([A-Z]{3} [\d.]+)\) — TikTok menghadkan belanja kepada bajet kempen; penghantaran boleh terjejas\.$/, 'Ad group "$1" budget ($2) is above the campaign budget ($3) — TikTok caps spend at the campaign budget; delivery may suffer.'],

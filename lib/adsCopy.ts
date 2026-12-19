@@ -748,6 +748,7 @@ const ACC_REVIEW = /PENDING|WAIT|UNAUDIT|AUDIT/;
 const ACC_REVIEW_MSG = "Akaun iklan ini masih dalam semakan TikTok — salinan ke akaun ini akan gagal sehingga diluluskan.";
 const ACC_OFF_MSG = "Akaun iklan ini tidak aktif di TikTok (disekat atau ditolak) — salinan ke akaun ini akan gagal.";
 const SPARK_LOOKUPS = 12;
+const SPARK_SOON_MS = 3 * 86_400_000;
 
 /**
  * Before sending (WP-19), live accounts only: target accounts TikTok has not approved (or has blocked), and Spark
@@ -775,12 +776,16 @@ async function preSendChecks(bid: number, advs: { id: string; name: string }[], 
       try {
         const post = (await sparkPosts(bid, a.id, id, 1)).posts.find((p) => p.item_id === id);
         if (!post?.auth_end) continue; // not authorized there: the identity check already says so
+        // A plain "YYYY-MM-DD HH:MM:SS" is read as UTC: if TikTok means MYT the real end is 8 h earlier, so this never
+        // warns too early (only up to 8 h late).
         const s = post.auth_end;
         const end = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? `${s.replace(" ", "T")}Z` : s);
-        if (Number.isFinite(end) && end < Date.now()) {
-          const dmy = new Date(end + 8 * 3600_000).toISOString().slice(0, 10).split("-").reverse().join("/");
+        if (!Number.isFinite(end)) continue;
+        const dmy = new Date(end + 8 * 3600_000).toISOString().slice(0, 10).split("-").reverse().join("/");
+        if (end < Date.now())
           out.push(`${a.name} · Kebenaran Spark siaran ${id} tamat pada ${dmy} — minta kod kebenaran baharu daripada pemilik video (Aset → Spark Ads).`);
-        }
+        else if (end - Date.now() < SPARK_SOON_MS)
+          out.push(`${a.name} · Kebenaran Spark siaran ${id} tamat pada ${dmy} (kurang 3 hari lagi) — iklan salinan akan berhenti selepas itu; minta kod kebenaran baharu lebih awal.`);
       } catch { /* skipped */ }
     }
   }

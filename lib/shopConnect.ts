@@ -59,6 +59,8 @@ export async function attachShop(bid: number, t: SealedToken, shops: ClaimShop[]
       bid, t.access_token_enc, t.refresh_token_enc, t.access_expires_at, t.refresh_expires_at,
       t.open_id, t.seller_name, t.seller_region, t.granted_scopes, t.app_key
     );
+  // WP-02: a fresh Shop token closes the brand's open lost-access incidents for TikTok Shop.
+  await import("@/lib/accessAlerts").then((m) => m.accessRestored(bid, "shop", ["token", "scope"])).catch(() => null);
   const pick = defaultShop(shops);
   for (const s of shops) {
     await db

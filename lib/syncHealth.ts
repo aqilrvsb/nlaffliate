@@ -104,6 +104,18 @@ export async function recordSync(
          RETURNING consec_fails`
       )
       .get<{ consec_fails: number }>(bid, source, job, ok, ok, ok, partial, c?.kind ?? null, c?.code ?? null, msg);
+    // WP-02: tell the brand (bell + webhook) when TikTok refuses the token or a permission — by TikTok's code
+    // only, never by guessing from the text. A run that worked closes the connection-level incident.
+    const codes = r.codes ?? [];
+    const tokenCode = codes.find((x) => TOKEN_CODES.has(x));
+    const scopeCode = codes.find((x) => SCOPE_CODES.has(x));
+    if (!ok && (tokenCode || scopeCode)) {
+      const { accessLost } = await import("@/lib/accessAlerts");
+      await accessLost(bid, source, tokenCode ? "token" : "scope", { code: tokenCode ?? scopeCode, detail: msg });
+    } else if (ok && !tokenCode && !scopeCode) {
+      const { accessRestored } = await import("@/lib/accessAlerts");
+      await accessRestored(bid, source, ["token", "scope"], [""]);
+    }
     if (!ok) {
       await db
         .prepare("INSERT INTO sync_failures (brand_user_id, source, job, kind, code, message) VALUES (?, ?, ?, ?, ?, ?)")
@@ -176,7 +188,12 @@ export async function evaluateAlerts(scope: "full" | "live", onAir: number[] = [
         .all<{ source: HealthSource; bid: number; token_issue: string | null; last_ok: string | null }>();
       for (const c of conns) {
         const bid = Number(c.bid);
-        if (c.token_issue) await openAlert(bid, c.source, "full", "token", c.token_issue);
+        if (c.token_issue) {
+          await openAlert(bid, c.source, "full", "token", c.token_issue);
+          // WP-02: a revoked / expired / missing token is a brand incident too (announced once).
+          const { accessLost } = await import("@/lib/accessAlerts");
+          await accessLost(bid, c.source, "token", { detail: c.token_issue });
+        }
         else await closeAlert(bid, c.source, "full", "token");
         const age = c.last_ok ? (Date.now() - new Date(c.last_ok).getTime()) / 60_000 : Infinity;
         // A connection waiting for a reconnect is the token alert, not a second "stale" one.

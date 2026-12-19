@@ -89,6 +89,8 @@ export async function GET(req: Request) {
   // Lists ad accounts + GMV Max stores and records TikTok's real answer
   // (count + request_id, or the error) so Sambungan never hides an API error.
   // …and links every ad account whose GMV Max store is the brand's Seller Center shop.
+  // WP-02: a fresh token closes the brand's open lost-access incidents for GMV Max.
+  await import("@/lib/accessAlerts").then((m) => m.accessRestored(bid, "gmvmax", ["token", "scope", "account"])).catch(() => null);
   const r = await relinkAdAccounts(bid, token, advIds).catch(() => null);
   if (r && r.linked > 0) await syncBrand(bid).catch(() => null);
   return back("connected=1");

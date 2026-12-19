@@ -46,6 +46,7 @@ export const RULE_LABEL_KEY = "nl.iklan.rulelabel";
 type RuleRow = TtRuleInput & {
   id: number; enabled: boolean; created_name: string | null; created_at: string; last_triggered_at: string | null; note: string | null;
   exec7: number; pending: number;
+  auto_off_reason?: string | null; auto_off_at?: string | null;
 };
 type Label = { id: number; name: string; advertiser_ids: string[] };
 type ListResp = { rules: RuleRow[]; accounts: Account[]; labels?: Label[]; demo: boolean; mode: Mode; write_mode: WriteMode };
@@ -330,6 +331,13 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                       {r.pending > 0 && <span className="chip ml-1 bg-amber-100 text-amber-900">{t("{n} menunggu", { n: r.pending })}</span>}
                       <p className="mt-0.5 line-clamp-2 text-xs text-muted-fg">{ttRuleSummary(r, t)}</p>
                       {r.note && <p className="mt-0.5 text-xs text-amber-800">{t(r.note)}</p>}
+                      {!r.enabled && r.auto_off_reason && (
+                        <p className="mt-0.5 text-xs font-semibold text-red-700">
+                          {r.auto_off_reason === "disconnect"
+                            ? t("Dimatikan automatik {at} — TikTok diputuskan. Sambung semula, kemudian hidupkan semula.", { at: r.auto_off_at ?? "" })
+                            : t("Dimatikan automatik {at} — akses TikTok terputus. Sambung semula, kemudian hidupkan semula.", { at: r.auto_off_at ?? "" })}
+                        </p>
+                      )}
                     </td>
                     <td className="px-3 py-3">{t(TT_SCOPE_LABEL[r.scope])}</td>
                     <td className="max-w-[180px] px-3 py-3 text-xs">

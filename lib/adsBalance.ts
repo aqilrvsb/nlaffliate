@@ -1,6 +1,6 @@
 import db from "@/lib/db";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
-import { decryptToken, ttFetch } from "@/lib/tiktokAds";
+import { TikTokError, decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { getConn, smartAccounts } from "@/lib/adsSmart";
 import { demoBalance } from "@/lib/adsControl";
@@ -133,17 +133,27 @@ export async function saveBalanceAlert(bid: number, by: number, adv: string, v: 
 
 type Read = { balance: number | null; currency: string | null; source: BalSource; pool_id: string | null; pool_name: string | null; error: string | null };
 
+/** A TikTok failure as text the brand can act on: TikTok's message + code + request_id (never a token). */
+const why = (e: any) => {
+  const m = String(e?.message || e).replace(/\s+/g, " ").slice(0, 140);
+  return e instanceof TikTokError ? `${m} (kod ${e.code}${e.requestId ? `, request_id ${e.requestId}` : ""})` : m;
+};
+const listOf = (d: any): any[] => d?.advertiser_account_list ?? d?.list ?? [];
+
 /** TikTok readings for these accounts (read only). */
 async function readLive(token: string, advs: string[], avg: Map<string, number>): Promise<Map<string, Read>> {
   const out = new Map<string, Read>();
+  const owner = new Map<string, string>();
   for (let i = 0; i < advs.length; i += 100) {
     const part = advs.slice(i, i + 100);
     try {
-      const d = await ttFetch("/advertiser/info/", { token, query: { advertiser_ids: part, fields: ["advertiser_id", "balance", "currency", "status"] } });
-      for (const a of d?.list ?? [])
+      const d = await ttFetch("/advertiser/info/", { token, query: { advertiser_ids: part, fields: ["advertiser_id", "balance", "currency", "status", "owner_bc_id"] } });
+      for (const a of d?.list ?? []) {
         out.set(String(a.advertiser_id), { balance: num(a.balance), currency: a.currency ? String(a.currency) : null, source: "account", pool_id: null, pool_name: null, error: null });
+        if (a.owner_bc_id) owner.set(String(a.advertiser_id), String(a.owner_bc_id));
+      }
     } catch (e: any) {
-      for (const a of part) out.set(a, { balance: null, currency: null, source: "account", pool_id: null, pool_name: null, error: String(e?.message || e).slice(0, 160) });
+      for (const a of part) out.set(a, { balance: null, currency: null, source: "account", pool_id: null, pool_name: null, error: why(e) });
     }
     for (const a of part)
       if (!out.has(a)) out.set(a, { balance: null, currency: null, source: "account", pool_id: null, pool_name: null, error: "TikTok tidak memulangkan akaun ini — semak akses." });
@@ -152,50 +162,99 @@ async function readLive(token: string, advs: string[], avg: Map<string, number>)
   const pool = new Set(advs.filter((a) => out.get(a)?.balance === 0 && (avg.get(a) ?? 0) > 0));
   if (!pool.size) return out;
   const found = new Set<string>();
+  const reason = new Map<string, string>();
+
+  // The BCs this token can see (names); a failure here is reported, not swallowed.
+  let bcs: { id: string; name: string }[] = [];
+  let bcErr: string | null = null;
   try {
-    const bcs = ((await ttFetch("/bc/get/", { token, query: { page_size: 50 } }))?.list ?? [])
+    bcs = ((await ttFetch("/bc/get/", { token, query: { page_size: 50 } }))?.list ?? [])
       .map((x: any) => ({ id: String(x?.bc_info?.bc_id ?? x?.bc_id ?? ""), name: String(x?.bc_info?.name ?? x?.name ?? "") }))
-      .filter((x: { id: string }) => x.id)
-      .slice(0, 5);
-    for (const bc of bcs) {
-      const rows: any[] = [];
-      for (let page = 1; page <= 3; page++) {
-        const d = await ttFetch("/advertiser/balance/get/", { token, query: { bc_id: bc.id, page, page_size: 100 } }).catch(() => null);
-        rows.push(...(d?.advertiser_account_list ?? d?.list ?? []));
-        if (!d || Number(d?.page_info?.total_page ?? 1) <= page) break;
+      .filter((x: { id: string }) => x.id);
+  } catch (e: any) {
+    bcErr = why(e);
+  }
+  // The owning BC of each pooled account first (advertiser/info owner_bc_id), then the other visible BCs.
+  const ids = [...new Set([...[...pool].map((a) => owner.get(a)).filter((x): x is string => !!x), ...bcs.map((b) => b.id)])].slice(0, 5);
+
+  for (const bcId of ids) {
+    if ([...pool].every((a) => found.has(a))) break;
+    const name = bcs.find((b) => b.id === bcId)?.name || bcId;
+    // TikTok: page_size 1..50.
+    const rows: any[] = [];
+    let listErr: string | null = null;
+    for (let page = 1; page <= 3; page++) {
+      try {
+        const d = await ttFetch("/advertiser/balance/get/", { token, query: { bc_id: bcId, page, page_size: 50 } });
+        rows.push(...listOf(d));
+        if (Number(d?.page_info?.total_page ?? 1) <= page) break;
+      } catch (e: any) {
+        listErr = why(e);
+        break;
       }
-      const inPool: string[] = [];
-      for (const x of rows) {
-        const id = String(x?.advertiser_id ?? "");
-        if (!pool.has(id) || found.has(id)) continue;
-        const cur = x?.currency ? String(x.currency) : out.get(id)?.currency ?? null;
-        const remaining = num(x?.budget_remaining);
-        const own = num(x?.valid_account_balance) ?? num(x?.account_balance);
-        if (remaining != null && x?.budget_mode && !/UNLIMIT/i.test(String(x.budget_mode))) {
-          out.set(id, { balance: remaining, currency: cur, source: "bc_budget", pool_id: bc.id, pool_name: bc.name || bc.id, error: null });
-          found.add(id);
-        } else if (own != null && own > 0) {
-          out.set(id, { balance: own, currency: cur, source: "account", pool_id: null, pool_name: null, error: null });
-          found.add(id);
-        } else inPool.push(id);
+    }
+    if (listErr) {
+      for (const a of pool) if (!found.has(a) && (owner.get(a) === bcId || !owner.get(a)))
+        reason.set(a, `Baki akaun dalam Business Center ${name} tidak dapat dibaca: ${listErr}`);
+      continue;
+    }
+    const inPool: string[] = [];
+    for (const x of rows) {
+      const id = String(x?.advertiser_id ?? "");
+      if (!pool.has(id) || found.has(id)) continue;
+      const cur = x?.currency ? String(x.currency) : out.get(id)?.currency ?? null;
+      const mode = String(x?.budget_mode ?? "");
+      if (mode && !/UNLIMIT/i.test(mode)) {
+        // budget_remaining comes only on request, one account per call (TikTok: page_size 1 with `fields`).
+        try {
+          const d = await ttFetch("/advertiser/balance/get/", {
+            token, query: { bc_id: bcId, page: 1, page_size: 1, fields: ["budget_remaining"], filtering: { keyword: id } },
+          });
+          const y = listOf(d).find((z: any) => String(z?.advertiser_id) === id);
+          const rem = num(y?.budget_remaining);
+          if (rem != null) {
+            out.set(id, { balance: rem, currency: cur, source: "bc_budget", pool_id: bcId, pool_name: name, error: null });
+            found.add(id);
+            continue;
+          }
+        } catch (e: any) {
+          reason.set(id, `Bajet Business Center tidak dapat dibaca: ${why(e)}`);
+        }
       }
-      if (inPool.length) {
-        const b = await ttFetch("/bc/balance/get/", { token, query: { bc_id: bc.id } }).catch(() => null);
-        const bal = b ? num(b?.valid_account_balance) ?? num(b?.account_balance) ?? num(b?.cash_balance) : null;
+      const own = num(x?.valid_account_balance) ?? num(x?.account_balance);
+      if (own != null && own > 0) {
+        out.set(id, { balance: own, currency: cur, source: "account", pool_id: null, pool_name: null, error: null });
+        found.add(id);
+      } else inPool.push(id);
+    }
+    if (inPool.length) {
+      try {
+        const b = await ttFetch("/bc/balance/get/", { token, query: { bc_id: bcId } });
+        const bal = num(b?.valid_account_balance) ?? num(b?.account_balance) ?? num(b?.cash_balance);
         for (const id of inPool) {
           out.set(id, {
-            balance: bal, currency: b?.currency ? String(b.currency) : out.get(id)?.currency ?? null, source: "bc_pool", pool_id: bc.id, pool_name: bc.name || bc.id,
-            error: bal == null ? "Baki Business Center tidak dapat dibaca — perlukan akses kewangan BC." : null,
+            balance: bal, currency: b?.currency ? String(b.currency) : out.get(id)?.currency ?? null, source: "bc_pool", pool_id: bcId, pool_name: name,
+            error: bal == null ? "Baki Business Center tidak dapat dibaca." : null,
           });
           found.add(id);
         }
+      } catch (e: any) {
+        const msg = /finance/i.test(String(e?.message || ""))
+          ? `Pengguna yang menyambung TikTok tiada peranan kewangan dalam Business Center ${name} — minta Admin BC beri peranan Finance Manager atau Finance Analyst, kemudian semak semula.`
+          : `Baki Business Center ${name} tidak dapat dibaca: ${why(e)}`;
+        for (const id of inPool) reason.set(id, msg);
       }
     }
-  } catch {
-    /* no BC access: handled below */
   }
   for (const id of pool)
-    if (!found.has(id)) out.set(id, { ...out.get(id)!, balance: null, error: "Akaun ini dibiayai Business Center — baki tidak dapat dibaca." });
+    if (!found.has(id))
+      out.set(id, {
+        ...out.get(id)!, balance: null,
+        error: reason.get(id)
+          ?? (bcErr ? `Akaun ini dibiayai Business Center — senarai Business Center tidak dapat dibaca: ${bcErr}`
+            : ids.length ? "Akaun ini dibiayai Business Center tetapi tiada dalam senarai baki Business Center yang boleh dibaca."
+              : "Akaun ini dibiayai Business Center — tiada Business Center yang boleh dibaca dengan sambungan ini."),
+      });
   return out;
 }
 

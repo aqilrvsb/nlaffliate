@@ -191,6 +191,7 @@ export async function GET(req: Request) {
   const rows = await db
     .prepare(
       `SELECT ${RULE_COLS},
+              r.auto_off_reason, to_char(r.auto_off_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS auto_off_at,
               (SELECT COUNT(*)::int FROM ads_rule_executions e WHERE e.rule_id = r.id AND e.executed_at > now() - interval '7 days'
                  AND e.result IN ('success', 'failed', 'partial')) AS exec7,
               (SELECT COUNT(*)::int FROM ads_rule_executions e WHERE e.rule_id = r.id AND e.result = 'pending_approval') AS pending
@@ -247,8 +248,10 @@ export async function POST(req: Request) {
         const bad = await checkTargets(bid, r);
         if (bad) return fail(bad);
       }
-      await db.prepare(`UPDATE ads_rules SET enabled = ?, next_run_at = CASE WHEN ? THEN now() ELSE NULL END, runner_until = NULL, updated_at = now() WHERE id = ? AND brand_user_id = ?`)
-        .run(on, on, r.id, bid);
+      await db.prepare(`UPDATE ads_rules SET enabled = ?, next_run_at = CASE WHEN ? THEN now() ELSE NULL END, runner_until = NULL, updated_at = now(),
+                                auto_off_reason = CASE WHEN ? THEN NULL ELSE auto_off_reason END, auto_off_at = CASE WHEN ? THEN NULL ELSE auto_off_at END
+                          WHERE id = ? AND brand_user_id = ?`)
+        .run(on, on, on, on, r.id, bid);
       return ok({ id: r.id, enabled: on });
     }
 

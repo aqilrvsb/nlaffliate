@@ -334,6 +334,11 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Tiada kadar tukaran untuk ([A-Z]{3}) — tetapkan di Profil → Tukaran Mata Wang\.$/, "No exchange rate for $1 — set it in Profile → Currency Exchange."],
   [/^Had baki mesti antara RM0\.01 dan RM([\d,.]+)\.$/, "The balance floor must be between RM0.01 and RM$1."],
   [/^Had hari mesti antara 0\.1 dan ([\d.]+) hari\.$/, "The days floor must be between 0.1 and $1 days."],
+  [/^Baki akaun dalam Business Center (.+?) tidak dapat dibaca: (.+)$/, "Ad account balances in Business Center $1 can't be read: $2"],
+  [/^Bajet Business Center tidak dapat dibaca: (.+)$/, "The Business Center budget can't be read: $1"],
+  [/^Pengguna yang menyambung TikTok tiada peranan kewangan dalam Business Center (.+?) — minta Admin BC beri peranan Finance Manager atau Finance Analyst, kemudian semak semula\.$/, "The TikTok user who connected has no finance role in Business Center $1 — ask a BC Admin to grant Finance Manager or Finance Analyst, then check again."],
+  [/^Baki Business Center (.+?) tidak dapat dibaca: (.+)$/, "Business Center $1 balance can't be read: $2"],
+  [/^Akaun ini dibiayai Business Center — senarai Business Center tidak dapat dibaca: (.+)$/, "This account is funded by a Business Center — the Business Center list can't be read: $1"],
   // Lib shopJoin reason with amounts
   [/^Bajet harian kempen habis \(RM([\d.,]+) \/ RM([\d.,]+)\)$/, "Campaign daily budget used up (RM$1 / RM$2)"],
   // Generic TikTok answer + our "(kod N, request_id …)" suffix

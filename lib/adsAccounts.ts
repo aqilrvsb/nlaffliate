@@ -37,9 +37,11 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
   const errors: string[] = [];
   let advertisers: { advertiser_id: string; advertiser_name: string }[] = [];
   let info: string;
+  let listed = false;
   try {
     const r = await listAdvertisers(token);
     advertisers = r.list;
+    listed = true;
     info = `advertiser/get: ${r.list.length} akaun iklan${r.requestId ? ` (request_id ${r.requestId})` : ""}`;
   } catch (e: any) {
     errors.push(`TikTok menolak senarai akaun iklan: ${why(e)}`);
@@ -122,6 +124,27 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
       .run(bid, p.adv, p.advName, p.store, p.storeName, p.ok, selected, m?.timezone ?? null, cur, status);
   }
   if (advertisers.length) info += ` · ${stores} kedai GMV Max · ${linked} dipadankan dengan kedai anda`;
+
+  // WP-02: a counted ad account (GMV Max or TTAM) missing from TikTok's authorised list has lost access.
+  // Flag it (history stays counted) and tell the brand once; an account that comes back is cleared.
+  // Only when the list itself was read (a failed listing proves nothing).
+  if (listed) {
+    const ids = advertisers.map((a) => a.advertiser_id);
+    const lost = await db
+      .prepare(
+        `UPDATE tiktok_ads_links SET access_lost_at = now()
+          WHERE brand_user_id = ? AND access_lost_at IS NULL AND (selected OR ttam_linked) AND NOT (advertiser_id = ANY(?::text[]))
+          RETURNING advertiser_id, advertiser_name`
+      )
+      .all<{ advertiser_id: string; advertiser_name: string | null }>(bid, ids);
+    await db
+      .prepare("UPDATE tiktok_ads_links SET access_lost_at = NULL WHERE brand_user_id = ? AND access_lost_at IS NOT NULL AND advertiser_id = ANY(?::text[])")
+      .run(bid, ids);
+    const { accessRestored, accountsLost } = await import("@/lib/accessAlerts");
+    await accessRestored(bid, "gmvmax", ["account"], ids);
+    const uniq = new Map(lost.map((l) => [l.advertiser_id, { id: l.advertiser_id, name: l.advertiser_name }]));
+    if (uniq.size) await accountsLost(bid, [...uniq.values()]);
+  }
 
   const error = errors.length ? [...new Set(errors)].join(" · ").slice(0, 500) : null;
   await db

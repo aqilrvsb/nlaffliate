@@ -306,6 +306,16 @@ export async function runWrite(w: WriteInput): Promise<WriteResult> {
     await unlockAdvertiser(w.advertiserId);
   }
   const id = await audit(w, "live", status, { code, message, requestId });
+  // WP-02 (best-effort, after the audit): 40102 / 40104 / 40105 = the token; 40001 = no permission on this account.
+  if (status === "error" && code != null && (code === 40001 || code === 40102 || code === 40104 || code === 40105)) {
+    const { accessLost } = await import("@/lib/accessAlerts");
+    await accessLost(w.bid, "gmvmax", code === 40001 ? "scope" : "token",
+      code === 40001 ? { subject: w.advertiserId, code, detail: `${w.path}: ${message ?? ""}` } : { code, detail: `${w.path}: ${message ?? ""}` });
+  } else if (status === "ok") {
+    const { accessRestored } = await import("@/lib/accessAlerts");
+    await accessRestored(w.bid, "gmvmax", ["token"], [""]);
+    await accessRestored(w.bid, "gmvmax", ["scope"], [w.advertiserId]);
+  }
   let verified: unknown = null;
   if (status === "ok" && w.verify) {
     await sleep(1500);

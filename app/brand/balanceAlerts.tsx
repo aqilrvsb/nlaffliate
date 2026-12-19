@@ -87,9 +87,11 @@ export function BalanceAlerts() {
     setBusy("*");
     try {
       const d = await post({ op: "check" });
+      const n = Number(d.checked ?? 0), a = Number(d.alerts ?? 0);
+      const checked = n === 1 ? t("1 akaun disemak") : t("{n} akaun disemak", { n });
+      const sent = a === 1 ? t("1 amaran dihantar ke loceng") : t("{a} amaran dihantar ke loceng", { a });
       if (!d.fresh) toast(t("Baru sahaja disemak — cuba lagi dalam seminit."));
-      else if (d.alerts) toast(t("{n} akaun disemak · {a} amaran dihantar ke loceng.", { n: d.checked ?? 0, a: d.alerts }));
-      else toast(t("{n} akaun disemak.", { n: d.checked ?? 0 }));
+      else toast(a ? `${checked} · ${sent}.` : `${checked}.`);
       await reload();
     } catch (e: any) {
       toast(e?.message || t("Gagal menyemak baki."), "error");
@@ -115,6 +117,70 @@ export function BalanceAlerts() {
     if (r.low_now)
       return <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900"><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Bawah had")}</span>;
     return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Cukup")}</span>;
+  };
+
+  const controls = (r: BalRow) => {
+    const d = draftOf(r);
+    const rowBusy = busy === r.advertiser_id;
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Toggle on={r.enabled} disabled={busy !== null} label={t("Amaran baki untuk {a}", { a: r.advertiser_name || r.advertiser_id })}
+          onChange={(v) => save(r, v)} />
+        <span className="text-xs text-muted-fg">{t("bawah")}</span>
+        <input type="number" inputMode="decimal" aria-label={t("Had")} value={d.threshold}
+          min={d.mode === "rm" ? 0.01 : 0.1} max={d.mode === "rm" ? lim.rmMax : lim.daysMax} step={d.mode === "rm" ? 1 : 0.5}
+          onChange={(e) => setDrafts((x) => ({ ...x, [r.advertiser_id]: { ...d, threshold: e.target.value } }))}
+          className="w-24 rounded-lg border border-line bg-white px-2 py-1 text-right text-sm tabular-nums" />
+        <select aria-label={t("Unit had")} value={d.mode}
+          onChange={(e) => {
+            const mode = e.target.value === "days" ? "days" : "rm";
+            // Switching unit with the old default still in the box → the new unit's default.
+            const was = Number(d.threshold);
+            const threshold = mode === "days" && was === lim.defaultRm ? String(lim.defaultDays)
+              : mode === "rm" && was === lim.defaultDays ? String(lim.defaultRm) : d.threshold;
+            setDrafts((x) => ({ ...x, [r.advertiser_id]: { mode, threshold } }));
+          }}
+          className="rounded-lg border border-line bg-white px-2 py-1 text-sm">
+          <option value="rm">{t("RM")}</option>
+          <option value="days">{t("hari belanja")}</option>
+        </select>
+        {dirty(r) && (
+          <button type="button" onClick={() => save(r, r.enabled)} disabled={busy !== null}
+            className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50">
+            {rowBusy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}{t("Simpan")}
+          </button>
+        )}
+        {r.enabled && r.alerted_at && (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-fg" title={t("Amaran terakhir {at} (MYT)", { at: r.alerted_at })}>
+            <BellRing className="h-3 w-3" aria-hidden="true" />{r.alerted_at.slice(11, 16)}
+          </span>
+        )}
+      </div>
+    );
+  };
+  const balance = (r: BalRow) => (
+    <>
+      <p className="font-semibold text-ink">{r.balance_rm == null ? "—" : fmtRM(r.balance_rm)}</p>
+      {r.balance != null && r.currency && r.currency !== "MYR" && <p className="text-xs text-muted-fg">{r.currency} {fmtNum(r.balance, 2)}</p>}
+    </>
+  );
+  const avgText = (r: BalRow) => (r.avg7_rm > 0 ? t("{rm}/hari", { rm: fmtRM(r.avg7_rm) }) : <span className="text-muted-fg">{t("Tiada belanja")}</span>);
+  const daysText = (r: BalRow) => (r.days_left == null ? "—" : t("{d} hari", { d: fmtNum(r.days_left, 1) }));
+  const billLink = (r: BalRow) => (data?.demo ? null : (
+    <a href={r.billing_url} target="_blank" rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary hover:underline">
+      {t("Tambah baki")}<ExternalLink className="h-3 w-3" aria-hidden="true" />
+    </a>
+  ));
+  const accountCell = (r: BalRow) => {
+    const note = sourceNote(r);
+    return (
+      <>
+        <p className="pv font-semibold text-ink">{r.advertiser_name || r.advertiser_id}</p>
+        <p className="font-mono text-xs text-muted-fg">{r.advertiser_id}</p>
+        {note && <p className="pv text-xs text-muted-fg">{note}</p>}
+      </>
+    );
   };
 
   return (
@@ -147,7 +213,27 @@ export function BalanceAlerts() {
       ) : !rows.length ? (
         <p className="px-4 py-6 text-center text-sm text-muted-fg">{t("Tiada akaun iklan untuk dipantau.")}</p>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+        {/* Phones: one stacked card per account, so the status and the switch stay on screen. */}
+        <ul className="divide-y divide-line/60 sm:hidden">
+          {rows.map((r) => (
+            <li key={r.advertiser_id} className="space-y-2 px-4 py-3 text-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">{accountCell(r)}</div>
+                <div className="shrink-0 text-right tabular-nums">{balance(r)}</div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-fg">
+                {chip(r)}
+                <span>{t("Purata belanja 7 hari")}: <span className="tabular-nums text-ink">{avgText(r)}</span></span>
+                <span>{t("Cukup untuk")}: <span className="tabular-nums text-ink">{daysText(r)}</span></span>
+              </div>
+              {r.last_error && <p className="text-xs text-danger">{r.last_error}</p>}
+              {controls(r)}
+              {billLink(r)}
+            </li>
+          ))}
+        </ul>
+        <div className="hidden overflow-x-auto sm:block">
           <table className="w-full min-w-[920px] text-sm">
             <thead className="text-left text-xs uppercase tracking-wide text-muted-fg">
               <tr>
@@ -161,84 +247,28 @@ export function BalanceAlerts() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => {
-                const d = draftOf(r);
-                const rowBusy = busy === r.advertiser_id;
-                const note = sourceNote(r);
-                return (
-                  <tr key={r.advertiser_id} className="border-t border-line/60 align-top">
-                    <td className="px-4 py-2.5">
-                      <p className="pv font-semibold text-ink">{r.advertiser_name || r.advertiser_id}</p>
-                      <p className="font-mono text-xs text-muted-fg">{r.advertiser_id}</p>
-                      {note && <p className="pv text-xs text-muted-fg">{note}</p>}
-                    </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">
-                      <p className="font-semibold text-ink">{r.balance_rm == null ? "—" : fmtRM(r.balance_rm)}</p>
-                      {r.balance != null && r.currency && r.currency !== "MYR" && (
-                        <p className="text-xs text-muted-fg">{r.currency} {fmtNum(r.balance, 2)}</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">
-                      {r.avg7_rm > 0 ? t("{rm}/hari", { rm: fmtRM(r.avg7_rm) }) : <span className="text-muted-fg">{t("Tiada belanja")}</span>}
-                    </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">
-                      {r.days_left == null ? "—" : t("{d} hari", { d: fmtNum(r.days_left, 1) })}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      {chip(r)}
-                      {r.last_error && <p className="mt-1 max-w-[220px] text-xs text-danger">{r.last_error}</p>}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Toggle on={r.enabled} disabled={busy !== null} label={t("Amaran baki untuk {a}", { a: r.advertiser_name || r.advertiser_id })}
-                          onChange={(v) => save(r, v)} />
-                        <span className="text-xs text-muted-fg">{t("bawah")}</span>
-                        <input type="number" inputMode="decimal" aria-label={t("Had")} value={d.threshold}
-                          min={d.mode === "rm" ? 0.01 : 0.1} max={d.mode === "rm" ? lim.rmMax : lim.daysMax} step={d.mode === "rm" ? 1 : 0.5}
-                          onChange={(e) => setDrafts((x) => ({ ...x, [r.advertiser_id]: { ...d, threshold: e.target.value } }))}
-                          className="w-24 rounded-lg border border-line bg-white px-2 py-1 text-right text-sm tabular-nums" />
-                        <select aria-label={t("Unit had")} value={d.mode}
-                          onChange={(e) => {
-                            const mode = e.target.value === "days" ? "days" : "rm";
-                            // Switching unit with the old default still in the box → the new unit's default.
-                            const was = Number(d.threshold);
-                            const threshold = mode === "days" && was === lim.defaultRm ? String(lim.defaultDays)
-                              : mode === "rm" && was === lim.defaultDays ? String(lim.defaultRm) : d.threshold;
-                            setDrafts((x) => ({ ...x, [r.advertiser_id]: { mode, threshold } }));
-                          }}
-                          className="rounded-lg border border-line bg-white px-2 py-1 text-sm">
-                          <option value="rm">{t("RM")}</option>
-                          <option value="days">{t("hari belanja")}</option>
-                        </select>
-                        {dirty(r) && (
-                          <button type="button" onClick={() => save(r, r.enabled)} disabled={busy !== null}
-                            className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50">
-                            {rowBusy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}{t("Simpan")}
-                          </button>
-                        )}
-                        {r.enabled && r.alerted_at && (
-                          <span className="inline-flex items-center gap-1 text-xs text-muted-fg" title={t("Amaran terakhir {at} (MYT)", { at: r.alerted_at })}>
-                            <BellRing className="h-3 w-3" aria-hidden="true" />{r.alerted_at.slice(11, 16)}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      {!data?.demo && <a href={r.billing_url} target="_blank" rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary hover:underline">
-                        {t("Tambah baki")}<ExternalLink className="h-3 w-3" aria-hidden="true" />
-                      </a>}
-                    </td>
-                  </tr>
-                );
-              })}
+              {rows.map((r) => (
+                <tr key={r.advertiser_id} className="border-t border-line/60 align-top">
+                  <td className="px-4 py-2.5">{accountCell(r)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{balance(r)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{avgText(r)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{daysText(r)}</td>
+                  <td className="px-4 py-2.5">
+                    {chip(r)}
+                    {r.last_error && <p className="mt-1 max-w-[220px] text-xs text-danger">{r.last_error}</p>}
+                  </td>
+                  <td className="px-4 py-2.5">{controls(r)}</td>
+                  <td className="px-4 py-2.5 text-right">{billLink(r)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
+        </>
       )}
       {rows.length > 0 && (
         <p className="border-t border-line px-4 py-2 text-xs text-muted-fg">
-          {onCount ? t("Amaran hidup untuk {n} akaun.", { n: onCount }) : t("Belum ada amaran dihidupkan.")}
+          {onCount === 1 ? t("Amaran hidup untuk 1 akaun.") : onCount ? t("Amaran hidup untuk {n} akaun.", { n: onCount }) : t("Belum ada amaran dihidupkan.")}
           {!data?.demo && <>{" "}{t("\"Tambah baki\" membuka halaman pembayaran TikTok Ads Manager untuk akaun itu.")}</>}
         </p>
       )}

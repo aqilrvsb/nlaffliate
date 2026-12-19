@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { decryptToken, revokeToken, tiktokConfigured } from "@/lib/tiktokAds";
 import { purgeBrandTikTok } from "@/lib/tiktokSync";
 import { serverT } from "@/lib/i18nServer";
+import { accessRestored, rulesOff } from "@/lib/accessAlerts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,5 +32,8 @@ export async function POST() {
     }
   }
   await purgeBrandTikTok(ctx.brandUserId);
-  return NextResponse.json({ ok: true, revoked });
+  // WP-02: rules can't act without the connection — switch them off (marked "disconnect") and say so.
+  const rules_off = await rulesOff(ctx.brandUserId, "disconnect").catch(() => 0);
+  await accessRestored(ctx.brandUserId, "gmvmax", ["token", "scope", "account"]);
+  return NextResponse.json({ ok: true, revoked, rules_off });
 }

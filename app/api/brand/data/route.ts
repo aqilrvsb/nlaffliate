@@ -63,7 +63,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     const links = await db
       .prepare(
         `SELECT advertiser_id, advertiser_name, store_id, store_name, gmv_max_available, selected,
-                timezone, currency, link_status
+                timezone, currency, link_status,
+                to_char(access_lost_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS access_lost_at
            FROM tiktok_ads_links WHERE brand_user_id = ?
           ORDER BY selected DESC, (link_status = 'no_rate') DESC, (store_id = '') ASC, advertiser_name, store_name`
       )
@@ -81,9 +82,10 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       .all<{ shop_id: string; shop_name: string | null }>(bid);
     const rates = await getRates(bid);
     const catalogue = await brandCatalogue(bid);
+    const access_alerts = await import("@/lib/accessAlerts").then((m) => m.openAccessAlerts(bid)).catch(() => []);
     return NextResponse.json({
       ...base,
-      catalogue, shops, rates,
+      catalogue, shops, rates, access_alerts,
       links: links.map((l: any) => {
         const c = counts.find((x) => x.advertiser_id === l.advertiser_id && x.store_id === l.store_id);
         const sp = spend.find((x) => x.advertiser_id === l.advertiser_id && x.store_id === l.store_id);

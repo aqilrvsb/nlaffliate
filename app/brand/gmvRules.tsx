@@ -35,6 +35,7 @@ type Webhook = { kind: string | null; set: boolean; hint: string | null };
 type RuleRow = RuleInput & {
   id: number; enabled: boolean; created_name: string | null; created_at: string; updated_at: string;
   last_run_at: string | null; last_triggered_at: string | null; next_run_at: string | null; note: string | null; exec7: number; pending: number;
+  auto_off_reason?: string | null; auto_off_at?: string | null;
 };
 type ListResp = { rules: RuleRow[]; mode: Mode; write_mode: WriteMode; gmv_enabled: boolean; webhook: Webhook };
 type Link = { advertiser_id: string; advertiser_name: string; store_id: string; store_name: string; currency: string };
@@ -352,6 +353,13 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                       <button type="button" className="text-left font-semibold text-ink hover:text-primary hover:underline" onClick={() => nav({ edit: String(r.id) })}>{r.name}</button>
                       {r.pending > 0 && <span className="chip ml-1 bg-amber-100 text-amber-900">{t("{n} menunggu", { n: r.pending })}</span>}
                       {r.note && <p className="mt-0.5 text-xs text-amber-800">{t(r.note)}</p>}
+                      {!r.enabled && r.auto_off_reason && (
+                        <p className="mt-0.5 text-xs font-semibold text-red-700">
+                          {r.auto_off_reason === "disconnect"
+                            ? t("Dimatikan automatik {at} — TikTok diputuskan. Sambung semula, kemudian hidupkan semula.", { at: r.auto_off_at ?? "" })
+                            : t("Dimatikan automatik {at} — akses TikTok terputus. Sambung semula, kemudian hidupkan semula.", { at: r.auto_off_at ?? "" })}
+                        </p>
+                      )}
                     </td>
                     <td className="px-3 py-3">{TYPE_LABEL[r.rule_type]}</td>
                     <td className="px-3 py-3">{t(SCOPE_LABEL[r.scope])}</td>
@@ -706,7 +714,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
 
   useEffect(() => {
     if (loaded?.rule) {
-      const { id: _i, enabled: _e, created_name: _c, created_at: _ca, updated_at: _u, last_run_at: _l, last_triggered_at: _lt, next_run_at: _n, note: _no, exec7: _x, pending: _p, ...rest } = loaded.rule as RuleRow;
+      const { id: _i, enabled: _e, created_name: _c, created_at: _ca, updated_at: _u, last_run_at: _l, last_triggered_at: _lt, next_run_at: _n, note: _no, exec7: _x, pending: _p, auto_off_reason: _ar, auto_off_at: _aa, ...rest } = loaded.rule as RuleRow;
       setR(rest as RuleInput);
       setRoiNote(!!TEMPLATES.find((tp) => tp.key === loaded.rule.template)?.roiNote);
     }

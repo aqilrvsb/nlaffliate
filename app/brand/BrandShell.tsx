@@ -35,6 +35,7 @@ import { GmvBatchTab } from "./gmvBatchPage";
 import { AdsControlBlock } from "./adsControlBlock";
 import { TtamLinksBlock } from "./ttamLinks";
 import { BalanceAlerts } from "./balanceAlerts";
+import { AccessBanner, type AccessAlert } from "./accessBanner";
 import { AdsCampaignsTab } from "./adsCampaigns";
 import { AdsCreateTab } from "./adsCreatePage";
 import { AdsCopyTab } from "./adsCopy";
@@ -67,10 +68,12 @@ type LinkRow = {
   timezone?: string | null; currency?: string | null;
   link_status?: "linked" | "other_shop" | "no_rate" | "no_store" | "no_shop" | "unknown" | null;
   last_spend?: string | null; spend_30d?: number | null;
+  access_lost_at?: string | null;
 };
 type RoomsResp = Base & {
   rooms?: Room[]; links?: LinkRow[]; prev?: Prev & { lives: number; views: number };
   shops?: { shop_id: string; shop_name: string | null }[]; rates?: { currency: string; per_myr: number }[];
+  access_alerts?: AccessAlert[];
 };
 /** "UTC+7" for an IANA zone (the ad account's own report timezone). */
 function utcLabel(tz: string): string {
@@ -1598,6 +1601,11 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                       <p className="font-semibold">{l.currency ?? "—"}</p>
                     </td>
                     <td className="px-4 py-2.5 text-xs">
+                      {l.access_lost_at && (
+                        <p className="mb-1"><span className="chip bg-red-100 text-red-800" title={t("Akaun ini tiada lagi dalam senarai TikTok untuk sambungan anda — data lama dikekalkan.")}>
+                          <AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Akses hilang sejak {at}", { at: l.access_lost_at })}
+                        </span></p>
+                      )}
                       {status === "linked" ? (
                         <>
                           <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{foreign ? t("Disambung · ditukar") : t("Disambung")}</span>
@@ -1655,7 +1663,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   async function disconnect() {
     const ok = await confirmDialog({
       title: t("Putuskan sambungan TikTok?"),
-      text: t("Token akan dibatalkan dan SEMUA data TikTok yang disimpan untuk brand ini akan dipadam. Tindakan ini tidak boleh dibatalkan."),
+      text: t("Token akan dibatalkan dan SEMUA data TikTok yang disimpan untuk brand ini akan dipadam. Peraturan automatik yang hidup akan dimatikan. Tindakan ini tidak boleh dibatalkan."),
       confirmText: t("Putuskan & padam"),
       danger: true,
     });
@@ -1664,8 +1672,17 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
     try {
       const res = await fetch("/api/tiktok-ads/disconnect", { method: "POST" });
       if (!res.ok) throw new Error(t("Gagal memutuskan sambungan."));
+      const d = await res.json().catch(() => ({}));
       onDemo(false);
-      toast(t("Sambungan diputuskan, data dipadam"));
+      if (Number(d?.rules_off) > 0)
+        await alertDialog({
+          title: t("Sambungan diputuskan, data dipadam"),
+          text: Number(d.rules_off) === 1
+            ? t("1 peraturan automatik telah dimatikan kerana tiada sambungan TikTok. Selepas sambung semula, hidupkan semula di tab Peraturan Auto.")
+            : t("{n} peraturan automatik telah dimatikan kerana tiada sambungan TikTok. Selepas sambung semula, hidupkan semula di tab Peraturan Auto.", { n: Number(d.rules_off) }),
+          variant: "info",
+        });
+      else toast(t("Sambungan diputuskan, data dipadam"));
       await reload();
     } catch (e: any) {
       await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
@@ -1722,6 +1739,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           <XCircle className="h-4 w-4" aria-hidden="true" />{t(CB_ERRORS[cbErr] || "Sambungan gagal.")}
         </p>
       )}
+      <AccessBanner alerts={data?.access_alerts ?? []} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Ads account card */}

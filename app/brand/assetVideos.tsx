@@ -14,6 +14,7 @@ import { useT, useText } from "@/lib/lang";
 import type { Gate } from "@/lib/adsWrite";
 import type { PushRow, VideoRow } from "@/lib/adsVideos";
 import { confirmDialog, toast } from "@/lib/swal";
+import { fmtDmHm } from "@/lib/format";
 import { ErrorBox, Loading, useJson } from "./kit";
 import { ModeBanner } from "./tabsAds";
 import { Modal } from "./adsCreatePage";
@@ -44,28 +45,47 @@ export function fmtBytes(n: number): string {
 }
 const fmtDur = (s: number | null) => (s == null ? null : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
 
-/** Duration and size from the file itself (the browser can't read some AVI/MPEG — then they stay empty). */
-function readMeta(file: File): Promise<{ width?: number; height?: number; duration?: number }> {
+type Meta = { width?: number; height?: number; duration?: number; poster?: Blob };
+
+/**
+ * Size and duration from the file itself, plus a poster frame (~1 s in, JPEG ≤ 540 px wide) for the thumbnail.
+ * The browser can't read some AVI/MPEG — then they stay empty and the video has no thumbnail.
+ */
+function readMeta(file: File): Promise<Meta> {
   return new Promise((res) => {
     const v = document.createElement("video");
     const url = URL.createObjectURL(file);
     let settled = false;
-    const done = (m: { width?: number; height?: number; duration?: number }) => {
-      if (settled) return; settled = true; URL.revokeObjectURL(url); res(m);
+    let meta: Meta = {};
+    const done = (m: Meta) => {
+      if (settled) return; settled = true; clearTimeout(timer); URL.revokeObjectURL(url); res(m);
     };
-    const timer = setTimeout(() => done({}), 8000);
-    v.preload = "metadata";
+    const timer = setTimeout(() => done(meta), 10000);
+    v.preload = "auto";
+    v.muted = true;
+    v.playsInline = true;
     v.onloadedmetadata = () => {
-      clearTimeout(timer);
-      done({ width: v.videoWidth || undefined, height: v.videoHeight || undefined, duration: Number.isFinite(v.duration) ? v.duration : undefined });
+      meta = { width: v.videoWidth || undefined, height: v.videoHeight || undefined, duration: Number.isFinite(v.duration) ? v.duration : undefined };
+      if (!v.videoWidth || !v.videoHeight) return done(meta);
+      v.currentTime = Math.min(1, (meta.duration ?? 2) / 2);
     };
-    v.onerror = () => { clearTimeout(timer); done({}); };
+    v.onseeked = () => {
+      try {
+        const scale = Math.min(1, 540 / v.videoWidth);
+        const c = document.createElement("canvas");
+        c.width = Math.round(v.videoWidth * scale);
+        c.height = Math.round(v.videoHeight * scale);
+        c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
+        c.toBlob((b) => done(b ? { ...meta, poster: b } : meta), "image/jpeg", 0.8);
+      } catch { done(meta); }
+    };
+    v.onerror = () => done(meta);
     v.src = url;
   });
 }
 
 /** PUT the file straight to Storage (one-time signed URL), with progress. */
-function putFile(url: string, file: File, mime: string, onPct: (p: number) => void): Promise<void> {
+function putFile(url: string, file: Blob, mime: string, onPct: (p: number) => void): Promise<void> {
   return new Promise((res, rej) => {
     const x = new XMLHttpRequest();
     x.open("PUT", url);
@@ -117,10 +137,15 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
       const f = list[i], key = items[i].key;
       try {
         if (f.size > d.limits.file) throw new Error(t("Fail melebihi 50 MB."));
-        const meta = await readMeta(f);
-        const s = await post<{ path: string; upload_url: string; mime: string }>({ op: "sign", name: f.name, size: f.size, mime: f.type });
+        const { poster, ...meta } = await readMeta(f);
+        const s = await post<{ path: string; upload_url: string; mime: string; poster_path: string | null; poster_upload_url: string | null }>({ op: "sign", name: f.name, size: f.size, mime: f.type });
         await putFile(s.upload_url, f, s.mime, (pct) => set(key, { pct }));
-        await post({ op: "finish", path: s.path, name: f.name, mime: s.mime, ...meta });
+        // The thumbnail is a bonus: if it fails, the video is still saved (without one).
+        let posterPath: string | null = null;
+        if (poster && s.poster_upload_url && s.poster_path) {
+          posterPath = await putFile(s.poster_upload_url, poster, "image/jpeg", () => {}).then(() => s.poster_path, () => null);
+        }
+        await post({ op: "finish", path: s.path, name: f.name, mime: s.mime, ...meta, poster_path: posterPath });
         set(key, { pct: 100, state: "done" });
         ok++;
       } catch (e: any) {
@@ -257,7 +282,7 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
                   <article key={v.id} className={`glass flex flex-col overflow-hidden rounded-2xl ${on ? "ring-2 ring-primary" : ""}`}>
                     <div className="relative bg-black">
                       {v.url
-                        ? <video src={v.url} preload="metadata" controls playsInline className="h-56 w-full object-contain" aria-label={v.name} />
+                        ? <video src={v.url} poster={v.poster ?? undefined} preload={v.poster ? "none" : "metadata"} controls playsInline className="h-56 w-full object-contain" aria-label={v.name} />
                         : <div className="flex h-56 items-center justify-center text-xs text-white/70">{t("Pratonton tidak tersedia")}</div>}
                       {v.status === "ready" && (
                         <label className="absolute left-2 top-2 flex cursor-pointer items-center gap-1 rounded-lg bg-white/90 px-2 py-1 text-xs font-semibold text-ink shadow">
@@ -268,7 +293,7 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
                     </div>
                     <div className="flex flex-1 flex-col gap-1.5 p-3">
                       <p className="break-words text-sm font-semibold text-ink" title={v.name}>{v.name}</p>
-                      <p className="text-[11px] tabular-nums text-muted-fg">{[fmtBytes(v.size_bytes), fmtDur(v.duration_s), dims, v.created_at].filter(Boolean).join(" · ")}</p>
+                      <p className="text-[11px] tabular-nums text-muted-fg">{[fmtBytes(v.size_bytes), fmtDur(v.duration_s), dims, fmtDmHm(v.created_at)].filter(Boolean).join(" · ")}</p>
                       <div className="flex flex-wrap gap-1">
                         <span className={`chip ${v.status === "ready" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{v.status === "ready" ? t("Sedia") : t("Diarkib")}</span>
                         <span className={`chip ${v.compliance === "compliant" ? "bg-emerald-100 text-emerald-800" : v.compliance === "non_compliant" ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700"}`}

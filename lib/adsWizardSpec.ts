@@ -318,7 +318,7 @@ export function displayNameOk(s: string): boolean {
 /* ── The wizard's value (page → server) ───────────────────────── */
 
 export type WizPost = { item_id: string; text: string; poster: string | null };
-export type WizVideo = { video_id: string; name: string; poster: string | null };
+export type WizVideo = { video_id: string; name: string; poster: string | null; /** Pustaka Video: our spec check failed (client display only). */ spec_note?: string | null };
 export type WizImage = { image_id: string; url: string | null };
 export type WizCarousel = { images: WizImage[]; music_id: string | null; music_name: string | null };
 

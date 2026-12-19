@@ -278,7 +278,7 @@ export async function wizardLookup(bid: number, adv: string, part: LookupPart, q
     const videos: WizVideoRow[] = lib.map((r) => {
       const v = r.tiktok_id ? info.get(r.tiktok_id) : null;
       return {
-        video_id: r.tiktok_id ?? `${LIB_PH}${r.id}`, name: r.name, poster: httpsOrNull(v?.video_cover_url) ?? httpsOrNull(v?.poster_url),
+        video_id: r.tiktok_id ?? `${LIB_PH}${r.id}`, name: r.name, poster: httpsOrNull(v?.video_cover_url) ?? httpsOrNull(v?.poster_url) ?? r.poster_url,
         duration: Number(v?.duration) ? Math.round(Number(v.duration)) : r.duration_s != null ? Math.round(r.duration_s) : null,
         width: Number(v?.width) || r.width || null, height: Number(v?.height) || r.height || null, created: r.at,
         pending: !r.tiktok_id, compliance: r.compliance, compliance_note: r.compliance_note,

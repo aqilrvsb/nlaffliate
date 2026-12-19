@@ -73,7 +73,7 @@ const num = (s: string): number | null => {
 };
 const cboOf = (v: WizValue) => (v.ad_type === "SMART_PLUS" ? v.campaign.sp_strategy === "CAMPAIGN" : v.campaign.cbo);
 const mmss = (s: number | null) => (s == null ? "" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
-const dmy = (s: string | null) => (s ? s.slice(0, 10) : "");
+const dmy = (s: string | null) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : s ?? "");
 
 async function postJson<T>(body: unknown): Promise<T> {
   const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -504,7 +504,8 @@ function VideoPicker({ adv, max, initial, onDone, onClose }: {
   useEffect(() => { void load(1); }, [load]);
   const toggle = (v: WizVideoRow) => setSel((s) => (s.some((x) => x.video_id === v.video_id)
     ? s.filter((x) => x.video_id !== v.video_id)
-    : s.length >= max ? s : [...s, { video_id: v.video_id, name: v.name, poster: v.poster }]));
+    : s.length >= max ? s : [...s, { video_id: v.video_id, name: v.name, poster: v.poster,
+        ...(v.compliance === "non_compliant" ? { spec_note: v.compliance_note ?? "" } : {}) }]));
   return (
     <Modal wide title={t("Pilih Video")} sub={t("Sehingga {n} video", { n: max })} onClose={onClose}
       footer={<>
@@ -554,7 +555,7 @@ function VideoPicker({ adv, max, initial, onDone, onClose }: {
                     className={`relative flex flex-col justify-start rounded-xl border p-1.5 text-left transition ${on ? "border-primary bg-primary/5" : "border-line hover:bg-slate-50"}`}>
                     <Poster src={v.poster} wide />
                     {(v.pending || bad) && (
-                      <span className="absolute left-2.5 top-2.5 flex flex-col items-start gap-0.5">
+                      <span className="mt-1 flex flex-wrap gap-0.5">
                         {v.pending && <span className="chip bg-sky-100 !text-[10px] text-sky-800">{t("Akan dimuat naik")}</span>}
                         {bad && <span className="chip bg-red-100 !text-[10px] text-red-800">{t("Tidak patuh")}</span>}
                       </span>
@@ -1710,7 +1711,13 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                       <li key={x.video_id} className="relative rounded-xl border border-line p-1.5">
                         <Poster src={x.poster} wide />
                         <span className="mt-1 block truncate text-[11px] text-ink" title={x.name}>{x.name || x.video_id}</span>
-                        {x.video_id.startsWith(LIB_PH) && <span className="chip mt-0.5 bg-sky-100 !text-[10px] text-sky-800">{t("Akan dimuat naik")}</span>}
+                        {(x.video_id.startsWith(LIB_PH) || x.spec_note != null) && (
+                          <span className="mt-0.5 flex flex-wrap gap-0.5">
+                            {x.video_id.startsWith(LIB_PH) && <span className="chip bg-sky-100 !text-[10px] text-sky-800">{t("Akan dimuat naik")}</span>}
+                            {x.spec_note != null && <span className="chip bg-red-100 !text-[10px] text-red-800" title={tx(x.spec_note) || undefined}>{t("Tidak patuh")}</span>}
+                          </span>
+                        )}
+                        {x.spec_note && <span className="line-clamp-2 block text-[10px] text-red-700">{tx(x.spec_note)}</span>}
                         <button type="button" className="absolute right-2 top-2 rounded-full bg-white/90 p-0.5 shadow" onClick={() => setK({ videos: v.creative.videos.filter((y) => y.video_id !== x.video_id) })} aria-label={t("Buang")}><X className="h-3 w-3" aria-hidden="true" /></button>
                       </li>
                     ))}

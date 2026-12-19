@@ -57,6 +57,8 @@ const MIME_EXT: Record<string, string> = {
 };
 const EXT_MIME: Record<string, string> = { mp4: "video/mp4", mov: "video/quicktime", mpeg: "video/mpeg", mpg: "video/mpeg", avi: "video/x-msvideo" };
 const PATH_RX = /^\d+\/[0-9a-f-]{36}\.(mp4|mov|mpeg|avi)$/;
+/** Poster frame the browser grabbed at upload (JPEG, next to the video). */
+const POSTER_RX = /^\d+\/[0-9a-f-]{36}\.jpg$/;
 const ADV_RX = /^(\d{5,25}|DEMO-\d+)$/;
 /** TikTok error text that is about the file itself (so the video, not the account, is the problem). */
 const VIDEO_FLAW_RX = /resolution|ratio|aspect|duration|too (?:short|long)|size|format|codec|bitrate|frame|flaw|corrupt|unsupported|cannot be (?:parsed|decoded)|video (?:is )?invalid/i;
@@ -65,7 +67,7 @@ export type VideoRow = {
   id: number; name: string; size_bytes: number; mime: string; width: number | null; height: number | null; duration_s: number | null;
   status: "ready" | "archived"; compliance: "unknown" | "compliant" | "non_compliant"; compliance_note: string | null;
   labels: string[]; created_by_name: string | null; created_at: string;
-  url: string | null; pushed: { advertiser_id: string; advertiser_name: string | null; at: string }[];
+  url: string | null; poster: string | null; pushed: { advertiser_id: string; advertiser_name: string | null; at: string }[];
 };
 export type PushRow = {
   id: number; video_id: number | null; video_name: string; advertiser_id: string; advertiser_name: string | null;
@@ -96,7 +98,7 @@ export async function listVideos(bid: number): Promise<{
   const demo = await isDemo(bid);
   const rows = await db
     .prepare(
-      `SELECT v.id::int AS id, v.name, v.path, v.size_bytes::bigint AS size_bytes, v.mime, v.width, v.height, v.duration_s::float AS duration_s,
+      `SELECT v.id::int AS id, v.name, v.path, v.poster_path, v.size_bytes::bigint AS size_bytes, v.mime, v.width, v.height, v.duration_s::float AS duration_s,
               v.status, v.compliance, v.compliance_note, v.labels, v.created_by_name,
               to_char(v.created_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS created_at,
               COALESCE((SELECT json_agg(json_build_object('advertiser_id', p.advertiser_id, 'advertiser_name', p.advertiser_name,
@@ -105,7 +107,7 @@ export async function listVideos(bid: number): Promise<{
                                  WHERE video_id = v.id AND status IN ('success', 'dry_run') ORDER BY advertiser_id, created_at DESC) p), '[]'::json) AS pushed
          FROM ads_videos v WHERE v.brand_user_id = ? ORDER BY v.created_at DESC LIMIT 200`
     )
-    .all<Omit<VideoRow, "url"> & { path: string; size_bytes: string | number }>(bid);
+    .all<Omit<VideoRow, "url" | "poster"> & { path: string; poster_path: string | null; size_bytes: string | number }>(bid);
   for (const r of rows) {
     if (r.compliance !== "unknown") continue;
     const sc = specCheck(r.width, r.height, r.duration_s);
@@ -114,15 +116,23 @@ export async function listVideos(bid: number): Promise<{
     r.compliance_note = sc.note;
     await db.prepare("UPDATE ads_videos SET compliance = ?, compliance_note = ? WHERE id = ? AND compliance = 'unknown'").run(r.compliance, sc.note, r.id);
   }
-  // One signed read URL per video (1 h) for the in-page player; Storage signs them in one request.
-  const urls = new Map<string, string>();
-  if (rows.length) {
-    const { data } = await storageAdmin().storage.from(VIDEO_BUCKET).createSignedUrls(rows.map((r) => r.path), 3600);
-    for (const d of data ?? []) if (d.path && d.signedUrl) urls.set(d.path, d.signedUrl);
-  }
-  const videos: VideoRow[] = rows.map(({ path, ...r }) => ({ ...r, size_bytes: Number(r.size_bytes), url: urls.get(path) ?? null }));
+  // One signed read URL per video and poster (1 h) for the in-page player; Storage signs them in one request.
+  const urls = await signMany(rows.flatMap((r) => [r.path, r.poster_path]));
+  const videos: VideoRow[] = rows.map(({ path, poster_path, ...r }) => ({
+    ...r, size_bytes: Number(r.size_bytes), url: urls.get(path) ?? null, poster: poster_path ? urls.get(poster_path) ?? null : null,
+  }));
   const accounts = (await smartAccounts(bid, demo)).map((a) => ({ advertiser_id: a.advertiser_id, advertiser_name: a.advertiser_name }));
   return { videos, usage: await videoUsage(bid), limits: VIDEO_LIMITS, push_max: PUSH_MAX_PAIRS, accounts, gate: await writeGate(bid, "smart_plus"), demo };
+}
+
+/** Signed read URLs (1 h) for many Storage paths in one request. */
+async function signMany(paths: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const list = [...new Set(paths.filter((p): p is string => !!p))];
+  const out = new Map<string, string>();
+  if (!list.length) return out;
+  const { data } = await storageAdmin().storage.from(VIDEO_BUCKET).createSignedUrls(list, 3600);
+  for (const d of data ?? []) if (d.path && d.signedUrl) out.set(d.path, d.signedUrl);
+  return out;
 }
 
 export async function pushLog(bid: number): Promise<PushRow[]> {
@@ -151,12 +161,16 @@ export async function signUpload(bid: number, f: { name: unknown; size: unknown;
   const path = `${bid}/${randomUUID()}.${MIME_EXT[mime]}`;
   const { data, error } = await storageAdmin().storage.from(VIDEO_BUCKET).createSignedUploadUrl(path);
   if (error || !data?.signedUrl) throw new Error("Storan tidak dapat menyediakan muat naik — cuba lagi.");
-  return { path, upload_url: data.signedUrl, mime };
+  // The poster frame (JPEG the browser grabs) is optional: no URL → the video simply has no thumbnail.
+  const posterPath = `${bid}/${randomUUID()}.jpg`;
+  const pu = await storageAdmin().storage.from(VIDEO_BUCKET).createSignedUploadUrl(posterPath).catch(() => null);
+  const posterUrl = pu && !pu.error && pu.data?.signedUrl ? pu.data.signedUrl : null;
+  return { path, upload_url: data.signedUrl, mime, poster_path: posterUrl ? posterPath : null, poster_upload_url: posterUrl };
 }
 
 /** Step 2: the file is in Storage — read its real size from Storage (not the browser) and write the row. */
 export async function finishUpload(bid: number, actor: Actor, f: {
-  path: unknown; name: unknown; mime: unknown; width?: unknown; height?: unknown; duration?: unknown;
+  path: unknown; name: unknown; mime: unknown; width?: unknown; height?: unknown; duration?: unknown; poster_path?: unknown;
 }): Promise<number> {
   const path = String(f.path ?? "");
   if (!PATH_RX.test(path) || !path.startsWith(`${bid}/`)) throw new Error("Permintaan tidak sah.");
@@ -173,6 +187,14 @@ export async function finishUpload(bid: number, actor: Actor, f: {
     throw new Error("Had storan dicapai — fail ini tidak disimpan.");
   }
   const mime = String((obj.metadata as any)?.mimetype || f.mime || "video/mp4").slice(0, 60);
+  // A poster frame only if it is this brand's and really in Storage.
+  let posterPath: string | null = null;
+  const pp = String(f.poster_path ?? "");
+  if (POSTER_RX.test(pp) && pp.startsWith(`${bid}/`)) {
+    const [pdir, pfile] = pp.split("/");
+    const { data: pl } = await storageAdmin().storage.from(VIDEO_BUCKET).list(pdir, { search: pfile, limit: 1 });
+    if (pl?.some((o) => o.name === pfile)) posterPath = pp;
+  }
   const num = (v: unknown, max: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= max ? n : null; };
   const w = num(f.width, 10000) ? Math.round(Number(f.width)) : null;
   const h = num(f.height, 10000) ? Math.round(Number(f.height)) : null;
@@ -181,10 +203,10 @@ export async function finishUpload(bid: number, actor: Actor, f: {
   const sc = specCheck(w, h, dur);
   const row = await db
     .prepare(
-      `INSERT INTO ads_videos (brand_user_id, name, path, size_bytes, mime, width, height, duration_s, demo, created_by, created_by_name, compliance, compliance_note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO NOTHING RETURNING id`
+      `INSERT INTO ads_videos (brand_user_id, name, path, size_bytes, mime, width, height, duration_s, demo, created_by, created_by_name, compliance, compliance_note, poster_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO NOTHING RETURNING id`
     )
-    .get<{ id: number }>(bid, name, path, size, mime, w, h, dur, await isDemo(bid), actor.id, actor.name, specState(sc), sc?.note ?? null);
+    .get<{ id: number }>(bid, name, path, size, mime, w, h, dur, await isDemo(bid), actor.id, actor.name, specState(sc), sc?.note ?? null, posterPath);
   if (!row) throw new Error("Video ini sudah disimpan.");
   return Number(row.id);
 }
@@ -210,9 +232,9 @@ export async function updateVideo(bid: number, id: number, p: { name?: unknown; 
 
 /** Delete our copy (Storage + row). Copies already pushed to TikTok stay in the ad accounts' libraries. */
 export async function deleteVideo(bid: number, id: number) {
-  const r = await db.prepare("DELETE FROM ads_videos WHERE id = ? AND brand_user_id = ? RETURNING path").get<{ path: string }>(id, bid);
+  const r = await db.prepare("DELETE FROM ads_videos WHERE id = ? AND brand_user_id = ? RETURNING path, poster_path").get<{ path: string; poster_path: string | null }>(id, bid);
   if (!r) throw new Error("Video tidak dijumpai.");
-  await storageAdmin().storage.from(VIDEO_BUCKET).remove([r.path]).catch(() => null);
+  await storageAdmin().storage.from(VIDEO_BUCKET).remove([r.path, ...(r.poster_path ? [r.poster_path] : [])]).catch(() => null);
 }
 
 export type PushResult = { video_id: number; video_name: string; advertiser_id: string; status: PushRow["status"]; tiktok_video_id: string | null; error: string | null };
@@ -284,21 +306,23 @@ export async function pushVideos(bid: number, actor: Actor, videoIds: unknown, a
 
 export type LibPick = {
   id: number; name: string; at: string; tiktok_id: string | null; width: number | null; height: number | null; duration_s: number | null;
-  compliance: VideoRow["compliance"]; compliance_note: string | null;
+  compliance: VideoRow["compliance"]; compliance_note: string | null; poster_url: string | null;
 };
 
 /** Create Ad → video picker → "Pustaka Video": every ready library video, with its TikTok ID in this ad account if pushed. */
 export async function libraryForPicker(bid: number, adv: string): Promise<LibPick[]> {
-  return db
+  const rows = await db
     .prepare(
-      `SELECT v.id::int AS id, v.name, v.width, v.height, v.duration_s::float AS duration_s, v.compliance, v.compliance_note,
+      `SELECT v.id::int AS id, v.name, v.width, v.height, v.duration_s::float AS duration_s, v.compliance, v.compliance_note, v.poster_path,
               to_char(v.created_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at,
               (SELECT p.tiktok_video_id FROM ads_video_pushes p
                 WHERE p.brand_user_id = v.brand_user_id AND p.video_id = v.id AND p.advertiser_id = ? AND p.tiktok_video_id IS NOT NULL
                 ORDER BY p.id DESC LIMIT 1) AS tiktok_id
          FROM ads_videos v WHERE v.brand_user_id = ? AND v.status = 'ready' ORDER BY v.created_at DESC LIMIT 200`
     )
-    .all<LibPick>(adv, bid);
+    .all<Omit<LibPick, "poster_url"> & { poster_path: string | null }>(adv, bid);
+  const urls = await signMany(rows.map((r) => r.poster_path));
+  return rows.map(({ poster_path, ...r }) => ({ ...r, poster_url: poster_path ? urls.get(poster_path) ?? null : null }));
 }
 
 /**

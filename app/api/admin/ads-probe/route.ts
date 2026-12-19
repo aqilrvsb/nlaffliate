@@ -5,6 +5,8 @@ import { getSetting } from "@/lib/settings";
 import { TikTokError, decryptToken, ttFetchMeta } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
+import { createContext, listStores, productPage } from "@/lib/adsCreate";
+import { unsyncedCampaigns } from "@/lib/adsControl";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,6 +72,34 @@ export async function GET(req: Request) {
       return null;
     }
   };
+
+  // ?set=prodpage[&kw=word]: WP-18 paged / searched /store/product/get/ — counts only (page sizes, totals, whether
+  // every keyword hit contains the word, exact-SPU lookup), plus how many campaigns TikTok lists that reports lack. READ only.
+  if (url.searchParams.get("set") === "prodpage") {
+    const got = await createContext(bid, adv);
+    if (!got || got.ctx.source === "none") return NextResponse.json({ ...out, error: "no create context", source: got?.ctx.source ?? null });
+    const stores = await listStores(bid, adv, got.conn, got.link);
+    const st = stores.find((s) => s.usable && s.bc_id);
+    if (!st) return NextResponse.json({ ...out, error: "no usable store", stores: stores.length });
+    const res: Record<string, unknown> = {};
+    const t0 = Date.now();
+    const p1 = await productPage(bid, adv, got.conn, st, { page: 1 }).catch((e) => ({ err: String(e?.message || e).slice(0, 200) }) as any);
+    res.page1 = p1.err ? p1 : { n: p1.products.length, total_page: p1.total_page, total: p1.total, ms: Date.now() - t0 };
+    if (!p1.err && p1.total_page > 1) {
+      const p2 = await productPage(bid, adv, got.conn, st, { page: 2 }).catch((e) => ({ err: String(e?.message || e).slice(0, 200) }) as any);
+      res.page2 = p2.err ? p2 : { n: p2.products.length, page: p2.page, overlap: p2.products.filter((x: any) => p1.products.some((y: any) => y.spu === x.spu)).length };
+    }
+    const first = !p1.err ? p1.products[0] : null;
+    if (first) {
+      const word = (url.searchParams.get("kw") ?? "").trim() || (first.title.split(/\s+/).find((w: string) => w.length >= 4) ?? first.title.slice(0, 4));
+      const k = await productPage(bid, adv, got.conn, st, { keyword: word }).catch((e) => ({ err: String(e?.message || e).slice(0, 200) }) as any);
+      res.keyword = k.err ? k : { len: word.length, n: k.products.length, total: k.total, all_contain: k.products.every((x: any) => x.title.toLowerCase().includes(word.toLowerCase())) };
+      const s = await productPage(bid, adv, got.conn, st, { keyword: first.spu }).catch((e) => ({ err: String(e?.message || e).slice(0, 200) }) as any);
+      res.spu = s.err ? s : { n: s.products.length, match: s.products[0]?.spu === first.spu };
+    }
+    res.unsynced = (await unsyncedCampaigns(bid, adv, st.store_id)).length;
+    return NextResponse.json({ ...out, store_id: st.store_id, ...res });
+  }
 
   // ?set=cinfo[&cids=a,b]: /campaign/gmv_max/info/ SHAPE (keys only) for up to 10 of the brand's Product campaigns
   // (default: its latest synced ones), plus the video-selection mode and list length. READ only.

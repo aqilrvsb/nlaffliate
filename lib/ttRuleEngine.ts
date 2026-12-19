@@ -622,7 +622,7 @@ export async function ttDryRun(r: TtRuleRow): Promise<{ rows: TtDryRow[]; error:
       id: o.id, name: o.name, level: o.level, adv: o.adv, campaign: o.campaign_name, status: o.delivery,
       branch: a ? a.branch : null, would: chosen.has(o.id) && !keep, snaps: p.snapsByObj.get(o.id) ?? [],
       note: keep ? KEEP_ONE_ON
-        : a && !chosen.has(o.id) ? (close ? a.snaps[0]?.note ?? null : "Dipadankan tetapi tidak dipilih oleh mod padanan (Any / Top N).") : null,
+        : a && !chosen.has(o.id) ? (close ? a.snaps[0]?.note ?? null : "Dipadankan tetapi tidak dipilih oleh mod padanan (Satu sahaja / Top N).") : null,
       ad: o.level === "material" ? o.ad_name ?? null : undefined,
     };
   });

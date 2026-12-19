@@ -176,7 +176,7 @@ export const EN_RULES: Record<string, string> = {
   "Metrik tidak dikenali.": "Unknown metric.",
   "Tiada data.": "No data.",
   "Tiada asas perbandingan (nilai B kosong).": "No comparison base (value B is empty).",
-  "Dipadankan tetapi tidak dipilih oleh mod padanan (Any / Top N).": "Matched but not picked by the match mode (Any / Top N).",
+  "Dipadankan tetapi tidak dipilih oleh mod padanan (Satu sahaja / Top N).": "Matched but not picked by the match mode (Only one / Top N).",
   "Tiada sasaran — pilih akaun iklan, kedai dan kempen dahulu.": "No targets — choose an ad account, shop and campaigns first.",
   "Akaun iklan atau kedai sasaran tidak lagi disambung untuk brand ini.": "The target ad account or shop is no longer connected for this brand.",
   "Kempen dijeda — tindakan kreatif hanya untuk kempen aktif.": "Campaign is paused — creative actions are for active campaigns only.",

@@ -418,7 +418,7 @@ export async function dryRun(r: RuleRow): Promise<{ rows: DryRow[]; error: strin
     const would = chosen.has(objKey(o));
     return {
       id: o.id, name: o.name, branch: a ? a.branch : null, would, snaps: p.snapsByObj.get(o.id) ?? [], where: u.where,
-      note: a && !would ? "Dipadankan tetapi tidak dipilih oleh mod padanan (Any / Top N)." : null,
+      note: a && !would ? "Dipadankan tetapi tidak dipilih oleh mod padanan (Satu sahaja / Top N)." : null,
     };
   }));
   rows.sort((x, y) => Number(y.would) - Number(x.would) || (x.branch ?? 99) - (y.branch ?? 99));

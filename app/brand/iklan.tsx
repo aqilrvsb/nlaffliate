@@ -682,14 +682,22 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
       const nid = x.result && typeof x.result.id === "string" ? x.result.id : null;
       if (x.advertiser_id === adv && x.status === "success" && nid && x.step && /^[vi]copy:/.test(x.step))
         got.set(`${x.step.startsWith("vcopy:") ? "VCOPY_" : "ICOPY_"}${x.step.slice(6)}`, nid);
+      if (x.advertiser_id === adv && x.status === "success" && nid && x.step?.startsWith("idcopy:")) got.set(`IDCOPY_${x.step.slice(7)}`, nid);
     }
     const k = value.creative;
     let lost = 0;
+    // A custom identity the task was to recreate here (WP-07): its new ID, else pick one again in Cipta Iklan.
+    if (typeof k.identity_id === "string" && k.identity_id.startsWith("IDCOPY_")) {
+      const nid = got.get(k.identity_id);
+      if (!nid) toast(t("Identiti belum dicipta dalam akaun ini — pilih identiti semula di Kreatif Iklan."), "error");
+      k.identity_id = nid ?? "";
+    }
     k.videos = (Array.isArray(k.videos) ? k.videos : []).map((x: any) => ({ ...x, video_id: got.get(x.video_id) ?? x.video_id }))
       .filter((x: any) => (String(x.video_id).startsWith("VCOPY_") ? (lost++, false) : true));
     k.carousels = (Array.isArray(k.carousels) ? k.carousels : []).map((cr: any) => ({ ...cr, images: (cr.images ?? []).map((im: any) => ({ ...im, image_id: got.get(im.image_id) ?? im.image_id })) }))
       .filter((cr: any) => (cr.images.some((im: any) => String(im.image_id).startsWith("ICOPY_")) ? (lost++, false) : true));
-    const out: Recreate = { job: id, adv, batch: false, value, accounts: null, distribute: false, keep: true, copy: (it.copy ?? 0) + 1 };
+    const accName = (Array.isArray(cfg.accounts) ? cfg.accounts : []).find((a: any) => String(a?.advertiser_id) === adv)?.name ?? adv;
+    const out: Recreate = { job: id, adv, batch: false, value, accounts: null, distribute: false, keep: true, copy: `${value.campaign.name} (${accName})` };
     try { sessionStorage.setItem(RECREATE_KEY, JSON.stringify(out)); } catch { toast(t("Pelayar menyekat storan sesi — cuba lagi."), "error"); return; }
     if (lost) toast(t("{n} video/karusel belum disalin ke akaun ini — pilih semula di Kreatif Iklan.", { n: lost }), "error");
     const q = new URLSearchParams();

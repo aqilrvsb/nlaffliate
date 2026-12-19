@@ -1,3 +1,4 @@
+import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
@@ -55,7 +56,7 @@ export type WizIdentity = {
   identity_id: string; identity_type: IdentityMode; bc_id: string | null;
   name: string; username: string | null; avatar: string | null; can_pull: boolean; can_push: boolean;
 };
-export type WizPixel = { pixel_id: string; name: string; events: string[] };
+export type WizPixel = { pixel_id: string; name: string; events: string[]; code?: string | null };
 export type WizPage = { page_id: string; name: string; kind: "INSTANT_PAGE" | "INSTANT_FORM" };
 export type WizApp = { app_id: string; name: string; platform: string };
 export type WizAudience = { id: string; name: string; size: number | null };
@@ -66,16 +67,26 @@ export type WizContext = {
   errors: string[];
 };
 
-/** Demo identities: a Spark code is authorized in one ad account only, so the second demo account has none (Batch Cipta fallback). */
-const DEMO_CTX = (adv = ""): Omit<WizContext, "advertiser_name" | "currency" | "tz" | "min_budget"> => ({
+/**
+ * Demo context. The second demo account (ID ends in 2) lacks a few things the first has, so Batch Cipta can show its
+ * fallbacks: the Spark code (own videos instead), the Business Center pixel (link it), a custom audience (share it)
+ * and a custom identity (recreate it).
+ */
+const DEMO_CTX = (adv = ""): Omit<WizContext, "advertiser_name" | "currency" | "tz" | "min_budget"> => {
+  const two = adv.endsWith("2");
+  return {
   source: "demo",
   identities: ([
     { identity_id: "DEMO-TTUSER-1", identity_type: "TT_USER", bc_id: null, name: "Akaun Demo", username: "brand.demo", avatar: null, can_pull: true, can_push: true },
     { identity_id: "DEMO-BCAUTH-1", identity_type: "BC_AUTH_TT", bc_id: "7000000000000000001", name: "Akaun Demo BC", username: "brand.demo.bc", avatar: null, can_pull: true, can_push: true },
     { identity_id: "DEMO-AUTH-1", identity_type: "AUTH_CODE", bc_id: null, name: "Kreator Demo (kod)", username: "kreator.demo", avatar: null, can_pull: true, can_push: false },
     { identity_id: "DEMO-CUSTOM-1", identity_type: "CUSTOMIZED_USER", bc_id: null, name: "Brand Demo", username: null, avatar: null, can_pull: false, can_push: true },
-  ] as WizIdentity[]).filter((i) => !(adv.endsWith("2") && i.identity_type === "AUTH_CODE")),
-  pixels: [{ pixel_id: "DEMO-PIXEL-1", name: "Pixel Demo", events: ["SHOPPING", "ON_WEB_CART", "INITIATE_ORDER", "ON_WEB_DETAIL", "FORM"] }],
+    { identity_id: "DEMO-CUSTOM-2", identity_type: "CUSTOMIZED_USER", bc_id: null, name: "Kedai Demo Rasmi", username: null, avatar: null, can_pull: false, can_push: true },
+  ] as WizIdentity[]).filter((i) => !(two && (i.identity_type === "AUTH_CODE" || i.identity_id === "DEMO-CUSTOM-2"))),
+  pixels: [
+    { pixel_id: "DEMO-PIXEL-1", name: "Pixel Demo", events: ["SHOPPING", "ON_WEB_CART", "INITIATE_ORDER", "ON_WEB_DETAIL", "FORM"] },
+    ...(two ? [] : [{ pixel_id: "DEMO-PX-1", name: "Pixel Kedai Demo", code: "CDEMO1PIXEL0001", events: ["SHOPPING", "ON_WEB_CART", "INITIATE_ORDER", "ON_WEB_DETAIL"] }]),
+  ],
   pages: [
     { page_id: "DEMO-PAGE-1", name: "Instant Page Demo", kind: "INSTANT_PAGE" },
     { page_id: "DEMO-FORM-1", name: "Borang Demo", kind: "INSTANT_FORM" },
@@ -84,9 +95,11 @@ const DEMO_CTX = (adv = ""): Omit<WizContext, "advertiser_name" | "currency" | "
   audiences: [
     { id: "DEMO-AUD-1", name: "Pembeli 180 hari", size: 12000 },
     { id: "DEMO-AUD-2", name: "Pelawat laman 30 hari", size: 48000 },
+    ...(two ? [] : [{ id: "DEMO-AUD-3", name: "Pembeli VIP 365 hari", size: 3200 }]),
   ],
   errors: [],
-});
+  };
+};
 
 async function liveToken(bid: number): Promise<string> {
   const conn = await getConn(bid);
@@ -136,7 +149,7 @@ async function readPixels(token: string, adv: string): Promise<WizPixel[]> {
       const id = str(p?.pixel_id);
       if (!id) continue;
       const events = [...new Set(listOf(p, "events").map((e: any) => str(e?.optimization_event)).filter(Boolean))] as string[];
-      out.push({ pixel_id: id, name: str(p.pixel_name) || str(p.pixel_code) || id, events });
+      out.push({ pixel_id: id, name: str(p.pixel_name) || str(p.pixel_code) || id, events, code: str(p.pixel_code).trim() || null });
     }
     if (Number(d?.page_info?.total_page ?? 1) <= page) break;
   }
@@ -189,6 +202,11 @@ async function ownAccount(bid: number, adv: string) {
 }
 
 /** Account, currency, time zone, identities, pixels, pages, apps and audiences (one read per part; a failed part is listed). */
+/** Forget one account's cached context (a Batch task just linked a pixel / shared audiences / made an identity there). */
+export async function dropWizardContext(bid: number, adv: string) {
+  await db.prepare("DELETE FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ?").run(bid, `${adv}:wiz:ctx`).catch(() => null);
+}
+
 export async function wizardContext(bid: number, adv: string, fresh = false): Promise<WizContext | null> {
   if (!ADV_RX.test(adv)) return null;
   const got = await ownAccount(bid, adv).catch(() => null);
@@ -759,7 +777,13 @@ function adSteps(v: WizValue): WizStepPlan[] {
 }
 
 /** Everything a person could get wrong, in the order of the wizard. Throws the first problem (BM). */
-function validate(v: WizValue, ctx: WizContext | null, cur: string) {
+/**
+ * Batch Create: what the task links / shares / creates in this account before the copy runs (WP-07) — not in the
+ * account yet, so the checks below accept them. identities holds the placeholder (IDCOPY_<source identity>).
+ */
+export type WizPending = { pixels?: string[]; audiences?: string[]; identities?: string[] };
+
+function validate(v: WizValue, ctx: WizContext | null, cur: string, pending: WizPending = {}) {
   const c = v.campaign, g = v.adgroup, k = v.creative;
   const smart = v.ad_type === "SMART_PLUS";
   const cbo = isCbo(v);
@@ -776,7 +800,7 @@ function validate(v: WizValue, ctx: WizContext | null, cur: string) {
   if (!goal) throw new Error("Pilih matlamat pengoptimuman.");
   if (goal.pixel) {
     if (!g.pixel_id) throw new Error("Pilih Pixel. Tiada Pixel? Cipta satu di TikTok Ads Manager dahulu.");
-    if (ctx && !ctx.pixels.some((p) => p.pixel_id === g.pixel_id)) throw new Error("Pixel ini tiada dalam akaun iklan ini.");
+    if (ctx && !ctx.pixels.some((p) => p.pixel_id === g.pixel_id) && !pending.pixels?.includes(g.pixel_id)) throw new Error("Pixel ini tiada dalam akaun iklan ini.");
     const events = ctx?.pixels.find((p) => p.pixel_id === g.pixel_id)?.events ?? [];
     const allowed = events.length ? events : CONVERSION_EVENTS.map((e) => e.key);
     if (!g.event || !allowed.includes(g.event)) throw new Error("Pilih acara penukaran.");
@@ -804,7 +828,7 @@ function validate(v: WizValue, ctx: WizContext | null, cur: string) {
   const overlap = g.aud_include.filter((a) => g.aud_exclude.includes(a));
   if (overlap.length) throw new Error("Audiens yang sama tidak boleh disertakan dan dikecualikan serentak.");
   if (ctx) {
-    const known = new Set(ctx.audiences.map((a) => a.id));
+    const known = new Set([...ctx.audiences.map((a) => a.id), ...(pending.audiences ?? [])]);
     if ([...g.aud_include, ...g.aud_exclude].some((a) => !known.has(a))) throw new Error("Audiens ini tiada dalam akaun iklan ini.");
   }
   // Ad group budget & schedule
@@ -831,7 +855,7 @@ function validate(v: WizValue, ctx: WizContext | null, cur: string) {
   }
   // Creative
   if (!k.identity_id) throw new Error("Pilih identiti penerbitan.");
-  if (ctx) {
+  if (ctx && !pending.identities?.includes(k.identity_id)) {
     const ident = ctx.identities.find((i) => i.identity_id === k.identity_id && i.identity_type === k.identity_mode);
     if (!ident) throw new Error("Identiti ini tiada dalam akaun iklan ini.");
     if (k.identity_mode === "BC_AUTH_TT" && ident.bc_id !== k.identity_bc_id) throw new Error("Identiti Business Center tiada ID Business Center.");
@@ -873,7 +897,7 @@ async function nameTaken(token: string, v: WizValue): Promise<boolean> {
  * Every request of one create, in order. `check` (preview / commit) also checks the choices against the account
  * (identity, pixel, page, app, audiences) and that the campaign name is free. The task re-plans each step without them.
  */
-export async function planWizard(bid: number, raw: any, opts: { check?: boolean } = {}): Promise<WizPlan> {
+export async function planWizard(bid: number, raw: any, opts: { check?: boolean; pending?: WizPending } = {}): Promise<WizPlan> {
   // TikTok retires legacy Manual Sales / App / Lead on 1 Jan 2027 — checked first (preview, commit and every task step).
   const rawObj = OBJ[raw?.objective as ObjKey] ?? OBJ.SALES_WEB;
   const sunset = raw?.ad_type !== "SMART_PLUS" && rawObj.sunset ? await manualSunset(bid, !!(await getConn(bid))?.demo) : null;
@@ -884,7 +908,7 @@ export async function planWizard(bid: number, raw: any, opts: { check?: boolean 
   if (!demo && !conn.access_token_enc) throw new Error(NO_SCOPE);
   const ctx = opts.check ? await wizardContext(bid, v.advertiser_id) : null;
   if (opts.check && ctx?.errors.length && !ctx.identities.length) throw new Error(ctx.errors[0]);
-  validate(v, ctx, cur);
+  validate(v, ctx, cur, opts.pending);
   const tz = ctx?.tz ?? (await accountTz(bid, v.advertiser_id));
   if (opts.check && !demo) {
     const token = await liveToken(bid);
@@ -942,7 +966,7 @@ export async function planWizard(bid: number, raw: any, opts: { check?: boolean 
 
 export type WizChain = {
   campaign_id: string | null; adgroup_id: string | null; ad_id: string | null; cta_id: string | null; covers: Record<string, string>; rehearsal: boolean;
-  /** Batch Create: videos / images this task copied into the account (placeholder VCOPY_<id> / ICOPY_<id> → new ID). */
+  /** Batch Create: videos / images / custom identities this task copied into the account (placeholder VCOPY_ / ICOPY_ / IDCOPY_<id> → new ID). */
   assets?: Record<string, string>;
 };
 
@@ -952,7 +976,7 @@ const swapIds = (x: unknown, ids: WizChain): unknown => {
     if (x === NEW_ADGROUP) return ids.adgroup_id || x;
     if (x === NEW_CTA) return ids.cta_id || x;
     if (x.startsWith("COVER_")) return ids.covers[x.slice(6)] || x;
-    if (x.startsWith("VCOPY_") || x.startsWith("ICOPY_")) return ids.assets?.[x] || x;
+    if (x.startsWith("VCOPY_") || x.startsWith("ICOPY_") || x.startsWith("IDCOPY_")) return ids.assets?.[x] || x;
     return x;
   }
   if (Array.isArray(x)) return x.map((y) => swapIds(y, ids));

@@ -7,7 +7,7 @@ import { writeGate } from "@/lib/adsWrite";
 import { decideAccess } from "@/lib/adsAccess";
 import { createBatchWizardJob, runJob } from "@/lib/adsBatch";
 import { startRequest, wizStepRequest, type WizChain } from "@/lib/adsWizard";
-import { assetStepRequest, matchAccounts, planBatch, type BatchAccountIn } from "@/lib/adsBatchCreate";
+import { assetRequests, matchAccounts, planBatch, type BatchAccountIn } from "@/lib/adsBatchCreate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,9 +70,12 @@ export async function POST(req: Request) {
     currency: first.currency, lifetime: top.access.lifetime,
   }, t);
   const n = batch.plans.length;
+  const media = batch.assets.filter((a) => a.kind === "video" || a.kind === "image").length;
+  const setup = batch.assets.length - media;
   const warnings = [
     t("Batch Cipta membuat {n} kempen dalam {a} akaun iklan, satu demi satu. Salinan yang gagal tidak menghentikan salinan lain.", { n, a: new Set(batch.copies.map((c) => c.adv)).size }),
-    ...(batch.assets.length ? [t("{n} video/imej disalin dahulu ke akaun lain (muat naik melalui URL) sebelum salinan yang menggunakannya.", { n: batch.assets.length })] : []),
+    ...(media ? [t("{n} video/imej disalin dahulu ke akaun lain (muat naik melalui URL) sebelum salinan yang menggunakannya.", { n: media })] : []),
+    ...(setup ? [t("{n} langkah persediaan (pautan Pixel melalui Business Center, perkongsian audiens, identiti baharu) dijalankan dahulu dalam akaun lain sebelum salinannya.", { n: setup })] : []),
     t("Batch yang sudah dihantar tidak boleh dibatalkan."),
     ...first.warnings.map((w) => serverText(w) ?? w),
     ...access.notes,
@@ -98,10 +101,11 @@ export async function POST(req: Request) {
       });
     }
     const assets = [];
-    for (const a of batch.assets) {
-      const r = await assetStepRequest(bid, a, false);
-      assets.push({ advertiser_id: a.adv, advertiser_name: a.adv_name, kind: a.kind, name: r.name, path: r.path, body: r.body, library: a.lib != null });
-    }
+    for (const a of batch.assets)
+      assets.push({
+        advertiser_id: a.adv, advertiser_name: a.adv_name, kind: a.kind, name: a.name, library: a.lib != null, bc: a.bc_name ?? null,
+        reqs: await assetRequests(bid, a),
+      });
     return NextResponse.json({
       gate, access: { decision: access.decision, reason: access.reason }, warnings, currency: first.currency, source: first.source,
       copies, assets, items: batch.items, base_rid: value?.rid?.campaign ?? null,

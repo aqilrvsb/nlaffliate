@@ -57,8 +57,8 @@ export type Recreate = {
   accounts: { advertiser_id: string; copies: number; ov?: BatchOvDraft }[] | null; distribute: BatchDistribute;
   /** Same account as the form: its identity and posts / videos are still valid there, so they stay. */
   keep?: boolean;
-  /** Batch Cipta: the one copy (1-based) being re-created. */
-  copy?: number;
+  /** Batch Cipta: the one copy being re-created — its campaign name and account (the banner names it). */
+  copy?: string;
 };
 const STEPS = ["Pilihan Jenis", "Kempen", "Ad Group", "Kreatif Iklan", "Sahkan"];
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -843,7 +843,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   // "Laras & cipta semula" from Log Aktiviti: that task's account and form (loaded once the account's context is read).
   const [redo, setRedo] = useState<Recreate | null>(null);
   const [againFrom, setAgainFrom] = useState<number | null>(null);
-  const [againCopy, setAgainCopy] = useState<number | null>(null);
+  const [againCopy, setAgainCopy] = useState<string | null>(null);
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(RECREATE_KEY);
@@ -899,7 +899,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
         ov: Object.fromEntries(ok.filter((a) => a.ov && typeof a.ov === "object").map((a) => [a.advertiser_id, a.ov!])), distribute: redo.distribute,
       });
     }
-    setAgainFrom(redo.job); setAgainCopy(redo.copy ?? null); setRedo(null);
+    setAgainFrom(redo.job); setAgainCopy(typeof redo.copy === "string" ? redo.copy : null); setRedo(null);
   }, [redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!useTpl || redo || !ctx || ctxRes.loading || !v || v.advertiser_id !== adv) return;
@@ -1040,7 +1040,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       if (v.adgroup.landing !== "PROFILE" && !k.dynamic_cta && !k.ctas.length) out.push(t("Pilih CTA."));
       if (!displayNameOk(k.display_name)) out.push(t("Nama paparan: 1–40 aksara Inggeris atau 1–20 aksara CJK."));
     }
-    if (s === 4 && batch) out.push(...batchIssues(bsel, bmatch, t, tx));
+    if (s === 4 && batch) out.push(...batchIssues(bsel, bmatch, t, tx, v));
     return out;
   }
 
@@ -1203,7 +1203,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
         <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900" role="status">
           <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{againCopy != null
-            ? t("Borang salinan {c} dimuat dari Tugasan #{n} — laras apa yang gagal, kemudian cipta semula salinan ini sahaja. Tiada apa dihantar sehingga anda sahkan.", { c: againCopy, n: againFrom })
+            ? t("Borang salinan “{c}” dimuat dari Tugasan #{n} — laras apa yang gagal, kemudian cipta semula salinan ini sahaja. Tiada apa dihantar sehingga anda sahkan.", { c: againCopy, n: againFrom })
             : t("Borang dimuat dari Tugasan #{n} — laras apa yang perlu, kemudian cipta semula. Tiada apa dihantar sehingga anda sahkan.", { n: againFrom })}</span>
         </p>
       )}

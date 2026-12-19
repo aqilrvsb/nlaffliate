@@ -9,16 +9,19 @@ import {
   existingObject, planTtamCreate, stepRequest, ttamStepAfter, ttamStepName, verifyTtamStep, type TtamPlan, type TtamStep,
 } from "@/lib/adsTtamCreate";
 import {
-  cleanupRequest, existingWizObject, planWizard, verifyWizStep, wizStepAfter, wizStepObjectType, wizStepRequest,
+  cleanupRequest, dropWizardContext, existingWizObject, planWizard, verifyWizStep, wizStepAfter, wizStepObjectType, wizStepRequest,
   type WizChain, type WizPlan,
 } from "@/lib/adsWizard";
-import { assetNewId, assetPlaceholder, assetStepRequest, isAssetStep, recordAssetCopy, type BatchAsset, type BatchCopy, type BatchDistribute, type BatchOv } from "@/lib/adsBatchCreate";
+import {
+  ASSET_FAIL_MSGS, assetFailMsg, assetItem, assetNewId, assetPlaceholder, assetStep, assetStepRequest, isAssetStep, recordAssetCopy,
+  type BatchAsset, type BatchCopy, type BatchDistribute, type BatchOv,
+} from "@/lib/adsBatchCreate";
 import {
   copyAssetPlaceholder, copyMadeId, ctaStepRequest, existingCopyObject, isCopyAssetStep, swapCopyIds,
   type AdsCopyConfig, type CopyChain, type CopyPlan as AdsCopyPlan,
 } from "@/lib/adsCopy";
 import { SUNSET_COPY_MSG, manualSunset } from "@/lib/adsSunset";
-import { materialItems, runMaterialItem, type MaterialPayload, type MaterialPlan } from "@/lib/adsMaterial";
+import { copyIdentity, materialItems, runMaterialItem, type MaterialPayload, type MaterialPlan } from "@/lib/adsMaterial";
 
 /**
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
@@ -313,6 +316,30 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
       if (!a) throw new Error("Aset ini tiada lagi dalam tugasan — mulakan semula.");
       const g = await writeGate(bid, "smart_plus");
       const live = g.mode === "live" && !g.demo;
+      if (a.kind === "identity") {
+        // WP-07: recreate the main account's custom identity here (same name there = reused); its ID replaces IDCOPY_<id>.
+        const srcName = obj<{ accounts?: { advertiser_id: string; name: string }[] } | null>(job.config)?.accounts?.find((x) => x.advertiser_id === a.src_adv)?.name ?? "";
+        const r = await copyIdentity(bid, actor, job.id, it.advertiser_id, { identity_id: a.src, name: a.name, avatar: a.avatar ?? null }, a.src_adv, srcName, live, p.step);
+        if (r.ok && live) await dropWizardContext(bid, it.advertiser_id);
+        return r;
+      }
+      if (a.kind === "pixel" || a.kind === "audience") {
+        // WP-07: link the pixel through its Business Center / share the audiences (the operator is the main account).
+        // Neither makes a new ID: the copies use the same pixel / audience IDs.
+        const s = await assetStepRequest(bid, a, live);
+        const m = assetItem(a);
+        const r = await runWrite({
+          bid, platform: "smart_plus", actor, advertiserId: a.kind === "audience" ? a.src_adv : it.advertiser_id, objectType: m.object_type,
+          objectId: a.kind === "pixel" ? a.src : (a.ids ?? [a.src]).join(","), objectName: a.name, action: m.action, before: {}, after: m.after,
+          warnings: [], path: s.path, body: s.body, batchId: job.id,
+        });
+        if (r.status === "ok") await dropWizardContext(bid, it.advertiser_id);
+        const ok = r.status === "ok" || r.status === "dry_run";
+        return {
+          ok, result: { status: r.status, step: p.step, id: a.kind === "pixel" ? a.src : null, name: a.name },
+          error: ok ? null : r.message || r.status, auditId: r.auditId, action: m.action, before: {}, after: m.after, warnings: [],
+        };
+      }
       const s = await assetStepRequest(bid, a, live);
       const after = { asset: s.name, kind: a.kind === "video" ? "video" : "image", from_advertiser: a.src_adv };
       const r = await runWrite({
@@ -532,7 +559,7 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
           `SELECT payload->>'step' AS step, result->>'status' AS st, result->>'id' AS id FROM ads_batch_items
             WHERE job_id = ? AND seq < ? AND status = 'success' AND payload->>'kind' IN ('ttam_create', 'wiz_create')
               AND (COALESCE(payload->>'copy', '') = ?
-                   OR (advertiser_id = ? AND (payload->>'step' LIKE 'vcopy:%' OR payload->>'step' LIKE 'icopy:%')))
+                   OR (advertiser_id = ? AND (payload->>'step' LIKE 'vcopy:%' OR payload->>'step' LIKE 'icopy:%' OR payload->>'step' LIKE 'idcopy:%')))
             ORDER BY seq`
         )
         .all<{ step: string; st: string | null; id: string | null }>(jobId, it.seq, copy == null ? "" : String(copy), it.advertiser_id);
@@ -542,7 +569,8 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
       const assets: Record<string, string> = {};
       for (const x of prev) {
         if (x.step.startsWith("cover:") && x.id) covers[x.step.slice(6)] = x.id;
-        if (isAssetStep(x.step) && x.id) assets[assetPlaceholder(x.step)] = x.id;
+        const ph = isAssetStep(x.step) && x.id ? assetPlaceholder(x.step) : null;
+        if (ph) assets[ph] = x.id!;
       }
       chain = {
         campaign_id: by.get("campaign")?.id ?? null, adgroup_id: by.get("adgroup")?.id ?? null, ad_id: firstAd?.id ?? null,
@@ -613,9 +641,9 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
     if (job.kind === "create" && !isBatch && !r.ok && (pl.kind === "gmv_create" || pl.kind === "ttam_create" || pl.kind === "wiz_create")) {
       const copy = pl.kind === "wiz_create" ? pl.copy : undefined;
       if (pl.kind === "wiz_create" && isAssetStep(pl.step)) {
-        // Batch Create: an asset that didn't copy stops that account's copies; the other accounts go on.
+        // Batch Create: an asset / pixel link / audience share / identity that failed stops that account's copies; the other accounts go on.
         await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending' AND advertiser_id = ?")
-          .run("Salinan video/imej ke akaun ini gagal.", jobId, it.advertiser_id);
+          .run(assetFailMsg(pl.step), jobId, it.advertiser_id);
       } else if (copy != null) {
         await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending' AND COALESCE(payload->>'copy', '') = ?")
           .run("Langkah sebelumnya gagal.", jobId, String(copy));
@@ -771,9 +799,9 @@ async function retryBatchCreate(jobId: number, itemId: number | null) {
           .prepare(`UPDATE ads_batch_jobs SET config = jsonb_set(config, ARRAY['values', ?::text, 'rid', ?::text], to_jsonb(?::text), true) WHERE id = ?`)
           .run(f.copy, f.step, newRequestId(), jobId);
     }
-    if (f.step && (f.step.startsWith("vcopy:") || f.step.startsWith("icopy:")))
-      await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ? AND advertiser_id = ?")
-        .run(jobId, "Salinan video/imej ke akaun ini gagal.", f.advertiser_id);
+    if (f.step && isAssetStep(f.step))
+      await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ANY(?::text[]) AND advertiser_id = ?")
+        .run(jobId, ASSET_FAIL_MSGS, f.advertiser_id);
     else if (f.copy != null)
       await db.prepare("UPDATE ads_batch_items SET status = 'pending', error = NULL WHERE job_id = ? AND status = 'cancelled' AND error = ? AND COALESCE(payload->>'copy', '') = ?")
         .run(jobId, "Langkah sebelumnya gagal.", f.copy);
@@ -1087,10 +1115,10 @@ export async function createBatchWizardJob(bid: number, actor: Actor, b: {
   for (const adv of advs) {
     b.assets.forEach((a, i) => {
       if (a.adv !== adv) return;
+      const m = assetItem(a);
       items.push({
-        advertiser_id: adv, object_type: "asset", object_id: null, object_name: a.name, action: "upload",
-        payload: { kind: "wiz_create", step: `${a.kind === "video" ? "vcopy" : "icopy"}:${a.src}`, asset: i } as Payload,
-        before: {}, after: { asset: a.name, kind: a.kind, from_advertiser: a.src_adv },
+        advertiser_id: adv, object_type: m.object_type, object_id: null, object_name: a.name, action: m.action,
+        payload: { kind: "wiz_create", step: assetStep(a), asset: i } as Payload, before: {}, after: m.after,
       });
     });
     for (const { copy: c, plan } of b.copies.filter((x) => x.copy.adv === adv)) {

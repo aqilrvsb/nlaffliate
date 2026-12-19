@@ -178,48 +178,57 @@ export async function runMaterialItem(
   if (p.step.startsWith("idcopy:")) {
     const src = (cfg.identities ?? [])[p.identity ?? -1];
     if (!src) throw new Error("Identiti ini tiada lagi dalam tugasan — mulakan semula dari Salin Bahan.");
-    const adv = it.advertiser_id;
-    const after = { identity: src.name, from_advertiser: srcName || cfg.source.advertiser_id };
-    let avatar = src.avatar;
-    if (live) {
-      const c = await getConn(bid);
-      if (!c?.access_token_enc) throw new Error(NO_SCOPE);
-      const tok = decryptToken(c.access_token_enc);
-      // Already in the target (same display name)? Reuse it — a second identity with the same name helps no one.
-      const there = (await customIdentities(bid, tok, adv)).find((x) => x.name.trim().toLowerCase() === src.name.trim().toLowerCase());
-      if (there) return { ok: true, result: { status: "exists", step: p.step, id: there.identity_id }, error: null, auditId: null, action: "create", before: {}, after };
-      // The avatar link TikTok gave at preview time may have expired: read the source again.
-      const fresh = (await customIdentities(bid, tok, cfg.source.advertiser_id)).find((x) => x.identity_id === src.identity_id);
-      if (fresh) avatar = fresh.avatar;
-    }
-    let imageId: string | null = null;
-    if (avatar || !live) {
-      const stamp = Date.now().toString(36).slice(-6);
-      const up = await runWrite({
-        bid, platform: "smart_plus", actor, advertiserId: adv, objectType: "asset", objectId: "new", objectName: `${src.name} (avatar)`,
-        action: "upload", before: {}, after: { asset: `${src.name} (avatar)`, kind: "image", from_advertiser: srcName || cfg.source.advertiser_id }, warnings: [],
-        path: "/file/image/ad/upload/",
-        body: { advertiser_id: adv, upload_type: "UPLOAD_BY_URL", image_url: avatar ?? "<avatar identiti sumber>", file_name: `avatar_${src.name.replace(/[^\w.\- ]+/g, "_").slice(0, 60)}_${stamp}` },
-        verify: async (_t, data) => ({ id: assetNewId("image", data) }), batchId: job.id,
-      });
-      imageId = ((up.verified ?? {}) as { id?: string | null }).id ?? null;
-      if (up.status !== "ok" && up.status !== "dry_run")
-        return { ok: false, result: { status: up.status, step: p.step }, error: up.message || up.status, auditId: up.auditId, action: "create", before: {}, after };
-      if (up.status === "ok" && !imageId)
-        return { ok: false, result: { status: up.status, step: p.step }, error: NO_ID, auditId: up.auditId, action: "create", before: {}, after };
-    }
-    const r = await runWrite({
-      bid, platform: "smart_plus", actor, advertiserId: adv, objectType: "identity", objectId: "new", objectName: src.name,
-      action: "identity_create", before: {}, after, warnings: [], path: "/identity/create/",
-      body: { advertiser_id: adv, display_name: src.name.slice(0, 100), ...(imageId ? { image_uri: imageId } : !live ? { image_uri: "<ID avatar baharu>" } : {}) },
-      verify: async (_t, data) => ({ id: data?.identity_id != null ? str(data.identity_id) : null }), batchId: job.id,
-    });
-    const id = ((r.verified ?? {}) as { id?: string | null }).id ?? null;
-    const noId = r.status === "ok" && !id;
-    const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
-    return { ok, result: { status: r.status, step: p.step, id }, error: ok ? null : noId ? NO_ID : r.message || r.status, auditId: r.auditId, action: "create", before: {}, after };
+    return copyIdentity(bid, actor, job.id, it.advertiser_id, src, cfg.source.advertiser_id, srcName, live, p.step);
   }
   throw new Error("Langkah tidak dikenali.");
+}
+
+/**
+ * Recreate a custom identity (display name + avatar) in `adv`: Salin Bahan, and Batch Create when an account lacks the
+ * main account's custom identity (WP-07). Same display name already there = reused; the avatar is read fresh when live.
+ */
+export async function copyIdentity(
+  bid: number, actor: Actor, jobId: number, adv: string, src: MatIdentity, srcAdv: string, srcName: string, live: boolean, step: string,
+): Promise<ItemOut> {
+  const after = { identity: src.name, from_advertiser: srcName || srcAdv };
+  let avatar = src.avatar;
+  if (live) {
+    const c = await getConn(bid);
+    if (!c?.access_token_enc) throw new Error(NO_SCOPE);
+    const tok = decryptToken(c.access_token_enc);
+    // Already in the target (same display name)? Reuse it — a second identity with the same name helps no one.
+    const there = (await customIdentities(bid, tok, adv)).find((x) => x.name.trim().toLowerCase() === src.name.trim().toLowerCase());
+    if (there) return { ok: true, result: { status: "exists", step, id: there.identity_id }, error: null, auditId: null, action: "create", before: {}, after };
+    // The avatar link TikTok gave at preview time may have expired: read the source again.
+    const fresh = (await customIdentities(bid, tok, srcAdv)).find((x) => x.identity_id === src.identity_id);
+    if (fresh) avatar = fresh.avatar;
+  }
+  let imageId: string | null = null;
+  if (avatar || !live) {
+    const stamp = Date.now().toString(36).slice(-6);
+    const up = await runWrite({
+      bid, platform: "smart_plus", actor, advertiserId: adv, objectType: "asset", objectId: "new", objectName: `${src.name} (avatar)`,
+      action: "upload", before: {}, after: { asset: `${src.name} (avatar)`, kind: "image", from_advertiser: srcName || srcAdv }, warnings: [],
+      path: "/file/image/ad/upload/",
+      body: { advertiser_id: adv, upload_type: "UPLOAD_BY_URL", image_url: avatar ?? "<avatar identiti sumber>", file_name: `avatar_${src.name.replace(/[^\w.\- ]+/g, "_").slice(0, 60)}_${stamp}` },
+      verify: async (_t, data) => ({ id: assetNewId("image", data) }), batchId: jobId,
+    });
+    imageId = ((up.verified ?? {}) as { id?: string | null }).id ?? null;
+    if (up.status !== "ok" && up.status !== "dry_run")
+      return { ok: false, result: { status: up.status, step }, error: up.message || up.status, auditId: up.auditId, action: "create", before: {}, after };
+    if (up.status === "ok" && !imageId)
+      return { ok: false, result: { status: up.status, step }, error: NO_ID, auditId: up.auditId, action: "create", before: {}, after };
+  }
+  const r = await runWrite({
+    bid, platform: "smart_plus", actor, advertiserId: adv, objectType: "identity", objectId: "new", objectName: src.name,
+    action: "identity_create", before: {}, after, warnings: [], path: "/identity/create/",
+    body: { advertiser_id: adv, display_name: src.name.slice(0, 100), ...(imageId ? { image_uri: imageId } : !live ? { image_uri: "<ID avatar baharu>" } : {}) },
+    verify: async (_t, data) => ({ id: data?.identity_id != null ? str(data.identity_id) : null }), batchId: jobId,
+  });
+  const id = ((r.verified ?? {}) as { id?: string | null }).id ?? null;
+  const noId = r.status === "ok" && !id;
+  const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
+  return { ok, result: { status: r.status, step, id }, error: ok ? null : noId ? NO_ID : r.message || r.status, auditId: r.auditId, action: "create", before: {}, after };
 }
 
 /** The items of a plan, in order: per target account, its identities first (small), then its videos. */

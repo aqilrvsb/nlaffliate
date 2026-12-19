@@ -2,11 +2,14 @@ import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { type Actor } from "@/lib/adsWrite";
-import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
 import { storageAdmin } from "@/lib/storage";
 import { VIDEO_BUCKET } from "@/lib/adsVideos";
-import { cleanWiz, isCbo, planWizard, wizardContext, wizardLookup, type WizContext, type WizPlan, type WizRegion } from "@/lib/adsWizard";
+import { bcAccounts, bcList, bcPixels, type BcPixel } from "@/lib/adsBc";
+import {
+  cleanWiz, isCbo, planWizard, wizardContext, wizardLookup, type WizContext, type WizPending, type WizPixel, type WizPlan, type WizRegion,
+} from "@/lib/adsWizard";
 import { LIMITS, NAME_MAX, OBJ, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue, type WizVideo } from "@/lib/adsWizardSpec";
 
 /**
@@ -22,6 +25,10 @@ import { LIMITS, NAME_MAX, OBJ, creativeKeys, goalOptions, shareItems, type Iden
  * videos of an account across its copies (true) or across every copy of every account ("all").
  * Per copy (ov.copy[i]) a person can change the campaign name, budget, bid, conversion event, landing URL and
  * which creatives it gets; per account, the custom audiences. planWizard checks every copy against its account.
+ * WP-07 (no "BC detour"): when an account lacks the main account's pixel, custom audiences or custom identity, the
+ * task can link the pixel through a Business Center that holds it (/bc/pixel/link/update/, the pixel keeps its ID),
+ * share the audiences (/dmp/custom_audience/share/, same BC, they keep their IDs) or recreate the identity (avatar +
+ * /identity/create/, placeholder IDCOPY_<id>) — each a step before that account's copies, through runWrite.
  */
 
 export const BATCH_LIMITS = { accounts: 10, copies: 10, total: 100, items: 1000 } as const;
@@ -36,7 +43,15 @@ export type BatchOv = {
   copy?: BatchCopyOv[];
   /** The form's TikTok posts can't be advertised here: this account's own identity and videos instead (WP-06b). */
   alt?: BatchAlt;
+  /** WP-07: link the main account's pixel to this account through this Business Center (copies use the same pixel). */
+  pixel_bc?: string;
+  /** WP-07: share the main account's custom audiences this account lacks (same Business Center; they keep their IDs). */
+  share_aud?: boolean;
+  /** WP-07: recreate the main account's custom identity in this account (same display name and avatar). */
+  make_identity?: boolean;
 };
+/** A Business Center that holds the main account's pixel and this account (WP-07: the task can link the pixel). */
+export type PixelLink = { bc_id: string; name: string; code: string };
 export type BatchAlt = { identity_id: string; identity_type: IdentityMode; videos: WizVideo[] };
 /** Identities in an account that can carry its own videos (the Spark fallback's choices). */
 export type AltIdent = { id: string; name: string; type: IdentityMode };
@@ -48,21 +63,34 @@ export type BatchMatch = {
   advertiser_id: string; name: string; currency: string; primary: boolean;
   /** The account can't take a copy at all (other currency, unreadable). */
   error: string | null;
-  identity: { status: Status; id: string | null; options: Opt[]; note: string | null; alt: AltIdent[] };
-  pixel: { status: Status; id: string | null; options: Opt[]; event_ok: boolean; events: string[] } | null;
+  /** make = the main account's custom identity, which the task can recreate here (WP-07). */
+  identity: { status: Status; id: string | null; options: Opt[]; note: string | null; alt: AltIdent[]; make: MakeIdent | null };
+  /** link = Business Centers that can link the main account's pixel (name) to this account (WP-07). */
+  pixel: { status: Status; id: string | null; options: Opt[]; event_ok: boolean; events: string[]; link: PixelLink[]; name: string | null } | null;
   page: { status: Status; id: string | null; options: Opt[] } | null;
   app: { status: Status; id: string | null; options: Opt[] } | null;
-  audiences: { missing: Opt[]; options: Opt[] };
+  /** share = the missing ones can be shared from the main account (both in one Business Center, WP-07). */
+  audiences: { missing: Opt[]; options: Opt[]; share: boolean };
   locations: { unsupported: Opt[] };
   videos: { src: string; name: string; target: string | null }[];
   images: { src: string; target: string | null }[];
 };
-/** One asset the task copies into an account (config.assets[i]). lib = the Pustaka Video row it came from. */
-export type BatchAsset = { adv: string; adv_name: string; kind: "video" | "image"; src: string; src_adv: string; lib: number | null; name: string; cover?: boolean };
+export type MakeIdent = { id: string; name: string; avatar: string | null };
+/**
+ * One step the task runs in an account before its copies (config.assets[i]): a video / image copied in (lib = the
+ * Pustaka Video row it came from), or (WP-07) the main account's pixel linked (src = pixel ID, bc_id + code), its
+ * custom audiences shared (ids, ≤ 10 per step) or its custom identity recreated (src = identity ID, avatar).
+ */
+export type BatchAsset = {
+  adv: string; adv_name: string; kind: "video" | "image" | "pixel" | "audience" | "identity"; src: string; src_adv: string;
+  lib: number | null; name: string; cover?: boolean;
+  bc_id?: string; bc_name?: string; code?: string; ids?: string[]; avatar?: string | null;
+};
 export type BatchCopy = { adv: string; adv_name: string; copy: number; of: number; value: WizValue };
 
 const VPH = "VCOPY_";
 const IPH = "ICOPY_";
+const DPH = "IDCOPY_";
 const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
 async function token(bid: number): Promise<string> {
@@ -108,6 +136,45 @@ async function regionIds(bid: number, adv: string, v: WizValue): Promise<WizRegi
   return (d?.regions ?? []) as WizRegion[];
 }
 
+/* ── Business Centers (WP-07): who can link a pixel / share audiences ── */
+
+type BcShare = { bc_id: string; name: string; admin: boolean; accounts: string[] };
+const BC_TTL_MIN = 15;
+
+/** The brand's Business Centers and their ad accounts (cached 15 min). Unreadable (no BC access) = none — nothing offered. */
+async function bcShares(bid: number): Promise<BcShare[]> {
+  const hit = await cacheGet<BcShare[]>(bid, "bc:share", BC_TTL_MIN);
+  if (hit) return hit;
+  try {
+    const out: BcShare[] = [];
+    for (const b of (await bcList(bid)).bcs.slice(0, 10)) {
+      const accs = await bcAccounts(bid, b.bc_id).catch(() => null);
+      if (accs) out.push({ bc_id: b.bc_id, name: b.name || b.bc_id, admin: b.role === "ADMIN", accounts: accs.map((a) => a.advertiser_id) });
+    }
+    await cachePut(bid, "bc:share", out);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Business Centers that own this pixel and where the connected user is ADMIN (only an admin can link it; cached 15 min). */
+async function pixelBcs(bid: number, shares: BcShare[], px: WizPixel): Promise<PixelLink[]> {
+  const out: PixelLink[] = [];
+  for (const b of shares.filter((x) => x.admin)) {
+    const key = `bc:${b.bc_id}:px`;
+    let list = await cacheGet<BcPixel[]>(bid, key, BC_TTL_MIN);
+    if (!list) {
+      list = await bcPixels(bid, b.bc_id).catch(() => null);
+      if (list) await cachePut(bid, key, list);
+    }
+    const hit = (list ?? []).find((p) => p.ownership !== "shared" && (p.pixel_id === px.pixel_id || (!!px.code && p.code === px.code)));
+    const code = hit?.code || px.code;
+    if (hit && code) out.push({ bc_id: b.bc_id, name: b.name, code });
+  }
+  return out;
+}
+
 /**
  * Step 5: how the confirmed form fits each picked account. The primary account is the form itself.
  * Reads each account's context once (cached 15 min) and its region list (cached 24 h).
@@ -137,6 +204,17 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
   const regionName = new Map((await regionIds(bid, primary, v).catch(() => [] as WizRegion[])).map((r) => [r.id, r.name]));
   const srcVideos = k.videos.map((x) => x.video_id);
   const srcImages = [...new Set(k.carousels.flatMap((c) => c.images.map((i) => i.image_id)))];
+  // WP-07: Business Centers are read only when an account lacks the pixel or an audience (once per call, cached 15 min).
+  let shares: BcShare[] | null = null;
+  let links: PixelLink[] | null = null;
+  const getShares = async () => (shares ??= await bcShares(bid));
+  const linksFor = async (adv: string): Promise<PixelLink[]> => {
+    if (!pPixel) return [];
+    const sh = await getShares();
+    links ??= await pixelBcs(bid, sh, pPixel);
+    return links.filter((l) => sh.find((s) => s.bc_id === l.bc_id)?.accounts.includes(adv));
+  };
+  const make: MakeIdent | null = k.identity_mode === "CUSTOMIZED_USER" && pIdent ? { id: pIdent.identity_id, name: pIdent.name, avatar: pIdent.avatar } : null;
 
   const out: BatchMatch[] = [];
   for (const adv of list) {
@@ -144,14 +222,14 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
     const isPrimary = adv === primary;
     const m: BatchMatch = {
       advertiser_id: adv, name: a.advertiser_name || adv, currency: a.currency || "MYR", primary: isPrimary, error: null,
-      identity: { status: "ok", id: k.identity_id, options: [], note: null, alt: [] }, pixel: null, page: null, app: null,
-      audiences: { missing: [], options: [] }, locations: { unsupported: [] },
+      identity: { status: "ok", id: k.identity_id, options: [], note: null, alt: [], make: null }, pixel: null, page: null, app: null,
+      audiences: { missing: [], options: [], share: false }, locations: { unsupported: [] },
       videos: k.videos.map((x) => ({ src: x.video_id, name: x.name, target: isPrimary ? x.video_id : null })),
       images: srcImages.map((id) => ({ src: id, target: isPrimary ? id : null })),
     };
     out.push(m);
     if (isPrimary) {
-      if (goal?.pixel) m.pixel = { status: "ok", id: g.pixel_id, options: [], event_ok: true, events: pPixel?.events ?? [] };
+      if (goal?.pixel) m.pixel = { status: "ok", id: g.pixel_id, options: [], event_ok: true, events: pPixel?.events ?? [], link: [], name: pPixel?.name ?? null };
       m.audiences.options = pctx.audiences.map((x) => ({ id: x.id, name: x.name }));
       if (pageKind) m.page = { status: "ok", id: k.page_id, options: [] };
       if (v.objective === "APP") m.app = { status: "ok", id: g.app_id, options: [] };
@@ -174,20 +252,25 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
       ? ctx.identities.filter((i) => altModes(k.mode).includes(i.identity_type) && i.can_push)
         .map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name, type: i.identity_type }))
       : [];
+    // A custom identity not here by name can be recreated (WP-07); TikTok accounts and Spark codes can't.
+    const mk = hit ? null : make;
     m.identity = hit
-      ? { status: "ok", id: hit.identity_id, options: [], note: null, alt: [] }
+      ? { status: "ok", id: hit.identity_id, options: [], note: null, alt: [], make: null }
       : postsTied
-        ? { status: "missing", id: null, options: [], note: identityMissing(k.identity_mode, pIdent?.username ?? pIdent?.name ?? null), alt }
+        ? { status: "missing", id: null, options: [], note: identityMissing(k.identity_mode, pIdent?.username ?? pIdent?.name ?? null), alt, make: null }
         : same.length
-          ? { status: "select", id: null, options: same.map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name })), note: null, alt: [] }
-          : { status: "missing", id: null, options: [], note: "Tiada identiti jenis ini dalam akaun iklan ini.", alt: [] };
+          ? { status: "select", id: null, options: same.map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name })), note: null, alt: [], make: mk }
+          : { status: "missing", id: null, options: [], note: "Tiada identiti jenis ini dalam akaun iklan ini.", alt: [], make: mk };
 
     if (goal?.pixel) {
       const px = ctx.pixels.find((x) => pPixel && lc(x.name) === lc(pPixel.name));
       const opts = ctx.pixels.map((x) => ({ id: x.pixel_id, name: x.name }));
       m.pixel = px
-        ? { status: "ok", id: px.pixel_id, options: opts, event_ok: !px.events.length || px.events.includes(g.event), events: px.events }
-        : { status: opts.length ? "select" : "missing", id: null, options: opts, event_ok: true, events: [] };
+        ? { status: "ok", id: px.pixel_id, options: opts, event_ok: !px.events.length || px.events.includes(g.event), events: px.events, link: [], name: pPixel?.name ?? null }
+        : {
+            status: opts.length ? "select" : "missing", id: null, options: opts, event_ok: true, events: [],
+            link: await linksFor(adv).catch(() => []), name: pPixel?.name ?? null,
+          };
     }
     if (pageKind) {
       const pages = ctx.pages.filter((x) => x.kind === pageKind);
@@ -204,6 +287,9 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
     const tAud = new Map(ctx.audiences.map((x) => [lc(x.name), x.id]));
     m.audiences.missing = [...new Set([...g.aud_include, ...g.aud_exclude])]
       .filter((id) => !tAud.has(lc(audName.get(id) ?? id))).map((id) => ({ id, name: audName.get(id) ?? id }));
+    // TikTok shares custom audiences only between ad accounts of one Business Center.
+    if (m.audiences.missing.length)
+      m.audiences.share = (await getShares().catch(() => [] as BcShare[])).some((s) => s.accounts.includes(primary) && s.accounts.includes(adv));
     try {
       const have = new Set((await regionIds(bid, adv, v)).map((r) => r.id));
       if (have.size) m.locations.unsupported = g.locations.filter((id) => !have.has(id)).map((id) => ({ id, name: regionName.get(id) ?? id }));
@@ -264,6 +350,9 @@ function cleanOv(x: any, copies: number): BatchOv {
   const inc = ids(x.aud_include), exc = ids(x.aud_exclude);
   if (inc || exc) { o.aud_include = inc ?? []; o.aud_exclude = exc ?? []; }
   if (Array.isArray(x.copy)) o.copy = x.copy.slice(0, copies).map(cleanCopyOv);
+  if (typeof x.pixel_bc === "string" && /^(\d{5,25}|DEMO-BC-\d+)$/.test(x.pixel_bc)) o.pixel_bc = x.pixel_bc;
+  if (x.share_aud === true) o.share_aud = true;
+  if (x.make_identity === true) o.make_identity = true;
   const a = x.alt;
   if (a && typeof a === "object" && typeof a.identity_id === "string" && a.identity_id.trim()
     && ["CUSTOMIZED_USER", "TT_USER", "BC_AUTH_TT"].includes(a.identity_type)) {
@@ -327,19 +416,25 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
       if (!chosen || !f.options.some((o) => o.id === chosen)) throw new Error(`${who} · ${what === "Aplikasi" ? "Pilih aplikasi." : `Pilih ${what}.`}`);
       return chosen;
     };
-    if (m.identity.status === "missing" && !alt) {
+    // WP-07: what the task links / shares / recreates in this account first (only where offered and still needed).
+    const make = ov.make_identity && m.identity.status !== "ok" ? m.identity.make : null;
+    const link = m.pixel && m.pixel.status !== "ok" && ov.pixel_bc ? m.pixel.link.find((l) => l.bc_id === ov.pixel_bc) ?? null : null;
+    const ownAud = !!(ov.aud_include || ov.aud_exclude);
+    const share = !ownAud && !!ov.share_aud && m.audiences.share && m.audiences.missing.length > 0;
+    if (m.identity.status === "missing" && !alt && !make) {
       if (m.identity.alt.length) throw new Error(`${who} · ${ov.alt ? "Pilih sekurang-kurangnya satu video untuk akaun ini." : "Siaran TikTok tidak boleh diiklankan dalam akaun ini — pilih identiti dan video untuk akaun ini, atau buang akaun ini."}`);
       throw new Error(`${who} · ${m.identity.note ?? "Identiti tiada dalam akaun iklan ini."}`);
     }
-    const identityId = alt ? alt.identity_id : m.identity.status === "ok" ? m.identity.id! : (() => {
+    // A Spark-only form has no ad text (posts use their caption); this account's own videos need it.
+    if (alt && !v.creative.texts.length) throw new Error(`${who} · Teks iklan diperlukan untuk video akaun ini — isi Teks Iklan di Kreatif Iklan (langkah 4).`);
+    const identityId = make ? `${DPH}${make.id}` : alt ? alt.identity_id : m.identity.status === "ok" ? m.identity.id! : (() => {
       if (!ov.identity_id || !m.identity.options.some((o) => o.id === ov.identity_id)) throw new Error(`${who} · Pilih identiti.`);
       return ov.identity_id;
     })();
-    const pixelId = pickOpt(m.pixel, ov.pixel_id, "Pixel");
+    const pixelId = link ? v.adgroup.pixel_id : pickOpt(m.pixel, ov.pixel_id, "Pixel");
     const pageId = pickOpt(m.page, ov.page_id, v.adgroup.landing === "INSTANT_FORM" ? "Instant Form" : "Instant Page");
     const appId = pickOpt(m.app, ov.app_id, "Aplikasi");
-    const ownAud = !!(ov.aud_include || ov.aud_exclude);
-    if (m.audiences.missing.length && !ov.drop_aud && !ownAud)
+    if (m.audiences.missing.length && !ov.drop_aud && !ownAud && !share)
       throw new Error(`${who} · Audiens tiada dalam akaun ini (${m.audiences.missing.map((x) => x.name).join(", ")}) — buang audiens itu untuk akaun ini.`);
     if (m.locations.unsupported.length && !ov.drop_loc)
       throw new Error(`${who} · Lokasi tidak disokong (${m.locations.unsupported.map((x) => x.name).join(", ")}) — buang lokasi itu atau buang akaun ini.`);
@@ -350,11 +445,11 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
     if (!m.primary) {
       const ctx = await wizardContext(bid, m.advertiser_id);
       const idMode = alt ? alt.identity_type : v.creative.identity_mode;
-      const ident = ctx?.identities.find((i) => i.identity_id === identityId && i.identity_type === idMode);
+      const ident = make ? null : ctx?.identities.find((i) => i.identity_id === identityId && i.identity_type === idMode);
       base.creative.identity_mode = idMode;
       base.creative.identity_id = identityId;
       base.creative.identity_bc_id = ident?.bc_id ?? null;
-      base.creative.identity_name = ident ? ident.username || ident.name : base.creative.identity_name;
+      base.creative.identity_name = make ? make.name : ident ? ident.username || ident.name : base.creative.identity_name;
       if (pixelId) base.adgroup.pixel_id = pixelId;
       if (pageId) base.creative.page_id = pageId;
       if (appId) {
@@ -365,7 +460,9 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
         const pctx = await wizardContext(bid, primary);
         const pName = new Map((pctx?.audiences ?? []).map((x) => [x.id, lc(x.name)]));
         const tId = new Map(ctx.audiences.map((x) => [lc(x.name), x.id]));
-        const mapAud = (ids: string[]) => ids.map((id) => tId.get(pName.get(id) ?? "")).filter((x): x is string => !!x);
+        // Shared audiences keep their IDs in the account they are shared with.
+        const shared = new Set(share ? m.audiences.missing.map((x) => x.id) : []);
+        const mapAud = (ids: string[]) => ids.map((id) => tId.get(pName.get(id) ?? "") ?? (shared.has(id) ? id : undefined)).filter((x): x is string => !!x);
         base.adgroup.aud_include = mapAud(v.adgroup.aud_include);
         base.adgroup.aud_exclude = mapAud(v.adgroup.aud_exclude);
       }
@@ -422,6 +519,15 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
 
     // The assets this account's copies use that aren't in it yet — copied once, before its first copy.
     if (!m.primary) {
+      // WP-07 first (small, and the copies' checks rely on them): pixel link, audience shares (10 per request), identity.
+      const at = { adv: m.advertiser_id, adv_name: m.name, src_adv: primary, lib: null };
+      if (link) assets.push({ ...at, kind: "pixel", src: v.adgroup.pixel_id, name: m.pixel?.name || v.adgroup.pixel_id, bc_id: link.bc_id, bc_name: link.name, code: link.code });
+      if (share)
+        for (let i = 0; i < m.audiences.missing.length; i += 10) {
+          const part = m.audiences.missing.slice(i, i + 10);
+          assets.push({ ...at, kind: "audience", src: part[0].id, name: part.map((x) => x.name).join(", ").slice(0, 200), ids: part.map((x) => x.id) });
+        }
+      if (make) assets.push({ ...at, kind: "identity", src: make.id, name: make.name, avatar: make.avatar });
       const used = new Set(copies.filter((x) => x.adv === m.advertiser_id).flatMap((x) => [
         ...x.value.creative.videos.map((y) => y.video_id), ...x.value.creative.carousels.flatMap((cr) => cr.images.map((im) => im.image_id)),
       ]));
@@ -443,7 +549,7 @@ export async function planBatch(bid: number, raw: any, picked: BatchAccountIn[],
   const plans: { copy: BatchCopy; plan: WizPlan }[] = [];
   for (const c of b.copies) {
     try {
-      plans.push({ copy: c, plan: await planWizard(bid, c.value, { check: opts.check }) });
+      plans.push({ copy: c, plan: await planWizard(bid, c.value, { check: opts.check, pending: pendingFor(b.assets, c.adv) }) });
     } catch (e: any) {
       throw new Error(`${c.adv_name} · ${c.value.campaign.name} · ${String(e?.message || e)}`);
     }
@@ -455,8 +561,28 @@ export async function planBatch(bid: number, raw: any, picked: BatchAccountIn[],
 
 /* ── Asset copies, as the task runs them ───────────────────────── */
 
-/** The upload request for one asset copy. live: reads the source (TikTok) or signs the Pustaka Video file first. */
+/** What an account will have once its WP-07 steps ran (the copies' checks accept these before they exist). */
+export function pendingFor(assets: BatchAsset[], adv: string): WizPending {
+  const mine = assets.filter((a) => a.adv === adv);
+  return {
+    pixels: mine.filter((a) => a.kind === "pixel").map((a) => a.src),
+    audiences: mine.filter((a) => a.kind === "audience").flatMap((a) => a.ids ?? [a.src]),
+    identities: mine.filter((a) => a.kind === "identity").map((a) => `${DPH}${a.src}`),
+  };
+}
+
+/**
+ * The request for one step before an account's copies. Video / image: the upload (live: reads the source from TikTok
+ * or signs the Pustaka Video file first). Pixel link / audience share: the exact request. Identity: the create request
+ * (the task uploads the avatar first — assetRequests shows both).
+ */
 export async function assetStepRequest(bid: number, a: BatchAsset, live: boolean): Promise<{ path: string; body: Record<string, unknown>; name: string }> {
+  if (a.kind === "pixel")
+    return { path: "/bc/pixel/link/update/", name: a.name, body: { bc_id: a.bc_id, pixel_code: a.code, advertiser_ids: [a.adv], relation_status: "LINK" } };
+  if (a.kind === "audience")
+    return { path: "/dmp/custom_audience/share/", name: a.name, body: { advertiser_id: a.src_adv, custom_audience_ids: a.ids ?? [a.src], shared_advertiser_ids: [a.adv] } };
+  if (a.kind === "identity")
+    return { path: "/identity/create/", name: a.name, body: { advertiser_id: a.adv, display_name: a.name.slice(0, 100), image_uri: "<ID avatar baharu>" } };
   const stamp = Date.now().toString(36).slice(-6);
   const stem = (s: string) => s.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[^\w.\- ]+/g, "_").slice(0, 90) || "video";
   if (a.kind === "video") {
@@ -502,7 +628,7 @@ export async function assetStepRequest(bid: number, a: BatchAsset, live: boolean
 }
 
 /** The new asset's ID in TikTok's answer to an upload. */
-export function assetNewId(kind: "video" | "image", data: any): string | null {
+export function assetNewId(kind: BatchAsset["kind"], data: any): string | null {
   const d = Array.isArray(data) ? data[0] : Array.isArray(data?.list) ? data.list[0] : data;
   const v = kind === "video" ? d?.video_id : d?.image_id ?? d?.id;
   return v != null && str(v) ? str(v) : null;
@@ -524,5 +650,37 @@ export async function recordAssetCopy(bid: number, actor: Actor, jobId: number, 
       .run(bid, a.adv, a.adv_name, target, auditId || null, actor.id, actor.name, a.lib, bid);
 }
 
-export const isAssetStep = (step: string) => step.startsWith("vcopy:") || step.startsWith("icopy:");
-export const assetPlaceholder = (step: string) => (step.startsWith("vcopy:") ? VPH : IPH) + step.slice(6);
+/** Every request one step sends, for the preview (an identity: its avatar upload, then the create). */
+export async function assetRequests(bid: number, a: BatchAsset): Promise<{ name: string; path: string; body: Record<string, unknown> }[]> {
+  const r = await assetStepRequest(bid, a, false);
+  if (a.kind !== "identity") return [r];
+  return [
+    { name: `${a.name} (avatar)`, path: "/file/image/ad/upload/", body: { advertiser_id: a.adv, upload_type: "UPLOAD_BY_URL", image_url: "<avatar identiti sumber>", file_name: `avatar_${a.name.replace(/[^\w.\- ]+/g, "_").slice(0, 60)}` } },
+    r,
+  ];
+}
+
+const STEP: Record<BatchAsset["kind"], string> = { video: "vcopy", image: "icopy", pixel: "pxlink", audience: "audshare", identity: "idcopy" };
+/** The item step of one asset: vcopy:/icopy:<source ID>, pxlink:<pixel>, audshare:<first audience>, idcopy:<identity>. */
+export const assetStep = (a: BatchAsset) => `${STEP[a.kind]}:${a.src}`;
+export const isAssetStep = (step: string) => /^(vcopy|icopy|pxlink|audshare|idcopy):/.test(step);
+/** The placeholder a step's new ID replaces in the copies (a linked pixel / shared audience keeps its ID: none). */
+export const assetPlaceholder = (step: string): string | null =>
+  step.startsWith("vcopy:") ? VPH + step.slice(6) : step.startsWith("icopy:") ? IPH + step.slice(6) : step.startsWith("idcopy:") ? DPH + step.slice(7) : null;
+
+/** The task item of one asset step: object type, action and the "after" shown in the task and audit. */
+export function assetItem(a: BatchAsset): { object_type: string; action: string; after: Record<string, unknown> } {
+  if (a.kind === "pixel") return { object_type: "pixel", action: "pixel_link", after: { pixel: a.name, pixel_code: a.code, business_center: a.bc_name ?? a.bc_id, relation_status: "LINK" } };
+  if (a.kind === "audience") return { object_type: "audience", action: "audience_share", after: { audiences: a.name, from_advertiser: a.src_adv } };
+  if (a.kind === "identity") return { object_type: "identity", action: "create", after: { identity: a.name, from_advertiser: a.src_adv } };
+  return { object_type: "asset", action: "upload", after: { asset: a.name, kind: a.kind, from_advertiser: a.src_adv } };
+}
+
+/** Why an account's copies were stopped when one of its steps failed (Cuba semula re-opens them by this text). */
+const FAIL: Record<string, string> = {
+  vcopy: "Salinan video/imej ke akaun ini gagal.", icopy: "Salinan video/imej ke akaun ini gagal.",
+  pxlink: "Pixel tidak dapat dipautkan ke akaun ini.", audshare: "Audiens tidak dapat dikongsi ke akaun ini.",
+  idcopy: "Identiti tidak dapat dicipta dalam akaun ini.",
+};
+export const assetFailMsg = (step: string) => FAIL[step.split(":")[0]] ?? FAIL.vcopy;
+export const ASSET_FAIL_MSGS = [...new Set(Object.values(FAIL))];

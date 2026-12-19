@@ -291,6 +291,7 @@ export function actionLabel(a: string, t: TFn) {
     : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu")
     : a === "upload" ? t("Muat naik aset") : a === "authorize" ? t("Kebenaran Spark Ads") : a === "pixel_link" ? t("Pautan Pixel")
     : a === "bc_assign" ? t("Ikat akaun iklan") : a === "bc_unassign" ? t("Nyahikat akaun iklan") : a === "identity_create" ? t("Identiti baharu")
+    : a === "audience_share" ? t("Kongsi audiens")
     : a === "marketer_grant" ? t("Akses marketer diberi") : a === "marketer_revoke" ? t("Akses marketer ditarik balik") : a === "guardrails" ? t("Had marketer") : a;
 }
 
@@ -461,7 +462,7 @@ const FIELD: Record<string, string> = {
   objective: "Objektif", goal: "Matlamat", audience: "Sasaran", post: "Siaran TikTok",
   ad_name: "Nama iklan", ad_text: "Teks iklan", call_to_action: "Butang tindakan (CTA)", landing_page_url: "Laman destinasi",
   account: "Akaun iklan", advertiser: "Akaun iklan", member: "Ahli", advertiser_role: "Peranan", pixel_code: "Kod Pixel",
-  asset: "Aset", identity: "Identiti", from_advertiser: "Dari akaun iklan",
+  asset: "Aset", identity: "Identiti", from_advertiser: "Dari akaun iklan", pixel: "Pixel", business_center: "Business Center", audiences: "Audiens",
 };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
 const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode", "relation_status"]);

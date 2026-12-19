@@ -259,6 +259,19 @@ export const EN_SERVER: Record<string, string> = {
   "TikTok tidak lagi menerima tetapan ini untuk jenis kempen ini — cipta semula sebagai Smart+.": "TikTok no longer accepts this setting for this campaign type — recreate it as Smart+.",
   "Produk atau video ini tidak aktif atau tiada stok — pilih produk atau video lain.": "This product or video isn't active or is out of stock — pick another product or video.",
   "Bajet atau bida sudah diubah terlalu kerap hari ini — cuba lagi esok.": "The budget or bid has been changed too many times today — try again tomorrow.",
+  "Iklan yang dipilih tiada lagi dalam kempen ini — muat semula senarai iklan.": "The ads you picked are no longer in this campaign — reload the ad list.",
+  "Identiti tersuai ini dicipta dalam akaun sasaran dahulu (nama dan avatar yang sama; nama yang sudah ada digunakan semula).": "This custom identity is created in the target account first (same name and avatar; an existing one with that name is reused).",
+  "Identiti tersuai ini tiada dalam akaun sasaran — pilih identiti lain, atau cipta identiti yang sama di sana.": "This custom identity is not in the target account — choose another identity, or create the same identity there.",
+  "Borang segera ini tiada dalam akaun sasaran — pilih borang akaun ini, atau kongsi borang yang sama melalui Business Center.": "This instant form is not in the target account — choose a form of this account, or share the same form through Business Center.",
+  "Instant Page ini tiada dalam akaun sasaran — pilih Instant Page akaun ini.": "This Instant Page is not in the target account — choose an Instant Page of this account.",
+  "Halaman ini tidak dijumpai dalam akaun sumber — pilih halaman akaun sasaran.": "This page was not found in the source account — choose a page of the target account.",
+  "Akaun ini tiada borang segera — cipta borang atau kongsi borang melalui Business Center dahulu.": "This account has no instant form — create a form or share one through Business Center first.",
+  "Akaun ini tiada Instant Page — cipta Instant Page dalam akaun ini dahulu.": "This account has no Instant Page — create an Instant Page in this account first.",
+  "Akaun ini tiada Instant Page atau borang segera — cipta dahulu.": "This account has no Instant Page or instant form — create one first.",
+  "Ad group ini guna kos terendah (tiada bida) — bida salinan tidak digunakan.": "This ad group uses lowest cost (no bid) — the copy's bid is not used.",
+  "Sasaran automatik Smart+ — jantina dan umur salinan dihantar sebagai cadangan audiens sahaja.": "Smart+ automatic targeting — the copy's gender and age are sent as audience suggestions only.",
+  "Sasaran automatik Smart+ hanya menerima umur 18+ atau 25+ — umur salinan tidak digunakan.": "Smart+ automatic targeting only takes age 18+ or 25+ — the copy's age is not used.",
+  "Sasaran automatik Smart+ tidak menerima jantina — jantina salinan tidak digunakan.": "Smart+ automatic targeting does not take gender — the copy's gender is not used.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

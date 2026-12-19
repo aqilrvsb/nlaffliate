@@ -69,8 +69,8 @@ export type WizContext = {
 
 /**
  * Demo context. The second demo account (ID ends in 2) lacks a few things the first has, so Batch Cipta can show its
- * fallbacks: the Spark code (own videos instead), the Business Center pixel (link it), a custom audience (share it)
- * and a custom identity (recreate it).
+ * fallbacks: the Spark code (own videos instead), the Business Center pixel (link it), a custom audience (share it),
+ * a custom identity (recreate it) and its own instant form (Salin Iklan asks which form to use).
  */
 const DEMO_CTX = (adv = ""): Omit<WizContext, "advertiser_name" | "currency" | "tz" | "min_budget"> => {
   const two = adv.endsWith("2");
@@ -89,7 +89,7 @@ const DEMO_CTX = (adv = ""): Omit<WizContext, "advertiser_name" | "currency" | "
   ],
   pages: [
     { page_id: "DEMO-PAGE-1", name: "Instant Page Demo", kind: "INSTANT_PAGE" },
-    { page_id: "DEMO-FORM-1", name: "Borang Demo", kind: "INSTANT_FORM" },
+    two ? { page_id: "DEMO-FORM-2", name: "Borang Prospek Kedai", kind: "INSTANT_FORM" } : { page_id: "DEMO-FORM-1", name: "Borang Demo", kind: "INSTANT_FORM" },
   ],
   apps: [{ app_id: "DEMO-APP-1", name: "Aplikasi Demo", platform: "ANDROID" }],
   audiences: [

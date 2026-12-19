@@ -18,7 +18,7 @@ import {
   type BatchAsset, type BatchCopy, type BatchDistribute, type BatchOv,
 } from "@/lib/adsBatchCreate";
 import {
-  copyAssetPlaceholder, copyMadeId, ctaStepRequest, existingCopyObject, isCopyAssetStep, swapCopyIds,
+  copyAssetPlaceholder, copyAssetStep, copyMadeId, ctaStepRequest, existingCopyObject, isCopyAssetStep, swapCopyIds,
   type AdsCopyConfig, type CopyChain, type CopyPlan as AdsCopyPlan,
 } from "@/lib/adsCopy";
 import { SUNSET_COPY_MSG, manualSunset } from "@/lib/adsSunset";
@@ -200,6 +200,12 @@ async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, 
     // Another account: the video / image is uploaded there first (its ads use the new ID).
     const a = (cfg.assets ?? [])[p.asset ?? -1];
     if (!a) throw new Error("Aset ini tiada lagi dalam tugasan — mulakan semula dari Salin Iklan.");
+    if (a.kind === "identity") {
+      // WP-19: the source's custom identity made in this account (same name there = reused); its ID replaces IDCOPY_<id>.
+      const r = await copyIdentity(bid, actor, job.id, it.advertiser_id, { identity_id: a.src, name: a.name, avatar: a.avatar ?? null }, a.src_adv, cfg.source?.name ?? "", live, p.step);
+      if (r.ok && live) await dropWizardContext(bid, it.advertiser_id);
+      return r;
+    }
     const s = await assetStepRequest(bid, a, live);
     const after = { asset: s.name, kind: a.kind, from_advertiser: a.src_adv };
     const r = await runWrite({
@@ -987,10 +993,11 @@ export async function createAdsCopyJob(bid: number, actor: Actor, plan: AdsCopyP
   for (const adv of advs) {
     plan.assets.forEach((a, i) => {
       if (a.adv !== adv) return;
+      const ident = a.kind === "identity";
       items.push({
-        advertiser_id: adv, object_type: "asset", object_id: null, object_name: a.name, action: "upload",
-        payload: { kind: "ads_copy", step: `${a.kind === "video" ? "vcopy" : "icopy"}:${a.src}`, asset: i },
-        before: {}, after: { asset: a.name, kind: a.kind, from_advertiser: a.src_adv },
+        advertiser_id: adv, object_type: ident ? "identity" : "asset", object_id: null, object_name: a.name, action: ident ? "create" : "upload",
+        payload: { kind: "ads_copy", step: copyAssetStep(a), asset: i },
+        before: {}, after: ident ? { identity: a.name, from_advertiser: a.src_adv } : { asset: a.name, kind: a.kind, from_advertiser: a.src_adv },
       });
     });
     plan.ctas.forEach((c, i) => {

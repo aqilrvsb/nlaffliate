@@ -216,7 +216,7 @@ export async function copyIdentity(
     });
     imageId = ((up.verified ?? {}) as { id?: string | null }).id ?? null;
     if (up.status !== "ok" && up.status !== "dry_run")
-      return { ok: false, result: { status: up.status, step }, error: up.message || up.status, auditId: up.auditId, action: "create", before: {}, after };
+      return { ok: false, result: { status: up.status, step }, error: writeError(up), auditId: up.auditId, action: "create", before: {}, after };
     if (up.status === "ok" && !imageId)
       return { ok: false, result: { status: up.status, step }, error: NO_ID, auditId: up.auditId, action: "create", before: {}, after };
   }

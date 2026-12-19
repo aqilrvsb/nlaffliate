@@ -3,7 +3,8 @@
 /**
  * IKLAN → Ads → Salin Iklan (key ads-copy): copy TTAM campaigns (Manual / Smart+) within or across ad accounts.
  *   Salin Pantas   — 1–20 campaigns → target accounts × copies (random name suffix)
- *   Salin Tersuai  — one campaign → target accounts, name / budget / pixel / identity per copy, own schedule
+ *   Salin Tersuai  — one campaign → target accounts, name / budget / bid / gender / age / pixel / identity per copy,
+ *                    which ads, own schedule
  *   Salin Ad Group — up to 20 ad groups of one campaign → a new or an existing campaign of the same account
  * The server reads the source, matches it to each target and shows every exact request (lib/adsCopy.ts) before
  * anything is sent; the confirmed copy runs as one task (Log Aktiviti → Tugasan Salin).
@@ -32,7 +33,17 @@ type Camp = { campaign_id: string; name: string; ctype: Ctype; objective: string
 type CampResp = { campaigns: Camp[]; error: string | null; rid: string; limits: Limits; gate: Gate };
 type Group = { adgroup_id: string; name: string; status: string; ads: number; budget: number | null; budget_mode: string | null; aco: boolean };
 type TCtx = { identities: { identity_id: string; identity_type: string; name: string; username: string | null }[]; pixels: { pixel_id: string; name: string }[] };
-type PerCopy = { name: string; budget: string; pixel_id: string; identity_id: string };
+type PerCopy = { name: string; budget: string; pixel_id: string; identity_id: string; bid: string; gender: string; age: string };
+type BidInfo = { kind: "roas" | "cost" | "bid" | "none"; value: number | null };
+type AdGroupRow = {
+  adgroup_id: string; name: string; aco: boolean; bid: BidInfo; targeting: "MANUAL" | "AUTOMATIC";
+  ads: { ad_id: string; name: string; status: string; spark: boolean }[];
+};
+type PageStatus = "matched" | "replaced" | "select" | "missing";
+type PageRow = {
+  key: string; source: string; kind: "INSTANT_PAGE" | "INSTANT_FORM" | null; status: PageStatus; to: string | null; reason: string | null;
+  options: { id: string; name: string }[]; pickable: boolean; chosen: string | null;
+};
 type PvCopy = {
   copy: number; advertiser_id: string; advertiser_name: string; ctype: Ctype; source_name: string; name: string; existing: string | null;
   adgroups: number; ads: number; identity: string; pixel: string | null; requests: Req[];
@@ -40,15 +51,20 @@ type PvCopy = {
 type IdStatus = "same" | "matched" | "replaced" | "select" | "missing";
 type IdRow = {
   key: string; source: string; source_type: string; status: IdStatus; to: string | null; reason: string | null;
-  options: { id: string; name: string }[]; spark: boolean; pickable: boolean; chosen: string | null;
+  options: { id: string; name: string }[]; spark: boolean; pickable: boolean; chosen: string | null; can_create?: boolean;
 };
 type IdMap = Record<string, Record<string, string>>;
 type Preview = {
   gate: Gate; access: AccessInfo; warnings: string[]; currency: string; source: { advertiser_id: string; name: string }; copies: PvCopy[];
-  assets: { advertiser_id: string; advertiser_name: string; kind: "video" | "image"; name: string; path: string; body: unknown; library: boolean; cover?: boolean }[];
+  assets: {
+    advertiser_id: string; advertiser_name: string; kind: "video" | "image" | "identity"; name: string; path: string; body: unknown; library: boolean; cover?: boolean;
+    /** An identity's avatar upload, sent before its create. */
+    pre?: { name: string; path: string; body: unknown };
+  }[];
   ctas: { advertiser_id: string; advertiser_name: string; name: string; path: string; body: unknown }[];
   items: number; base_rid: string;
   identity?: { adv: string; adv_name: string; items: IdRow[] }[]; blocked?: number;
+  pages?: { adv: string; adv_name: string; items: PageRow[] }[];
   /** Picked campaigns TikTok no longer lets us copy (Manual Sales / App / Lead after 1 Jan 2027). */
   skipped?: { campaign_id: string; name: string }[];
 };
@@ -57,7 +73,7 @@ type Done = { job_id: number; reused: boolean; items: Item[]; mode?: string; dem
 
 const MODES: { key: Mode; label: string; hint: string; icon: typeof Zap }[] = [
   { key: "quick", label: "Salin Pantas", hint: "Salin satu atau lebih kempen ke akaun sasaran dengan tetapan yang sama.", icon: Zap },
-  { key: "custom", label: "Salin Tersuai", hint: "Salin satu kempen dan ubah nama, bajet, Pixel, identiti dan jadual setiap salinan.", icon: SlidersHorizontal },
+  { key: "custom", label: "Salin Tersuai", hint: "Salin satu kempen dan ubah nama, bajet, bida, jantina, umur, Pixel, identiti, iklan dan jadual setiap salinan.", icon: SlidersHorizontal },
   { key: "adgroup", label: "Salin Ad Group", hint: "Salin ad group dalam akaun yang sama ke kempen baharu atau kempen sedia ada.", icon: FolderTree },
 ];
 const OBJ: Record<string, string> = {
@@ -72,7 +88,18 @@ const ID_CHIP: Record<IdStatus, [string, string]> = {
   select: ["Perlu pilih", "bg-amber-100 text-amber-900"],
   missing: ["Tidak boleh disalin", "bg-red-100 text-red-800"],
 };
-const blankPer = (): PerCopy => ({ name: "", budget: "", pixel_id: "", identity_id: "" });
+const blankPer = (): PerCopy => ({ name: "", budget: "", pixel_id: "", identity_id: "", bid: "", gender: "", age: "" });
+const PAGE_CHIP: Record<PageStatus, [string, string]> = {
+  matched: ["Dipadankan", "bg-emerald-100 text-emerald-800"],
+  replaced: ["Diganti", "bg-sky-100 text-sky-800"],
+  select: ["Perlu pilih", "bg-amber-100 text-amber-900"],
+  missing: ["Tidak boleh disalin", "bg-red-100 text-red-800"],
+};
+const GENDER_OPTS: [string, string][] = [["GENDER_UNLIMITED", "Semua"], ["GENDER_MALE", "Lelaki"], ["GENDER_FEMALE", "Perempuan"]];
+/** Age presets (lib/adsCopy.ts COPY_AGE_SETS). */
+const AGE_OPTS: [string, string][] = [["18+", "18+"], ["25+", "25+"], ["18-34", "18–34"], ["25-44", "25–44"], ["35+", "35+"], ["45+", "45+"]];
+/** The value that makes the source's custom identity in the target (lib/adsCopy.ts CREATE_IDENTITY). */
+const CREATE_IDENTITY = "CREATE";
 
 async function post<T>(body: unknown): Promise<T> {
   const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -120,6 +147,9 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const [done, setDone] = useState<Done | null>(null);
   const [jobOpen, setJobOpen] = useState<number | null>(null);
   const [idMap, setIdMap] = useState<IdMap>({});
+  const [pageMap, setPageMap] = useState<IdMap>({});
+  /** Salin Tersuai: the ticked ads (null = every ad that can be copied). */
+  const [adSel, setAdSel] = useState<string[] | null>(null);
   const [pre, setPre] = useState<{ adv: string; ids: string[] } | null>(null);
   const labelsRes = useAdsLabels();
 
@@ -131,6 +161,8 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const one = mode !== "quick" ? byId.get(picked[0] ?? "") ?? null : null;
   const groupRes = useJson<{ adgroups: Group[] }>(mode === "adgroup" && one && src
     ? `${API}?part=adgroups&advertiser_id=${encodeURIComponent(src)}&campaign_id=${encodeURIComponent(one.campaign_id)}&ctype=${one.ctype}&n=${n}` : null);
+  const adsRes = useJson<{ groups: AdGroupRow[] }>(mode === "custom" && one && src
+    ? `${API}?part=ads&advertiser_id=${encodeURIComponent(src)}&campaign_id=${encodeURIComponent(one.campaign_id)}&ctype=${one.ctype}&n=${n}` : null);
 
   // Prefill: the only authorization; the account and campaigns sent from Kempen ("Salin"), else the remembered
   // (or only) ad account.
@@ -173,7 +205,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     setStage("form"); setPv(null); setIssues([]);
     if (mode !== "quick") setPicked((p) => p.slice(0, 1));
   }, [mode]);
-  useEffect(() => { setGroups([]); setTargetCamp("new"); }, [picked[0]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setGroups([]); setTargetCamp("new"); setAdSel(null); }, [picked[0]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Salin Tersuai: each target's pixels and identities (for the per-copy pickers).
   useEffect(() => {
@@ -207,6 +239,30 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const gs = groupRes.data?.adgroups ?? [];
   const existing = list.filter((c) => one && c.ctype === one.ctype && c.objective === one.objective);
   const targetExisting = mode === "adgroup" && targetCamp !== "new";
+  // Salin Tersuai "which ads": ads in Smart Creative / ACO groups can't be copied (TikTok builds those itself).
+  const adGroups = adsRes.data?.groups ?? [];
+  const selectable = adGroups.filter((g) => !g.aco).flatMap((g) => g.ads.map((a) => a.ad_id));
+  const adOn = (id: string) => (adSel ? adSel.includes(id) : selectable.includes(id));
+  const setAds = (next: string[]) => setAdSel(next.length === selectable.length ? null : next);
+  const toggleAd = (id: string) => { const base = adSel ?? selectable; setAds(base.includes(id) ? base.filter((x) => x !== id) : [...base, id]); };
+  const toggleGroup = (g: AdGroupRow) => {
+    const ids = g.ads.map((a) => a.ad_id);
+    const base = adSel ?? selectable;
+    const all = ids.every((id) => base.includes(id));
+    setAds(all ? base.filter((x) => !ids.includes(x)) : [...base, ...ids.filter((x) => !base.includes(x))]);
+  };
+  const adCount = adSel ? adSel.length : selectable.length;
+  // The bid a copy can change: the kind the copied ad groups use (one kind, several, or none = lowest cost).
+  const usedGroups = adGroups.filter((g) => !g.aco && g.ads.some((a) => adOn(a.ad_id)));
+  const bidKinds = [...new Set(usedGroups.map((g) => g.bid.kind))];
+  const bidKind = bidKinds.length === 1 ? bidKinds[0] : bidKinds.length ? "mixed" : null;
+  const bidSrc = usedGroups.find((g) => g.bid.value != null)?.bid.value ?? null;
+  const bidLabel = bidKind === "roas" ? t("Sasaran ROAS") : bidKind === "cost" ? t("Kos sasaran ({c})", { c: srcAcc?.currency ?? "MYR" })
+    : bidKind === "bid" ? t("Bida ({c})", { c: srcAcc?.currency ?? "MYR" }) : bidKind === "mixed" ? t("Bida / sasaran ROAS") : t("Bida");
+  const noBid = bidKind === "none";
+  const autoSmart = one?.ctype === "SMART" && usedGroups.some((g) => g.targeting === "AUTOMATIC");
+  const bidText = (b: BidInfo) => b.kind === "roas" ? t("Sasaran ROAS {v}", { v: b.value ?? "" }) : b.kind === "cost" ? t("Kos sasaran {v}", { v: b.value ?? "" })
+    : b.kind === "bid" ? t("Bida {v}", { v: b.value ?? "" }) : t("Kos terendah");
 
   const pick = (id: string) => {
     if (mode !== "quick") { setPicked([id]); return; }
@@ -218,7 +274,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   };
   const setPerField = (k: string, f: keyof PerCopy, val: string) => setPer((p) => ({ ...p, [k]: { ...(p[k] ?? blankPer()), [f]: val } }));
 
-  function body(rid: string, ids: IdMap = idMap) {
+  function body(rid: string, ids: IdMap = idMap, pgs: IdMap = pageMap) {
     const perOut: Record<string, unknown> = {};
     if (mode === "custom")
       for (const a of targets)
@@ -226,15 +282,20 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
           const x = per[`${a}:${k}`];
           if (!x) continue;
           const b = x.budget.trim() ? Number(x.budget) : null;
-          perOut[`${a}:${k}`] = { ...(x.name.trim() ? { name: x.name.trim() } : {}), ...(b ? { budget: b } : {}), ...(x.pixel_id ? { pixel_id: x.pixel_id } : {}), ...(x.identity_id ? { identity_id: x.identity_id } : {}) };
+          const bd = x.bid.trim() && !noBid ? Number(x.bid) : null;
+          perOut[`${a}:${k}`] = {
+            ...(x.name.trim() ? { name: x.name.trim() } : {}), ...(b ? { budget: b } : {}), ...(x.pixel_id ? { pixel_id: x.pixel_id } : {}),
+            ...(x.identity_id ? { identity_id: x.identity_id } : {}), ...(bd ? { bid: bd } : {}), ...(x.gender ? { gender: x.gender } : {}), ...(x.age ? { age: x.age } : {}),
+          };
         }
     return {
       mode, source_advertiser_id: src, base_rid: rid, status, cleanup,
       campaigns: picked.map((id) => ({ campaign_id: id, ctype: byId.get(id)?.ctype ?? "MANUAL" })),
       targets: mode === "adgroup" ? [] : targets.map((a) => ({ advertiser_id: a, copies: copiesOf(a) })),
       ...(mode === "custom" ? { schedule: sched === "custom" ? { mode: "custom", start, end } : { mode: "source" }, per_copy: perOut } : {}),
+      ...(mode === "custom" && adSel ? { ads: adSel } : {}),
       ...(mode === "adgroup" ? { adgroups: groups, adgroup_copies: groupCopies, target_campaign: targetCamp } : {}),
-      identity_map: ids,
+      identity_map: ids, page_map: pgs,
     };
   }
 
@@ -251,6 +312,10 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     if (mode === "custom")
       for (const [k, x] of Object.entries(per))
         if (x.budget.trim() && !(Number(x.budget) > 0)) { out.push(t("Bajet salinan {k} tidak sah.", { k })); break; }
+    if (mode === "custom")
+      for (const [k, x] of Object.entries(per))
+        if (x.bid.trim() && !noBid && !(Number(x.bid) > 0)) { out.push(t("Bida salinan {k} tidak sah.", { k })); break; }
+    if (mode === "custom" && adSel && !adSel.length) out.push(t("Pilih sekurang-kurangnya satu iklan."));
     return out;
   }
 
@@ -269,6 +334,14 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     setPvBusy(true); setPvErr(""); setErr("");
     post<Preview>({ step: "preview", ...body(camps.data.rid, next) }).then(setPv).catch(pvFail).finally(() => setPvBusy(false));
   }
+  /** A page chosen in Semakan halaman: the preview is read again with it. */
+  function pickPage(adv: string, key: string, id: string) {
+    if (!camps.data) return;
+    const next: IdMap = { ...pageMap, [adv]: { ...(pageMap[adv] ?? {}), [key]: id } };
+    setPageMap(next);
+    setPvBusy(true); setPvErr(""); setErr("");
+    post<Preview>({ step: "preview", ...body(camps.data.rid, idMap, next) }).then(setPv).catch(pvFail).finally(() => setPvBusy(false));
+  }
   async function submit() {
     if (!pv) return;
     setBusy(true); setErr("");
@@ -276,7 +349,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     setBusy(false);
   }
   function again() {
-    setDone(null); setPv(null); setStage("form"); setPicked([]); setGroups([]); setPer({}); setIdMap({}); setN((x) => x + 1);
+    setDone(null); setPv(null); setStage("form"); setPicked([]); setGroups([]); setPer({}); setIdMap({}); setPageMap({}); setAdSel(null); setN((x) => x + 1);
   }
 
   /* ── Done ── */
@@ -395,11 +468,48 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                                 {i.to && <span className="pv min-w-0 [overflow-wrap:anywhere] text-ink">→ {i.to}</span>}
                               </div>
                               {i.reason && <p className={`mt-1 text-[11px] ${i.status === "missing" ? "text-danger" : "text-muted-fg"}`}>{i.reason}</p>}
-                              {i.pickable && i.options.length > 0 && (
+                              {i.pickable && (i.options.length > 0 || i.can_create) && (
                                 <select className="input mt-1.5 !py-1.5 text-xs" value={i.chosen ?? idMap[x.adv]?.[i.key] ?? ""} disabled={pvBusy}
                                   aria-label={t("Pilih identiti untuk {n}", { n: i.source })}
                                   onChange={(e) => e.target.value && pickIdentity(x.adv, i.key, e.target.value)}>
-                                  {!i.chosen && <option value="">{t("Pilih akaun TikTok…")}</option>}
+                                  {!i.chosen && <option value="">{i.can_create ? t("Pilih identiti…") : t("Pilih akaun TikTok…")}</option>}
+                                  {i.can_create && <option value={CREATE_IDENTITY}>{t("Cipta \"{n}\" dalam akaun ini", { n: i.source })}</option>}
+                                  {i.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                                </select>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+            {(pv.pages?.length ?? 0) > 0 && (
+              <Card title={t("Semakan halaman")}
+                hint={t("Instant Page dan borang segera ada ID berbeza dalam setiap akaun iklan — dipadankan ikut nama, atau pilih halaman akaun sasaran.")}>
+                <div className="space-y-3">
+                  {pv.pages!.map((x) => (
+                    <div key={x.adv}>
+                      <p className="pv text-xs font-semibold text-ink">{x.adv_name}</p>
+                      <ul className="mt-1 space-y-1.5">
+                        {x.items.map((i) => {
+                          const [label, tone] = PAGE_CHIP[i.status];
+                          return (
+                            <li key={i.key} className="rounded-lg border border-line/70 px-2.5 py-2 text-xs">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="pv min-w-0 [overflow-wrap:anywhere] font-semibold text-ink">{i.source}</span>
+                                <span className="text-[11px] text-muted-fg">{i.kind === "INSTANT_FORM" ? t("borang segera") : i.kind === "INSTANT_PAGE" ? t("Instant Page") : t("halaman")}</span>
+                                <span className={`chip ${tone}`}>{t(label)}</span>
+                                {i.to && <span className="pv min-w-0 [overflow-wrap:anywhere] text-ink">→ {i.to}</span>}
+                              </div>
+                              {i.reason && <p className={`mt-1 text-[11px] ${i.status === "missing" ? "text-danger" : "text-muted-fg"}`}>{i.reason}</p>}
+                              {i.pickable && i.options.length > 0 && (
+                                <select className="input mt-1.5 !py-1.5 text-xs" value={i.chosen ?? pageMap[x.adv]?.[i.key] ?? ""} disabled={pvBusy}
+                                  aria-label={t("Pilih halaman untuk {n}", { n: i.source })}
+                                  onChange={(e) => e.target.value && pickPage(x.adv, i.key, e.target.value)}>
+                                  {!i.chosen && <option value="">{t("Pilih halaman…")}</option>}
                                   {i.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                                 </select>
                               )}
@@ -414,12 +524,12 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
             )}
             {(pv.assets.length > 0 || pv.ctas.length > 0) && (
               <Card title={t("Disalin ke akaun lain dahulu ({n})", { n: pv.assets.length + pv.ctas.length })}
-                hint={t("Video, imej dan set CTA dinamik ada ID berbeza dalam setiap akaun iklan — ia dibuat dalam akaun itu sebelum salinan yang menggunakannya.")}>
+                hint={t("Video, imej, identiti tersuai dan set CTA dinamik ada ID berbeza dalam setiap akaun iklan — ia dibuat dalam akaun itu sebelum salinan yang menggunakannya.")}>
                 <ul className="space-y-1 text-xs">
                   {pv.assets.map((a, i) => (
                     <li key={`a${i}`} className="flex items-center gap-2"><Copy className="h-3.5 w-3.5 shrink-0 text-muted-fg" aria-hidden="true" />
                       <span className="min-w-0 flex-1 truncate text-ink">{a.cover ? `${t("Kulit video")} — ` : ""}{a.name}</span>
-                      <span className="pv shrink-0 text-muted-fg">{a.kind === "video" ? (a.library ? t("Pustaka Video") : t("video")) : t("imej")} → {a.advertiser_name}</span>
+                      <span className="pv shrink-0 text-muted-fg">{a.kind === "video" ? (a.library ? t("Pustaka Video") : t("video")) : a.kind === "identity" ? t("identiti tersuai baharu") : t("imej")} → {a.advertiser_name}</span>
                     </li>
                   ))}
                   {pv.ctas.map((c, i) => (
@@ -440,8 +550,11 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
               <p className="font-bold text-ink">{t("Permintaan tepat ke TikTok")}</p>
               <div className="mt-2 space-y-1.5">
                 {pv.assets.length > 0 && (
-                  <ReqGroup id="assets" open={open} setOpen={setOpen} title={t("Salin video/imej ({n})", { n: pv.assets.length })}
-                    reqs={pv.assets.map((a, i) => ({ step: `a${i}`, name: `${a.name} → ${a.advertiser_name}`, path: a.path, body: a.body, note: null }))} />
+                  <ReqGroup id="assets" open={open} setOpen={setOpen} title={t("Salin video/imej/identiti ({n})", { n: pv.assets.length })}
+                    reqs={pv.assets.flatMap((a, i) => [
+                      ...(a.pre ? [{ step: `p${i}`, name: `${a.pre.name} → ${a.advertiser_name}`, path: a.pre.path, body: a.pre.body, note: null }] : []),
+                      { step: `a${i}`, name: `${a.name} → ${a.advertiser_name}`, path: a.path, body: a.body, note: null },
+                    ])} />
                 )}
                 {pv.ctas.length > 0 && (
                   <ReqGroup id="ctas" open={open} setOpen={setOpen} title={t("Cipta CTA dinamik ({n})", { n: pv.ctas.length })}
@@ -457,7 +570,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
             {!pv.gate.allowed && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gateText(pv.gate.reasonKey, pv.gate.reason)}</p>}
             {blocked > 0 && (
               <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
-                {t("Pilih identiti untuk {n} baris dalam Semakan identiti sebelum menghantar.", { n: blocked })}
+                {t("Pilih identiti atau halaman untuk {n} baris bertanda sebelum menghantar.", { n: blocked })}
               </p>
             )}
             {err && <p className="rounded-xl bg-danger/10 px-3 py-2 text-xs text-danger [overflow-wrap:anywhere]" role="alert">{err}</p>}
@@ -496,7 +609,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
       {mode !== "adgroup" && (
         <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{t("Akaun sasaran mesti ada Pixel yang disediakan terlebih dahulu. Borang segera perlu dikongsi melalui Business Center; Instant Page tidak boleh disalin merentas akaun.")}</span>
+          <span>{t("Akaun sasaran mesti ada Pixel yang disediakan terlebih dahulu. Instant Page dan borang segera dipadankan ikut nama — jika tiada, pilih halaman akaun sasaran dalam pratonton.")}</span>
         </p>
       )}
       {camps.data?.gate && <ModeBanner mode={camps.data.gate.mode} demo={camps.data.gate.demo} />}
@@ -645,8 +758,57 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
         </Card>
       )}
 
+      {src && mode === "custom" && one && (
+        <Card title={num(t("Iklan untuk disalin ({n}/{m})", { n: adCount, m: selectable.length }))}
+          hint={t("Iklan yang tidak ditanda tidak disalin; ad group tanpa iklan bertanda juga tidak disalin.")}
+          right={selectable.length > 0 ? (
+            <span className="flex gap-1">
+              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setAdSel(null)}>{t("Pilih semua")}</button>
+              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setAdSel([])}>{t("Kosongkan")}</button>
+            </span>
+          ) : undefined}>
+          {adsRes.loading && !adsRes.data ? <Loading /> : adsRes.error ? <ErrorBox text={adsRes.error} retry={adsRes.reload} /> : (
+            <div className="max-h-80 overflow-auto rounded-xl border border-line">
+              {!adGroups.length && <p className="px-3 py-6 text-center text-xs text-muted-fg">{t("Tiada ad group.")}</p>}
+              {adGroups.map((g) => {
+                const ids = g.ads.map((a) => a.ad_id);
+                const all = !g.aco && ids.length > 0 && ids.every(adOn);
+                return (
+                  <div key={g.adgroup_id} className="border-b border-line last:border-b-0">
+                    <label className={`flex items-center gap-2 bg-slate-50 px-3 py-1.5 text-xs ${g.aco || !ids.length ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
+                      <input type="checkbox" checked={all} disabled={g.aco || !ids.length} onChange={() => toggleGroup(g)}
+                        aria-label={t("Semua iklan dalam {n}", { n: g.name })} />
+                      <span className="pv min-w-0 flex-1 font-semibold text-ink [overflow-wrap:anywhere]">{g.name}</span>
+                      <span className="shrink-0 text-muted-fg">
+                        {g.aco ? t("Smart Creative — tidak boleh disalin") : !ids.length ? t("tiada iklan") : bidText(g.bid)}
+                      </span>
+                    </label>
+                    {!g.aco && (
+                      <ul>
+                        {g.ads.map((a) => (
+                          <li key={a.ad_id}>
+                            <label className="flex cursor-pointer items-center gap-2 py-1.5 pl-8 pr-3 text-xs hover:bg-slate-50">
+                              <input type="checkbox" checked={adOn(a.ad_id)} onChange={() => toggleAd(a.ad_id)} />
+                              <span className="pv min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">{a.name}</span>
+                              {a.spark && <span className="chip bg-violet-100 text-violet-800">{t("Spark")}</span>}
+                              {a.status === "DISABLE" && <span className="chip bg-slate-100 text-slate-700">{t("Dijeda")}</span>}
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      )}
+
       {src && mode === "custom" && one && targets.length > 0 && (
-        <Card title={num(t("Tetapan setiap salinan"))} hint={t("Kosongkan untuk guna tetapan sumber. Pixel dan identiti dipadankan ikut nama jika tidak dipilih.")}>
+        <Card title={num(t("Tetapan setiap salinan"))} hint={`${t("Kosongkan untuk guna tetapan sumber. Pixel dan identiti dipadankan ikut nama jika tidak dipilih.")}${
+          noBid ? ` ${t("Ad group sumber guna kos terendah — tiada bida untuk ditukar.")}` : ""}${
+          autoSmart ? ` ${t("Sasaran automatik Smart+: umur 18+ atau 25+ sahaja, jantina tidak digunakan.")}` : ""}`}>
           <div className="space-y-3">
             {targets.map((a) => {
               const acc = data.accounts.find((x) => x.id === a);
@@ -662,7 +824,8 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                       const key = `${a}:${k}`;
                       const x = per[key] ?? blankPer();
                       return (
-                        <div key={key} className="grid gap-2 px-3 py-2 sm:grid-cols-[2rem_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)] sm:items-end">
+                        <div key={key} className="space-y-2 px-3 py-2">
+                        <div className="grid gap-2 sm:grid-cols-[2rem_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)] sm:items-end">
                           <span className="text-xs font-semibold text-muted-fg">#{k}</span>
                           <Field label={t("Nama kempen")}>
                             <input className="input" value={x.name} maxLength={512} onChange={(e) => setPerField(key, "name", e.target.value)} placeholder={t("{name}_xxxx (akhiran rawak)", { name: one.name })} />
@@ -682,6 +845,26 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                               {(ctx?.identities ?? []).filter((p) => p.identity_type !== "CUSTOMIZED_USER").map((p) => <option key={`${p.identity_type}:${p.identity_id}`} value={p.identity_id}>{p.username ? `@${p.username}` : p.name}</option>)}
                             </select>
                           </Field>
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-[2rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] sm:items-end">
+                          <span aria-hidden="true" />
+                          <Field label={bidLabel}>
+                            <input className="input" inputMode="decimal" value={noBid ? "" : x.bid} disabled={noBid} onChange={(e) => setPerField(key, "bid", e.target.value)}
+                              placeholder={noBid ? t("Kos terendah") : bidSrc != null ? t("Sumber: {v}", { v: bidSrc }) : t("Sumber")} />
+                          </Field>
+                          <Field label={t("Jantina")}>
+                            <select className="input" value={x.gender} onChange={(e) => setPerField(key, "gender", e.target.value)}>
+                              <option value="">{t("Sumber")}</option>
+                              {GENDER_OPTS.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+                            </select>
+                          </Field>
+                          <Field label={t("Umur")}>
+                            <select className="input" value={x.age} onChange={(e) => setPerField(key, "age", e.target.value)}>
+                              <option value="">{t("Sumber")}</option>
+                              {AGE_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                            </select>
+                          </Field>
+                        </div>
                         </div>
                       );
                     })}

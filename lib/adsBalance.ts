@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { ttamPaymentUrl } from "@/lib/ttamUrls";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 import { TikTokError, decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
@@ -36,7 +37,7 @@ export type BalRow = {
 
 export const BAL_LIMITS = { rmMax: 1_000_000, daysMax: 60, defaultRm: 100, defaultDays: 3 };
 /** TikTok Ads Manager → Payment for one ad account ("Tambah baki"). */
-export const billingUrl = (adv: string) => `https://ads.tiktok.com/i18n/account/payment?aadvid=${encodeURIComponent(adv)}`;
+export const billingUrl = ttamPaymentUrl;
 /** How often the cron re-reads an account with an alert on. */
 export const BAL_EVERY_MIN = 55;
 

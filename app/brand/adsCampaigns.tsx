@@ -19,6 +19,7 @@ import type { TFn } from "@/lib/i18n";
 import type { AdsCampaign, AdsPayload } from "@/lib/adsCampaigns";
 import type { SpCampaign } from "@/lib/adsSmart";
 import { ErrorBox, Loading, Note, useJson, useEscClose } from "./kit";
+import { BillingLinks } from "./billingLinks";
 import { BeforeAfter, GateCard, HistorySection, ModeBanner, ReconnectAdsButton, StatusChip, money } from "./tabsAds";
 import { CampaignDetail, LastChange, MetricBlock, OBJECTIVE, ReviewModal, SmartModal, type ReviewTarget, type Target } from "./tabsSmart";
 import { TtamLink } from "./smartCreatives";
@@ -140,12 +141,22 @@ const SECONDARY: Record<string, [string, string]> = {
   CAMPAIGN_STATUS_ADVERTISER_CONTRACT_PENDING: ["Kontrak akaun belum lengkap", "bg-amber-100 text-amber-900"],
   CAMPAIGN_STATUS_NOT_DELIVERY: ["Tidak ditayang", "bg-amber-100 text-amber-900"],
 };
-function SecondaryChip({ s }: { s: string | null }) {
+/** Account states fixed in TikTok's billing pages: which billing link to show under the chip. */
+const BILL_FIX: Record<string, "info" | "topup"> = {
+  CAMPAIGN_STATUS_ADVERTISER_CONTRACT_PENDING: "info",
+  CAMPAIGN_STATUS_ADVERTISER_ACCOUNT_BALANCE_INSUFFICIENT: "topup",
+};
+function SecondaryChip({ s, adv }: { s: string | null; adv?: string }) {
   const t = useT();
   if (!s || s === "CAMPAIGN_STATUS_ENABLE" || s === "ENABLE") return null;
   const hit = SECONDARY[s];
   const label = hit ? t(hit[0]) : s.replace(/^CAMPAIGN_STATUS_/, "").toLowerCase().replace(/_/g, " ");
-  return <span className="mt-1 block"><span className={`chip ${hit ? hit[1] : "bg-slate-100 text-slate-700"}`}>{label}</span></span>;
+  return (
+    <span className="mt-1 block">
+      <span className={`chip ${hit ? hit[1] : "bg-slate-100 text-slate-700"}`}>{label}</span>
+      {adv && BILL_FIX[s] && <BillingLinks adv={adv} only={BILL_FIX[s]} className="mt-1" />}
+    </span>
+  );
 }
 
 /**
@@ -526,7 +537,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                         <td className="px-3 py-3" title={lockTip}>
                           <StatusSwitch c={c} disabled={!can}
                             onClick={() => act(c, { action: "status", value: { operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" } })} />
-                          {c.status === "ENABLE" && <SecondaryChip s={c.secondary_status} />}
+                          {c.status === "ENABLE" && <SecondaryChip s={c.secondary_status} adv={c.advertiser_id} />}
                           <RollupChip c={c} block />
                         </td>
                         <td className="px-3 py-3">

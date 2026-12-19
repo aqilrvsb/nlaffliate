@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2, Megaphone } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
+import { BillingLinks } from "./billingLinks";
 import { confirmDialog, toast } from "@/lib/swal";
 
 /**
@@ -95,11 +96,14 @@ export function TtamLinksBlock({ onChanged }: { onChanged?: () => void }) {
                 <li key={a.advertiser_id} className="flex items-start gap-3 px-3 py-2.5">
                   <input id={id} type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={on} disabled={busy}
                     onChange={(e) => setPick((s) => { const n = new Set(s); if (e.target.checked) n.add(a.advertiser_id); else n.delete(a.advertiser_id); return n; })} />
-                  <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
-                    <span className="pv block truncate text-sm font-semibold text-ink">{a.advertiser_name || a.advertiser_id}</span>
-                    <span className="block font-mono text-xs text-muted-fg">{a.advertiser_id}</span>
-                    <span className="block text-xs text-muted-fg">{[a.timezone, a.currency].filter(Boolean).join(" · ") || "—"}</span>
-                  </label>
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor={id} className="block cursor-pointer">
+                      <span className="pv block truncate text-sm font-semibold text-ink">{a.advertiser_name || a.advertiser_id}</span>
+                      <span className="block font-mono text-xs text-muted-fg">{a.advertiser_id}</span>
+                      <span className="block text-xs text-muted-fg">{[a.timezone, a.currency].filter(Boolean).join(" · ") || "—"}</span>
+                    </label>
+                    <BillingLinks adv={a.advertiser_id} className="mt-1" />
+                  </div>
                   <span className="shrink-0 text-xs">
                     {a.linked ? (
                       <span className="chip bg-emerald-100 text-emerald-800">

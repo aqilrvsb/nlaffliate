@@ -28,6 +28,7 @@ import {
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
 import { AdsBalanceChips, ReconnectAdsButton } from "./tabsAds";
+import { BillingLinks, NoAdAccountGuide } from "./billingLinks";
 import { GmvCampaignsTab } from "./gmvCampaigns";
 import { GmvReportsTab } from "./gmvReports";
 import { GmvCreateTab } from "./gmvCreatePage";
@@ -1586,6 +1587,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                     <td className="px-4 py-2.5">
                       <p className={`pv font-semibold ${l.selected ? "text-ink" : ""}`}>{l.advertiser_name || l.advertiser_id}</p>
                       <p className="font-mono text-xs text-muted-fg">{l.advertiser_id}</p>
+                      <BillingLinks adv={l.advertiser_id} className="mt-1" />
                     </td>
                     <td className="px-4 py-2.5">
                       {l.store_id ? (
@@ -1785,6 +1787,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 <li>{t("Log masuk guna akaun TikTok for Business yang menjalankan iklan GMV Max kedai ini — bukan kata laluan Seller Center.")}</li>
                 <li>{t("Orang yang sambung mesti ada akses Admin/Operator pada akaun iklan tersebut dalam Business Center.")}</li>
               </ul>
+              <NoAdAccountGuide className="mt-3" />
             </>
           ) : (
             <>
@@ -1841,6 +1844,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                   )}
                 </div>
               ))}
+              {!conn.demo && links.length === 0 && !conn.accounts_error && <NoAdAccountGuide open className="mb-3" />}
               {!conn.demo && links.length > 0 && conn.accounts_error && (
                 <p className="mb-3 break-words rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   <b>{t("Sebahagian senarai gagal dibaca:")}</b> {tx(conn.accounts_error)}

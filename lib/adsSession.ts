@@ -171,6 +171,8 @@ export async function planSession(bid: number, s: CampaignState, action: Session
       if (!p) throw new Error("Produk ini tiada dalam kempen ini.");
       productName = p.product_name;
       if (list.sessions.some((x) => x.kind === "max_delivery" && x.spu_id === spu)) throw new Error("Produk ini sudah ada sesi max delivery aktif.");
+      if (list.sessions.some((x) => x.kind === "creative_boost" && x.spu_id === spu))
+        throw new Error("Produk ini ada video dalam creative boost — max delivery tidak dibenarkan serentak. Tamatkan creative boost dahulu.");
       warnings.push("Semasa max delivery aktif, bajet ROI target tidak digunakan untuk produk ini — ia dibelanjakan dengan bajet sesi sahaja.");
       warnings.push("Max delivery mengejar jualan maksimum, bukan ROI — ROAS produk ini biasanya lebih rendah.");
     } else {

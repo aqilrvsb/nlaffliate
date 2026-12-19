@@ -22,11 +22,11 @@ import { DateRangeButton, InfoTip } from "./iklan";
 import { confirmDialog, toast } from "@/lib/swal";
 import { GMV_RULE_ACTIONS, GMV_RULE_SCOPES, RULE_RESULTS } from "@/lib/gmvRuleActions";
 import {
-  ACTION_LABEL, COMPARES, ENUM_OPS, ID_OPS, MAX_PAIRS, METRIC, NUM_OPS, ROI_RISK_ACTIONS, SCENARIOS, SCOPE_LABEL, SCOPE_MAX_CAMPAIGNS,
+  ACTION_LABEL, COMPARES, DUR_LIMITS, ENUM_OPS, ID_OPS, MAX_PAIRS, METRIC, NUM_OPS, ROI_RISK_ACTIONS, SCENARIOS, SCOPE_LABEL, SCOPE_MAX_CAMPAIGNS,
   SESSION_CREATE, STR_OPS, TEMPLATES, TIMEZONES, TYPE_LABEL, UNAVAILABLE_TIP, VALUE_ACTIONS, WINDOWS,
   actionText, actionsFor, blankRule, condsOf, condText, exportCode, fromTemplate, hourlyOk, isGroup, metricsFor, ruleScore, ruleSummary,
   pairReady, scopeTypes, targetPairs, targetsReady,
-  type Action, type Branch, type Cond, type Group, type MetricDef, type RuleInput, type RuleScope, type RuleType, type TargetPair, type Targets,
+  type Action, type Branch, type Cond, type DurUnit, type Group, type MetricDef, type RuleInput, type RuleScope, type RuleType, type TargetPair, type Targets,
 } from "@/lib/adsRules";
 
 /* ── Shared ─────────────────────────────────────────────────────── */
@@ -918,7 +918,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
           <label className="block">
             <span className="text-sm font-semibold text-ink">{t("Selang semakan")}</span>
             <select className={field} value={r.check_interval_min} onChange={(e) => set({ check_interval_min: Number(e.target.value) })}>
-              {INTERVALS.map((m) => <option key={m} value={m}>{m < 60 ? t("{n} minit", { n: m }) : t("{n} jam", { n: m / 60 })}</option>)}
+              {INTERVALS.map((m) => <option key={m} value={m}>{m < 60 ? t("{n} minit", { n: m }) : m === 60 ? t("1 jam") : t("{n} jam", { n: m / 60 })}</option>)}
             </select>
           </label>
           <label className="block">
@@ -1356,14 +1356,22 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
           <label className="flex items-center gap-1 text-xs">{t("Bajet")}
             <input className={`${smallField} !w-20`} inputMode="decimal" value={a.budget ?? 50} onChange={(e) => onChange({ ...a, budget: e.target.value as unknown as number })} />
           </label>
-          <select className={`${smallField} !w-auto`} value={a.schedule ?? "SCHEDULE_FROM_NOW"} aria-label={t("Jadual")} onChange={(e) => onChange({ ...a, schedule: e.target.value as Action["schedule"], days: e.target.value === "SCHEDULE_START_END" ? a.days ?? 1 : null })}>
+          <select className={`${smallField} !w-auto`} value={a.schedule ?? "SCHEDULE_FROM_NOW"} aria-label={t("Jadual")} onChange={(e) => onChange({ ...a, schedule: e.target.value as Action["schedule"], days: e.target.value === "SCHEDULE_START_END" ? a.days ?? 1 : null, dur_unit: e.target.value === "SCHEDULE_START_END" ? a.dur_unit ?? "day" : null })}>
             <option value="SCHEDULE_FROM_NOW">{t("Mula sekarang, berterusan")}</option>
-            <option value="SCHEDULE_START_END">{t("Mula sekarang, untuk beberapa hari")}</option>
+            <option value="SCHEDULE_START_END">{t("Mula sekarang, untuk tempoh tertentu")}</option>
           </select>
           {a.schedule === "SCHEDULE_START_END" && (
-            <label className="flex items-center gap-1 text-xs">
-              <input className={`${smallField} !w-14`} inputMode="numeric" value={a.days ?? 1} onChange={(e) => onChange({ ...a, days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />{t("hari")}
-            </label>
+            <span className="flex items-center gap-1 text-xs">
+              <input className={`${smallField} !w-16`} inputMode="numeric" aria-label={t("Tempoh")} value={a.days ?? 1}
+                onChange={(e) => onChange({ ...a, days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />
+              <select className={`${smallField} !w-auto`} aria-label={t("Unit tempoh")} value={a.dur_unit ?? "day"}
+                onChange={(e) => { const u = e.target.value as DurUnit; const [lo, hi] = DUR_LIMITS[u]; onChange({ ...a, dur_unit: u, days: Math.min(hi, Math.max(lo, a.days ?? lo)) }); }}>
+                <option value="min">{t("minit")}</option>
+                <option value="hour">{t("jam")}</option>
+                <option value="day">{t("hari")}</option>
+              </select>
+              <span className="text-[11px] text-muted-fg">{t("({a}–{b})", { a: DUR_LIMITS[a.dur_unit ?? "day"][0], b: DUR_LIMITS[a.dur_unit ?? "day"][1] })}</span>
+            </span>
           )}
         </>
       )}

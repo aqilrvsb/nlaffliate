@@ -457,4 +457,13 @@ export const EN_RULES: Record<string, string> = {
   "= 1 jam penuh terakhir + jam semasa": "= the last full hour + the current hour",
   "Tiada perubahan dihantar (cadangan / dilangkau)": "No change sent (suggestion / skipped)",
   "Mod": "Mode",
+  "Mula sekarang, untuk tempoh tertentu": "Start now, for a set time",
+  "Unit tempoh": "Duration unit",
+  "minit": "minutes",
+  "({a}–{b})": "({a}–{b})",
+  "Tempoh sesi mesti 15–1440 minit.": "Session length must be 15–1440 minutes.",
+  "Tempoh sesi mesti 1–720 jam.": "Session length must be 1–720 hours.",
+  "Produk ini ada video dalam creative boost — max delivery dilangkau.": "This product has a video in Creative Boost — Max Delivery skipped.",
+  "Produk ini ada video dalam creative boost — max delivery tidak dibenarkan serentak. Tamatkan creative boost dahulu.": "This product has a video in Creative Boost — Max Delivery can't run at the same time. End the Creative Boost first.",
+  "Dibuang oleh peraturan ini kurang 2 jam lalu — heating video ini tidak diubah.": "Removed by this rule less than 2 hours ago — this video's heating is left unchanged.",
 };

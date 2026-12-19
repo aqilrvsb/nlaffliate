@@ -8,7 +8,7 @@ import { localParts, validTz } from "@/lib/roiProtection";
 import { decryptToken, encryptToken } from "@/lib/tiktokAds";
 import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
 import {
-  METRIC, WINDOWS, COMPARES, condText, condsOf, isGroup, ruleSummary, ACTION_LABEL, pairReady, targetPairs,
+  METRIC, WINDOWS, COMPARES, condText, condsOf, durMs, isGroup, ruleSummary, ACTION_LABEL, pairReady, targetPairs,
   type Action, type Branch, type Cond, type DayRange, type Group, type RuleInput, type RuleScope,
 } from "@/lib/adsRules";
 import {
@@ -575,8 +575,9 @@ function applyChange(code: string, cur: number | null, v: number): number {
   return unit === "%" ? cur * (1 - v / 100) : cur - v;
 }
 function endLocal(a: Action, tz: string): string {
-  if (a.schedule !== "SCHEDULE_START_END" || !a.days) return "";
-  const p = localParts(new Date(Date.now() + a.days * 86_400_000), tz);
+  const ms = durMs(a);
+  if (!ms) return "";
+  const p = localParts(new Date(Date.now() + ms), tz);
   return `${p.day}T${p.time}`;
 }
 
@@ -618,6 +619,8 @@ async function toPlannerCall(r: RuleRow, ctx: DataCtx, o: Obj, a: Action, state:
     const s = sessions.find((x) => x.kind === "max_delivery" && x.spu_id === o.id);
     if (code === "product_session:create_no_bid") {
       if (s) return { skip: "Produk ini sudah ada sesi max delivery aktif." };
+      // TikTok refuses Max Delivery on a product with a video in Creative Boost (and the reverse).
+      if (sessions.some((x) => x.kind === "creative_boost" && x.spu_id === o.id)) return { skip: "Produk ini ada video dalam creative boost — max delivery dilangkau." };
       return { action: "session_create", value: { kind: "max_delivery", spu_id: o.id, budget: a.budget ?? 50, end_local: endLocal(a, ctx.tz) } };
     }
     if (!s) return { skip: "Tiada sesi Max Delivery aktif untuk produk ini." };
@@ -626,6 +629,14 @@ async function toPlannerCall(r: RuleRow, ctx: DataCtx, o: Obj, a: Action, state:
   }
   if (code.startsWith("creative_session:")) {
     if (state.status !== "ENABLE") return { skip: "Kempen dijeda — tindakan kreatif hanya untuk kempen aktif." };
+    // A video this rule removed in the last 2 h: its heating is left alone (no start, top-up or end).
+    const removed = await db
+      .prepare(
+        `SELECT 1 AS x FROM ads_rule_executions WHERE rule_id = ? AND campaign_id = ? AND object_id = ? AND action_code = 'creative:remove'
+           AND result = 'success' AND executed_at > now() - interval '2 hours' LIMIT 1`
+      )
+      .get(r.id, o.campaign_id, o.id);
+    if (removed) return { skip: "Dibuang oleh peraturan ini kurang 2 jam lalu — heating video ini tidak diubah." };
     const s = sessions.find((x) => x.kind === "creative_boost" && x.item_id === o.id);
     if (code === "creative_session:create_heat") {
       if (s) return { skip: "Video ini sudah ada sesi heating aktif." };

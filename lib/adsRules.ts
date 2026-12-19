@@ -45,14 +45,24 @@ export const isGroup = (x: Cond | Group): x is Group => !!x && Array.isArray((x 
 
 export type SessionSchedule = "SCHEDULE_FROM_NOW" | "SCHEDULE_START_END";
 export type HeatMode = "set" | "inc$" | "inc%" | "dec$" | "dec%";
+/** Session length unit ("for N minutes / hours / days"); rules saved before it are days. */
+export type DurUnit = "min" | "hour" | "day";
+export const DUR_LIMITS: Record<DurUnit, [number, number]> = { min: [15, 1440], hour: [1, 720], day: [1, 365] };
+const DUR_MS: Record<DurUnit, number> = { min: 60_000, hour: 3_600_000, day: 86_400_000 };
+/** A session action's length in ms (Start & End only), or null when it runs on. */
+export function durMs(a: Pick<Action, "schedule" | "days" | "dur_unit">): number | null {
+  if (a.schedule !== "SCHEDULE_START_END" || !a.days) return null;
+  return a.days * DUR_MS[a.dur_unit ?? "day"];
+}
 export type Action = {
   code: string;
   /** budget / ROI amount or percent; heating "increase by" amount or percent. */
   value?: number | null;
-  /** Sessions: budget (min 10), schedule, duration days. */
+  /** Sessions: budget (min 10), schedule, duration amount (in dur_unit; days when it is unset). */
   budget?: number | null;
   schedule?: SessionSchedule | null;
   days?: number | null;
+  dur_unit?: DurUnit | null;
   /** Update Heating Session mode. */
   heat_mode?: HeatMode | null;
   /** Copy & Rebuild: protection days (≥ 1). */
@@ -436,8 +446,11 @@ function cleanAction(raw: any, scope: RuleScope, type: RuleType): Action {
     a.budget = b;
     a.schedule = raw?.schedule === "SCHEDULE_START_END" ? "SCHEDULE_START_END" : "SCHEDULE_FROM_NOW";
     if (a.schedule === "SCHEDULE_START_END") {
-      a.days = intIn(raw?.days, 1, 365);
-      if (a.days === null) bad("Tempoh sesi mesti sekurang-kurangnya 1 hari.");
+      const unit: DurUnit = raw?.dur_unit === "min" || raw?.dur_unit === "hour" ? raw.dur_unit : "day";
+      const [lo, hi] = DUR_LIMITS[unit];
+      a.dur_unit = unit;
+      a.days = intIn(raw?.days, lo, hi);
+      if (a.days === null) bad(unit === "min" ? "Tempoh sesi mesti 15–1440 minit." : unit === "hour" ? "Tempoh sesi mesti 1–720 jam." : "Tempoh sesi mesti sekurang-kurangnya 1 hari.");
     }
   }
   if (code === "creative_session:update_heat") {
@@ -558,11 +571,19 @@ export function groupText(g: Group, t: T, top = true): string {
   return top || parts.length < 2 ? s : `(${s})`;
 }
 
+/** "30 minit" / "1 jam" / "6 jam" / "2 hari". */
+export function durText(a: Pick<Action, "days" | "dur_unit">, t: T): string {
+  const n = a.days ?? 1;
+  if (a.dur_unit === "min") return t("{n} minit", { n });
+  if (a.dur_unit === "hour") return n === 1 ? t("1 jam") : t("{n} jam", { n });
+  return t("{n} hari", { n });
+}
+
 export function actionText(a: Action, t: T): string {
   const label = t(ACTION_LABEL[a.code] ?? a.code);
   if (VALUE_ACTIONS.has(a.code)) return `${label} (${a.value}${a.code.endsWith(":%") ? "%" : ""})`;
   if (SESSION_CREATE.has(a.code) || a.code === "product_session:update_no_bid")
-    return `${label} (${t("bajet {b}", { b: a.budget ?? 50 })}${a.schedule === "SCHEDULE_START_END" ? `, ${t("{n} hari", { n: a.days ?? 1 })}` : ""})`;
+    return `${label} (${t("bajet {b}", { b: a.budget ?? 50 })}${a.schedule === "SCHEDULE_START_END" ? `, ${durText(a, t)}` : ""})`;
   if (a.code === "creative_session:update_heat") {
     if (a.heat_mode === "set") return `${label} (${t("bajet {b}", { b: a.budget ?? 50 })})`;
     const sign = a.heat_mode?.startsWith("inc") ? "+" : "−";
@@ -676,7 +697,7 @@ export const TEMPLATES: Template[] = [
         one(AND(c("has_heat_session", "enum_equal", "false"), c("roi", "greater_or_equal", 2), c("orders", "greater_or_equal", 3)),
           [{ code: "creative_session:create_heat", budget: 50, schedule: "SCHEDULE_FROM_NOW" }]),
         one(AND(c("has_heat_session", "enum_equal", "true"), c("roi", "greater_or_equal", 2), c("orders", "greater_or_equal", 3),
-          c("heat_budget", "less", 200), c("heat_budget_usage_rate", "greater_or_equal", 80)),
+          c("heat_budget", "less", 200), c("heat_duration_hours", "greater_or_equal", 6)),
           [{ code: "creative_session:update_heat", heat_mode: "inc%", value: 20 }]),
         one(AND(c("has_heat_session", "enum_equal", "true"), c("cost", "greater_or_equal", 30), c("roi", "less", 1)),
           [{ code: "creative_session:delete_heat" }]),

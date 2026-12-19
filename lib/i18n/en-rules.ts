@@ -450,4 +450,7 @@ export const EN_RULES: Record<string, string> = {
   "Ikut jam tidak tersedia untuk Kreatif — TikTok tidak memberi data ikut jam bagi setiap video.": "Hourly is not available for Creative — TikTok has no hourly data per video.",
   "Ikut jam tidak tersedia untuk metrik ini — pilih Harian.": "Hourly is not available for this metric — choose Daily.",
   "Zon waktu akaun iklan ini bukan jam penuh — syarat \"Ikut jam\" tidak disemak (tiada data).": "This ad account's time zone is not a whole hour — \"Hourly\" conditions are not checked (no data).",
+  "= {n} jam penuh terakhir + jam semasa": "= the last {n} full hours + the current hour",
+  "Peraturan \"{r}\": tindakan dilangkau — kempen dalam ROI protection hari ini ({list})": "Rule \"{r}\": action skipped — the campaign is under ROI protection today ({list})",
+  "Data demo sedang dibina semula — semakan ini dilangkau; ia disemak semula pada kitaran seterusnya.": "Demo data is being rebuilt — this check was skipped; it runs again next cycle.",
 };

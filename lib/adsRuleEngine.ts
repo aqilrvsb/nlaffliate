@@ -12,7 +12,7 @@ import {
   type Action, type Branch, type Cond, type DayRange, type Group, type RuleInput, type RuleScope,
 } from "@/lib/adsRules";
 import {
-  campaignAttrs, dataAt, dataContext, hourly, loadObjects, neededMetrics, perf, productCard, widestDays, zeroVals,
+  campaignAttrs, dataAt, dataContext, hourly, hourSpan, loadObjects, neededMetrics, perf, productCard, widestDays, zeroVals,
   type DataCtx, type Obj, type Vals,
 } from "@/lib/adsRuleData";
 
@@ -158,6 +158,8 @@ export async function notify(bid: number, n: { kind: string; title: string; body
 export type CondSnap = {
   metric: string; label: string; op: string; threshold: number | string;
   actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null;
+  /** "N jam lepas": the span read, e.g. "19:00–20:01" (Malaysia time). */
+  span?: string | null;
   /** The condition itself, so a screen can word it in the viewer's language. */
   cond?: Cond;
 };
@@ -179,7 +181,9 @@ async function windowValue(ctx: DataCtx, o: Obj, metric: string, w: { gran: "dai
     return all > 0 ? ((pc.cost ?? 0) / all) * 100 : null;
   }
   const hm = w.gran === "hourly" ? await hourly(ctx, w.hours ?? 3) : null;
-  const vals: Vals = (hm ? hm.get(o.id) ?? hm.get("*") : (await perf(ctx, w.range)).get(o.id)) ?? zeroVals();
+  // "*" = the value of an object the window has no row for (LIVE rooms not on air then: no data); otherwise 0.
+  const pm = hm ?? await perf(ctx, w.range);
+  const vals: Vals = pm.get(o.id) ?? pm.get("*") ?? zeroVals();
   if (metric === "target_roi_achievement") {
     const tg = Number(o.attrs.roas_bid);
     return tg > 0 && vals.roi != null ? (vals.roi / tg) * 100 : null;
@@ -234,7 +238,8 @@ export async function evalCond(ctx: DataCtx, o: Obj, c: Cond): Promise<CondSnap>
     return { ...base, actual: round(change, 2), a: round(a), b: round(b), ok: cmpNum(c.op, change, thr), note: change == null ? "Tiada asas perbandingan (nilai B kosong)." : null };
   }
   const actual = await windowValue(ctx, o, c.metric, { gran: c.gran, hours: c.hours, range: winRange(c) });
-  return { ...base, actual: round(actual), ok: cmpNum(c.op, actual, thr), note: actual == null ? "Tiada data." : null };
+  const span = c.gran === "hourly" ? hourSpan(ctx.now, c.hours ?? 3) : null;
+  return { ...base, actual: round(actual), ok: cmpNum(c.op, actual, thr), note: actual == null ? "Tiada data." : null, ...(span ? { span } : {}) };
 }
 
 async function evalGroup(ctx: DataCtx, o: Obj, g: Group, out: CondSnap[]): Promise<boolean> {
@@ -346,6 +351,22 @@ const STALE_MIN = 30;
  * when older than 8 min (lib/tiktokSync.ts freshenForRule, single flight per campaign). One call per
  * (ad account, store). Returns true when any part could not be refreshed (rate limit, no time left).
  */
+/**
+ * A demo brand rebuilds its sample data (delete + insert) inside its sync lock: wait for it, so a check never
+ * reads the half-empty tables in between. False = still rebuilding after maxMs.
+ */
+const DEMO_BUSY = "Data demo sedang dibina semula — semakan ini dilangkau; ia disemak semula pada kitaran seterusnya.";
+async function demoSettled(bid: number, maxMs: number): Promise<boolean> {
+  const until = Date.now() + Math.max(0, maxMs);
+  for (;;) {
+    const r = await db.prepare("SELECT (demo AND sync_lock_until > now()) AS busy FROM tiktok_ads_connections WHERE brand_user_id = ?")
+      .get<{ busy: boolean | null }>(bid).catch(() => null);
+    if (!r?.busy) return true;
+    if (Date.now() >= until) return false;
+    await new Promise((res) => setTimeout(res, 1000));
+  }
+}
+
 async function freshenUnits(r: RuleRow, units: Unit[], budgetMs: number): Promise<boolean> {
   if (budgetMs < 2000) return false;
   const hours = ruleHours(r);
@@ -467,6 +488,7 @@ export async function dryRun(r: RuleRow): Promise<{
 }> {
   const { units, errors } = await ruleUnits(r);
   if (!units.length) return { rows: [], error: errors[0] ?? NO_TARGET, warnings: [], demo: false, tz: null, today: null, data_at: null, data_stale: false };
+  if (!(await demoSettled(r.brand_user_id, 20_000))) return { rows: [], error: DEMO_BUSY, warnings: [], demo: true, tz: null, today: null, data_at: null, data_stale: false };
   const refreshFailed = await freshenUnits(r, units, 25_000);
   const preps: { u: Unit; p: Prepared }[] = [];
   for (const u of units) preps.push({ u, p: await prepare(r, u) });
@@ -478,11 +500,19 @@ export async function dryRun(r: RuleRow): Promise<{
   for (const group of byPair(preps))
     for (let i = 0; i < r.branches.length; i++)
       for (const a of await select(r.branches[i], group.flatMap((x) => x.p.perBranch[i]))) chosen.add(objKey(a.obj));
+  // Product / creative / room rows: name their campaign too (one product can sit in two campaigns).
+  const camp = new Map<Prepared, string>();
+  if (r.scope !== "campaign")
+    for (const { p } of preps) {
+      const cid = p.ctx.campaignIds[0];
+      camp.set(p, (await campaignAttrs(p.ctx)).get(cid)?.name ?? cid);
+    }
   const rows: DryRow[] = preps.flatMap(({ u, p }) => p.objects.map((o) => {
     const a = p.assigned.find((x) => x.obj.id === o.id);
     const would = chosen.has(objKey(o));
     return {
-      id: o.id, name: o.name, branch: a ? a.branch : null, would, snaps: p.snapsByObj.get(o.id) ?? [], where: u.where,
+      id: o.id, name: o.name, branch: a ? a.branch : null, would, snaps: p.snapsByObj.get(o.id) ?? [],
+      where: [u.where, camp.get(p)].filter(Boolean).join(" · ") || null,
       note: a && !would ? "Dipadankan tetapi tidak dipilih oleh mod padanan (Satu sahaja / Top N)." : null,
     };
   }));
@@ -730,6 +760,7 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
     const { units, errors } = await ruleUnits(r);
     unitErrors = errors;
     if (!units.length) return finish("skipped", errors[0] ?? NO_TARGET);
+    if (!(await demoSettled(bid, Math.min(15_000, deadline - Date.now() - 20_000)))) return finish("skipped", DEMO_BUSY);
     // Leave ~10 s of the cron's time for the check and its actions.
     const refreshFailed = await freshenUnits(r, units, Math.min(15_000, deadline - Date.now() - 10_000));
     for (const u of units) preps.push({ u, p: await prepare(r, u) });
@@ -862,7 +893,7 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
   }
   if (roiSkips.length) {
     const list = [...new Set(roiSkips)].slice(0, 10).join(", ");
-    await notify(bid, { kind: "rule_roi_skip", title: "Peraturan \"{r}\": tindakan dilangkau untuk lindungi ROI protection ({list})", params: { r: r.name, list }, link: "/brand?tab=gmv-log", ruleId: r.id });
+    await notify(bid, { kind: "rule_roi_skip", title: "Peraturan \"{r}\": tindakan dilangkau — kempen dalam ROI protection hari ini ({list})", params: { r: r.name, list }, link: "/brand?tab=gmv-log", ruleId: r.id });
   }
   if (mode === "suggest") {
     const pend = await db.prepare("SELECT COUNT(*)::int AS n FROM ads_rule_executions WHERE run_id = ? AND result = 'pending_approval'").get<{ n: number }>(runId);

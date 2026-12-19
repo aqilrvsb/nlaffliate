@@ -42,7 +42,7 @@ type RuleRow = RuleInput & {
 type ListResp = { rules: RuleRow[]; mode: Mode; write_mode: WriteMode; gmv_enabled: boolean; webhook: Webhook };
 type Link = { advertiser_id: string; advertiser_name: string; store_id: string; store_name: string; currency: string };
 type Camp = { campaign_id: string; campaign_name: string | null; operation_status: string | null; promotion_type: string; bid_type: string | null; roas_bid: number | null; last_day: string };
-type Snap = { metric: string; label: string; op: string; threshold: number | string; actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null; cond?: Cond };
+type Snap = { metric: string; label: string; op: string; threshold: number | string; actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null; span?: string | null; cond?: Cond };
 type DryRow = { id: string; name: string; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null; where?: string | null };
 type DryResp = {
   rows: DryRow[]; error: string | null; warnings?: string[]; demo: boolean; tz: string | null; today: string | null;
@@ -725,6 +725,7 @@ function SnapLine({ s }: { s: Snap }) {
     <li className={`flex flex-wrap items-baseline gap-x-1.5 ${s.ok ? "text-emerald-800" : "text-slate-600"}`}>
       {s.ok ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <X className="h-3 w-3 shrink-0" aria-hidden="true" />}
       <span>{s.cond ? condText(s.cond, t) : s.label}</span>
+      {s.span && <span className="text-xs tabular-nums text-muted-fg">({s.span})</span>}
       <span className="font-semibold tabular-nums">→ {actualText(s, t)}{s.a != null || s.b != null ? ` (A ${fmtNum(s.a)} · B ${fmtNum(s.b)})` : ""}</span>
       {s.note && <span className="text-xs text-muted-fg">· {tx(s.note)}</span>}
     </li>
@@ -1236,7 +1237,7 @@ function CondEditor({ c, scope, type, metrics, onChange, onDelete }: {
         <label className="flex items-center gap-1 text-xs">
           <input className={`${smallField} !w-14`} inputMode="numeric" value={c.hours ?? 3} aria-label={t("Jam")}
             onChange={(e) => onChange({ ...c, hours: Math.max(1, Math.min(24, Number(e.target.value.replace(/\D/g, "")) || 1)) })} />{t("jam lepas")}
-          {(c.hours ?? 3) === 1 && <span className="text-[11px] text-amber-700">{t("Jam semasa belum lengkap — data TikTok ikut jam lewat beberapa minit.")}</span>}
+          <span className="text-[11px] text-muted-fg">{t("= {n} jam penuh terakhir + jam semasa", { n: c.hours ?? 3 })}</span>
         </label>
       )}
       {m.windowed && c.gran === "daily" && (
@@ -1768,7 +1769,7 @@ export function NotifBell() {
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
-          <div className="absolute right-0 z-50 mt-2 w-[min(92vw,360px)] overflow-hidden rounded-2xl border border-line bg-white shadow-2xl" role="dialog" aria-label={t("Notifikasi")}>
+          <div className="absolute right-0 z-50 mt-2 w-[min(92vw,360px)] overflow-hidden rounded-2xl border border-line bg-white shadow-2xl max-sm:fixed max-sm:inset-x-2 max-sm:top-14 max-sm:mt-0 max-sm:w-auto" role="dialog" aria-label={t("Notifikasi")}>
             <div className="flex items-center gap-2 border-b border-line px-3 py-2">
               <p className="flex-1 text-sm font-bold text-ink">{t("Notifikasi")}</p>
               {n > 0 && <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={() => void markRead()}>{t("Tanda semua dibaca")}</button>}

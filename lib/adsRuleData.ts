@@ -215,6 +215,7 @@ export function perf(ctx: DataCtx, range: DayRange): Promise<Map<string, Vals>> 
         : ctx.scope === "creative" ? await storedCreatives(ctx, start, end)
         : await storedRooms(ctx, start, end);
       if (ctx.scope !== "campaign" && ctx.scope !== "live_room") for (const id of m.keys()) if (id !== "-1") ctx.seen.add(id);
+      if (ctx.scope === "live_room") m.set("*", { ...NO_DATA }); // a room outside the range: no data, not 0
       return m;
     }
     const metrics = ctx.need.filter((k) => API_PERF.has(k) && (ctx.type === "LIVE" || !METRIC[k]?.types || METRIC[k].types!.includes("PRODUCT")));
@@ -262,6 +263,7 @@ export function perf(ctx: DataCtx, range: DayRange): Promise<Map<string, Vals>> 
     }
     out.delete("");
     for (const id of out.keys()) ctx.seen.add(id);
+    if (ctx.scope === "live_room") out.set("*", { ...NO_DATA });
     return out;
   });
 }
@@ -295,7 +297,7 @@ export function productCard(ctx: DataCtx, range: DayRange): Promise<Map<string, 
 async function hourlyApi(ctx: DataCtx, hours: number): Promise<Map<string, Vals>> {
   const nowLocal = localParts(ctx.now, ctx.tz);
   const curHour = Number(nowLocal.time.slice(0, 2));
-  const startHour = curHour - (hours - 1);
+  const startHour = curHour - hours; // same span as hourStart: N complete hours + the current one
   const buckets: { day: string; from: number }[] = [{ day: ctx.today, from: Math.max(0, startHour) }];
   if (startHour < 0) buckets.push({ day: addDays(ctx.today, -1), from: 24 + startHour });
   const out = new Map<string, Vals>();
@@ -324,11 +326,21 @@ async function hourlyApi(ctx: DataCtx, hours: number): Promise<Map<string, Vals>
 export const ROOM_SNAP_TOLERANCE_MIN = 12;
 export const TZ_HOUR_WARN = "Zon waktu akaun iklan ini bukan jam penuh — syarat \"Ikut jam\" tidak disemak (tiada data).";
 
-/** Start of "last N hours" in Malaysia wall clock (stored hours are Malaysia time): the current hour and the N − 1 before it. */
+/**
+ * Start of "last N hours" in Malaysia wall clock (stored hours are Malaysia time): the N most recent complete
+ * hours plus the current one so far — at 20:01, "1 jam lepas" is 19:00–20:01, never a near-empty 20:00–20:01.
+ */
 export function hourStart(now: Date, hours: number): string {
   const p = localParts(now, "Asia/Kuala_Lumpur");
-  const t = Date.parse(`${p.day}T${p.time.slice(0, 2)}:00:00Z`) - (hours - 1) * 3600_000;
+  const t = Date.parse(`${p.day}T${p.time.slice(0, 2)}:00:00Z`) - hours * 3600_000;
   return new Date(t).toISOString().slice(0, 19).replace("T", " ");
+}
+/** The span "N jam lepas" reads, for the screen: "19:00–20:01" (with the start date when it is another day). */
+export function hourSpan(now: Date, hours: number): string {
+  const p = localParts(now, "Asia/Kuala_Lumpur");
+  const s = hourStart(now, hours);
+  const from = s.slice(11, 16), day = s.slice(0, 10);
+  return `${day === p.day ? "" : `${day.slice(8, 10)}/${day.slice(5, 7)} `}${from}–${p.time.slice(0, 5)}`;
 }
 const NO_DATA: Vals = { cost: null, orders: null, gross_revenue: null, live_views: null, roi: null, cost_per_order: null, cost_per_live_view: null };
 
@@ -417,6 +429,7 @@ async function roomHours(ctx: DataCtx, start: string): Promise<Map<string, Vals>
       }));
     else out.set(id, { ...NO_DATA });
   }
+  out.set("*", { ...NO_DATA }); // a room not on air in the window: no data (an ended room is not "Kos 0")
   return out;
 }
 

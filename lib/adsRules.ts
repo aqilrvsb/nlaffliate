@@ -47,6 +47,12 @@ export type SessionSchedule = "SCHEDULE_FROM_NOW" | "SCHEDULE_START_END";
 export type HeatMode = "set" | "inc$" | "inc%" | "dec$" | "dec%";
 /** Session length unit ("for N minutes / hours / days"); rules saved before it are days. */
 export type DurUnit = "min" | "hour" | "day";
+/** Creative-level rates TikTok gives per day (percent), synced into tiktok_gmv_creative_daily; rules average them over
+ *  a window weighted by product impressions. */
+export const CRE_RATES = [
+  "ad_conversion_rate", "ad_video_view_rate_2s", "ad_video_view_rate_6s", "ad_video_view_rate_p25",
+  "ad_video_view_rate_p50", "ad_video_view_rate_p75", "ad_video_view_rate_p100",
+] as const;
 /** Copy & Rebuild: the copy's ROI target — the source's, a set value, or the source's changed by a percent. */
 export type CopyRoiMode = "same" | "set" | "pct";
 export const COPY_ROI_SET: [number, number] = [0.1, 100];
@@ -232,6 +238,7 @@ const PERF: RuleScope[] = ["campaign", "product", "creative", "live_room"];
 /** Rules read the synced tables only; these metrics are not stored by the sync yet. */
 export const NOT_SYNCED_TIP = "Metrik ini belum disimpan oleh segerak kami. Peraturan hanya membaca data yang sudah disegerak, jadi syarat ini belum boleh digunakan.";
 const CAMP_ROOM: RuleScope[] = ["campaign", "live_room"];
+const CRE_RATE_TIP = "Kadar harian dari TikTok; untuk tempoh beberapa hari, purata berwajaran ikut tera iklan produk.";
 const LIVE_ONLY = ["LIVE"] as ("PRODUCT" | "LIVE")[];
 
 export const CREATIVE_STATUSES: { value: string; label: string }[] = [
@@ -260,7 +267,7 @@ export const METRICS: MetricDef[] = [
   { key: "budget_usage_rate", label: "Kadar guna bajet (%)", kind: "pct", scopes: ["campaign"], windowed: false, group: "attr", tip: "Kos hari ini ÷ bajet harian × 100." },
   { key: "remaining_budget", label: "Baki bajet", kind: "money", scopes: ["campaign"], windowed: false, group: "attr", tip: "Bajet harian − kos hari ini." },
   { key: "target_roi_achievement", label: "Pencapaian ROI target (%)", kind: "pct", scopes: ["campaign"], windowed: true, group: "attr", tip: "ROI sebenar ÷ ROI target × 100." },
-  { key: "running_hours", label: "Jam berjalan", kind: "hours", scopes: ["campaign"], windowed: false, group: "attr", tip: "Jam sejak masa mula kempen." },
+  { key: "running_hours", label: "Jam berjalan", kind: "hours", scopes: ["campaign"], windowed: false, group: "attr", tip: "Jam sejak masa mula kempen (schedule_start_time dari TikTok)." },
   // Product card (Product campaigns): item "-1" of the creative report
   { key: "product_card_cost", label: "Kos Product Card", kind: "money", scopes: ["campaign"], types: ["PRODUCT"], windowed: true, group: "pc" },
   { key: "product_card_orders", label: "Pesanan Product Card", kind: "count", scopes: ["campaign"], types: ["PRODUCT"], windowed: true, group: "pc" },
@@ -285,13 +292,13 @@ export const METRICS: MetricDef[] = [
   { key: "product_impressions", label: "Tera iklan produk", kind: "count", scopes: ["creative"], windowed: true, group: "creative" },
   { key: "product_clicks", label: "Klik iklan produk", kind: "count", scopes: ["creative"], windowed: true, group: "creative" },
   { key: "product_click_rate", label: "Kadar klik iklan produk (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative" },
-  { key: "ad_conversion_rate", label: "Kadar penukaran iklan (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "ad_video_view_rate_2s", label: "Kadar tontonan video 2s (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "ad_video_view_rate_6s", label: "Kadar tontonan video 6s (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "ad_video_view_rate_p25", label: "Kadar tontonan video 25% (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "ad_video_view_rate_p50", label: "Kadar tontonan video 50% (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "ad_video_view_rate_p75", label: "Kadar tontonan video 75% (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "ad_video_view_rate_p100", label: "Kadar tonton habis video (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", unavailable: true, tip: NOT_SYNCED_TIP },
+  { key: "ad_conversion_rate", label: "Kadar penukaran iklan (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", tip: CRE_RATE_TIP },
+  { key: "ad_video_view_rate_2s", label: "Kadar tontonan video 2s (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", tip: CRE_RATE_TIP },
+  { key: "ad_video_view_rate_6s", label: "Kadar tontonan video 6s (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", tip: CRE_RATE_TIP },
+  { key: "ad_video_view_rate_p25", label: "Kadar tontonan video 25% (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", tip: CRE_RATE_TIP },
+  { key: "ad_video_view_rate_p50", label: "Kadar tontonan video 50% (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", tip: CRE_RATE_TIP },
+  { key: "ad_video_view_rate_p75", label: "Kadar tontonan video 75% (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", tip: CRE_RATE_TIP },
+  { key: "ad_video_view_rate_p100", label: "Kadar tonton habis video (%)", kind: "pct", scopes: ["creative"], windowed: true, group: "creative", tip: CRE_RATE_TIP },
   { key: "creative_id", label: "ID kreatif", kind: "id", scopes: ["creative"], windowed: false, group: "attr" },
   { key: "post_age_hours", label: "Umur post (jam)", kind: "hours", scopes: ["creative"], windowed: false, group: "attr" },
   { key: "creative_delivery_status", label: "Status penghantaran kreatif", kind: "enum", scopes: ["creative"], windowed: false, group: "attr", enum: CREATIVE_STATUSES },
@@ -646,11 +653,15 @@ export function ruleSummary(r: Pick<RuleInput, "check_interval_min" | "trigger_m
 
 /* ── Score (rule-based, 0–100; AdRate's "AI Score" slot) ──────── */
 
-export function ruleScore(r: Pick<RuleInput, "branches" | "trigger_mode" | "check_interval_min" | "protect_roi" | "unconditional">): { score: number; reasons: string[] } {
+/** Actions to avoid while a campaign is still learning (first 3 days / under 50 orders). ROI-target moves are the
+ *  usual guard rails (Cold-Start / Break-Even templates), so they are not counted. */
+export const LEARNING_RISK_ACTIONS = new Set(["DISABLE", "DELETE", "budget:dec:$", "budget:dec:%", "budget:set:$", "campaign:copy_rebuild"]);
+
+export function ruleScore(r: Pick<RuleInput, "branches" | "trigger_mode" | "check_interval_min" | "protect_roi" | "unconditional"> & { scope?: RuleScope }): { score: number; reasons: string[] } {
   const reasons: string[] = [];
   let score = 100;
   const once = r.trigger_mode === "stop_once_daily";
-  let noFloor = false, noOnce = false, noCap = false, fastRoi = false, roiOff = false;
+  let noFloor = false, noOnce = false, noCap = false, fastRoi = false, roiOff = false, noLearn = false, noExcl = false;
   for (const b of r.branches) {
     const cs = r.unconditional ? [] : condsOf(b.conditions);
     const codes = b.actions.map((a) => a.code);
@@ -663,12 +674,23 @@ export function ruleScore(r: Pick<RuleInput, "branches" | "trigger_mode" | "chec
     }
     if (cs.some((c) => c.metric === "roi" && c.window === "today" && c.gran === "daily") && r.check_interval_min < 30) fastRoi = true;
     if (!r.protect_roi && codes.some((c) => ROI_RISK_ACTIONS.has(c))) roiOff = true;
+    if (r.scope === "campaign" && codes.some((c) => LEARNING_RISK_ACTIONS.has(c))) {
+      // Guarded: a campaign-age condition, or at least 50 orders in some window.
+      const aged = cs.some((c) => c.metric === "running_hours" && (c.op === "greater" || c.op === "greater_or_equal"));
+      const sold = cs.some((c) => c.metric === "orders" && (c.op === "greater" || c.op === "greater_or_equal") && c.compare === "value" && Number(c.value) >= 50);
+      if (!aged && !sold) noLearn = true;
+    }
+    if (r.scope === "creative" && codes.includes("creative:remove")
+      && !cs.some((c) => c.metric === "creative_delivery_status" && ((c.op === "enum_not_equal" && c.value === "EXCLUDED") || (c.op === "enum_equal" && c.value !== "EXCLUDED"))))
+      noExcl = true;
   }
   if (noFloor) { score -= 25; reasons.push("Tiada had kos minimum sebelum tindakan jeda/buang — objek baharu boleh dijeda terlalu awal."); }
   if (noOnce) { score -= 20; reasons.push("Kenaikan bajet/ROI tanpa \"Sekali sehari bagi setiap sasaran\" — boleh naik berulang kali sehari."); }
   if (noCap) { score -= 20; reasons.push("Kenaikan tanpa syarat had (contoh: Bajet < X) — tiada siling."); }
   if (fastRoi) { score -= 15; reasons.push("ROI hari ini disemak kurang dari setiap 30 minit — angka awal hari masih tidak stabil."); }
   if (roiOff) { score -= 20; reasons.push("Lindungi ROI protection dimatikan untuk tindakan yang boleh menggugurkannya."); }
+  if (noLearn) { score -= 10; reasons.push("Tiada semakan fasa pembelajaran — elak jeda / potong bajet dalam 3 hari pertama atau sebelum 50 pesanan (tambah Jam berjalan ≥ 72 atau Pesanan ≥ 50)."); }
+  if (noExcl) { score -= 5; reasons.push("Tiada syarat \"Status penghantaran kreatif ≠ Dikecualikan\" — tambah supaya video yang sudah dibuang tidak dikira semula."); }
   if (!reasons.length) reasons.push("Tetapan peraturan kemas.");
   return { score: Math.max(0, score), reasons };
 }
@@ -731,6 +753,18 @@ export const TEMPLATES: Template[] = [
         one(AND(c("has_heat_session", "enum_equal", "true"), c("cost", "greater_or_equal", 30), c("roi", "less", 1)),
           [{ code: "creative_session:delete_heat" }]),
       ] },
+  },
+  {
+    key: "cold_start_kickstart", label: "Kickstart kempen lambat bermula (cold start)", scope: "campaign", rule_type: "gmv_max_product", roiNote: true,
+    rule: { rule_type: "gmv_max_product", scope: "campaign", trigger_mode: "stop_once_daily", check_interval_min: 60, unconditional: false,
+      branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("running_hours", "greater", 6), c("cost", "less", 20), c("roas_bid", "greater", 2)),
+        [{ code: "roas:dec:%", value: 5 }, { code: "notify:webhook" }])] },
+  },
+  {
+    key: "break_even_breaker", label: "Pemutus litar pulang modal", scope: "campaign", rule_type: "gmv_max_product", roiNote: true,
+    rule: { rule_type: "gmv_max_product", scope: "campaign", trigger_mode: "stop_once_daily", check_interval_min: 30, unconditional: false,
+      branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("cost", "greater", 400), c("roi", "less", 2), c("roas_bid", "less", 10)),
+        [{ code: "roas:inc:%", value: 15 }, { code: "notify:webhook" }])] },
   },
   {
     key: "live_room_high_spend_low_roi_pause", label: "Jeda bilik LIVE kos tinggi ROI rendah", scope: "live_room", rule_type: "gmv_max_live", roiNote: true,

@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { CRE_RATES } from "@/lib/adsRules";
 import { recordSyncSample } from "@/lib/syncProgress";
 import { demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPersona";
 import { refreshAdAccounts, type AccountsResult } from "@/lib/adsAccounts";
@@ -100,7 +101,7 @@ const T = {
       ["stat_date", "date"], ["campaign_name", "text"], ["operation_status", "text"], ["tt_account_name", "text"],
       ["bid_type", "text"], ["roas_bid", "numeric"], ["target_roi_budget", "numeric"], ["max_delivery_budget", "numeric"],
       ["cost", "numeric"], ["net_cost", "numeric"], ["orders", "int"], ["gross_revenue", "numeric"], ["roi", "numeric"],
-      ["live_views", "numeric"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
+      ["live_views", "numeric"], ["schedule_start_time", "timestamp"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
   prod: {
     table: "tiktok_gmv_product_daily", key: ["advertiser_id", "campaign_id", "item_group_id", "stat_date"],
@@ -112,7 +113,8 @@ const T = {
     table: "tiktok_gmv_creative_daily", key: ["advertiser_id", "campaign_id", "item_group_id", "item_id", "stat_date"],
     cols: [["advertiser_id", "text"], ["store_id", "text"], ["campaign_id", "text"], ["item_group_id", "text"],
       ["item_id", "text"], ["stat_date", "date"], ["cost", "numeric"], ["orders", "int"], ["gross_revenue", "numeric"],
-      ["roi", "numeric"], ["product_impressions", "numeric"], ["product_clicks", "numeric"], ["currency", "text"], ["raw", "jsonb"]] as Col[],
+      ["roi", "numeric"], ["product_impressions", "numeric"], ["product_clicks", "numeric"],
+      ...CRE_RATES.map((k): Col => [k, "numeric"]), ["currency", "text"], ["raw", "jsonb"]] as Col[],
   },
   attr: {
     table: "tiktok_gmv_creatives", key: ["advertiser_id", "campaign_id", "item_group_id", "item_id"],
@@ -197,6 +199,8 @@ type SyncCtx = {
 const left = (c: SyncCtx) => c.deadline - Date.now();
 const day10 = (v: unknown) => String(v ?? "").slice(0, 10);
 const nn = (v: unknown) => (v === undefined || v === null || v === "" ? null : num(v));
+/** A TikTok rate (percent): a finite number, else null ("-", "", missing). */
+const rateOrNull = (v: unknown) => { const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN; return Number.isFinite(n) ? n : null; };
 /** TikTok returns "0" / "-1" when the token can't see the TikTok account. */
 const acct = (v: unknown) => {
   const s = String(v ?? "").trim();
@@ -219,9 +223,11 @@ async function step<X>(c: SyncCtx, label: string, fn: () => Promise<X>): Promise
 const isRateErr = (e: unknown) => e instanceof TikTokError && e.code === 40100;
 
 const CAMP_METRICS = [
-  "campaign_name", "operation_status", "bid_type", "roas_bid", "target_roi_budget", "max_delivery_budget",
+  "campaign_name", "operation_status", "bid_type", "roas_bid", "target_roi_budget", "max_delivery_budget", "schedule_start_time",
   "cost", "net_cost", "orders", "gross_revenue", "roi",
 ];
+/** TikTok's "YYYY-MM-DD HH:MM:SS" (UTC) → the same text, or null. */
+const tsOrNull = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(v.trim()) ? v.trim() : null);
 
 /** Campaign level per day — attribute metrics are allowed at campaign level. */
 async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from: string, to: string): Promise<Row[]> {
@@ -245,6 +251,7 @@ async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from
         roas_bid: nn(m.roas_bid), target_roi_budget: nn(m.target_roi_budget), max_delivery_budget: nn(m.max_delivery_budget),
         cost: num(m.cost), net_cost: nn(m.net_cost), orders: Math.round(num(m.orders)),
         gross_revenue: num(m.gross_revenue), roi: num(m.roi), live_views: type === "LIVE" ? num(m.live_views) : null,
+        schedule_start_time: tsOrNull(m.schedule_start_time),
       });
     }
   }
@@ -474,7 +481,7 @@ async function pullCreatives(c: SyncCtx, l: Link, cids: string[], gids: string[]
         const list = await reportAll(c.token, {
           advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: s, end_date: e,
           dimensions: ["campaign_id", "item_group_id", "item_id", "stat_time_day"],
-          metrics: ["cost", "orders", "gross_revenue", "roi", "product_impressions", "product_clicks"],
+          metrics: ["cost", "orders", "gross_revenue", "roi", "product_impressions", "product_clicks", ...CRE_RATES],
           filtering: { campaign_ids: cids.slice(i, i + 100), item_group_ids: gids.slice(j, j + 100) },
         });
         const rows: Row[] = [];
@@ -488,6 +495,7 @@ async function pullCreatives(c: SyncCtx, l: Link, cids: string[], gids: string[]
             item_group_id: String(d.item_group_id), item_id: String(d.item_id), stat_date: date,
             cost: num(m.cost), orders: Math.round(num(m.orders)), gross_revenue: num(m.gross_revenue), roi: num(m.roi),
             product_impressions: nn(m.product_impressions), product_clicks: nn(m.product_clicks),
+            ...Object.fromEntries(CRE_RATES.map((k) => [k, rateOrNull(m[k])])),
           });
         }
         await putFx(c, "cre", l.advertiser_id, rows);
@@ -1344,6 +1352,31 @@ function rng(seedStr: string) {
 }
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Demo creative rates (percent), better videos convert and hold viewers longer. */
+function demoRates(r: () => number, quality: number): Row {
+  const q = Math.max(0.3, Math.min(2, quality));
+  const v2 = 18 + q * 12 + r() * 10;
+  const v6 = v2 * (0.45 + r() * 0.15);
+  const p25 = v6 * (0.7 + r() * 0.1);
+  const p50 = p25 * (0.55 + r() * 0.1);
+  const p75 = p50 * (0.6 + r() * 0.1);
+  const p100 = p75 * (0.55 + r() * 0.15);
+  return {
+    ad_conversion_rate: r2(0.8 + q * 1.6 + r()), ad_video_view_rate_2s: r2(v2), ad_video_view_rate_6s: r2(v6),
+    ad_video_view_rate_p25: r2(p25), ad_video_view_rate_p50: r2(p50), ad_video_view_rate_p75: r2(p75), ad_video_view_rate_p100: r2(p100),
+  };
+}
+
+/** Demo campaigns: start time = the first day of each campaign's history, 01:00 UTC (TikTok gives it on every row). */
+function withStart(rows: Row[]): Row[] {
+  const first = new Map<string, string>();
+  for (const x of rows) {
+    const k = String(x.campaign_id), d = String(x.stat_date);
+    if (!first.has(k) || d < first.get(k)!) first.set(k, d);
+  }
+  return rows.map((x) => ({ ...x, schedule_start_time: `${first.get(String(x.campaign_id))} 01:00:00` }));
+}
+
 const DEMO_DAYS = 62;
 const DEMO_SAMPLE_DAY = "2026-12-12";
 /** The owner's real "REPORT TAMAT LIVE 5 PETANG (12/12)" figures. */
@@ -1574,6 +1607,7 @@ function buildDemo(bid: number, T: DemoText, now: Date): DemoSet {
           advertiser_id: ADV[camp.adv].id, store_id: STORE, campaign_id: camp.id, item_group_id: PRODUCTS[c.pi].id,
           item_id: c.item, stat_date: d, cost, orders: Math.round(gmv / PRODUCTS[c.pi].price), gross_revenue: gmv,
           roi: r2(gmv / cost), product_impressions: impressions, product_clicks: Math.round(impressions * (0.01 + r() * 0.03)),
+          ...(c.item === "-1" ? Object.fromEntries(CRE_RATES.map((k) => [k, null])) : demoRates(r, c.quality)),
         });
         lastSeen.set(`${camp.id}|${PRODUCTS[c.pi].id}|${c.item}`, d);
       }
@@ -1727,7 +1761,7 @@ function buildDemo(bid: number, T: DemoText, now: Date): DemoSet {
   }
 
   return {
-    start, rooms, camp: [...liveDay.values(), ...prodCamp], prod, cre, attr, stat, posts, pday,
+    start, rooms, camp: withStart([...liveDay.values(), ...prodCamp]), prod, cre, attr, stat, posts, pday,
     hour: [...hourly.values()], ttam, ghour,
   };
 }

@@ -3,7 +3,7 @@ import { reportAll } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { localParts } from "@/lib/roiProtection";
 import { tzOffsetHours } from "@/lib/fx";
-import { METRIC, condsOf, type Cond, type DayRange, type RuleInput, type RuleScope } from "@/lib/adsRules";
+import { CRE_RATES, METRIC, condsOf, type Cond, type DayRange, type RuleInput, type RuleScope } from "@/lib/adsRules";
 
 /**
  * Auto Rules — the numbers a rule looks at, for one ad account + store per check.
@@ -143,11 +143,17 @@ async function storedProducts(ctx: DataCtx, start: string, end: string): Promise
     .all<any>(ctx.bid, ctx.adv, ctx.demo, ctx.campaignIds, start, end);
   return new Map(rows.map((r) => [String(r.item_group_id), derive({ cost: num(r.cost), orders: num(r.orders), gross_revenue: num(r.gross_revenue) })]));
 }
+/** TikTok gives the creative rates per day: over a window, each day's rate weighted by that day's product
+ *  impressions (a plain average when no day has impressions). Null when no day has the rate. */
+const RATE_SQL = CRE_RATES.map((k) =>
+  `COALESCE(SUM(${k} * product_impressions) FILTER (WHERE product_impressions > 0) / NULLIF(SUM(product_impressions) FILTER (WHERE ${k} IS NOT NULL AND product_impressions > 0), 0), AVG(${k}))::float8 AS ${k}`
+).join(",\n              ");
 async function storedCreatives(ctx: DataCtx, start: string, end: string): Promise<Map<string, Vals>> {
   const rows = await db
     .prepare(
       `SELECT item_id, SUM(cost)::float8 AS cost, SUM(orders)::float8 AS orders, SUM(gross_revenue)::float8 AS gross_revenue,
-              SUM(product_impressions)::float8 AS product_impressions, SUM(product_clicks)::float8 AS product_clicks
+              SUM(product_impressions)::float8 AS product_impressions, SUM(product_clicks)::float8 AS product_clicks,
+              ${RATE_SQL}
          FROM tiktok_gmv_creative_daily
         WHERE brand_user_id = ? AND advertiser_id = ? AND demo = ? AND campaign_id = ANY(?::text[]) AND stat_date BETWEEN ?::date AND ?::date
         GROUP BY item_id`
@@ -156,6 +162,7 @@ async function storedCreatives(ctx: DataCtx, start: string, end: string): Promis
   return new Map(rows.map((r) => [String(r.item_id), derive({
     cost: num(r.cost), orders: num(r.orders), gross_revenue: num(r.gross_revenue),
     product_impressions: num(r.product_impressions), product_clicks: num(r.product_clicks),
+    ...Object.fromEntries(CRE_RATES.map((k) => [k, nn(r[k])])),
   })]));
 }
 /** Product card = item "-1" of the creative report, per campaign. */
@@ -514,17 +521,21 @@ export function campaignAttrs(ctx: DataCtx): Promise<Map<string, CampaignAttrs>>
           `SELECT DISTINCT ON (campaign_id) campaign_id, campaign_name, operation_status, bid_type, roas_bid::float8 AS roas_bid,
                   target_roi_budget::float8 AS trb, max_delivery_budget::float8 AS mdb,
                   (SELECT MIN(stat_date)::text FROM tiktok_gmv_campaign_daily x WHERE x.brand_user_id = d.brand_user_id AND x.campaign_id = d.campaign_id AND x.demo = d.demo) AS first_day,
+                  (SELECT to_char(MAX(x.schedule_start_time), 'YYYY-MM-DD HH24:MI:SS') FROM tiktok_gmv_campaign_daily x
+                    WHERE x.brand_user_id = d.brand_user_id AND x.campaign_id = d.campaign_id AND x.demo = d.demo
+                      AND x.stat_date >= ?::date - 7) AS sched_start,
                   CASE WHEN stat_date = ?::date THEN cost::float8 ELSE 0 END AS today_cost
              FROM tiktok_gmv_campaign_daily d
             WHERE brand_user_id = ? AND advertiser_id = ? AND demo = ? AND campaign_id = ANY(?::text[])
             ORDER BY campaign_id, stat_date DESC`
         )
-        .all<any>(ctx.today, ctx.bid, ctx.adv, ctx.demo, ctx.campaignIds);
+        .all<any>(ctx.today, ctx.today, ctx.bid, ctx.adv, ctx.demo, ctx.campaignIds);
       for (const r of rows)
         out.set(String(r.campaign_id), {
           name: r.campaign_name ?? String(r.campaign_id), status: r.operation_status ?? "UNKNOWN", bid_type: r.bid_type ?? null,
           budget: r.bid_type === "NO_BID" ? nn(r.mdb) : nn(r.trb), roas_bid: nn(r.roas_bid),
-          start: r.first_day ? `${r.first_day} 00:00:00` : null, today_cost: num(r.today_cost),
+          // TikTok's schedule_start_time (UTC) from the sync; before it was synced: 00:00 UTC of the first synced day.
+          start: r.sched_start ?? (r.first_day ? `${r.first_day} 00:00:00` : null), today_cost: num(r.today_cost),
         });
       return out;
     }

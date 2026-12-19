@@ -480,4 +480,13 @@ export const EN_RULES: Record<string, string> = {
   "Perubahan ROI target (%)": "ROI target change (%)",
   "({a}% hingga +{b}%, bukan 0)": "({a}% to +{b}%, not 0)",
   "Jadual sesi": "Session schedule",
+  "Semakan automatik tetapan peraturan (0–100): had kos sebelum jeda, had siling kenaikan, sekali sehari, perlindungan ROI, fasa pembelajaran dan video yang sudah dikecualikan.": "Automatic check of the rule settings (0–100): a cost floor before pausing, a ceiling on increases, once a day, ROI protection, the learning phase and videos already excluded.",
+  "Kickstart kempen lambat bermula (cold start)": "Cold-start spend kickstart",
+  "Pemutus litar pulang modal": "Break-even circuit breaker",
+  "Kadar harian dari TikTok; untuk tempoh beberapa hari, purata berwajaran ikut tera iklan produk.": "TikTok's daily rate; over several days, an average weighted by product ad impressions.",
+  "Jam sejak masa mula kempen (schedule_start_time dari TikTok).": "Hours since the campaign's start time (TikTok's schedule_start_time).",
+  "Tiada semakan fasa pembelajaran — elak jeda / potong bajet dalam 3 hari pertama atau sebelum 50 pesanan (tambah Jam berjalan ≥ 72 atau Pesanan ≥ 50).": "No learning-phase check — avoid pausing / cutting budget in the first 3 days or before 50 orders (add Running hours ≥ 72 or Orders ≥ 50).",
+  "Tiada syarat \"Status penghantaran kreatif ≠ Dikecualikan\" — tambah supaya video yang sudah dibuang tidak dikira semula.": "No \"Creative delivery status ≠ Excluded\" condition — add it so videos already removed are not counted again.",
+  "Fasa pembelajaran": "Learning phase",
+  "Kempen baharu masih belajar dalam 3 hari pertama atau sebelum 50 pesanan. Elak jeda atau potong bajet dalam tempoh itu — tambah syarat Jam berjalan ≥ 72 atau Pesanan ≥ 50 untuk tindakan agresif.": "A new campaign is still learning in its first 3 days or before 50 orders. Avoid pausing or cutting its budget then — add a Running hours ≥ 72 or Orders ≥ 50 condition to aggressive actions.",
 };

@@ -343,7 +343,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                 <th className="px-3 py-3">{t("Mod pencetus")}</th>
                 <th className="px-3 py-3">{t("Terakhir dicetuskan")}</th>
                 <th className="px-3 py-3">
-                  <span className="inline-flex items-center gap-1">{t("Skor")}<InfoTip label={t("Maksud {h}", { h: t("Skor") })} text={t("Semakan automatik tetapan peraturan (0–100): had kos sebelum jeda, had siling kenaikan, sekali sehari dan perlindungan ROI.")} /></span>
+                  <span className="inline-flex items-center gap-1">{t("Skor")}<InfoTip label={t("Maksud {h}", { h: t("Skor") })} text={t("Semakan automatik tetapan peraturan (0–100): had kos sebelum jeda, had siling kenaikan, sekali sehari, perlindungan ROI, fasa pembelajaran dan video yang sudah dikecualikan.")} /></span>
                 </th>
                 <th className="sticky right-0 bg-slate-50 px-3 py-3 text-right">{t("Tindakan")}</th>
               </tr>
@@ -1081,7 +1081,12 @@ function BranchEditor({ idx, count, b, scope, type, unconditional, onChange, onM
           <GroupEditor g={b.conditions} depth={1} scope={scope} type={type} metrics={metrics} onChange={(g) => onChange({ ...b, conditions: g })} />
         </>
       )}
-      <p className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wide text-muted-fg">{t("Maka")}</p>
+      <p className="mb-1 mt-3 flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-fg">{t("Maka")}
+        {scope === "campaign" && (
+          <InfoTip label={t("Fasa pembelajaran")}
+            text={t("Kempen baharu masih belajar dalam 3 hari pertama atau sebelum 50 pesanan. Elak jeda atau potong bajet dalam tempoh itu — tambah syarat Jam berjalan ≥ 72 atau Pesanan ≥ 50 untuk tindakan agresif.")} />
+        )}
+      </p>
       <div className="space-y-2">
         {b.actions.map((a, i) => (
           <ActionEditor key={i} a={a} scope={scope} type={type}

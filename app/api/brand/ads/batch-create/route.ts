@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   const bid = ctx.brandUserId;
   const actor = { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role };
   const accounts: BatchAccountIn[] = Array.isArray(b?.accounts) ? b.accounts.slice(0, 20) : [];
-  const distribute = b?.distribute === true;
+  const distribute = b?.distribute === "all" ? "all" as const : b?.distribute === true;
 
   if (b?.step === "match") {
     try {
@@ -62,10 +62,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
   const first = batch.plans[0].plan;
+  // Access rules see the biggest budget of the batch (copies can have their own budgets).
+  const top = batch.plans.reduce((x, p) => ((p.plan.access.budget ?? 0) > (x.access.budget ?? 0) ? p.plan : x), first);
   const gate = await writeGate(bid, "smart_plus");
   const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
-    platform: "smart_plus", action: "create", before: first.before, after: { ...first.after, budget: first.access.budget },
-    currency: first.currency, lifetime: first.access.lifetime,
+    platform: "smart_plus", action: "create", before: first.before, after: { ...first.after, budget: top.access.budget },
+    currency: first.currency, lifetime: top.access.lifetime,
   }, t);
   const n = batch.plans.length;
   const warnings = [
@@ -92,7 +94,7 @@ export async function POST(req: Request) {
       copies.push({
         copy: c.copy, advertiser_id: c.adv, advertiser_name: c.adv_name, name: plan.value.campaign.name, adgroup: plan.value.adgroup.name,
         identity: k.identity_name || k.identity_id, posts: k.posts.length + k.auth_items.length, videos: k.videos.length, carousels: k.carousels.length,
-        locations: plan.value.adgroup.locations, requests,
+        locations: plan.value.adgroup.locations, budget: plan.access.budget, requests,
       });
     }
     const assets = [];
@@ -112,7 +114,7 @@ export async function POST(req: Request) {
 
   const jobId = await createBatchWizardJob(bid, actor, {
     title: `${batch.base.campaign.name} · ${t("{n} salinan", { n })}`, base_rid: batch.base.rid.campaign, cleanup: value.cleanup, distribute,
-    primary: batch.primary, copies: batch.plans, assets: batch.assets,
+    primary: batch.primary, copies: batch.plans, assets: batch.assets, ovs: batch.ovs, base: batch.base,
   });
   return NextResponse.json({ ...(await finish(bid, jobId, actor, false)), mode: gate.mode, demo: gate.demo, warnings });
 }

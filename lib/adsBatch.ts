@@ -12,7 +12,7 @@ import {
   cleanupRequest, existingWizObject, planWizard, verifyWizStep, wizStepAfter, wizStepObjectType, wizStepRequest,
   type WizChain, type WizPlan,
 } from "@/lib/adsWizard";
-import { assetNewId, assetPlaceholder, assetStepRequest, isAssetStep, recordAssetCopy, type BatchAsset, type BatchCopy } from "@/lib/adsBatchCreate";
+import { assetNewId, assetPlaceholder, assetStepRequest, isAssetStep, recordAssetCopy, type BatchAsset, type BatchCopy, type BatchDistribute, type BatchOv } from "@/lib/adsBatchCreate";
 import {
   copyAssetPlaceholder, copyMadeId, ctaStepRequest, existingCopyObject, isCopyAssetStep, swapCopyIds,
   type AdsCopyConfig, type CopyChain, type CopyPlan as AdsCopyPlan,
@@ -1075,8 +1075,12 @@ export async function createWizardJob(bid: number, actor: Actor, plan: WizPlan, 
  * asset copy stops that account's copies. A submitted batch can't be cancelled (as AdRate).
  */
 export async function createBatchWizardJob(bid: number, actor: Actor, b: {
-  title: string; base_rid: string; cleanup: boolean; distribute: boolean; primary: string;
+  title: string; base_rid: string; cleanup: boolean; distribute: BatchDistribute; primary: string;
   copies: { copy: BatchCopy; plan: WizPlan }[]; assets: BatchAsset[];
+  /** Each account's Akaun-step choices (per-copy changes included) — "Laras & cipta semula" restores them. */
+  ovs?: Record<string, BatchOv>;
+  /** The confirmed form before any per-copy change (the recreate starting point). */
+  base?: unknown;
 }): Promise<number> {
   const items: NewItem[] = [];
   const advs = [...new Set(b.copies.map((c) => c.copy.adv))];
@@ -1110,8 +1114,11 @@ export async function createBatchWizardJob(bid: number, actor: Actor, b: {
     config: {
       advertiser_id: b.primary, wizard: true, batch_create: true, base_rid: b.base_rid, ad_type: first?.ad_type, objective: first?.objective,
       start_now: !!first?.campaign.enable, cleanup: b.cleanup, distribute: b.distribute,
-      accounts: advs.map((adv) => ({ advertiser_id: adv, name: b.copies.find((x) => x.copy.adv === adv)?.copy.adv_name ?? adv, copies: b.copies.filter((x) => x.copy.adv === adv).length })),
-      values: b.copies.map((x) => x.plan.value), assets: b.assets,
+      accounts: advs.map((adv) => ({
+        advertiser_id: adv, name: b.copies.find((x) => x.copy.adv === adv)?.copy.adv_name ?? adv, copies: b.copies.filter((x) => x.copy.adv === adv).length,
+        ov: b.ovs?.[adv] ?? {},
+      })),
+      values: b.copies.map((x) => x.plan.value), assets: b.assets, base: b.base ?? null,
     },
     items,
   });

@@ -6,8 +6,8 @@ import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
 import { storageAdmin } from "@/lib/storage";
 import { VIDEO_BUCKET } from "@/lib/adsVideos";
-import { cleanWiz, planWizard, wizardContext, wizardLookup, type WizContext, type WizPlan, type WizRegion } from "@/lib/adsWizard";
-import { NAME_MAX, OBJ, goalOptions, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
+import { cleanWiz, isCbo, planWizard, wizardContext, wizardLookup, type WizContext, type WizPlan, type WizRegion } from "@/lib/adsWizard";
+import { NAME_MAX, OBJ, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
 
 /**
  * Batch Create (key ads-batch) — the Create Ad wizard copied into one or more ad accounts.
@@ -19,12 +19,23 @@ import { NAME_MAX, OBJ, goalOptions, type IdentityMode, type WizValue } from "@/
  * per-account IDs: a copy already made (ads_asset_copies) or the same Pustaka Video already pushed is reused,
  * otherwise the task re-uploads it by URL into that account before the copies that use it.
  * Copies get "-1", "-2", … on the campaign, ad group and ad names. "Distribute videos evenly" splits the posts /
- * videos of an account across its copies.
+ * videos of an account across its copies (true) or across every copy of every account ("all").
+ * Per copy (ov.copy[i]) a person can change the campaign name, budget, bid, conversion event, landing URL and
+ * which creatives it gets; per account, the custom audiences. planWizard checks every copy against its account.
  */
 
-export const BATCH_LIMITS = { accounts: 10, copies: 10, total: 30, items: 400 } as const;
+export const BATCH_LIMITS = { accounts: 10, copies: 10, total: 100, items: 1000 } as const;
 
-export type BatchOv = { identity_id?: string; pixel_id?: string; page_id?: string; app_id?: string; drop_aud?: boolean; drop_loc?: boolean };
+/** One copy's changes; anything left out keeps the form's value. items = creativeKeys() keys. */
+export type BatchCopyOv = { name?: string; budget?: number; bid_price?: number; event?: string; landing_url?: string; items?: string[] };
+export type BatchOv = {
+  identity_id?: string; pixel_id?: string; page_id?: string; app_id?: string; drop_aud?: boolean; drop_loc?: boolean;
+  /** Custom audiences picked for this account (its own IDs) — replaces the by-name match. */
+  aud_include?: string[]; aud_exclude?: string[];
+  /** ov.copy[i] = copy i of this account. */
+  copy?: BatchCopyOv[];
+};
+export type BatchDistribute = boolean | "all";
 export type BatchAccountIn = { advertiser_id: string; copies: number; ov: BatchOv };
 type Status = "ok" | "select" | "missing";
 type Opt = { id: string; name: string };
@@ -33,10 +44,10 @@ export type BatchMatch = {
   /** The account can't take a copy at all (other currency, unreadable). */
   error: string | null;
   identity: { status: Status; id: string | null; options: Opt[]; note: string | null };
-  pixel: { status: Status; id: string | null; options: Opt[]; event_ok: boolean } | null;
+  pixel: { status: Status; id: string | null; options: Opt[]; event_ok: boolean; events: string[] } | null;
   page: { status: Status; id: string | null; options: Opt[] } | null;
   app: { status: Status; id: string | null; options: Opt[] } | null;
-  audiences: { missing: Opt[] };
+  audiences: { missing: Opt[]; options: Opt[] };
   locations: { unsupported: Opt[] };
   videos: { src: string; name: string; target: string | null }[];
   images: { src: string; target: string | null }[];
@@ -129,13 +140,14 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
     const m: BatchMatch = {
       advertiser_id: adv, name: a.advertiser_name || adv, currency: a.currency || "MYR", primary: isPrimary, error: null,
       identity: { status: "ok", id: k.identity_id, options: [], note: null }, pixel: null, page: null, app: null,
-      audiences: { missing: [] }, locations: { unsupported: [] },
+      audiences: { missing: [], options: [] }, locations: { unsupported: [] },
       videos: k.videos.map((x) => ({ src: x.video_id, name: x.name, target: isPrimary ? x.video_id : null })),
       images: srcImages.map((id) => ({ src: id, target: isPrimary ? id : null })),
     };
     out.push(m);
     if (isPrimary) {
-      if (goal?.pixel) m.pixel = { status: "ok", id: g.pixel_id, options: [], event_ok: true };
+      if (goal?.pixel) m.pixel = { status: "ok", id: g.pixel_id, options: [], event_ok: true, events: pPixel?.events ?? [] };
+      m.audiences.options = pctx.audiences.map((x) => ({ id: x.id, name: x.name }));
       if (pageKind) m.page = { status: "ok", id: k.page_id, options: [] };
       if (v.objective === "APP") m.app = { status: "ok", id: g.app_id, options: [] };
       continue;
@@ -164,8 +176,8 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
       const px = ctx.pixels.find((x) => pPixel && lc(x.name) === lc(pPixel.name));
       const opts = ctx.pixels.map((x) => ({ id: x.pixel_id, name: x.name }));
       m.pixel = px
-        ? { status: "ok", id: px.pixel_id, options: opts, event_ok: !px.events.length || px.events.includes(g.event) }
-        : { status: opts.length ? "select" : "missing", id: null, options: opts, event_ok: true };
+        ? { status: "ok", id: px.pixel_id, options: opts, event_ok: !px.events.length || px.events.includes(g.event), events: px.events }
+        : { status: opts.length ? "select" : "missing", id: null, options: opts, event_ok: true, events: [] };
     }
     if (pageKind) {
       const pages = ctx.pages.filter((x) => x.kind === pageKind);
@@ -178,6 +190,7 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
       const opts = ctx.apps.map((x) => ({ id: x.app_id, name: `${x.name} (${x.platform})` }));
       m.app = hitApp ? { status: "ok", id: hitApp.app_id, options: opts } : { status: opts.length ? "select" : "missing", id: null, options: opts };
     }
+    m.audiences.options = ctx.audiences.map((x) => ({ id: x.id, name: x.name }));
     const tAud = new Map(ctx.audiences.map((x) => [lc(x.name), x.id]));
     m.audiences.missing = [...new Set([...g.aud_include, ...g.aud_exclude])]
       .filter((id) => !tAud.has(lc(audName.get(id) ?? id))).map((id) => ({ id, name: audName.get(id) ?? id }));
@@ -207,18 +220,45 @@ const suffixed = (name: string, n: number | null) => {
 };
 const shiftRid = (rid: string, g: number) => (g === 0 ? rid : (BigInt(rid) + BigInt(g)).toString());
 
-/** Copy i of c gets every c-th creative (or one each, cycling, when there are fewer creatives than copies). */
-function share<T>(list: T[], i: number, c: number): T[] {
-  if (c <= 1 || !list.length) return list;
-  if (list.length < c) return [list[i % list.length]];
-  return list.filter((_, j) => j % c === i);
+const pos = (x: unknown): number | undefined => {
+  const n = Number(x);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : undefined;
+};
+const ids = (x: unknown): string[] | undefined => (Array.isArray(x) ? [...new Set(x.map((y) => str(y).trim()).filter(Boolean))].slice(0, 100) : undefined);
+
+/** One copy's changes from the page: known fields only, trimmed; planWizard checks the values themselves. */
+function cleanCopyOv(x: any): BatchCopyOv {
+  const o: BatchCopyOv = {};
+  const name = typeof x?.name === "string" ? x.name.trim().replace(/\s+/g, " ") : "";
+  if (name) o.name = name.slice(0, NAME_MAX);
+  const b = pos(x?.budget);
+  if (b != null) o.budget = b;
+  const bp = pos(x?.bid_price);
+  if (bp != null) o.bid_price = bp;
+  if (typeof x?.event === "string" && /^[A-Z][A-Z0-9_]{1,60}$/.test(x.event)) o.event = x.event;
+  if (typeof x?.landing_url === "string" && x.landing_url.trim()) o.landing_url = x.landing_url.trim().slice(0, 2000);
+  const it = ids(x?.items);
+  if (it) o.items = it;
+  return o;
+}
+
+function cleanOv(x: any, copies: number): BatchOv {
+  const o: BatchOv = {};
+  if (!x || typeof x !== "object") return o;
+  for (const k of ["identity_id", "pixel_id", "page_id", "app_id"] as const) if (typeof x[k] === "string" && x[k]) o[k] = x[k];
+  if (x.drop_aud === true) o.drop_aud = true;
+  if (x.drop_loc === true) o.drop_loc = true;
+  const inc = ids(x.aud_include), exc = ids(x.aud_exclude);
+  if (inc || exc) { o.aud_include = inc ?? []; o.aud_exclude = exc ?? []; }
+  if (Array.isArray(x.copy)) o.copy = x.copy.slice(0, copies).map(cleanCopyOv);
+  return o;
 }
 
 /**
  * Every copy's form, the assets each account needs, and the match (for the page). Throws (with the account's name)
  * on anything still unresolved — the page shows the same checks before it lets the person continue.
  */
-export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[], distribute: boolean) {
+export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[], distribute: BatchDistribute) {
   const v = cleanWiz(raw);
   const byAdv = new Map<string, BatchAccountIn>();
   for (const a of Array.isArray(picked) ? picked : []) {
@@ -226,12 +266,14 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
     const copies = Number(a?.copies);
     if (!id) continue;
     if (!Number.isInteger(copies) || copies < 1 || copies > BATCH_LIMITS.copies) throw new Error(`Salinan setiap akaun: 1–${BATCH_LIMITS.copies}.`);
-    byAdv.set(id, { advertiser_id: id, copies, ov: (a?.ov && typeof a.ov === "object" ? a.ov : {}) as BatchOv });
+    byAdv.set(id, { advertiser_id: id, copies, ov: cleanOv(a?.ov, copies) });
   }
   if (!byAdv.has(v.advertiser_id)) byAdv.set(v.advertiser_id, { advertiser_id: v.advertiser_id, copies: 1, ov: {} });
   const total = [...byAdv.values()].reduce((n, a) => n + a.copies, 0);
   if (total > BATCH_LIMITS.total) throw new Error(`Maksimum ${BATCH_LIMITS.total} salinan sekali gus.`);
   const { primary, accounts } = await matchAccounts(bid, v, [...byAdv.keys()]);
+  const keys = creativeKeys(v.creative).map((x) => x.key);
+  const cbo = isCbo(v);
 
   const copies: BatchCopy[] = [];
   const assets: BatchAsset[] = [];
@@ -257,7 +299,8 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
     const pixelId = pickOpt(m.pixel, ov.pixel_id, "Pixel");
     const pageId = pickOpt(m.page, ov.page_id, v.adgroup.landing === "INSTANT_FORM" ? "Instant Form" : "Instant Page");
     const appId = pickOpt(m.app, ov.app_id, "Aplikasi");
-    if (m.audiences.missing.length && !ov.drop_aud)
+    const ownAud = !!(ov.aud_include || ov.aud_exclude);
+    if (m.audiences.missing.length && !ov.drop_aud && !ownAud)
       throw new Error(`${who} · Audiens tiada dalam akaun ini (${m.audiences.missing.map((x) => x.name).join(", ")}) — buang audiens itu untuk akaun ini.`);
     if (m.locations.unsupported.length && !ov.drop_loc)
       throw new Error(`${who} · Lokasi tidak disokong (${m.locations.unsupported.map((x) => x.name).join(", ")}) — buang lokasi itu atau buang akaun ini.`);
@@ -285,6 +328,10 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
         base.adgroup.aud_include = mapAud(v.adgroup.aud_include);
         base.adgroup.aud_exclude = mapAud(v.adgroup.aud_exclude);
       }
+      if (ownAud) {
+        base.adgroup.aud_include = ov.aud_include ?? [];
+        base.adgroup.aud_exclude = ov.aud_exclude ?? [];
+      }
       const bad = new Set(m.locations.unsupported.map((x) => x.id));
       base.adgroup.locations = v.adgroup.locations.filter((id) => !bad.has(id));
       if (!base.adgroup.locations.length) throw new Error(`${who} · Tiada lokasi yang disokong — buang akaun ini.`);
@@ -302,18 +349,22 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
       c.adgroup.name = suffixed(v.adgroup.name, tag);
       if (v.creative.ad_name) c.creative.ad_name = suffixed(v.creative.ad_name, tag);
       c.rid = { campaign: shiftRid(v.rid.campaign, g), adgroup: shiftRid(v.rid.adgroup, g) };
-      if (distribute && n > 1) {
-        // Posts, Spark items and videos are split across this account's copies, in the order they were picked.
-        const all = [
-          ...c.creative.posts.map((x) => ({ t: "p" as const, x })),
-          ...c.creative.auth_items.map((x) => ({ t: "a" as const, x })),
-          ...c.creative.videos.map((x) => ({ t: "v" as const, x })),
-        ];
-        const mine = share(all, i, n);
-        c.creative.posts = mine.filter((y) => y.t === "p").map((y) => y.x as WizValue["creative"]["posts"][number]);
-        c.creative.auth_items = mine.filter((y) => y.t === "a").map((y) => y.x as string);
-        c.creative.videos = mine.filter((y) => y.t === "v").map((y) => y.x as WizValue["creative"]["videos"][number]);
-      }
+      // Which posts / Spark items / videos this copy gets: picked by hand, else split (in the order picked) across this
+      // account's copies or across every copy, else all of them. Keys come from the form; base holds this account's IDs.
+      // Hand-picked keys no longer in the form (post removed, or cleared by "Laras & cipta semula") are ignored.
+      const o = want.ov.copy?.[i] ?? {};
+      const own = (o.items ?? []).filter((x) => keys.includes(x));
+      const mine = new Set(own.length ? own
+        : distribute === "all" && total > 1 ? shareItems(keys, g, total)
+        : distribute && n > 1 ? shareItems(keys, i, n) : keys);
+      c.creative.posts = base.creative.posts.filter((_, j) => mine.has(`p:${v.creative.posts[j].item_id}`));
+      c.creative.auth_items = base.creative.auth_items.filter((_, j) => mine.has(`a:${v.creative.auth_items[j]}`));
+      c.creative.videos = base.creative.videos.filter((_, j) => mine.has(`v:${v.creative.videos[j].video_id}`));
+      if (o.name) c.campaign.name = o.name;
+      if (o.budget != null) { if (cbo) c.campaign.budget = o.budget; else c.adgroup.budget = o.budget; }
+      if (o.bid_price != null && c.adgroup.bid === "MANUAL") c.adgroup.bid_price = o.bid_price;
+      if (o.event) c.adgroup.event = o.event;
+      if (o.landing_url != null && c.adgroup.landing === "WEBSITE") c.creative.landing_url = o.landing_url;
       copies.push({ adv: m.advertiser_id, adv_name: m.name, copy: g, of: n, value: c });
       g++;
     }
@@ -332,11 +383,11 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
           assets.push({ adv: m.advertiser_id, adv_name: m.name, kind: "image", src: im.src, src_adv: primary, lib: null, name: `image_${im.src}` });
     }
   }
-  return { base: v, primary, copies, assets, accounts };
+  return { base: v, primary, copies, assets, accounts, ovs: Object.fromEntries([...byAdv.values()].map((a) => [a.advertiser_id, a.ov])) as Record<string, BatchOv> };
 }
 
 /** Plan every copy against its own account (check = the preview / commit checks: identity, pixel, page, app, audiences, name). */
-export async function planBatch(bid: number, raw: any, picked: BatchAccountIn[], distribute: boolean, opts: { check?: boolean } = {}) {
+export async function planBatch(bid: number, raw: any, picked: BatchAccountIn[], distribute: BatchDistribute, opts: { check?: boolean } = {}) {
   const b = await buildCopies(bid, raw, picked, distribute);
   const plans: { copy: BatchCopy; plan: WizPlan }[] = [];
   for (const c of b.copies) {

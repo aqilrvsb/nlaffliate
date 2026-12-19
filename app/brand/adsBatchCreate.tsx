@@ -11,24 +11,27 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronLeft, Copy, Loade
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { Gate } from "@/lib/adsWrite";
-import type { WizValue } from "@/lib/adsWizardSpec";
-import type { BatchMatch, BatchOv } from "@/lib/adsBatchCreate";
+import { CONVERSION_EVENTS, NAME_MAX, creativeKeys, goalOptions, shareItems, type WizValue } from "@/lib/adsWizardSpec";
+import type { BatchDistribute, BatchMatch, BatchOv } from "@/lib/adsBatchCreate";
 import { ModeBanner } from "./tabsAds";
 import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 import { JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { Card } from "./adsCreatePage";
 
 const API = "/api/brand/ads/batch-create";
-export const BATCH_MAX = { accounts: 10, copies: 10, total: 30 };
+export const BATCH_MAX = { accounts: 10, copies: 10, total: 100 };
 
-export type BatchSel = { picked: string[]; copies: Record<string, number>; ov: Record<string, BatchOv>; distribute: boolean };
+/** A copy's changes as typed (numbers stay text until the server reads them). */
+export type CopyDraft = { name?: string; budget?: string | number; bid_price?: string | number; event?: string; landing_url?: string; items?: string[] };
+export type BatchOvDraft = Omit<BatchOv, "copy"> & { copy?: CopyDraft[] };
+export type BatchSel = { picked: string[]; copies: Record<string, number>; ov: Record<string, BatchOvDraft>; distribute: BatchDistribute };
 export type BatchMatchState = { key: string; loading: boolean; error: string; accounts: BatchMatch[] };
 export const emptySel = (primary: string): BatchSel => ({ picked: primary ? [primary] : [], copies: primary ? { [primary]: 1 } : {}, ov: {}, distribute: false });
 
 export type Req = { step: string; name: string; path: string; body: unknown; note: string | null };
 type CopyRow = {
   copy: number; advertiser_id: string; advertiser_name: string; name: string; adgroup: string; identity: string;
-  posts: number; videos: number; carousels: number; locations: string[]; requests: Req[];
+  posts: number; videos: number; carousels: number; locations: string[]; budget: number | null; requests: Req[];
 };
 type AssetRow = { advertiser_id: string; advertiser_name: string; kind: "video" | "image"; name: string; path: string; body: unknown; library: boolean };
 type Preview = { gate: Gate; access: AccessInfo; warnings: string[]; currency: string; copies: CopyRow[]; assets: AssetRow[]; items: number };
@@ -64,7 +67,7 @@ export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx
       if (f.status === "select" && !ov[key as "pixel_id" | "page_id" | "app_id"]) out.push(`${who}: ${t("pilih {x}.", { x: label })}`);
     }
     if (a.pixel && a.pixel.status === "ok" && !a.pixel.event_ok) out.push(`${who}: ${t("acara penukaran ini tiada dalam Pixel akaun ini — pilih Pixel lain.")}`);
-    if (a.audiences.missing.length && !ov.drop_aud) out.push(`${who}: ${t("audiens tiada dalam akaun ini — tandakan Buang audiens.")}`);
+    if (a.audiences.missing.length && !ov.drop_aud && !ov.aud_include && !ov.aud_exclude) out.push(`${who}: ${t("audiens tiada dalam akaun ini — tandakan Buang audiens.")}`);
     if (a.locations.unsupported.length && !ov.drop_loc) out.push(`${who}: ${t("lokasi tidak disokong — tandakan Buang lokasi atau buang akaun ini.")}`);
   }
   return out;
@@ -131,7 +134,14 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
     if (s.picked.length >= BATCH_MAX.accounts) return s;
     return { ...s, picked: [...s.picked, id], copies: { ...s.copies, [id]: 1 } };
   });
-  const setOv = (id: string, p: Partial<BatchOv>) => setSel((s) => ({ ...s, ov: { ...s.ov, [id]: { ...(s.ov[id] ?? {}), ...p } } }));
+  const setOv = (id: string, p: Partial<BatchOvDraft>) => setSel((s) => ({ ...s, ov: { ...s.ov, [id]: { ...(s.ov[id] ?? {}), ...p } } }));
+  const setCopy = (id: string, i: number, p: Partial<CopyDraft>, reset = false) => setSel((s) => {
+    const o = s.ov[id] ?? {};
+    const arr = [...(o.copy ?? [])];
+    while (arr.length <= i) arr.push({});
+    arr[i] = reset ? {} : tidy({ ...arr[i], ...p });
+    return { ...s, ov: { ...s.ov, [id]: { ...o, copy: arr } } };
+  });
   const list = accounts.filter((a) => {
     const k = q.trim().toLowerCase();
     return a.id === primary || !k || a.id.includes(k) || (a.name ?? "").toLowerCase().includes(k);
@@ -140,6 +150,7 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
   const byId = new Map((match?.accounts ?? []).map((a) => [a.advertiser_id, a]));
   const creatives = v.creative.posts.length + v.creative.auth_items.length + v.creative.videos.length;
   const hasMany = sel.picked.some((a) => (sel.copies[a] ?? 1) > 1);
+  const primaryAud = byId.get(primary)?.audiences.options ?? [];
 
   return (
     <div className="space-y-4">
@@ -178,6 +189,7 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
         {match?.error && (
           <p className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">{match.error}</p>
         )}
+        {n > 1 && <BulkSet v={v} sel={sel} setSel={setSel} cur={cur} />}
         <div className="space-y-3">
           {sel.picked.map((id) => {
             const acc = accounts.find((a) => a.id === id);
@@ -202,8 +214,12 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
                 ) : m.error ? (
                   <div className="mt-2 text-xs"><Bad>{tx(m.error)}</Bad></div>
                 ) : id === primary ? (
-                  <p className="mt-2 text-xs text-muted-fg">{t("Borang langkah 1–4 digunakan tanpa perubahan.")}</p>
+                  <>
+                    <p className="mt-2 text-xs text-muted-fg">{t("Borang langkah 1–4 digunakan tanpa perubahan.")}</p>
+                    <CopySettings v={v} adv={id} sel={sel} setCopy={setCopy} events={m.pixel?.events ?? []} cur={cur} />
+                  </>
                 ) : (
+                  <>
                   <div className="mt-2 grid gap-1.5 text-xs sm:grid-cols-2">
                     <div>
                       <span className="block text-[11px] font-semibold text-muted-fg">{t("Identiti")}</span>
@@ -231,15 +247,19 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
                         )}
                       </div>
                     ))}
-                    {(v.adgroup.aud_include.length + v.adgroup.aud_exclude.length > 0) && (
+                    {(v.adgroup.aud_include.length + v.adgroup.aud_exclude.length > 0 || m.audiences.options.length > 0) && (
                       <div>
                         <span className="block text-[11px] font-semibold text-muted-fg">{t("Audiens tersuai")}</span>
-                        {m.audiences.missing.length ? (
+                        {ov.aud_include || ov.aud_exclude ? (
+                          <Ok>{t("Dipilih untuk akaun ini: {i} disertakan, {e} dikecualikan", { i: ov.aud_include?.length ?? 0, e: ov.aud_exclude?.length ?? 0 })}</Ok>
+                        ) : m.audiences.missing.length ? (
                           <>
                             <Warn>{t("Tiada dalam akaun ini: {x}", { x: m.audiences.missing.map((a) => a.name).join(", ") })}</Warn>
                             <label className="mt-1 flex items-center gap-1.5"><input type="checkbox" checked={!!ov.drop_aud} onChange={(e) => setOv(id, { drop_aud: e.target.checked })} />{t("Buang audiens ini untuk akaun ini")}</label>
                           </>
-                        ) : <Ok>{t("Semua dipadankan mengikut nama")}</Ok>}
+                        ) : v.adgroup.aud_include.length + v.adgroup.aud_exclude.length > 0 ? <Ok>{t("Semua dipadankan mengikut nama")}</Ok>
+                          : <span className="text-muted-fg">{t("Tiada (sasaran luas)")}</span>}
+                        <AudiencePick m={m} v={v} primaryOpts={primaryAud} ov={ov} setOv={(p) => setOv(id, p)} />
                       </div>
                     )}
                     <div>
@@ -264,20 +284,272 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
                       </div>
                     )}
                   </div>
+                  <CopySettings v={v} adv={id} sel={sel} setCopy={setCopy} events={m.pixel?.events ?? []} cur={cur} />
+                  </>
                 )}
               </div>
             );
           })}
         </div>
-        {creatives > 1 && (
-          <label className={`flex items-start gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink ${hasMany ? "" : "opacity-60"}`}>
-            <input type="checkbox" className="mt-0.5" checked={sel.distribute} disabled={!hasMany} onChange={(e) => setSel((s) => ({ ...s, distribute: e.target.checked }))} />
-            <span>{t("Agih video sama rata antara salinan")}
-              <span className="block text-[11px] text-muted-fg">{t("Setiap salinan dalam akaun yang sama mendapat sebahagian siaran/video, ikut urutan dipilih. Karusel kekal dalam setiap salinan.")}</span>
-            </span>
-          </label>
+        {creatives > 1 && n > 1 && (
+          <fieldset className="rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink">
+            <legend className="px-1 font-semibold">{t("Agih video sama rata antara salinan")}</legend>
+            {([
+              [false, t("Tidak — setiap salinan dapat semua siaran/video"), true],
+              [true, t("Antara salinan setiap akaun"), hasMany],
+              ["all", t("Antara semua salinan (semua akaun)"), true],
+            ] as [BatchDistribute, string, boolean][]).map(([k, label, ok]) => (
+              <label key={String(k)} className={`flex items-center gap-2 py-0.5 ${ok ? "cursor-pointer" : "opacity-50"}`}>
+                <input type="radio" name="batch-distribute" checked={sel.distribute === k} disabled={!ok} onChange={() => setSel((s) => ({ ...s, distribute: k }))} />{label}
+              </label>
+            ))}
+            <span className="block text-[11px] text-muted-fg">{t("Ikut urutan dipilih. Karusel kekal dalam setiap salinan. Kreatif setiap salinan boleh diubah di Tetapan setiap salinan.")}</span>
+          </fieldset>
         )}
       </Card>
+    </div>
+  );
+}
+
+
+/* ── Per-copy settings (WP-06) ──────────────────────────────────── */
+
+const suffixName = (name: string, n: number | null) => (n == null || !name ? name : `${name.slice(0, NAME_MAX - String(n).length - 1)}-${n}`);
+const blank = (x: unknown) => x == null || x === "" || (Array.isArray(x) && !x.length);
+/** A copy draft without its empty fields (an empty draft = the form's values). */
+function tidy(o: CopyDraft): CopyDraft {
+  return Object.fromEntries(Object.entries(o).filter(([, x]) => !blank(x))) as CopyDraft;
+}
+/** The creatives a copy gets when nobody picked them by hand (same split as lib/adsBatchCreate.ts). */
+export function defaultItems(keys: string[], sel: BatchSel, adv: string, i: number): string[] {
+  const n = sel.copies[adv] ?? 1;
+  const total = totalCopies(sel);
+  if (sel.distribute === "all" && total > 1) {
+    let g = 0;
+    for (const a of sel.picked) { if (a === adv) break; g += sel.copies[a] ?? 1; }
+    return shareItems(keys, g + i, total);
+  }
+  if (sel.distribute && n > 1) return shareItems(keys, i, n);
+  return keys;
+}
+/** What a person can change per copy for this form. */
+function copyFields(v: WizValue) {
+  const goal = goalOptions(v.objective, v.adgroup.landing, v.ad_type).find((x) => x.goal === v.adgroup.goal);
+  const cbo = v.ad_type === "SMART_PLUS" ? v.campaign.sp_strategy === "CAMPAIGN" : v.campaign.cbo;
+  return {
+    cbo, budget: cbo ? v.campaign.budget : v.adgroup.budget, bid: v.adgroup.bid === "MANUAL", event: !!goal?.pixel,
+    url: v.adgroup.landing === "WEBSITE",
+  };
+}
+const eventLabel = (k: string) => CONVERSION_EVENTS.find((e) => e.key === k)?.label ?? k;
+
+function CopySettings({ v, adv, sel, setCopy, events, cur }: {
+  v: WizValue; adv: string; sel: BatchSel; setCopy: (adv: string, i: number, p: Partial<CopyDraft>, reset?: boolean) => void;
+  events: string[]; cur: string;
+}) {
+  const t = useT();
+  const n = sel.copies[adv] ?? 1;
+  const f = copyFields(v);
+  const items = creativeKeys(v.creative);
+  const keys = items.map((x) => x.key);
+  const drafts = sel.ov[adv]?.copy ?? [];
+  const changed = drafts.slice(0, n).filter((d) => d && Object.keys(tidy(d)).length).length;
+  const evOpts = events.length ? events : CONVERSION_EVENTS.map((e) => e.key);
+  return (
+    <details className="mt-2 rounded-lg border border-line bg-slate-50/60 text-xs">
+      <summary className="cursor-pointer select-none px-3 py-2 font-semibold text-ink">
+        {t("Tetapan setiap salinan")}
+        <span className="ml-1 font-normal text-muted-fg">{changed ? t("({n} salinan diubah)", { n: changed }) : t("(ikut borang)")}</span>
+      </summary>
+      <div className="space-y-2 px-3 pb-3">
+        <p className="text-[11px] text-muted-fg">{t("Kosongkan medan untuk guna nilai borang. Nilai disemak sama seperti Cipta Iklan sebelum dihantar.")}</p>
+        {Array.from({ length: n }, (_, i) => {
+          const d = drafts[i] ?? {};
+          // Keys no longer in the form are ignored (same rule as the server), so a copy never ends up with nothing.
+          const own = (d.items ?? []).filter((x) => keys.includes(x));
+          const mine = own.length ? own : defaultItems(keys, sel, adv, i);
+          const toggle = (k: string) => {
+            const next = mine.includes(k) ? mine.filter((x) => x !== k) : keys.filter((x) => x === k || mine.includes(x));
+            if (!next.length && !v.creative.carousels.length) return;
+            setCopy(adv, i, { items: next });
+          };
+          return (
+            <div key={i} className="rounded-lg border border-line bg-white p-2">
+              <div className="mb-1.5 flex items-center gap-2">
+                <span className="font-bold text-ink">{t("Salinan {n}", { n: i + 1 })}</span>
+                {Object.keys(tidy(d)).length > 0 && (
+                  <button type="button" className="ml-auto text-[11px] font-semibold text-primary hover:underline" onClick={() => setCopy(adv, i, {}, true)}>{t("Set semula")}</button>
+                )}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="block sm:col-span-2">
+                  <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("Nama kempen")}</span>
+                  <input className="input !py-1 text-xs" value={d.name ?? ""} maxLength={NAME_MAX} placeholder={suffixName(v.campaign.name, n > 1 ? i + 1 : null)}
+                    onChange={(e) => setCopy(adv, i, { name: e.target.value })} />
+                </label>
+                <label className="block">
+                  <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{f.cbo ? t("Bajet kempen ({c})", { c: cur }) : t("Bajet ad group ({c})", { c: cur })}</span>
+                  <input className="input !py-1 text-xs" inputMode="decimal" value={d.budget ?? ""} placeholder={f.budget != null ? String(f.budget) : ""}
+                    onChange={(e) => setCopy(adv, i, { budget: e.target.value.replace(/[^\d.]/g, "") })} />
+                </label>
+                {f.bid && (
+                  <label className="block">
+                    <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("Bida ({c})", { c: cur })}</span>
+                    <input className="input !py-1 text-xs" inputMode="decimal" value={d.bid_price ?? ""} placeholder={v.adgroup.bid_price != null ? String(v.adgroup.bid_price) : ""}
+                      onChange={(e) => setCopy(adv, i, { bid_price: e.target.value.replace(/[^\d.]/g, "") })} />
+                  </label>
+                )}
+                {f.event && (
+                  <label className="block">
+                    <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("Acara penukaran")}</span>
+                    <select className="input !py-1 text-xs" value={d.event ?? ""} onChange={(e) => setCopy(adv, i, { event: e.target.value })}>
+                      <option value="">{t("Ikut borang ({x})", { x: t(eventLabel(v.adgroup.event)) })}</option>
+                      {evOpts.map((k) => <option key={k} value={k}>{t(eventLabel(k))}</option>)}
+                    </select>
+                  </label>
+                )}
+                {f.url && (
+                  <label className="block sm:col-span-2">
+                    <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("URL laman web")}</span>
+                    <input className="input !py-1 text-xs" inputMode="url" value={d.landing_url ?? ""} placeholder={v.creative.landing_url}
+                      onChange={(e) => setCopy(adv, i, { landing_url: e.target.value })} />
+                  </label>
+                )}
+              </div>
+              {items.length > 1 && (
+                <div className="mt-2">
+                  <span className="mb-1 block text-[11px] font-semibold text-muted-fg">
+                    {t("Kreatif salinan ini ({n}/{m})", { n: mine.length, m: items.length })}
+                    {!own.length && <span className="font-normal"> · {t("ikut agihan")}</span>}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {items.map((x) => {
+                      const on = mine.includes(x.key);
+                      return (
+                        <button key={x.key} type="button" aria-pressed={on} onClick={() => toggle(x.key)} title={x.label}
+                          className={`inline-flex min-h-[28px] max-w-[14rem] items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${on ? "border-primary/50 bg-primary/10 text-ink" : "border-line bg-white text-muted-fg line-through"}`}>
+                          <span className="truncate">{x.kind === "video" ? t("Video") : x.kind === "auth" ? "Spark" : t("Siaran")}: {x.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
+/** One row of values set on every copy of every account (empty fields are left alone). */
+function BulkSet({ v, sel, setSel, cur }: { v: WizValue; sel: BatchSel; setSel: (f: (s: BatchSel) => BatchSel) => void; cur: string }) {
+  const t = useT();
+  const f = copyFields(v);
+  const [d, setD] = useState<CopyDraft>({});
+  const has = Object.keys(tidy(d)).length > 0;
+  const changed = sel.picked.some((a) => (sel.ov[a]?.copy ?? []).some((x) => x && Object.keys(tidy(x)).length));
+  const apply = () => setSel((s) => {
+    const ov = { ...s.ov };
+    for (const a of s.picked) {
+      const n = s.copies[a] ?? 1;
+      const arr = [...(ov[a]?.copy ?? [])];
+      for (let i = 0; i < n; i++) arr[i] = tidy({ ...(arr[i] ?? {}), ...tidy(d) });
+      ov[a] = { ...(ov[a] ?? {}), copy: arr };
+    }
+    return { ...s, ov };
+  });
+  const clear = () => setSel((s) => ({ ...s, ov: Object.fromEntries(Object.entries(s.ov).map(([a, o]) => { const { copy: _c, ...rest } = o; return [a, rest]; })) })); // eslint-disable-line @typescript-eslint/no-unused-vars
+  return (
+    <div className="rounded-xl border border-dashed border-primary/40 bg-primary/5 p-3 text-xs">
+      <p className="mb-2 font-semibold text-ink">{t("Tetapkan untuk semua salinan")}</p>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="block">
+          <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{f.cbo ? t("Bajet kempen ({c})", { c: cur }) : t("Bajet ad group ({c})", { c: cur })}</span>
+          <input className="input !py-1 text-xs" inputMode="decimal" value={d.budget ?? ""} placeholder={f.budget != null ? String(f.budget) : ""}
+            onChange={(e) => setD((x) => ({ ...x, budget: e.target.value.replace(/[^\d.]/g, "") }))} />
+        </label>
+        {f.bid && (
+          <label className="block">
+            <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("Bida ({c})", { c: cur })}</span>
+            <input className="input !py-1 text-xs" inputMode="decimal" value={d.bid_price ?? ""} placeholder={v.adgroup.bid_price != null ? String(v.adgroup.bid_price) : ""}
+              onChange={(e) => setD((x) => ({ ...x, bid_price: e.target.value.replace(/[^\d.]/g, "") }))} />
+          </label>
+        )}
+        {f.event && (
+          <label className="block">
+            <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("Acara penukaran")}</span>
+            <select className="input !py-1 text-xs" value={d.event ?? ""} onChange={(e) => setD((x) => ({ ...x, event: e.target.value }))}>
+              <option value="">{t("Ikut borang ({x})", { x: t(eventLabel(v.adgroup.event)) })}</option>
+              {CONVERSION_EVENTS.map((e) => <option key={e.key} value={e.key}>{t(e.label)}</option>)}
+            </select>
+          </label>
+        )}
+        {f.url && (
+          <label className="block sm:col-span-2">
+            <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("URL laman web")}</span>
+            <input className="input !py-1 text-xs" inputMode="url" value={d.landing_url ?? ""} placeholder={v.creative.landing_url}
+              onChange={(e) => setD((x) => ({ ...x, landing_url: e.target.value }))} />
+          </label>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" className="btn !px-3 !py-1.5 text-xs" disabled={!has} onClick={apply}>{t("Guna pada semua salinan")}</button>
+        {changed && <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={clear}>{t("Set semula semua salinan")}</button>}
+        <span className="text-[11px] text-muted-fg">{t("Medan kosong tidak diubah. Nama kempen ditetapkan setiap salinan di bawah.")}</span>
+      </div>
+    </div>
+  );
+}
+
+/** A non-primary account's own custom audiences (replaces the by-name match). */
+function AudiencePick({ m, v, primaryOpts, ov, setOv }: {
+  m: BatchMatch; v: WizValue; primaryOpts: { id: string; name: string }[]; ov: BatchOvDraft; setOv: (p: Partial<BatchOvDraft>) => void;
+}) {
+  const t = useT();
+  const own = !!(ov.aud_include || ov.aud_exclude);
+  const opts = m.audiences.options;
+  if (!opts.length) return null;
+  const byName = (ids: string[]) => {
+    const names = new Set(ids.map((id) => primaryOpts.find((o) => o.id === id)?.name.trim().toLowerCase()).filter(Boolean));
+    return opts.filter((o) => names.has(o.name.trim().toLowerCase())).map((o) => o.id);
+  };
+  const inc = ov.aud_include ?? [], exc = ov.aud_exclude ?? [];
+  const flip = (id: string, list: "inc" | "exc") => {
+    const a = list === "inc" ? inc : exc, b = list === "inc" ? exc : inc;
+    const na = a.includes(id) ? a.filter((x) => x !== id) : [...a, id];
+    const nb = b.filter((x) => x !== id);
+    setOv(list === "inc" ? { aud_include: na, aud_exclude: nb } : { aud_exclude: na, aud_include: nb });
+  };
+  return (
+    <div className="mt-1">
+      <label className="flex items-center gap-1.5">
+        <input type="checkbox" checked={own} onChange={(e) => setOv(e.target.checked
+          ? { aud_include: byName(v.adgroup.aud_include), aud_exclude: byName(v.adgroup.aud_exclude), drop_aud: undefined }
+          : { aud_include: undefined, aud_exclude: undefined })} />
+        {t("Pilih audiens sendiri untuk akaun ini")}
+      </label>
+      {own && (
+        <div className="mt-1 space-y-1">
+          {(["inc", "exc"] as const).map((list) => (
+            <div key={list}>
+              <span className="block text-[11px] text-muted-fg">{list === "inc" ? t("Sertakan") : t("Kecualikan")}</span>
+              <div className="flex flex-wrap gap-1">
+                {opts.map((o) => {
+                  const on = (list === "inc" ? inc : exc).includes(o.id);
+                  return (
+                    <button key={o.id} type="button" aria-pressed={on} onClick={() => flip(o.id, list)}
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${on ? (list === "inc" ? "border-emerald-400 bg-emerald-50 text-emerald-900" : "border-red-300 bg-red-50 text-red-900") : "border-line bg-white text-muted-fg"}`}>
+                      {o.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -380,6 +652,7 @@ export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAg
                   <tr className="border-b border-line">
                     <th className="py-1.5 pr-3 font-semibold">{t("Akaun iklan")}</th>
                     <th className="py-1.5 pr-3 font-semibold">{t("Nama Kempen")}</th>
+                    <th className="py-1.5 pr-3 font-semibold">{t("Bajet")}</th>
                     <th className="py-1.5 pr-3 font-semibold">{t("Identiti")}</th>
                     <th className="py-1.5 pr-3 font-semibold">{t("Kreatif")}</th>
                     <th className="py-1.5 font-semibold">{t("Wilayah")}</th>
@@ -390,6 +663,7 @@ export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAg
                     <tr key={c.copy} className="border-b border-line/60">
                       <td className="py-1.5 pr-3 text-ink">{c.advertiser_name}</td>
                       <td className="py-1.5 pr-3 font-semibold text-ink">{c.name}</td>
+                      <td className="whitespace-nowrap py-1.5 pr-3 tabular-nums text-ink">{c.budget != null ? `${c.budget} ${pv.currency}` : "—"}</td>
                       <td className="py-1.5 pr-3 text-ink">{c.identity}</td>
                       <td className="py-1.5 pr-3 text-ink">{t("{p} siaran · {v} video · {c} karusel", { p: c.posts, v: c.videos, c: c.carousels })}</td>
                       <td className="py-1.5 text-ink">{regionsText(c.locations)}</td>

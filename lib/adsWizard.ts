@@ -527,7 +527,7 @@ export type WizPlan = {
   access: { budget: number | null; lifetime: boolean };
 };
 
-const isCbo = (v: WizValue) => (v.ad_type === "SMART_PLUS" ? v.campaign.sp_strategy === "CAMPAIGN" : v.campaign.cbo);
+export const isCbo = (v: WizValue) => (v.ad_type === "SMART_PLUS" ? v.campaign.sp_strategy === "CAMPAIGN" : v.campaign.cbo);
 const pushVideos = (v: WizValue) => v.creative.videos;
 const SPARK: IdentityMode[] = ["TT_USER", "BC_AUTH_TT", "AUTH_CODE"];
 

@@ -358,3 +358,21 @@ export type WizValue = {
 
 /** Dayparting: 7 days × 48 half-hours, "1" = deliver (TikTok's 336-character string, Monday first). */
 export const ALL_HOURS = "1".repeat(336);
+
+/* ── Batch Cipta: creatives per copy (the page and lib/adsBatchCreate.ts share these) ── */
+
+/** One key per creative of the form — TikTok post "p:", Spark code "a:", video "v:" — in the form's order. */
+export function creativeKeys(k: { posts: WizPost[]; auth_items: string[]; videos: WizVideo[] }): { key: string; label: string; kind: "post" | "auth" | "video" }[] {
+  return [
+    ...k.posts.map((p) => ({ key: `p:${p.item_id}`, label: p.text || p.item_id, kind: "post" as const })),
+    ...k.auth_items.map((a) => ({ key: `a:${a}`, label: a, kind: "auth" as const })),
+    ...k.videos.map((x) => ({ key: `v:${x.video_id}`, label: x.name || x.video_id, kind: "video" as const })),
+  ];
+}
+
+/** Copy i of c gets every c-th item (or one each, cycling, when there are fewer items than copies). */
+export function shareItems<T>(list: T[], i: number, c: number): T[] {
+  if (c <= 1 || !list.length) return list;
+  if (list.length < c) return [list[i % list.length]];
+  return list.filter((_, j) => j % c === i);
+}

@@ -33,7 +33,8 @@ import { Switch } from "./gmvCreatePage";
 import { getJson } from "./gmvCreate";
 import { confirmDialog, toast } from "@/lib/swal";
 import { dailyBudgetError, lifetimeBudgetError, money, scheduleDays } from "@/lib/adsBudgetMin";
-import { BatchAccountsStep, BatchConfirm, batchIssues, emptySel, type BatchMatchState, type BatchSel } from "./adsBatchCreate";
+import { BatchAccountsStep, BatchConfirm, batchIssues, emptySel, type BatchMatchState, type BatchOvDraft, type BatchSel } from "./adsBatchCreate";
+import type { BatchDistribute } from "@/lib/adsBatchCreate";
 
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
 type Ctx = WizContext & { gate: Gate; rid: { campaign: string; adgroup: string }; sunset?: { passed: boolean; days: number; test: boolean } };
@@ -53,7 +54,7 @@ export const RECREATE_KEY = "nl.iklan.recreate";
 export const USE_TPL_KEY = "nl.iklan.usetpl";
 export type Recreate = {
   job: number; adv: string; batch: boolean; value: any;
-  accounts: { advertiser_id: string; copies: number }[] | null; distribute: boolean;
+  accounts: { advertiser_id: string; copies: number; ov?: BatchOvDraft }[] | null; distribute: BatchDistribute;
 };
 const STEPS = ["Pilihan Jenis", "Kempen", "Ad Group", "Kreatif Iklan", "Sahkan"];
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -876,7 +877,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       setBsel({
         picked: [adv, ...ok.map((a) => a.advertiser_id).filter((id) => id !== adv)],
         copies: Object.fromEntries(ok.map((a) => [a.advertiser_id, Math.max(1, Math.min(10, Number(a.copies) || 1))])),
-        ov: {}, distribute: redo.distribute,
+        ov: Object.fromEntries(ok.filter((a) => a.ov && typeof a.ov === "object").map((a) => [a.advertiser_id, a.ov!])), distribute: redo.distribute,
       });
     }
     setAgainFrom(redo.job); setRedo(null);

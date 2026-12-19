@@ -515,7 +515,9 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                           {labelsOf(c.advertiser_id).length > 0 && (
                             <span className="mt-1 flex flex-wrap gap-1">
                               {labelsOf(c.advertiser_id).map((l) => (
-                                <span key={l.id} className="chip bg-violet-50 text-violet-900"><Tag className="h-3 w-3" aria-hidden="true" />{l.name}</span>
+                                <span key={l.id} className="chip max-w-full whitespace-nowrap bg-violet-50 text-violet-900" title={l.name}>
+                                  <Tag className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{l.name}</span>
+                                </span>
                               ))}
                             </span>
                           )}

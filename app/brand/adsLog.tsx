@@ -17,6 +17,7 @@ import { ErrorBox, Loading, useJson } from "./kit";
 import { HistorySection } from "./tabsAds";
 import { Chip, DryRunChip, Empty, JobDrawer, JOB_STATUS, jobKind, type Job, type JobDetail, type JobStatus } from "./iklan";
 import { RECREATE_KEY, type Recreate } from "./adsCreatePage";
+import type { BatchOvDraft } from "./adsBatchCreate";
 import { TtRuleExecPanel } from "./ttRules";
 
 type Sub = "rules" | "copy" | "create" | "bulk" | "history";
@@ -104,16 +105,18 @@ function TaskPanel({ list, reloadKey, goTab }: { list: "copy" | "create" | "bulk
       const batch = !!c.batch_create;
       const adv = String(c.advertiser_id ?? "");
       const values: any[] = Array.isArray(c.values) ? c.values : [];
-      let value = batch ? values.find((x) => x?.advertiser_id === adv) ?? values[0] : c.value;
+      // Batch: the confirmed form before per-copy changes (older tasks: the primary account's first copy).
+      const base = batch && c.base && typeof c.base === "object" ? c.base : null;
+      let value = batch ? base ?? values.find((x) => x?.advertiser_id === adv) ?? values[0] : c.value;
       if (!value?.campaign || !value?.adgroup || !value?.creative) throw new Error(t("Tugasan ini tiada borang untuk dicipta semula."));
-      const accounts: { advertiser_id: string; copies: number }[] = Array.isArray(c.accounts) ? c.accounts : [];
-      if (batch && (accounts.find((a) => a.advertiser_id === adv)?.copies ?? 1) > 1) {
+      const accounts: { advertiser_id: string; copies: number; ov?: BatchOvDraft }[] = Array.isArray(c.accounts) ? c.accounts : [];
+      if (batch && !base && (accounts.find((a) => a.advertiser_id === adv)?.copies ?? 1) > 1) {
         value = JSON.parse(JSON.stringify(value));
         value.campaign.name = stripTag(value.campaign.name);
         value.adgroup.name = stripTag(value.adgroup.name);
         if (value.creative.ad_name) value.creative.ad_name = stripTag(value.creative.ad_name);
       }
-      const out: Recreate = { job: j.id, adv, batch, value, accounts: batch ? accounts : null, distribute: !!c.distribute };
+      const out: Recreate = { job: j.id, adv, batch, value, accounts: batch ? accounts : null, distribute: c.distribute === "all" ? "all" : !!c.distribute };
       sessionStorage.setItem(RECREATE_KEY, JSON.stringify(out));
       goTab(batch ? "ads-batch" : "ads-create");
     } catch (e: any) {

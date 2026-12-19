@@ -339,7 +339,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                 <th className="px-3 py-3">
                   <span className="inline-flex items-center gap-1">{t("Skor")}<InfoTip label={t("Maksud {h}", { h: t("Skor") })} text={t("Semakan automatik tetapan peraturan (0–100): had kos sebelum jeda, had siling kenaikan, sekali sehari dan perlindungan ROI.")} /></span>
                 </th>
-                <th className="px-3 py-3 text-right">{t("Tindakan")}</th>
+                <th className="sticky right-0 bg-slate-50 px-3 py-3 text-right">{t("Tindakan")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60">
@@ -374,7 +374,9 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                     <td className="px-3 py-3">{TYPE_LABEL[r.rule_type]}</td>
                     <td className="px-3 py-3">{t(SCOPE_LABEL[r.scope])}</td>
                     <td className="px-3 py-3 tabular-nums">{r.priority}</td>
-                    <td className="max-w-[320px] px-3 py-3 text-xs text-muted-fg">{ruleSummary(r, t)}</td>
+                    <td className="min-w-[260px] max-w-[340px] px-3 py-3 text-xs text-muted-fg">
+                      {(() => { const sum = ruleSummary(r, t); return <p className="line-clamp-3" title={sum}>{sum}</p>; })()}
+                    </td>
                     <td className="px-3 py-3 text-xs">
                       {noTargets ? <span className="chip bg-red-100 text-red-800">{t("Tiada sasaran")}</span>
                         : <span>{t("{n} kempen", { n: r.targets.campaign_ids!.length })}</span>}
@@ -389,7 +391,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                       <span title={sc.reasons.map((x) => t(x)).join("\n")}
                         className={`chip ${sc.score >= 80 ? "bg-emerald-100 text-emerald-800" : sc.score >= 60 ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-800"}`}>{sc.score}</span>
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="sticky right-0 bg-white px-3 py-3 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.12)]">
                       <div className="flex justify-end gap-0.5">
                         <IconBtn label={t("Edit")} onClick={() => nav({ edit: String(r.id) })}><Pencil className="h-4 w-4" aria-hidden="true" /></IconBtn>
                         <IconBtn label={t("Salin")} onClick={() => void duplicate(r)}><CopyPlus className="h-4 w-4" aria-hidden="true" /></IconBtn>

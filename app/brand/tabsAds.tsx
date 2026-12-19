@@ -289,6 +289,8 @@ export function actionLabel(a: string, t: TFn) {
     : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan")
     : a === "creative" ? t("Video kempen") : a === "session_create" ? t("Mula boost") : a === "session_update" ? t("Ubah boost")
     : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu")
+    : a === "upload" ? t("Muat naik aset") : a === "authorize" ? t("Kebenaran Spark Ads") : a === "pixel_link" ? t("Pautan Pixel")
+    : a === "bc_assign" ? t("Ikat akaun iklan") : a === "bc_unassign" ? t("Nyahikat akaun iklan") : a === "identity_create" ? t("Identiti baharu")
     : a === "marketer_grant" ? t("Akses marketer diberi") : a === "marketer_revoke" ? t("Akses marketer ditarik balik") : a === "guardrails" ? t("Had marketer") : a;
 }
 

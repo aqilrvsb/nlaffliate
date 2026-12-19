@@ -43,6 +43,7 @@ import { AdsLogTab } from "./adsLog";
 import { AdsRulesTab } from "./ttRules";
 import { AdsTemplatesTab } from "./adsTemplates";
 import { AdsLabelsTab } from "./adsLabels";
+import { AssetSparkTab } from "./assetSpark";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { GmvRulesTab, NotifBell } from "./gmvRules";
@@ -207,6 +208,7 @@ const PAGE_DESC: Record<string, string> = {
   "asset-copy": "Salin identiti tersuai dan video antara akaun iklan",
   "asset-binding": "Tetapkan akaun iklan kepada pengguna dalam Business Center",
   "asset-pixel": "Urus aset Pixel Business Center dan kongsi dengan akaun iklan",
+  "asset-spark": "Urus kod kebenaran Spark Ads dan siaran yang dibenarkan",
 };
 /** IKLAN / GMV Max / Aset pages: a demo brand gets ONE compact "DEMO · Mod ujian" line (pages drop their own). */
 const IKLAN_KEYS = new Set(GROUPS.filter((g) => ["g-ads", "g-gmv", "g-assets"].includes(g.key)).flatMap((g) => g.children.map((c) => c.key)));
@@ -562,6 +564,7 @@ export default function BrandShell({
           {active.key === "ads-log" && <AdsLogTab goTab={goTab} />}
           {active.key === "ads-copy" && <AdsCopyTab goTab={goTab} />}
           {active.key === "asset-videos" && <AssetVideosTab goTab={goTab} />}
+          {active.key === "asset-spark" && <AssetSparkTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}

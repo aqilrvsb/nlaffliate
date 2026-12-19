@@ -460,6 +460,7 @@ const FIELD: Record<string, string> = {
   name: "Nama", enabled: "Status", copied_from: "Disalin daripada", strategy: "Dijana oleh strategi", channel: "Saluran", hint: "Alamat",
   ad_accounts: "Akaun iklan dibenarkan", shops: "Kedai dibenarkan", shop: "Kedai", rules_off: "Peraturan yang dimatikan",
   token_revoked: "Token dibatalkan di TikTok", linked: "Akaun TTAM dipaut", rules_mode: "Mod peraturan",
+  ad_type: "Jenis iklan", video_id: "ID video",
 };
 const HOOK_TXT: Record<string, string> = { slack: "Slack", discord: "Discord", lark: "Lark", dingtalk: "DingTalk", wecom: "WeCom" };
 const GOAL_TXT: Record<string, string> = {
@@ -1487,8 +1488,12 @@ function extLabel(e: ExtRow, t: TFn) {
   };
   return m[e.kind] ?? e.section ?? e.field ?? t("Perubahan");
 }
+/** TikTok's change-log field names (English from TikTok) → our label. */
+const EXT_FIELD: Record<string, string> = { budget: "Bajet", roitarget: "ROI target" };
 function ExtItem({ e }: { e: ExtRow }) {
   const t = useT();
+  const fieldKey = (e.field ?? "").replace(/\s+/g, "").toLowerCase();
+  const field = e.field ? (EXT_FIELD[fieldKey] ? t(EXT_FIELD[fieldKey]) : e.field) : null;
   const target = e.campaign_name ?? (e.object_id ? `${e.object_type ?? ""} ${e.object_id}`.trim() : null);
   return (
     <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs">
@@ -1498,7 +1503,7 @@ function ExtItem({ e }: { e: ExtRow }) {
         {target && <span className="pv text-ink">· {target}</span>}
       </p>
       {(e.before != null || e.after != null) && (
-        <p className="mt-0.5 break-words text-ink">{e.field ? `${e.field}: ` : ""}{e.before ?? "—"} → {e.after ?? "—"}</p>
+        <p className="mt-0.5 break-words text-ink">{field ? `${field}: ` : ""}{e.before ?? "—"} → {e.after ?? "—"}</p>
       )}
       <p className="mt-0.5 text-muted-fg">
         {e.at} · <span className="pv">{e.operator ?? "—"}</span>{e.source && <> · {e.source}</>}

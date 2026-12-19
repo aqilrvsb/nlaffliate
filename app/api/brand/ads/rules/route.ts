@@ -303,6 +303,9 @@ export async function POST(req: Request) {
 
     if (op === "import") {
       const r = importCode(String(b?.code ?? ""));
+      // Mark the copy so it is never a same-named twin of the rule it came from (as Smart+ does).
+      const suf = " (import)";
+      if (!r.name.endsWith(suf)) r.name = r.name.slice(0, 120 - suf.length).trimEnd() + suf;
       const id = await insertRule(bid, r, me, "Diimport: tetapkan akaun iklan dan ikat sasaran sebelum menghidupkan.");
       await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_import", object_type: "rule", object_id: id, object_name: r.name, after: { name: r.name, enabled: false } });
       return ok({ id });

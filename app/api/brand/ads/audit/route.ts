@@ -143,7 +143,7 @@ function csvResponse(t: ReturnType<typeof serverT>, rows: Record<string, any>[],
   for (const r of rows)
     lines.push([r.at, t("App ini"), platformTxt(r.platform), AUDIT_ACTION[r.action] ? t(AUDIT_ACTION[r.action]) : r.action, r.action,
       r.object_name, r.object_id, r.advertiser_id, r.before, r.after, AUDIT_STATUS[r.status] ? t(AUDIT_STATUS[r.status]) : r.status,
-      r.mode === "live" ? t("Sebenar") : t("Ujian"), r.actor_name, r.actor_role, r.response_code, r.response_message, r.request_id]);
+      !r.request_path ? "—" : r.mode === "live" ? t("Sebenar") : t("Ujian"), r.actor_name, r.actor_role, r.response_code, r.response_message, r.request_id]);
   for (const e of external)
     lines.push([e.at, t("TikTok (di luar app)"), "GMV Max", e.section ?? e.field ?? e.kind, e.kind, e.campaign_name, e.campaign_id ?? e.object_id,
       e.advertiser_id, e.field ? `${e.field}: ${e.before ?? ""}` : e.before, e.field ? `${e.field}: ${e.after ?? ""}` : e.after, "", "",

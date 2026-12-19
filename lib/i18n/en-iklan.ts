@@ -2172,4 +2172,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Nilai sebelum": "Before",
   "Nilai selepas": "After",
   "Jenis tindakan": "Action",
+  "Jenis iklan": "Ad type",
+  "ID video": "Video ID",
 };

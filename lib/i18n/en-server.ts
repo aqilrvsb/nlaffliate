@@ -272,6 +272,11 @@ export const EN_SERVER: Record<string, string> = {
   "Sasaran automatik Smart+ — jantina dan umur salinan dihantar sebagai cadangan audiens sahaja.": "Smart+ automatic targeting — the copy's gender and age are sent as audience suggestions only.",
   "Sasaran automatik Smart+ hanya menerima umur 18+ atau 25+ — umur salinan tidak digunakan.": "Smart+ automatic targeting only takes age 18+ or 25+ — the copy's age is not used.",
   "Sasaran automatik Smart+ tidak menerima jantina — jantina salinan tidak digunakan.": "Smart+ automatic targeting does not take gender — the copy's gender is not used.",
+  "Kempen Carian tidak boleh disalin sebagai Smart+.": "Search campaigns can't be copied as Smart+.",
+  "Kempen Jualan Produk (katalog / kedai) belum boleh disalin sebagai Smart+ di sini.": "Product Sales campaigns (catalog / shop) can't be copied as Smart+ here yet.",
+  "Hanya kempen Manual Jualan, Penukaran laman web, Prospek atau Aplikasi boleh disalin sebagai Smart+.": "Only Manual Sales, Website conversions, Lead or App campaigns can be copied as Smart+.",
+  "Ad group ini tiada lagi dalam kempen ini.": "This ad group is no longer in this campaign.",
+  "Kempen ini tiada ad group dengan iklan untuk disalin.": "This campaign has no ad group with ads to copy.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */
@@ -320,6 +325,7 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Iklan "(.+)" tiada kreatif untuk disalin\.$/, "Ad \"$1\" has no creative to copy."],
   [/^Audiens tiada: (.+) — dibuang dari salinan\.$/, "Audiences not found: $1 — removed from the copy."],
   [/^(\d+) ad group Smart Creative\/ACO tidak disalin \(TikTok membina iklannya sendiri\)\.$/, "$1 Smart Creative/ACO ad groups not copied (TikTok builds their ads itself)."],
+  [/^(\d+) ad group Smart Creative\/ACO tidak disalin \(TikTok membina iklannya sendiri\) — guna "Salin sebagai Smart\+" untuk membinanya semula\.$/, "$1 Smart Creative/ACO ad groups not copied (TikTok builds their ads itself) — use \"Copy as Smart+\" to rebuild them."],
   [/^Ad group "(.+)" tiada iklan — tidak disalin\.$/, "Ad group \"$1\" has no ads — not copied."],
   [/^(\d+) salinan$/, "$1 copies"],
   // Edit iklan: a patch_update body with a field TikTok refuses in patch mode (lib/adsManualEdit.ts)

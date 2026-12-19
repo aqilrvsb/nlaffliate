@@ -9,6 +9,7 @@ import { newRequestId } from "@/lib/adsCreate";
 import { createAdsCopyJob, runJob } from "@/lib/adsBatch";
 import { assetRequests, assetStepRequest } from "@/lib/adsBatchCreate";
 import { COPY_LIMITS, copyAdList, copyAdgroups, copyCampaigns, ctaStepRequest, planCopy, type CopyMode } from "@/lib/adsCopy";
+import { smartDraft } from "@/lib/adsToSmart";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +24,8 @@ const MODE_NAME: Record<CopyMode, string> = { quick: "Salin Pantas", custom: "Sa
  *   GET  ?part=campaigns&advertiser_id=                    → the account's Manual + Smart+ campaigns (+ a fresh request id)
  *   GET  ?part=adgroups&advertiser_id=&campaign_id=&ctype= → one campaign's ad groups (Salin Ad Group)
  *   GET  ?part=ads&advertiser_id=&campaign_id=&ctype=      → its ad groups with their ads and bids (Salin Tersuai "which ads")
+ *   GET  ?part=smart&advertiser_id=&campaign_id=[&adgroup_id=] → a legacy Manual campaign as a Cipta Iklan Smart+ form
+ *        (lib/adsToSmart.ts; read only — the page opens Cipta Iklan with it)
  *   POST { step: "preview", … }  → every copy's exact requests. Nothing is written.
  *   POST { step: "commit",  … }  → one task run now through lib/adsBatch.ts → lib/adsWrite.ts
  */
@@ -36,6 +39,12 @@ export async function GET(req: Request) {
   if (!ADV_RX.test(adv)) return NextResponse.json({ error: t("Pilih akaun iklan dahulu.") }, { status: 400 });
   try {
     const part = u.searchParams.get("part");
+    if (part === "smart") {
+      const cid = u.searchParams.get("campaign_id") ?? "";
+      const gid = u.searchParams.get("adgroup_id") ?? "";
+      if (!ID_RX.test(cid) || (gid && !ID_RX.test(gid))) return NextResponse.json({ error: t("Pilih kempen dahulu.") }, { status: 400 });
+      return NextResponse.json(await smartDraft(bid, adv, cid, gid || null), { headers: { "Cache-Control": "no-store" } });
+    }
     if (part === "adgroups" || part === "ads") {
       const cid = u.searchParams.get("campaign_id") ?? "";
       if (!ID_RX.test(cid)) return NextResponse.json({ error: t("Pilih kempen dahulu.") }, { status: 400 });

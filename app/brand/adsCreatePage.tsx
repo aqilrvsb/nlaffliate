@@ -8,7 +8,7 @@
  * campaign → ad group → (Dynamic CTA) → (video covers) → ads → (start), through lib/adsBatch.ts → lib/adsWrite.ts.
  * TikTok is read only when a person opens the page, picks an account or opens a picker.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, FileDown, Film, FileText, Globe,
   Image as ImageIcon, Layers, Loader2, Music, Plug, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
@@ -59,7 +59,25 @@ export type Recreate = {
   keep?: boolean;
   /** Batch Cipta: the one copy being re-created — its campaign name and account (the banner names it). */
   copy?: string;
+  /** Salin Iklan → "Salin sebagai Smart+" (WP-19): the Manual campaign this Smart+ form was filled from, and what didn't carry. */
+  smart?: { name: string; adgroup: string; notes: { code: string; n?: number; name?: string }[] };
 };
+/** What "Salin sebagai Smart+" (lib/adsToSmart.ts) couldn't carry from the Manual campaign. */
+function smartNote(x: { code: string; n?: number; name?: string }, t: (s: string, p?: Record<string, string | number>) => string): string {
+  const n = x.n ?? 0, name = x.name ?? "";
+  switch (x.code) {
+    case "groups": return t("Kempen sumber ada {n} ad group — Smart+ ini dibina daripada “{name}”. Salin lagi untuk ad group lain.", { n, name });
+    case "aco": return t("Ad group Smart Creative dibina semula sebagai Smart+ daripada bahannya (video, siaran, teks, CTA).");
+    case "aco_unread": return t("Bahan Smart Creative tidak dapat dibaca dari TikTok — video dan teks diambil daripada iklannya; semak di Kreatif Iklan.");
+    case "roas": return t("Sasaran ROAS sumber tidak disalin — pilih strategi bida di Ad Group.");
+    case "schedule_end": return t("Tarikh tamat sumber tidak disalin — tetapkan jadual di Ad Group jika perlu.");
+    case "auth_code": return t("{n} siaran kod kebenaran (Spark) tidak disalin — tambah kod semula di Kreatif Iklan.", { n });
+    case "images": return t("{n} iklan imej tidak disalin — Smart+ di sini guna video dan siaran TikTok.", { n });
+    case "custom_identity": return t("Identiti iklan sumber tidak boleh digunakan dalam Smart+ — akaun TikTok pertama yang boleh menyiarkan video dipilih; semak di Kreatif Iklan.");
+    case "no_media": return t("Tiada video atau siaran untuk disalin — pilih kreatif di Kreatif Iklan.");
+    default: return x.code;
+  }
+}
 const STEPS = ["Pilihan Jenis", "Kempen", "Ad Group", "Kreatif Iklan", "Sahkan"];
 const EMOJI = /\p{Extended_Pictographic}/u;
 const HTTPS = /^https?:\/\/[^\s/$.?#][^\s]*$/i;
@@ -224,10 +242,18 @@ export function Field({ label, req, hint, count, fid, children }: { label: strin
     if (bad) { el.setAttribute("aria-invalid", "true"); el.setAttribute("aria-describedby", errId); }
     else if (el.getAttribute("aria-describedby") === errId) { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); }
   }, [bad, errId]);
+  // The visible label names the field's control for screen readers (unless the control is already named).
+  const lid = useId();
+  useEffect(() => {
+    const el = box.current?.querySelector<HTMLElement>("select, textarea, input:not([type=hidden]):not([type=radio]):not([type=checkbox])");
+    if (!el || el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby")) return;
+    if (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) return;
+    el.setAttribute("aria-labelledby", lid);
+  });
   return (
     <div ref={box} data-wf={fid} className={`flex scroll-mt-28 flex-col gap-1 ${bad ? badRing : ""}`}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-semibold text-muted-fg">{label}{req && <span className="text-danger"> *</span>}</span>
+        <span id={lid} className="text-xs font-semibold text-muted-fg">{label}{req && <span className="text-danger"> *</span>}</span>
         {count && <span className="text-[11px] tabular-nums text-muted-fg">{count}</span>}
       </div>
       {children}
@@ -867,6 +893,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   const [redo, setRedo] = useState<Recreate | null>(null);
   const [againFrom, setAgainFrom] = useState<number | null>(null);
   const [againCopy, setAgainCopy] = useState<string | null>(null);
+  const [fromSmart, setFromSmart] = useState<Recreate["smart"] | null>(null);
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(RECREATE_KEY);
@@ -922,7 +949,9 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
         ov: Object.fromEntries(ok.filter((a) => a.ov && typeof a.ov === "object").map((a) => [a.advertiser_id, a.ov!])), distribute: redo.distribute,
       });
     }
-    setAgainFrom(redo.job); setAgainCopy(typeof redo.copy === "string" ? redo.copy : null); setRedo(null);
+    if (redo.smart) setFromSmart(redo.smart);
+    else { setAgainFrom(redo.job); setAgainCopy(typeof redo.copy === "string" ? redo.copy : null); }
+    setRedo(null);
   }, [redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!useTpl || redo || !ctx || ctxRes.loading || !v || v.advertiser_id !== adv) return;
@@ -1255,6 +1284,20 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
             ? t("Borang salinan “{c}” dimuat dari Tugasan #{n} — laras apa yang gagal, kemudian cipta semula salinan ini sahaja. Tiada apa dihantar sehingga anda sahkan.", { c: againCopy, n: againFrom })
             : t("Borang dimuat dari Tugasan #{n} — laras apa yang perlu, kemudian cipta semula. Tiada apa dihantar sehingga anda sahkan.", { n: againFrom })}</span>
         </p>
+      )}
+      {fromSmart && (
+        <div className="flex items-start gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900" role="status">
+          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="[overflow-wrap:anywhere]">{t("Borang Smart+ diisi daripada kempen Manual “{c}” (ad group “{g}”) — kempen baharu dijeda; semak setiap langkah, kemudian cipta. Tiada apa dihantar sehingga anda sahkan.", { c: fromSmart.name, g: fromSmart.adgroup })}</p>
+            {fromSmart.notes.length > 0 && (
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {fromSmart.notes.map((x) => <li key={x.code} className="[overflow-wrap:anywhere]">{smartNote(x, t)}</li>)}
+              </ul>
+            )}
+          </div>
+          <button type="button" className="shrink-0 font-semibold underline" onClick={() => setFromSmart(null)}>{t("Tutup")}</button>
+        </div>
       )}
       {ctx?.gate && !ctx.gate.allowed && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gateText(ctx.gate.reasonKey, ctx.gate.reason)}</p>

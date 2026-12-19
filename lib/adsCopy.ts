@@ -22,8 +22,9 @@ import { sparkPosts } from "@/lib/adsSpark";
  * source is read (campaign → ad groups → ads) and rebuilt in the target through the create endpoints, every field
  * TikTok's create accepts copied as it is (field lists = TikTok's create schemas). Another account: identities
  * (@username / name), pixels and audiences (name) are matched, videos / covers / carousel images are re-uploaded by
- * URL and a dynamic CTA portfolio is re-created there first; settings that only exist in the source account (Instant
- * Page, forms, catalog, shop …) stop that copy with a clear reason. New campaigns are made paused; the last step
+ * URL, a dynamic CTA portfolio (and, when chosen, a custom identity) is re-created there first; Instant Pages / forms
+ * are matched by name or chosen per account (WP-19); settings that only exist in the source account (catalog, shop …)
+ * stop that copy with a clear reason. New campaigns are made paused; the last step
  * turns one on ("Status selepas salin" Aktif) or deletes it when none of its ads was made ("Padam jika tiada iklan").
  * Runs as one task (lib/adsBatch.ts, payload kind "ads_copy") through lib/adsWrite.ts — dry run until live.
  */
@@ -256,7 +257,7 @@ const campaignLevelBudget = (c: Record<string, any>) => !!c.budget_mode && c.bud
 const isCboRaw = (c: Record<string, any>) => c.budget_optimize_on === true || c.budget_optimize_on === "ON" || c.budget_optimize_on === "true";
 const statusPath = (ctype: AdsCtype) => (ctype === "SMART" ? "/smart_plus/campaign/status/update/" : "/campaign/status/update/");
 const notDeleted = (x: any) => str(x?.operation_status) !== "DELETE" && !/DELETE/.test(str(x?.secondary_status));
-const isAcoGroup = (g: any) => ["SMART_CREATIVE", "DYNAMIC"].includes(str(g?.creative_material_mode));
+export const isAcoGroup = (g: any) => ["SMART_CREATIVE", "DYNAMIC"].includes(str(g?.creative_material_mode));
 /** A source ad's ID (Manual ad_id / Smart+ smart_plus_ad_id). */
 const adIdOf = (a: any) => str(a?.smart_plus_ad_id ?? a?.ad_id);
 const isSparkAd = (a: any) => has(a?.tiktok_item_id) || (Array.isArray(a?.creative_list) && a.creative_list.some((c: any) => has(c?.creative_info?.tiktok_item_id)));
@@ -300,6 +301,8 @@ async function demoTree(bid: number, adv: string, ctype: AdsCtype, cid: string):
         ...demoAdgroupRaw(g), promotion_type: g.info?.promotion_type ?? "WEBSITE",
         ...(lead ? { promotion_target_type: "INSTANT_PAGE" } : { pixel_id: "DEMO-PIXEL-1", optimization_event: "SHOPPING" }),
         ...(pangle(g.adgroup_id) ? { placement_type: "PLACEMENT_TYPE_NORMAL", placements: ["PLACEMENT_PANGLE"] } : {}),
+        // Lead, ad group B: Smart Creative (ACO) — Salin Iklan skips it; "Salin sebagai Smart+" rebuilds it.
+        ...(lead && g.adgroup_id.endsWith("G2") ? { creative_material_mode: "DYNAMIC" } : {}),
         schedule_start_time: `${addDays(today, -20)} 02:00:00`,
         ...(g.info?.end ? { schedule_end_time: `${addDays(today, 20)} 15:59:59` } : {}),
       })),
@@ -687,7 +690,7 @@ function buildUnit(u: UnitIn): CopyUnit {
   const pickedIn = (g: Record<string, any>) => !picks || tree.ads.some((a) => str(a.adgroup_id) === str(g.adgroup_id) && picks.has(adIdOf(a)));
   const srcGroups = tree.adgroups.filter((g) => (!want || want.has(str(g.adgroup_id))) && pickedIn(g));
   const aco = srcGroups.filter(isAcoGroup);
-  if (aco.length) acc.warnings.add(`${str(c.campaign_name)} · ${aco.length} ad group Smart Creative/ACO tidak disalin (TikTok membina iklannya sendiri).`);
+  if (aco.length) acc.warnings.add(`${str(c.campaign_name)} · ${aco.length} ad group Smart Creative/ACO tidak disalin (TikTok membina iklannya sendiri) — guna "Salin sebagai Smart+" untuk membinanya semula.`);
   const groups = srcGroups.filter((g) => !isAcoGroup(g));
   if (!groups.length) throw new Error("Tiada ad group yang boleh disalin dalam kempen ini.");
   if (groups.length > COPY_LIMITS.adgroups) throw new Error(`Kempen ini ada ${groups.length} ad group — maksimum ${COPY_LIMITS.adgroups}.`);

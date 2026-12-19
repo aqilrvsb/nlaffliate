@@ -179,6 +179,20 @@ const NO_ID = "TikTok menerima permintaan tetapi tidak memulangkan ID — klik C
 /** The legacy (non-Smart+) create endpoints TikTok retires for Manual Sales / App / Lead. */
 const LEGACY_CREATE_RX = /^\/(campaign|adgroup|ad|ad\/aco)\/create\/$/;
 
+/** The source account's name for a copy step's log (its ID when the name isn't known). */
+const srcAcc = (src: { advertiser_id: string; name: string } | undefined, adv: string) => (src && src.advertiser_id === adv && src.name ? src.name : adv);
+/** What a copied ad group's request sets for bid / gender / age — logged so the brand can see the overrides that were applied. */
+function copyAgAfter(b: Record<string, any>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const bid = b.roas_bid ?? b.conversion_bid_price ?? b.bid_price;
+  if (bid != null) out.bid = bid;
+  const ts = (b.targeting_spec ?? {}) as Record<string, any>;
+  const gender = b.gender ?? ts.gender;
+  if (gender) out.gender = gender;
+  const age = b.age_groups ?? ts.age_groups ?? ts.spc_audience_age;
+  if (age && (!Array.isArray(age) || age.length)) out.age = age;
+  return out;
+}
 async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, p: Extract<Payload, { kind: "ads_copy" }>, ch0: CopyChain | null): Promise<ItemOut> {
   const cfg = obj<AdsCopyConfig | null>(job.config);
   if (!cfg?.ads_copy) throw new Error("Tugasan ini bukan Salin Iklan.");
@@ -207,7 +221,7 @@ async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, 
       return r;
     }
     const s = await assetStepRequest(bid, a, live);
-    const after = { asset: s.name, kind: a.kind, from_advertiser: a.src_adv };
+    const after = { asset: s.name, kind: a.kind, from_advertiser: srcAcc(cfg.source, a.src_adv) };
     const r = await runWrite({
       bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: "asset", objectId: "new", objectName: s.name,
       action: "upload", before: {}, after, warnings: [], path: s.path, body: s.body,
@@ -222,7 +236,7 @@ async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, 
     const c = (cfg.ctas ?? [])[p.cta ?? -1];
     if (!c) throw new Error("CTA dinamik ini tiada lagi dalam tugasan — mulakan semula dari Salin Iklan.");
     const s = await ctaStepRequest(bid, c, live);
-    const after = { cta_portfolio: c.src, from_advertiser: c.src_adv };
+    const after = { cta_portfolio: c.src, from_advertiser: srcAcc(cfg.source, c.src_adv) };
     const r = await runWrite({
       bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: "cta", objectId: "new", objectName: s.name,
       action: "create", before: {}, after, warnings: [], path: s.path, body: s.body,
@@ -997,21 +1011,21 @@ export async function createAdsCopyJob(bid: number, actor: Actor, plan: AdsCopyP
       items.push({
         advertiser_id: adv, object_type: ident ? "identity" : "asset", object_id: null, object_name: a.name, action: ident ? "create" : "upload",
         payload: { kind: "ads_copy", step: copyAssetStep(a), asset: i },
-        before: {}, after: ident ? { identity: a.name, from_advertiser: a.src_adv } : { asset: a.name, kind: a.kind, from_advertiser: a.src_adv },
+        before: {}, after: ident ? { identity: a.name, from_advertiser: srcAcc(plan.source, a.src_adv) } : { asset: a.name, kind: a.kind, from_advertiser: srcAcc(plan.source, a.src_adv) },
       });
     });
     plan.ctas.forEach((c, i) => {
       if (c.adv !== adv) return;
       items.push({
         advertiser_id: adv, object_type: "cta", object_id: null, object_name: `Dynamic CTA ${c.src}`, action: "create",
-        payload: { kind: "ads_copy", step: `ctacopy:${c.src}`, cta: i }, before: {}, after: { cta_portfolio: c.src, from_advertiser: c.src_adv },
+        payload: { kind: "ads_copy", step: `ctacopy:${c.src}`, cta: i }, before: {}, after: { cta_portfolio: c.src, from_advertiser: srcAcc(plan.source, c.src_adv) },
       });
     });
     for (const u of plan.units.filter((x) => x.adv === adv))
       for (const s of u.steps) {
         const b = s.body as Record<string, any>;
         const after = s.kind === "campaign" ? { campaign_name: b.campaign_name, objective_type: b.objective_type, budget: b.budget ?? null, operation_status: "DISABLE" }
-          : s.kind === "adgroup" ? { adgroup_name: b.adgroup_name, budget: b.budget ?? null, optimization_goal: b.optimization_goal ?? null, operation_status: b.operation_status }
+          : s.kind === "adgroup" ? { adgroup_name: b.adgroup_name, budget: b.budget ?? null, optimization_goal: b.optimization_goal ?? null, ...copyAgAfter(b), operation_status: b.operation_status }
           : s.kind === "ads" ? { ads: s.ads ?? 1 }
           : { operation_status: b.operation_status };
         items.push({

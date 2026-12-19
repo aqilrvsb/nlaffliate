@@ -463,7 +463,9 @@ const FIELD: Record<string, string> = {
   ad_name: "Nama iklan", ad_text: "Teks iklan", call_to_action: "Butang tindakan (CTA)", landing_page_url: "Laman destinasi",
   account: "Akaun iklan", advertiser: "Akaun iklan", member: "Ahli", advertiser_role: "Peranan", pixel_code: "Kod Pixel",
   asset: "Aset", identity: "Identiti", from_advertiser: "Dari akaun iklan", pixel: "Pixel", business_center: "Business Center", audiences: "Audiens",
+  bid: "Bida", gender: "Jantina", age: "Umur", optimization_goal: "Matlamat pengoptimuman", objective_type: "Objektif", ads: "Iklan", cta_portfolio: "Set CTA dinamik",
 };
+const AGE_TXT: Record<string, string> = { OVER_EIGHTEEN: "18+", OVER_TWENTY_FIVE: "25+", AGE_55_100: "55+" };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
 const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode", "relation_status"]);
 const CREATIVE_STATUS: Record<string, string> = {
@@ -488,6 +490,8 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "end_local") return v === "SCHEDULE_FROM_NOW" ? t("Berterusan") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
   if (k === "start") return v === "NOW" ? t("Serta-merta") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
   if (k === "type") return v === "LIVE" ? "LIVE" : "Product";
+  if (k === "gender") return v === "GENDER_MALE" ? t("Lelaki") : v === "GENDER_FEMALE" ? t("Wanita") : t("Semua jantina");
+  if (k === "age") return (Array.isArray(v) ? v : [v]).map((x) => AGE_TXT[String(x)] ?? String(x).replace(/^AGE_(\d+)_(\d+)$/, "$1–$2")).join(", ");
   if (k === "advertiser_role") return v === "ADMIN" ? t("Admin") : v === "OPERATOR" ? t("Operator") : v === "ANALYST" ? t("Penganalisis") : String(v);
   if (k === "products") return v === "ALL" ? t("Semua produk") : Array.isArray(v) ? shortList(v.map(String), t) : String(v);
   if (k === "identities") return Array.isArray(v) ? (v.length ? shortList(v.map((x) => `@${x}`), t) : t("Tiada (gambar produk)")) : String(v);

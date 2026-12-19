@@ -6,6 +6,8 @@
  *   Salin Tersuai  — one campaign → target accounts, name / budget / bid / gender / age / pixel / identity per copy,
  *                    which ads, own schedule
  *   Salin Ad Group — up to 20 ad groups of one campaign → a new or an existing campaign of the same account
+ *   Salin sebagai Smart+ — a legacy Manual Sales / Web / Lead / App campaign (or its Smart Creative ad group) opens as a
+ *                    filled Cipta Iklan Smart+ form (lib/adsToSmart.ts); the user reviews and creates it there
  * The server reads the source, matches it to each target and shows every exact request (lib/adsCopy.ts) before
  * anything is sent; the confirmed copy runs as one task (Log Aktiviti → Tugasan Salin).
  */
@@ -17,7 +19,7 @@ import { ErrorBox, Loading, useJson } from "./kit";
 import { ModeBanner } from "./tabsAds";
 import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 import { JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
-import { Card, Field } from "./adsCreatePage";
+import { Card, Field, RECREATE_KEY, type Recreate } from "./adsCreatePage";
 import { ReqGroup, Stepper, type Req } from "./adsBatchCreate";
 import { LabelQuickPick, useAdsLabels } from "./adsLabelPick";
 import { toast } from "@/lib/swal";
@@ -81,6 +83,8 @@ const OBJ: Record<string, string> = {
   LEAD_GENERATION: "Penjanaan prospek", WEB_CONVERSIONS: "Penukaran laman web", PRODUCT_SALES: "Jualan produk",
 };
 const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
+/** Manual objectives TikTok stops creating on 1 Jan 2027 that Smart+ (Cipta Iklan) can make instead. */
+const TO_SMART = new Set(["WEB_CONVERSIONS", "LEAD_GENERATION", "APP_PROMOTION"]);
 const ID_CHIP: Record<IdStatus, [string, string]> = {
   same: ["Akaun sama", "bg-slate-100 text-slate-700"],
   matched: ["Dipadankan", "bg-emerald-100 text-emerald-800"],
@@ -150,6 +154,8 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const [pageMap, setPageMap] = useState<IdMap>({});
   /** Salin Tersuai: the ticked ads (null = every ad that can be copied). */
   const [adSel, setAdSel] = useState<string[] | null>(null);
+  /** "Salin sebagai Smart+" being read: `${campaign}:${adgroup}`. */
+  const [smartBusy, setSmartBusy] = useState("");
   const [pre, setPre] = useState<{ adv: string; ids: string[] } | null>(null);
   const labelsRes = useAdsLabels();
 
@@ -348,6 +354,32 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     try { setDone(await post<Done>({ step: "commit", ...body(pv.base_rid) })); } catch (e: any) { setErr(tx(String(e?.message || e))); }
     setBusy(false);
   }
+  /** A legacy Manual campaign (or one of its ad groups) → Cipta Iklan, filled as Smart+ (nothing is sent from here). */
+  async function copyAsSmart(cid: string, gid = "") {
+    if (!src || smartBusy) return;
+    setSmartBusy(`${cid}:${gid}`);
+    try {
+      const r = await fetch(`${API}?part=smart&advertiser_id=${encodeURIComponent(src)}&campaign_id=${encodeURIComponent(cid)}${gid ? `&adgroup_id=${encodeURIComponent(gid)}` : ""}`, { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+      const out: Recreate = {
+        job: 0, adv: src, batch: false, value: j.value, accounts: null, distribute: false, keep: true,
+        smart: { name: String(j.source?.name ?? ""), adgroup: String(j.source?.adgroup ?? ""), notes: Array.isArray(j.notes) ? j.notes : [] },
+      };
+      sessionStorage.setItem(RECREATE_KEY, JSON.stringify(out));
+      goTab("ads-create");
+    } catch (e: any) {
+      toast(tx(String(e?.message || e)), "error");
+    } finally {
+      setSmartBusy("");
+    }
+  }
+  const smartBtn = (cid: string, gid = "", label = t("Salin sebagai Smart+")) => (
+    <button type="button" className="btn-ghost !px-2 !py-0.5 text-[11px]" disabled={!!smartBusy}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); copyAsSmart(cid, gid); }}>
+      {smartBusy === `${cid}:${gid}` ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Sparkles className="h-3 w-3" aria-hidden="true" />}{label}
+    </button>
+  );
   function again() {
     setDone(null); setPv(null); setStage("form"); setPicked([]); setGroups([]); setPer({}); setIdMap({}); setPageMap({}); setAdSel(null); setN((x) => x + 1);
   }
@@ -355,6 +387,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   /* ── Done ── */
   if (done) {
     const names = new Map((pv?.copies ?? []).map((c) => [c.copy, `${c.advertiser_name} · ${c.name}`]));
+    const accName = new Map([...(pv?.assets ?? []), ...(pv?.ctas ?? []), ...(pv?.copies ?? [])].map((x) => [x.advertiser_id, x.advertiser_name]));
     const groupsOut = new Map<string, Item[]>();
     for (const i of done.items) {
       const k = i.copy != null ? `c${i.copy}` : `a${i.advertiser_id}`;
@@ -369,7 +402,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
             const bad = items.filter((i) => i.status === "failed").length;
             const skip = items.filter((i) => i.status === "skipped").length;
             const run = items.some((i) => i.status === "pending" || i.status === "processing");
-            const title = k.startsWith("c") ? names.get(Number(k.slice(1))) ?? items[0].object_name ?? "" : t("Salin video/imej/CTA ke {a}", { a: items[0].advertiser_id });
+            const title = k.startsWith("c") ? names.get(Number(k.slice(1))) ?? items[0].object_name ?? "" : t("Salin video/imej/identiti/CTA ke {a}", { a: accName.get(items[0].advertiser_id) || items[0].advertiser_id });
             return (
               <div key={k} className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs">
                 {bad ? <XCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden="true" /> : run ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-fg" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />}
@@ -409,7 +442,14 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">
             <XCircle className="h-4 w-4" aria-hidden="true" /><span className="flex-1 [overflow-wrap:anywhere]">{pvErr}</span>
             {pvSunset
-              ? <button type="button" className="btn !py-1 text-xs" onClick={() => goTab("ads-create")}>{t("Buka Cipta Iklan")}</button>
+              ? (() => {
+                  const legacy = picked.map((id) => byId.get(id)).find((c) => c && c.ctype === "MANUAL" && TO_SMART.has(c.objective));
+                  return legacy
+                    ? <button type="button" className="btn !py-1 text-xs" disabled={!!smartBusy} onClick={() => copyAsSmart(legacy.campaign_id)}>
+                        {smartBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}{t("Salin sebagai Smart+")}
+                      </button>
+                    : <button type="button" className="btn !py-1 text-xs" onClick={() => goTab("ads-create")}>{t("Buka Cipta Iklan")}</button>;
+                })()
               : <button type="button" className="btn-ghost !py-1 text-xs" onClick={preview}>{t("Semak semula")}</button>}
           </div>
         )}
@@ -677,6 +717,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                                 {c.ctype === "SMART" ? <Sparkles className="h-3 w-3" aria-hidden="true" /> : <Layers className="h-3 w-3" aria-hidden="true" />}{c.ctype === "SMART" ? "Smart+" : "Manual"}
                               </span>
                               <span className={`chip ${c.status === "ENABLE" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{c.status === "ENABLE" ? t("Aktif") : t("Dijeda")}</span>
+                              {c.ctype === "MANUAL" && TO_SMART.has(c.objective) && smartBtn(c.campaign_id)}
                             </span>
                           </label>
                         </li>
@@ -709,6 +750,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                           {g.aco ? ` · ${t("Smart Creative — tidak boleh disalin")}` : g.ads === 0 ? ` · ${t("tiada iklan")}` : ""}
                         </span>
                       </span>
+                      {g.aco && one.ctype === "MANUAL" && TO_SMART.has(one.objective) && smartBtn(one.campaign_id, g.adgroup_id, t("Bina semula sebagai Smart+"))}
                     </label>
                   </li>
                 );
@@ -782,6 +824,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                       <span className="shrink-0 text-muted-fg">
                         {g.aco ? t("Smart Creative — tidak boleh disalin") : !ids.length ? t("tiada iklan") : bidText(g.bid)}
                       </span>
+                      {g.aco && one.ctype === "MANUAL" && TO_SMART.has(one.objective) && smartBtn(one.campaign_id, g.adgroup_id, t("Bina semula sebagai Smart+"))}
                     </label>
                     {!g.aco && (
                       <ul>
@@ -877,7 +920,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
       )}
 
       {src && mode === "custom" && (
-        <Card title={num(t("Jadual"))}>
+        <Card title={num(t("Jadual kempen"))}>
           <div className="flex flex-wrap gap-4 text-xs text-ink">
             <label className="flex items-center gap-2"><input type="radio" name="copy-sched" checked={sched === "source"} onChange={() => setSched("source")} />{t("Guna jadual sumber")}</label>
             <label className="flex items-center gap-2"><input type="radio" name="copy-sched" checked={sched === "custom"} onChange={() => setSched("custom")} />{t("Jadual tersuai")}</label>

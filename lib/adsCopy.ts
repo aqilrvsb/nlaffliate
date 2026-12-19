@@ -11,6 +11,7 @@ import { wizardContext, type WizContext } from "@/lib/adsWizard";
 import { NAME_MAX } from "@/lib/adsWizardSpec";
 import { SUNSET_COPY_MSG, SUNSET_SKIP_MSG, isSunsetCampaign, manualSunset } from "@/lib/adsSunset";
 import { knownCopies, libraryTargets, type BatchAsset } from "@/lib/adsBatchCreate";
+import { sparkPosts } from "@/lib/adsSpark";
 
 /**
  * IKLAN → Ads → Salin Iklan (key ads-copy): copy TTAM campaigns (Manual or Smart+) within or across ad accounts.
@@ -742,6 +743,50 @@ function smartAd(m: Mapper, acc: Acc, a: Record<string, any>, ph: string, u: Uni
 
 const RID_STRIDE = 2000;
 
+/** TikTok's advertiser status while it is still reviewing the account (anything else not ENABLE = blocked / refused). */
+const ACC_REVIEW = /PENDING|WAIT|UNAUDIT|AUDIT/;
+const ACC_REVIEW_MSG = "Akaun iklan ini masih dalam semakan TikTok — salinan ke akaun ini akan gagal sehingga diluluskan.";
+const ACC_OFF_MSG = "Akaun iklan ini tidak aktif di TikTok (disekat atau ditolak) — salinan ke akaun ini akan gagal.";
+const SPARK_LOOKUPS = 12;
+
+/**
+ * Before sending (WP-19), live accounts only: target accounts TikTok has not approved (or has blocked), and Spark
+ * posts whose authorization in a target account has ended. Shown as warnings with the account name; reads only,
+ * at most SPARK_LOOKUPS post lookups. A read that fails is skipped (the copy itself then reports TikTok's reason).
+ */
+async function preSendChecks(bid: number, advs: { id: string; name: string }[], sparkIds: string[]): Promise<string[]> {
+  const out: string[] = [];
+  let tok: string;
+  try { tok = await liveToken(bid); } catch { return out; }
+  try {
+    const d = await withTtContext(bid, "ui", 15_000, () =>
+      ttFetch("/advertiser/info/", { token: tok, query: { advertiser_ids: advs.map((a) => a.id), fields: ["advertiser_id", "status"] } }));
+    for (const x of Array.isArray(d?.list) ? d.list : []) {
+      const st = str(x?.status);
+      if (!st || st === "STATUS_ENABLE") continue;
+      const name = advs.find((a) => a.id === str(x?.advertiser_id))?.name ?? str(x?.advertiser_id);
+      out.push(`${name} · ${ACC_REVIEW.test(st) ? ACC_REVIEW_MSG : ACC_OFF_MSG}`);
+    }
+  } catch { /* reported by the copy */ }
+  let left = SPARK_LOOKUPS;
+  for (const a of advs) {
+    for (const id of sparkIds) {
+      if (left-- <= 0) return out;
+      try {
+        const post = (await sparkPosts(bid, a.id, id, 1)).posts.find((p) => p.item_id === id);
+        if (!post?.auth_end) continue; // not authorized there: the identity check already says so
+        const s = post.auth_end;
+        const end = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? `${s.replace(" ", "T")}Z` : s);
+        if (Number.isFinite(end) && end < Date.now()) {
+          const dmy = new Date(end + 8 * 3600_000).toISOString().slice(0, 10).split("-").reverse().join("/");
+          out.push(`${a.name} · Kebenaran Spark siaran ${id} tamat pada ${dmy} — minta kod kebenaran baharu daripada pemilik video (Aset → Spark Ads).`);
+        }
+      } catch { /* skipped */ }
+    }
+  }
+  return out;
+}
+
 export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
   const mode: CopyMode = raw?.mode === "custom" || raw?.mode === "adgroup" ? raw.mode : "quick";
   const srcAdv = String(raw?.source_advertiser_id ?? "");
@@ -823,6 +868,16 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
 
   const acc: Acc = { assets: new Map(), ctas: new Map(), warnings: new Set() };
   for (const s of skipped) acc.warnings.add(`${s.name} · ${SUNSET_SKIP_MSG}`);
+  if (!conn.demo) {
+    const spark = new Set<string>();
+    for (const t of trees.values())
+      for (const a of t.ads) {
+        if (a.tiktok_item_id) spark.add(str(a.tiktok_item_id));
+        for (const cr of Array.isArray(a.creative_list) ? a.creative_list : []) if (cr?.creative_info?.tiktok_item_id) spark.add(str(cr.creative_info.tiktok_item_id));
+      }
+    const advs = targets.map((x) => ({ id: x.advertiser_id, name: accOf(x.advertiser_id)!.advertiser_name || x.advertiser_id }));
+    for (const w of await preSendChecks(bid, advs, [...spark])) acc.warnings.add(w);
+  }
   if (sunset && !sunset.passed) acc.warnings.add(`Kempen Manual Jualan/Prospek/Aplikasi: TikTok berhenti menerima salinan mulai 1 Jan 2027 (${sunset.days} hari lagi) — selepas itu cipta semula sebagai Smart+.`);
   const units: CopyUnit[] = [];
   const per: Record<string, PerCopy> = raw?.per_copy && typeof raw.per_copy === "object" ? raw.per_copy : {};

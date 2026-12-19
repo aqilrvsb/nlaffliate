@@ -1,3 +1,4 @@
+import { writeError } from "@/lib/ttErrors";
 import db from "@/lib/db";
 import { runWrite, writeGate, type Actor, type Gate } from "@/lib/adsWrite";
 import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
@@ -172,7 +173,7 @@ export async function runMaterialItem(
     if (r.status === "ok" && id) await recordAssetCopy(bid, actor, job.id, a, id, r.auditId || null);
     const noId = r.status === "ok" && !id;
     const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
-    return { ok, result: { status: r.status, step: p.step, id }, error: ok ? null : noId ? NO_ID : r.message || r.status, auditId: r.auditId, action: "upload", before: {}, after };
+    return { ok, result: { status: r.status, step: p.step, id }, error: ok ? null : noId ? NO_ID : writeError(r), auditId: r.auditId, action: "upload", before: {}, after };
   }
 
   if (p.step.startsWith("idcopy:")) {
@@ -228,7 +229,7 @@ export async function copyIdentity(
   const id = ((r.verified ?? {}) as { id?: string | null }).id ?? null;
   const noId = r.status === "ok" && !id;
   const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
-  return { ok, result: { status: r.status, step, id }, error: ok ? null : noId ? NO_ID : r.message || r.status, auditId: r.auditId, action: "create", before: {}, after };
+  return { ok, result: { status: r.status, step, id }, error: ok ? null : noId ? NO_ID : writeError(r), auditId: r.auditId, action: "create", before: {}, after };
 }
 
 /** The items of a plan, in order: per target account, its identities first (small), then its videos. */

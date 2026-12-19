@@ -236,6 +236,27 @@ export const EN_SERVER: Record<string, string> = {
   "Kempen sumber tidak aktif — Salin & Bina Semula hanya untuk kempen yang sedang berjalan.": "The source campaign is not active — Copy & Rebuild only runs on campaigns that are running.",
   "Maksimum 100 pelan dalam satu batch.": "Maximum 100 plans per batch.",
   "Maksimum 300 produk dalam satu batch.": "Maximum 300 products per batch.",
+  "Akaun iklan ini masih dalam semakan TikTok — salinan ke akaun ini akan gagal sehingga diluluskan.": "This ad account is still under TikTok review — copies to it will fail until it is approved.",
+  "Akaun iklan ini tidak aktif di TikTok (disekat atau ditolak) — salinan ke akaun ini akan gagal.": "This ad account isn't active on TikTok (blocked or rejected) — copies to it will fail.",
+  "Tiada kebenaran pada akaun iklan ini — sambung semula akaun iklan TikTok di tab Sambungan.": "No permission on this ad account — reconnect the TikTok ad account in the Connections tab.",
+  "Terlalu banyak permintaan ke TikTok — cuba semula sebentar lagi.": "Too many requests to TikTok — try again in a moment.",
+  "Sambungan TikTok tamat atau dibatalkan — sambung semula akaun iklan di tab Sambungan.": "The TikTok connection expired or was revoked — reconnect the ad account in the Connections tab.",
+  "Akaun iklan sasaran masih dalam semakan TikTok — tunggu sehingga diluluskan, kemudian cuba semula.": "The target ad account is still under TikTok review — wait until it is approved, then try again.",
+  "Akaun iklan sasaran disekat atau dibekukan oleh TikTok — semak status akaun di TikTok Ads Manager.": "TikTok has blocked or frozen the target ad account — check its status in TikTok Ads Manager.",
+  "Baki akaun iklan tidak mencukupi — tambah dana di TikTok Ads Manager.": "Not enough ad account balance — add funds in TikTok Ads Manager.",
+  "Kebenaran Spark untuk siaran ini tamat tempoh atau dibatalkan — minta kod kebenaran baharu daripada pemilik video (Aset → Spark Ads).": "The Spark authorization for this post has expired or was revoked — ask the video owner for a new authorization code (Assets → Spark Ads).",
+  "Identiti (akaun TikTok) tidak wujud atau tiada kebenaran dalam akaun iklan ini — pilih identiti lain.": "The identity (TikTok account) doesn't exist or has no permission in this ad account — pick another identity.",
+  "Video tidak dijumpai atau masih diproses dalam akaun iklan ini — cuba semula selepas beberapa minit.": "The video wasn't found or is still processing in this ad account — try again in a few minutes.",
+  "Gambar atau kulit video tidak sah untuk akaun iklan ini.": "The image or video cover isn't valid for this ad account.",
+  "Pixel tidak wujud atau tiada kebenaran dalam akaun iklan ini — pilih pixel lain.": "The pixel doesn't exist or has no permission in this ad account — pick another pixel.",
+  "Instant Page atau borang tidak wujud dalam akaun iklan ini — pilih halaman lain.": "The Instant Page or form doesn't exist in this ad account — pick another page.",
+  "Audiens tidak wujud atau tamat dalam akaun iklan ini.": "The audience doesn't exist or has expired in this ad account.",
+  "Bajet di bawah minimum TikTok — naikkan bajet.": "The budget is below TikTok's minimum — raise the budget.",
+  "Bida atau ROAS sasaran di luar julat yang dibenarkan TikTok.": "The bid or target ROAS is outside the range TikTok allows.",
+  "Nama ini sudah digunakan — tukar nama.": "This name is already used — change the name.",
+  "Nama terlalu panjang.": "The name is too long.",
+  "Masa jadual tidak sah (mungkin sudah lepas) — pilih masa baharu.": "The schedule time isn't valid (it may have passed) — pick a new time.",
+  "TikTok tidak lagi menerima tetapan ini untuk jenis kempen ini — cipta semula sebagai Smart+.": "TikTok no longer accepts this setting for this campaign type — recreate it as Smart+.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */
@@ -255,6 +276,8 @@ const ADS_STEP_LABELS: [string, string][] = [
  * request_id …) untouched. First match wins — specific patterns come before generic ones.
  */
 export const EN_SERVER_PATTERNS: [RegExp, string][] = [
+  // Salin Iklan pre-send check (lib/adsCopy.ts preSendChecks) — "<account> · <this>"
+  [/^Kebenaran Spark siaran (\d+) tamat pada ([\d/]+) — minta kod kebenaran baharu daripada pemilik video \(Aset → Spark Ads\)\.$/, "The Spark authorization for post $1 ended on $2 — ask the video owner for a new authorization code (Assets → Spark Ads)."],
   // Salin Iklan (lib/adsCopy.ts) — "<account> · <campaign> · <message>"; each part translates on its own
   [/^Bajet ad group "(.+)" \(([A-Z]{3} [\d.]+)\) melebihi bajet kempen \(([A-Z]{3} [\d.]+)\) — TikTok menghadkan belanja kepada bajet kempen; penghantaran boleh terjejas\.$/, 'Ad group "$1" budget ($2) is above the campaign budget ($3) — TikTok caps spend at the campaign budget; delivery may suffer.'],
   [/^Maksimum (\d+) kempen sekali gus\.$/, "Up to $1 campaigns at once."],

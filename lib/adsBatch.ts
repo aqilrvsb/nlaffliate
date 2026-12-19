@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { writeError } from "@/lib/ttErrors";
 import { runWrite, writeGate, type Actor, type WriteMode } from "@/lib/adsWrite";
 import { campaignInfoRaw, campaignState, planGmvAction, verifyCampaign, type CampaignState, type GmvAction } from "@/lib/adsGmv";
 import { dropCampaignCache } from "@/lib/adsControl";
@@ -192,7 +193,7 @@ async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, 
   const done = (r: Awaited<ReturnType<typeof runWrite>>, id: string | null, extra: Record<string, unknown>, action: string, before: unknown, after: unknown): ItemOut => {
     const noId = r.status === "ok" && !id;
     const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
-    return { ok, result: { status: r.status, step: p.step, id, ...extra }, error: ok ? null : noId ? NO_ID : r.message || r.status, auditId: r.auditId, action, before, after, warnings: [] };
+    return { ok, result: { status: r.status, step: p.step, id, ...extra }, error: ok ? null : noId ? NO_ID : writeError(r), auditId: r.auditId, action, before, after, warnings: [] };
   };
 
   if (isCopyAssetStep(p.step)) {
@@ -241,7 +242,7 @@ async function runCopyItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, 
     });
     if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);
     const ok = r.status === "ok" || r.status === "dry_run";
-    return { ok, result: { status: r.status, step: p.step, id: cid }, error: ok ? null : r.message || r.status, auditId: r.auditId, action, before, after, warnings: [] };
+    return { ok, result: { status: r.status, step: p.step, id: cid }, error: ok ? null : writeError(r), auditId: r.auditId, action, before, after, warnings: [] };
   }
 
   const body = swapCopyIds(p.body, ch, live) as Record<string, unknown>;
@@ -307,7 +308,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
       const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
       return {
         ok, result: { status: r.status, step: p.step, id: v.id ?? null, name },
-        error: ok ? null : noId ? "TikTok menerima permintaan tetapi tidak memulangkan ID — klik Cuba semula untuk menyemak semula." : r.message || r.status,
+        error: ok ? null : noId ? "TikTok menerima permintaan tetapi tidak memulangkan ID — klik Cuba semula untuk menyemak semula." : writeError(r),
         auditId: r.auditId, action: "create", before: {}, after, warnings: p.step === "campaign" ? plan.warnings : [],
       };
     }
@@ -338,7 +339,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
         const ok = r.status === "ok" || r.status === "dry_run";
         return {
           ok, result: { status: r.status, step: p.step, id: a.kind === "pixel" ? a.src : null, name: a.name },
-          error: ok ? null : r.message || r.status, auditId: r.auditId, action: m.action, before: {}, after: m.after, warnings: [],
+          error: ok ? null : writeError(r), auditId: r.auditId, action: m.action, before: {}, after: m.after, warnings: [],
         };
       }
       const s = await assetStepRequest(bid, a, live);
@@ -354,7 +355,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
       const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
       return {
         ok, result: { status: r.status, step: p.step, id: v.id ?? null, name: s.name },
-        error: ok ? null : noId ? "TikTok menerima muat naik tetapi tidak memulangkan ID — klik Cuba semula." : r.message || r.status,
+        error: ok ? null : noId ? "TikTok menerima muat naik tetapi tidak memulangkan ID — klik Cuba semula." : writeError(r),
         auditId: r.auditId, action: "upload", before: {}, after, warnings: [],
       };
     }
@@ -376,7 +377,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
         });
         if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);
         const ok = r.status === "ok" || r.status === "dry_run";
-        return { ok, result: { status: r.status, step: p.step, id: ids.campaign_id }, error: ok ? null : r.message || r.status, auditId: r.auditId,
+        return { ok, result: { status: r.status, step: p.step, id: ids.campaign_id }, error: ok ? null : writeError(r), auditId: r.auditId,
           action: "delete", before: { operation_status: "DISABLE" }, after: { operation_status: "DELETE" }, warnings };
       }
       if (!ids.rehearsal && p.step === "adgroup" && !ids.campaign_id) throw new Error("TikTok tidak memulangkan ID kempen baharu — rantai dihentikan.");
@@ -402,7 +403,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
       const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
       return {
         ok, result: { status: r.status, step: p.step, id: v.id ?? null, name: s.name },
-        error: ok ? null : noId ? "TikTok menerima permintaan tetapi tidak memulangkan ID — klik Cuba semula untuk menyemak semula." : r.message || r.status,
+        error: ok ? null : noId ? "TikTok menerima permintaan tetapi tidak memulangkan ID — klik Cuba semula untuk menyemak semula." : writeError(r),
         auditId: r.auditId, action, before: {}, after, warnings,
       };
     }
@@ -423,7 +424,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
       });
       if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);
       const ok = r.status === "ok" || r.status === "dry_run";
-      return { ok, result: { status: r.status, verified: r.verified }, error: ok ? null : r.message || r.status, auditId: r.auditId,
+      return { ok, result: { status: r.status, verified: r.verified }, error: ok ? null : writeError(r), auditId: r.auditId,
         action, before: plan.before, after: plan.after, warnings: plan.warnings };
     }
     if (p.kind === "gmv_action" || p.kind === "gmv_bulk") {
@@ -444,7 +445,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
       });
       if (r.status === "ok") await dropCampaignCache(bid, it.advertiser_id);
       const ok = r.status === "ok" || r.status === "dry_run";
-      return { ok, result: { status: r.status, verified: r.verified }, error: ok ? null : r.message || r.status, auditId: r.auditId,
+      return { ok, result: { status: r.status, verified: r.verified }, error: ok ? null : writeError(r), auditId: r.auditId,
         action, before: plan.before, after: plan.after, warnings: plan.warnings };
     }
     const plan = await planCreate(bid, p.value, { ...(p.copyOf ? { copyOf: p.copyOf } : {}), lateStartOk: p.step === "batch_plan" });
@@ -456,7 +457,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
     if (r.status === "ok") await dropCampaignCache(bid, it.advertiser_id);
     const ok = r.status === "ok" || r.status === "dry_run";
     const v = (r.verified ?? {}) as { campaign_id?: string };
-    return { ok, result: { status: r.status, campaign_id: v.campaign_id ?? null, campaign_name: plan.objectName }, error: ok ? null : r.message || r.status,
+    return { ok, result: { status: r.status, campaign_id: v.campaign_id ?? null, campaign_name: plan.objectName }, error: ok ? null : writeError(r),
       auditId: r.auditId, before: plan.before, after: plan.after, warnings: plan.warnings };
   } catch (e: any) {
     return { ok: false, result: null, error: String(e?.message || e), auditId: null };

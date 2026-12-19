@@ -44,7 +44,10 @@ type Link = { advertiser_id: string; advertiser_name: string; store_id: string; 
 type Camp = { campaign_id: string; campaign_name: string | null; operation_status: string | null; promotion_type: string; bid_type: string | null; roas_bid: number | null; last_day: string };
 type Snap = { metric: string; label: string; op: string; threshold: number | string; actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null; cond?: Cond };
 type DryRow = { id: string; name: string; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null; where?: string | null };
-type DryResp = { rows: DryRow[]; error: string | null; warnings?: string[]; demo: boolean; tz: string | null; today: string | null };
+type DryResp = {
+  rows: DryRow[]; error: string | null; warnings?: string[]; demo: boolean; tz: string | null; today: string | null;
+  data_at?: string | null; data_stale?: boolean;
+};
 
 const API = "/api/brand/ads/rules";
 async function post<T = any>(body: unknown): Promise<T> {
@@ -728,6 +731,16 @@ function SnapLine({ s }: { s: Snap }) {
   );
 }
 
+/** Numbers that could not be refreshed (TikTok rate limit, sync behind): shown so a "Tidak" is not read as a normal result. */
+function StaleChip() {
+  const t = useT();
+  return (
+    <span className="chip ml-1 bg-amber-100 text-amber-900" title={t("Data tidak dapat dikemas kini tepat pada masanya — keputusan semakan ini guna data yang lebih lama.")}>
+      {t("Data lama")}
+    </span>
+  );
+}
+
 function DryTable({ d }: { d: DryResp }) {
   const t = useT();
   if (d.error) return <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">{d.error}</p>;
@@ -741,7 +754,11 @@ function DryTable({ d }: { d: DryResp }) {
       ))}
       <p className="text-sm text-ink">
         {t("{w} daripada {n} sasaran akan dicetuskan sekarang.", { w: would, n: d.rows.length })}{" "}
-        <span className="text-xs text-muted-fg">{t("Hari akaun: {d} ({z})", { d: d.today ?? "—", z: d.tz ?? "—" })}{d.demo ? ` · ${t("Data demo")}` : ""}</span>
+        <span className="text-xs text-muted-fg">
+          {t("Hari akaun: {d} ({z})", { d: d.today ?? "—", z: d.tz ?? "—" })}{d.demo ? ` · ${t("Data demo")}` : ""}
+          {d.data_at !== undefined && ` · ${t("Data pada {t}", { t: myt(d.data_at) })}`}
+        </span>
+        {d.data_stale && <StaleChip />}
       </p>
       <div className="overflow-x-auto rounded-xl border border-line">
         <table className="w-full min-w-[640px] text-sm">
@@ -1033,7 +1050,7 @@ function ScenarioPicker({ onBack, onPick }: { onBack: () => void; onPick: (r: Ru
 function sanitizeBranch(b: Branch, scope: RuleScope, type: RuleType): Branch {
   const ms = new Set(metricsFor(scope, type).map((m) => m.key));
   const acts = new Set(actionsFor(scope, type));
-  const g = (x: Group): Group => ({ logic: x.logic, items: x.items.map((i) => (isGroup(i) ? g(i) : i)).filter((i) => (isGroup(i) ? i.items.length : ms.has(i.metric) && (i.gran !== "hourly" || hourlyOk(scope, type)))) });
+  const g = (x: Group): Group => ({ logic: x.logic, items: x.items.map((i) => (isGroup(i) ? g(i) : i)).filter((i) => (isGroup(i) ? i.items.length : ms.has(i.metric) && (i.gran !== "hourly" || hourlyOk(scope, type, i.metric)))) });
   const actions = b.actions.filter((a) => acts.has(a.code));
   return { ...b, conditions: g(b.conditions), actions: actions.length ? actions : [{ code: actionsFor(scope, type)[0] }] };
 }
@@ -1177,13 +1194,17 @@ function CondEditor({ c, scope, type, metrics, onChange, onDelete }: {
 }) {
   const t = useT();
   const m = METRIC[c.metric] ?? metrics[0];
-  const hourly = hourlyOk(scope, type) && m.windowed;
+  const hourly = m.windowed && hourlyOk(scope, type, m.key);
+  const noHourWhy = scope === "creative"
+    ? t("TikTok tidak memberi data ikut jam bagi setiap video — Kreatif guna data harian sahaja.")
+    : t("Metrik ini tiada data ikut jam daripada TikTok — guna Harian.");
   const groups = [...new Set(metrics.map((x) => x.group))];
   const pctSuffix = c.compare !== "value" || m.kind === "pct";
   const pickMetric = (key: string) => {
     const nm = METRIC[key];
     const base: Cond = { ...c, metric: key };
     if (!nm.windowed) { base.compare = "value"; base.gran = "daily"; base.window = "today"; }
+    if (base.gran === "hourly" && !hourlyOk(scope, type, key)) { base.gran = "daily"; base.hours = null; }
     if (nm.kind === "name") { base.op = "like"; base.value = ""; }
     else if (nm.kind === "id") { base.op = "in"; base.value = ""; }
     else if (nm.kind === "enum") { base.op = "enum_equal"; base.value = nm.enum![0].value; }
@@ -1201,17 +1222,21 @@ function CondEditor({ c, scope, type, metrics, onChange, onDelete }: {
       </select>
       {m.tip && !m.unavailable && <InfoTip label={t("Maksud {h}", { h: t(m.label) })} text={t(m.tip)} />}
       {m.unavailable && <InfoTip label={t("Belum tersedia")} text={t(m.tip ?? UNAVAILABLE_TIP)} />}
-      {m.windowed && hourly && (
-        <select className={`${smallField} !w-auto`} value={c.gran} aria-label={t("Butiran masa")}
-          onChange={(e) => onChange({ ...c, gran: e.target.value as Cond["gran"], compare: "value", hours: e.target.value === "hourly" ? c.hours ?? 3 : null })}>
-          <option value="daily">{t("Harian")}</option>
-          <option value="hourly">{t("Ikut jam")}</option>
-        </select>
+      {m.windowed && (
+        <span className="inline-flex items-center gap-1">
+          <select className={`${smallField} !w-auto`} value={hourly ? c.gran : "daily"} aria-label={t("Butiran masa")}
+            onChange={(e) => onChange({ ...c, gran: e.target.value as Cond["gran"], compare: "value", hours: e.target.value === "hourly" ? c.hours ?? 3 : null })}>
+            <option value="daily">{t("Harian")}</option>
+            <option value="hourly" disabled={!hourly}>{hourly ? t("Ikut jam") : t("Ikut jam (tiada)")}</option>
+          </select>
+          {!hourly && <InfoTip label={t("Kenapa tiada Ikut jam?")} text={noHourWhy} />}
+        </span>
       )}
-      {m.windowed && c.gran === "hourly" && (
+      {m.windowed && hourly && c.gran === "hourly" && (
         <label className="flex items-center gap-1 text-xs">
           <input className={`${smallField} !w-14`} inputMode="numeric" value={c.hours ?? 3} aria-label={t("Jam")}
             onChange={(e) => onChange({ ...c, hours: Math.max(1, Math.min(24, Number(e.target.value.replace(/\D/g, "")) || 1)) })} />{t("jam lepas")}
+          {(c.hours ?? 3) === 1 && <span className="text-[11px] text-amber-700">{t("Jam semasa belum lengkap — data TikTok ikut jam lewat beberapa minit.")}</span>}
         </label>
       )}
       {m.windowed && c.gran === "daily" && (
@@ -1363,6 +1388,7 @@ type Exec = {
   object_name: string | null; branch_idx: number | null; action_code: string; action_value: any; conditions: Snap[] | null; before: any; after: any;
   warnings: string[] | null; result: string; reason: string | null; error: string | null; mode: string | null; executed_at: string;
   decided_name: string | null; decided_at: string | null; audit_id: number | null; proposal_id: number | null;
+  data_at?: string | null; data_stale?: boolean;
 };
 type ExecResp = { rows: Exec[]; total: number; page: number; rules: { id: number; name: string }[] };
 type Preview = { id: number; campaign_id: string; name: string; action: string; before: any; after: any; warnings: string[]; error: string | null; requests?: { path: string; body: unknown }[] };
@@ -1534,7 +1560,11 @@ export function RuleExecPanel({ reloadKey = 0 }: { reloadKey?: number }) {
                     <td className="max-w-[200px] px-3 py-3"><span className="pv block truncate">{r.object_name || r.object_id}</span><span className="text-xs text-muted-fg">{r.object_id}</span></td>
                     <td className="px-3 py-3 text-xs">{t(ACTION_LABEL[r.action_code] ?? r.action_code)}{r.mode === "dry_run" && <span className="chip ml-1 bg-amber-100 text-amber-900">{t("Ujian")}</span>}</td>
                     <td className="px-3 py-3"><ResultChip r={r.result} /></td>
-                    <td className="px-3 py-3 text-xs tabular-nums">{myt(r.executed_at)}</td>
+                    <td className="px-3 py-3 text-xs tabular-nums">
+                      {myt(r.executed_at)}
+                      {r.data_at && <span className="block text-[11px] text-muted-fg">{t("Data {t}", { t: myt(r.data_at).slice(-5) })}</span>}
+                      {r.data_stale && <StaleChip />}
+                    </td>
                     <td className="px-3 py-3"><button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={() => setOpen(r)}>{t("Lihat")}</button></td>
                   </tr>
                 ))}
@@ -1623,6 +1653,7 @@ function ExecDrawer({ e, onClose }: { e: Exec; onClose: () => void }) {
             {row("Tindakan", t(ACTION_LABEL[e.action_code] ?? e.action_code))}
             {e.branch_idx != null && row("Cabang", e.branch_idx + 1)}
             {row("Mod", e.mode === "dry_run" ? t("Ujian (dry run) — tiada perubahan dihantar ke TikTok") : e.mode === "live" ? t("Sebenar") : e.mode ?? "—")}
+            {e.data_at !== undefined && row("Data pada", <>{myt(e.data_at)}{e.data_stale && <StaleChip />}</>)}
             {e.decided_name && row("Diputuskan oleh", <>{e.decided_name} · {myt(e.decided_at)}</>)}
             {e.audit_id && row("ID audit", `#${e.audit_id}`)}
           </div>

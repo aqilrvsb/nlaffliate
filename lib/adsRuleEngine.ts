@@ -6,12 +6,13 @@ import { brandLinks, dropCampaignCache } from "@/lib/adsControl";
 import { copyProtectedUntil, createCopyJob, planCopy } from "@/lib/adsBatch";
 import { localParts, validTz } from "@/lib/roiProtection";
 import { decryptToken, encryptToken } from "@/lib/tiktokAds";
+import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
 import {
   METRIC, WINDOWS, COMPARES, condText, condsOf, isGroup, ruleSummary, ACTION_LABEL, pairReady, targetPairs,
   type Action, type Branch, type Cond, type DayRange, type Group, type RuleInput, type RuleScope,
 } from "@/lib/adsRules";
 import {
-  campaignAttrs, dataContext, hourly, loadObjects, neededMetrics, perf, productCard, widestDays, zeroVals,
+  campaignAttrs, dataAt, dataContext, hourly, loadObjects, neededMetrics, perf, productCard, widestDays, zeroVals,
   type DataCtx, type Obj, type Vals,
 } from "@/lib/adsRuleData";
 
@@ -177,7 +178,8 @@ async function windowValue(ctx: DataCtx, o: Obj, metric: string, w: { gran: "dai
     const all = (await perf(ctx, w.range)).get(o.id)?.cost ?? 0;
     return all > 0 ? ((pc.cost ?? 0) / all) * 100 : null;
   }
-  const vals: Vals = (w.gran === "hourly" ? (await hourly(ctx, w.hours ?? 3)).get(o.id) : (await perf(ctx, w.range)).get(o.id)) ?? zeroVals();
+  const hm = w.gran === "hourly" ? await hourly(ctx, w.hours ?? 3) : null;
+  const vals: Vals = (hm ? hm.get(o.id) ?? hm.get("*") : (await perf(ctx, w.range)).get(o.id)) ?? zeroVals();
   if (metric === "target_roi_achievement") {
     const tg = Number(o.attrs.roas_bid);
     return tg > 0 && vals.roi != null ? (vals.roi / tg) * 100 : null;
@@ -326,6 +328,60 @@ async function ruleUnits(r: RuleRow): Promise<{ units: Unit[]; errors: string[] 
   return { units, errors: [...errors] };
 }
 
+/** The widest "last N hours" the rule uses (conditions and Top N), 0 = none. */
+function ruleHours(r: RuleInput): number {
+  let h = 0;
+  for (const b of r.branches) {
+    if (!r.unconditional) for (const c of condsOf(b.conditions)) if (c.gran === "hourly") h = Math.max(h, c.hours ?? 3);
+    if (b.top_n?.gran === "hourly") h = Math.max(h, b.top_n.hours ?? 3);
+  }
+  return h;
+}
+
+/** Numbers older than this (no refresh, sync behind) are flagged "data lama" in the dry run and the log. */
+const STALE_MIN = 30;
+
+/**
+ * Real brands: re-read today's product / creative numbers and the Product hours of the rule's campaigns
+ * when older than 8 min (lib/tiktokSync.ts freshenForRule, single flight per campaign). One call per
+ * (ad account, store). Returns true when any part could not be refreshed (rate limit, no time left).
+ */
+async function freshenUnits(r: RuleRow, units: Unit[], budgetMs: number): Promise<boolean> {
+  if (budgetMs < 2000) return false;
+  const hours = ruleHours(r);
+  const type = r.rule_type === "gmv_max_live" ? "LIVE" : "PRODUCT";
+  const level = hours && (r.scope === "product" || (r.scope === "campaign" && type === "PRODUCT")) ? (r.scope === "product" ? "product" : "campaign") : null;
+  if (r.scope !== "product" && r.scope !== "creative" && !level) return false;
+  const groups = new Map<string, Unit[]>();
+  for (const u of units) groups.set(`${u.adv}|${u.store}`, [...(groups.get(`${u.adv}|${u.store}`) ?? []), u]);
+  const t0 = Date.now();
+  let stale = false;
+  for (const list of groups.values()) {
+    const u = list[0];
+    const now = localParts(new Date(), u.tz);
+    // The window reaches into yesterday when it is wider than the hours elapsed today.
+    const days = [now.day, ...(hours > Number(now.time.slice(0, 2)) + 1 ? [localParts(new Date(Date.now() - 86_400_000), u.tz).day] : [])];
+    const need: FreshNeed = { products: r.scope === "product", creatives: r.scope === "creative", hours: level ? { level, days } : null };
+    const left = budgetMs - (Date.now() - t0);
+    const res = left < 2000 ? { stale: true } : await freshenForRule(r.brand_user_id, u.adv, u.store, [...new Set(list.flatMap((x) => x.cids))], need, left)
+      .catch(() => ({ stale: true }));
+    stale ||= res.stale;
+  }
+  return stale;
+}
+
+/** "Data pada HH:MM" of a check: the oldest refresh time over its units. */
+async function checkDataAt(r: RuleRow, preps: { p: Prepared }[]): Promise<string | null> {
+  const hourlyUsed = ruleHours(r) > 0;
+  const ats: string[] = [];
+  for (const x of preps) {
+    const at = await dataAt(x.p.ctx, hourlyUsed).catch(() => null);
+    if (at) ats.push(at);
+  }
+  return ats.sort()[0] ?? null;
+}
+const olderThan = (iso: string | null, min: number) => !!iso && Date.now() - Date.parse(iso) > min * 60_000;
+
 /** Load numbers, objects and branch assignment for one unit (no skips, no actions). */
 async function prepare(r: RuleRow, u: Unit): Promise<Prepared> {
   const cids = u.cids;
@@ -404,11 +460,20 @@ async function select(b: Branch, list: Assigned[]): Promise<Assigned[]> {
 }
 
 /** Condition Dry Run: actual vs threshold per object, which branch matched and whether it would act. Never writes. */
-export async function dryRun(r: RuleRow): Promise<{ rows: DryRow[]; error: string | null; warnings: string[]; demo: boolean; tz: string | null; today: string | null }> {
+export async function dryRun(r: RuleRow): Promise<{
+  rows: DryRow[]; error: string | null; warnings: string[]; demo: boolean; tz: string | null; today: string | null;
+  /** When the numbers were last refreshed (ISO), and whether they are older than they should be. */
+  data_at: string | null; data_stale: boolean;
+}> {
   const { units, errors } = await ruleUnits(r);
-  if (!units.length) return { rows: [], error: errors[0] ?? NO_TARGET, warnings: [], demo: false, tz: null, today: null };
+  if (!units.length) return { rows: [], error: errors[0] ?? NO_TARGET, warnings: [], demo: false, tz: null, today: null, data_at: null, data_stale: false };
+  const refreshFailed = await freshenUnits(r, units, 25_000);
   const preps: { u: Unit; p: Prepared }[] = [];
   for (const u of units) preps.push({ u, p: await prepare(r, u) });
+  const data_at = await checkDataAt(r, preps);
+  const demo0 = preps[0].p.ctx.demo;
+  const data_stale = !demo0 && (refreshFailed || olderThan(data_at, STALE_MIN));
+  const warnings = [...errors, ...new Set(preps.flatMap((x) => [...x.p.ctx.warn]))];
   const chosen = new Set<string>();
   for (const group of byPair(preps))
     for (let i = 0; i < r.branches.length; i++)
@@ -424,7 +489,10 @@ export async function dryRun(r: RuleRow): Promise<{ rows: DryRow[]; error: strin
   rows.sort((x, y) => Number(y.would) - Number(x.would) || (x.branch ?? 99) - (y.branch ?? 99));
   const first = preps[0].p.ctx;
   const tzs = new Set(preps.map((x) => x.p.ctx.tz));
-  return { rows: rows.slice(0, 300), error: null, warnings: errors, demo: first.demo, tz: tzs.size > 1 ? null : first.tz, today: tzs.size > 1 ? null : first.today };
+  return {
+    rows: rows.slice(0, 300), error: null, warnings, demo: first.demo, tz: tzs.size > 1 ? null : first.tz, today: tzs.size > 1 ? null : first.today,
+    data_at, data_stale,
+  };
 }
 
 /* ── Executions ─────────────────────────────────────────────────── */
@@ -621,7 +689,7 @@ function inWindow(r: RuleRow, now = new Date()): boolean {
 export type RunResult = { runId: number | null; status: "ok" | "error" | "skipped"; objects: number; matched: number; actions: number; error: string | null };
 
 /** One check of one rule. `acted` = target keys acted on earlier in this invocation → their rule's priority. */
-export async function runRule(rule: RuleRow, acted: Map<string, number> = new Map()): Promise<RunResult> {
+export async function runRule(rule: RuleRow, acted: Map<string, number> = new Map(), deadline = Date.now() + 40_000): Promise<RunResult> {
   const bid = rule.brand_user_id;
   const reschedule = () => db
     .prepare("UPDATE ads_rules SET last_run_at = now(), next_run_at = now() + make_interval(mins => check_interval_min), runner_until = NULL WHERE id = ?")
@@ -645,9 +713,10 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
   ).run(rule.id);
 
   let objects = 0, matched = 0, actions = 0;
+  let dataAtIso: string | null = null, dataStale = false;
   const finish = async (status: "ok" | "error" | "skipped", error: string | null) => {
-    await db.prepare(`UPDATE ads_rule_runs SET status = ?, objects = ?, matched = ?, actions = ?, error = ?, finished_at = now() WHERE id = ?`)
-      .run(status, objects, matched, actions, error ? error.slice(0, 500) : null, runId);
+    await db.prepare(`UPDATE ads_rule_runs SET status = ?, objects = ?, matched = ?, actions = ?, error = ?, data_at = ?::timestamptz, data_stale = ?, finished_at = now() WHERE id = ?`)
+      .run(status, objects, matched, actions, error ? error.slice(0, 500) : null, dataAtIso, dataStale, runId);
     await reschedule();
     if (actions > 0) await db.prepare("UPDATE ads_rules SET last_triggered_at = now() WHERE id = ?").run(rule.id);
     return { runId, status, objects, matched, actions, error };
@@ -661,7 +730,11 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
     const { units, errors } = await ruleUnits(r);
     unitErrors = errors;
     if (!units.length) return finish("skipped", errors[0] ?? NO_TARGET);
+    // Leave ~10 s of the cron's time for the check and its actions.
+    const refreshFailed = await freshenUnits(r, units, Math.min(15_000, deadline - Date.now() - 10_000));
     for (const u of units) preps.push({ u, p: await prepare(r, u) });
+    dataAtIso = await checkDataAt(r, preps);
+    dataStale = !preps[0]?.p.ctx.demo && (refreshFailed || olderThan(dataAtIso, STALE_MIN));
   } catch (e: any) {
     return finish("error", String(e?.message || e));
   }
@@ -838,7 +911,7 @@ export async function runDueRules(budgetMs: number): Promise<{ id: number; statu
     const acted = actedByBrand.get(r.brand_user_id) ?? new Map<string, number>();
     actedByBrand.set(r.brand_user_id, acted);
     try {
-      const res = await runRule(r, acted);
+      const res = await runRule(r, acted, t0 + budgetMs);
       out.push({ id: r.id, status: res.status, actions: res.actions });
     } catch (e: any) {
       await db.prepare("UPDATE ads_rules SET runner_until = NULL, next_run_at = now() + make_interval(mins => check_interval_min) WHERE id = ?").run(r.id);

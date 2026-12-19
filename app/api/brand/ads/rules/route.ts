@@ -133,8 +133,10 @@ export async function GET(req: Request) {
         `SELECT e.id, e.rule_id, e.rule_name, e.scope, e.advertiser_id, e.campaign_id, e.object_type, e.object_id, e.object_name, e.branch_idx,
                 e.action_code, e.action_value, e.conditions, e.before, e.after, e.warnings, e.result, e.reason, e.error, e.mode,
                 e.executed_at::text AS executed_at, e.decided_name, e.decided_at::text AS decided_at, e.audit_id, e.proposal_id,
+                to_char(ru.data_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS data_at, COALESCE(ru.data_stale, false) AS data_stale,
                 COUNT(*) OVER () AS total
            FROM ads_rule_executions e
+           LEFT JOIN ads_rule_runs ru ON ru.id = e.run_id
           WHERE e.brand_user_id = ? AND e.engine = 'gmv_max'
             AND (?::bigint IS NULL OR e.rule_id = ?::bigint)
             AND (?::text = '' OR e.advertiser_id = ?::text)

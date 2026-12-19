@@ -4,6 +4,7 @@ import { getRealSession } from "@/lib/session";
 import { getSetting } from "@/lib/settings";
 import { TikTokError, decryptToken, ttFetchMeta } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
+import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -148,6 +149,53 @@ export async function GET(req: Request) {
   // ?set=gmvhour[&day=YYYY-MM-DD]: does /gmv_max/report/get/ give hour buckets (stat_time_hour) for PRODUCT campaigns,
   // products (item_group_id), videos (item_id) and LIVE rooms? READ only. Per query: ok / TikTok message, row count,
   // dimension and metric KEYS, and the first hour labels — never metric values.
+  // ?set=fresh[&kind=prod|cre|hc|hp]: the Auto Rules refresh (lib/tiktokSync.ts freshenForRule) for the account's top
+  // Product campaigns (max 3), run twice (the second must reuse the first). Reports the result, timings, refresh stamps and
+  // row COUNTS only (no values). READ only on TikTok; writes the synced tables like the regular sync.
+  if (url.searchParams.get("set") === "fresh") {
+    if (!store) return NextResponse.json({ error: "No shop-matched ad account." }, { status: 404 });
+    const kind = ["prod", "cre", "hc", "hp"].includes(url.searchParams.get("kind") ?? "") ? url.searchParams.get("kind")! : "prod";
+    const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const cids = (await db
+      .prepare(
+        `SELECT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND promotion_type = 'PRODUCT'
+           AND stat_date >= ?::date - 7 GROUP BY campaign_id ORDER BY SUM(cost) DESC NULLS LAST LIMIT 3`
+      )
+      .all<{ campaign_id: string }>(bid, adv, day)).map((r) => r.campaign_id);
+    if (!cids.length) return NextResponse.json({ advertiser_id: adv, error: "No Product campaign in the last 7 days." });
+    const need: FreshNeed = {
+      products: kind === "prod", creatives: kind === "cre",
+      hours: kind === "hc" || kind === "hp" ? { level: kind === "hc" ? "campaign" : "product", days: [day] } : null,
+    };
+    const t0 = Date.now();
+    const first = await freshenForRule(bid, adv, store, cids, need, 20_000);
+    const ms1 = Date.now() - t0;
+    const t1 = Date.now();
+    const second = await freshenForRule(bid, adv, store, cids, need, 20_000);
+    const ms2 = Date.now() - t1;
+    const stamps = await db
+      .prepare(
+        `SELECT kind, COUNT(*)::int AS n, COUNT(fetched_at)::int AS fetched, COUNT(failed_at)::int AS failed, MIN(fetched_at)::text AS oldest
+           FROM tiktok_rule_fresh WHERE brand_user_id = ? AND advertiser_id = ? AND campaign_id = ANY(?::text[]) GROUP BY kind ORDER BY kind`
+      )
+      .all(bid, adv, cids);
+    const rows = kind === "hc" || kind === "hp"
+      ? await db
+        .prepare(
+          `SELECT (item_group_id = '') AS campaign_level, COUNT(*)::int AS n, COUNT(DISTINCT stat_hour)::int AS hours, MAX(synced_at)::text AS synced
+             FROM tiktok_gmv_hourly WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND campaign_id = ANY(?::text[])
+              AND stat_hour >= ?::text::timestamp GROUP BY 1`
+        )
+        .all(bid, adv, cids, `${day} 00:00:00`)
+      : await db
+        .prepare(
+          `SELECT COUNT(*)::int AS n, MAX(synced_at)::text AS synced FROM ${kind === "cre" ? "tiktok_gmv_creative_daily" : "tiktok_gmv_product_daily"}
+            WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND campaign_id = ANY(?::text[]) AND stat_date = ?::date`
+        )
+        .all(bid, adv, cids, day);
+    return NextResponse.json({ advertiser_id: adv, campaigns: cids.length, kind, first, ms1, second, ms2, stamps, rows });
+  }
+
   if (url.searchParams.get("set") === "gmvhour") {
     if (!store) return NextResponse.json({ error: "No shop-matched ad account." }, { status: 404 });
     const dayQ = url.searchParams.get("day") ?? "";

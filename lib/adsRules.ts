@@ -288,8 +288,25 @@ export function metricsFor(scope: RuleScope, type: RuleType): MetricDef[] {
   const t = type === "gmv_max_live" ? "LIVE" : "PRODUCT";
   return METRICS.filter((m) => m.scopes.includes(scope) && (!m.types || scope !== "campaign" && scope !== "live_room" || m.types.includes(t)));
 }
-/** Hourly granularity: TikTok has an hourly report for LIVE campaigns only. */
-export const hourlyOk = (scope: RuleScope, type: RuleType) => scope === "campaign" && type === "gmv_max_live";
+/**
+ * "Last N hours" (hour buckets): which metrics have hourly data per scope.
+ *  - campaign: TikTok's hourly report (LIVE: tiktok_live_hourly; Product: tiktok_gmv_hourly, campaign rows);
+ *  - product:  tiktok_gmv_hourly per product (filled for campaigns a rule watches hourly);
+ *  - live_room: room total now − room total at the window start (room snapshots, no extra TikTok call);
+ *  - creative: none — TikTok refuses stat_time_hour with item_id.
+ * Ratios are rebuilt from the summed parts of the window (ROI = ΣGMV ÷ Σcost, cost per order = Σcost ÷ Σorders).
+ */
+const HOUR_BASE = ["cost", "orders", "cost_per_order", "gross_revenue", "roi"];
+export function hourlyMetrics(scope: RuleScope, type: RuleType): Set<string> {
+  if (scope === "creative") return new Set();
+  const s = new Set(HOUR_BASE);
+  if (scope === "campaign") s.add("target_roi_achievement");
+  if ((scope === "campaign" && type === "gmv_max_live") || scope === "live_room") { s.add("live_views"); s.add("cost_per_live_view"); }
+  return s;
+}
+/** Whether "Ikut jam" is offered: for the scope at all (no metric), or for one metric. */
+export const hourlyOk = (scope: RuleScope, type: RuleType, metric?: string) =>
+  metric ? hourlyMetrics(scope, type).has(metric) : hourlyMetrics(scope, type).size > 0;
 
 /* ── Actions ────────────────────────────────────────────────────── */
 
@@ -336,7 +353,9 @@ function cleanCond(raw: any, scope: RuleScope, type: RuleType): Cond {
   const m = METRIC[String(raw?.metric ?? "")];
   if (!m || !metricsFor(scope, type).includes(m)) bad("Metrik syarat tidak sah untuk skop ini.");
   const gran: Gran = raw?.gran === "hourly" ? "hourly" : "daily";
-  if (gran === "hourly" && (!hourlyOk(scope, type) || !m.windowed)) bad("Ikut jam hanya untuk metrik prestasi kempen LIVE.");
+  if (gran === "hourly" && (!m.windowed || !hourlyOk(scope, type, m.key)))
+    bad(scope === "creative" ? "Ikut jam tidak tersedia untuk Kreatif — TikTok tidak memberi data ikut jam bagi setiap video."
+      : "Ikut jam tidak tersedia untuk metrik ini — pilih Harian.");
   const window: WindowKey = WINDOWS.some((w) => w.key === raw?.window) ? raw.window : "today";
   const compare: CompareKey = COMPARES.some((c) => c.key === raw?.compare) ? raw.compare : "value";
   const c: Cond = { metric: m.key, gran, window, compare, op: "greater", value: 0 };

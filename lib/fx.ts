@@ -23,6 +23,7 @@ export const MONEY: Record<string, string[]> = {
   tiktok_gmv_product_daily: ["cost", "gross_revenue"],
   tiktok_gmv_creative_daily: ["cost", "gross_revenue"],
   tiktok_live_hourly: ["cost", "gross_revenue"],
+  tiktok_gmv_hourly: ["cost", "gross_revenue"],
   tiktok_ttam_daily: ["spend", "shop_gross_revenue"],
 };
 

@@ -2,16 +2,19 @@ import db from "@/lib/db";
 import { reportAll } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { localParts } from "@/lib/roiProtection";
+import { tzOffsetHours } from "@/lib/fx";
 import { METRIC, condsOf, type Cond, type DayRange, type RuleInput, type RuleScope } from "@/lib/adsRules";
 
 /**
  * Auto Rules — the numbers a rule looks at, for one ad account + store per check.
  *
- * Every brand reads the SYNCED tables (tiktok_gmv_campaign_daily ~2 min, product / creative daily
- * ~15–30 min, tiktok_live_hourly, tiktok_live_rooms): a rule check never calls TikTok to read. TikTok
- * is called only to plan / make a write (lib/adsGmv.ts → lib/adsWrite.ts runWrite). Each (scope, date
- * range) is read once per check and shared by every condition and branch. The report-API readers
- * below stay for a later opt-in but are not used while `token` is null.
+ * Every brand reads the SYNCED tables (tiktok_gmv_campaign_daily ~2–10 min, product / creative daily
+ * hourly — refreshed for the rule's campaigns right before a check when older than 8 min, see
+ * freshenForRule in lib/tiktokSync.ts — tiktok_live_hourly, tiktok_gmv_hourly, tiktok_live_rooms and
+ * its snapshots): the check itself never calls TikTok to read. TikTok is called only to plan / make a
+ * write (lib/adsGmv.ts → lib/adsWrite.ts runWrite). Each (scope, date range) is read once per check and
+ * shared by every condition and branch. The report-API readers below stay for a later opt-in but are
+ * not used while `token` is null.
  *
  * Objects:   campaign  = the rule's target campaigns
  *            product   = products of the target campaign (stored list ∪ report rows)
@@ -35,6 +38,8 @@ export type DataCtx = {
   attrs?: Promise<Map<string, CampaignAttrs>>;
   /** The API metric names this rule needs per scope. */
   need: string[];
+  /** Notes for the dry run (e.g. an ad account whose time zone is not a whole hour). */
+  warn: Set<string>;
 };
 
 export const addDays = (day: string, n: number) => {
@@ -286,49 +291,173 @@ export function productCard(ctx: DataCtx, range: DayRange): Promise<Map<string, 
   });
 }
 
-/** Last N hours (hour buckets in the account time zone, the current one included), LIVE campaigns. */
+/** Report-API reader of LIVE campaign hours (opt-in only, see the header). */
+async function hourlyApi(ctx: DataCtx, hours: number): Promise<Map<string, Vals>> {
+  const nowLocal = localParts(ctx.now, ctx.tz);
+  const curHour = Number(nowLocal.time.slice(0, 2));
+  const startHour = curHour - (hours - 1);
+  const buckets: { day: string; from: number }[] = [{ day: ctx.today, from: Math.max(0, startHour) }];
+  if (startHour < 0) buckets.push({ day: addDays(ctx.today, -1), from: 24 + startHour });
+  const out = new Map<string, Vals>();
+  const add = (cid: string, v: Vals) => {
+    const p = out.get(cid) ?? {};
+    for (const [k, x] of Object.entries(v)) if (ADDITIVE.has(k)) p[k] = (p[k] ?? 0) + (x ?? 0);
+    out.set(cid, p);
+  };
+  for (const b of buckets) {
+    const metrics = ctx.need.filter((k) => ADDITIVE.has(k));
+    const list = await report(ctx, {
+      start_date: b.day, end_date: b.day, dimensions: ["campaign_id", "stat_time_hour"], metrics,
+      filtering: { campaign_ids: ctx.campaignIds, gmv_max_promotion_types: ["LIVE"] },
+    });
+    for (const r of list) {
+      const h = Number(String(r.dimensions?.stat_time_hour ?? "").slice(11, 13));
+      if (!Number.isFinite(h) || h < b.from) continue;
+      add(String(r.dimensions?.campaign_id ?? ""), readVals(r.metrics, metrics));
+    }
+  }
+  for (const [k, v] of out) out.set(k, derive(v));
+  return out;
+}
+
+/** A room snapshot this close before the window start counts as its start total; older = no data. */
+export const ROOM_SNAP_TOLERANCE_MIN = 12;
+export const TZ_HOUR_WARN = "Zon waktu akaun iklan ini bukan jam penuh — syarat \"Ikut jam\" tidak disemak (tiada data).";
+
+/** Start of "last N hours" in Malaysia wall clock (stored hours are Malaysia time): the current hour and the N − 1 before it. */
+export function hourStart(now: Date, hours: number): string {
+  const p = localParts(now, "Asia/Kuala_Lumpur");
+  const t = Date.parse(`${p.day}T${p.time.slice(0, 2)}:00:00Z`) - (hours - 1) * 3600_000;
+  return new Date(t).toISOString().slice(0, 19).replace("T", " ");
+}
+const NO_DATA: Vals = { cost: null, orders: null, gross_revenue: null, live_views: null, roi: null, cost_per_order: null, cost_per_live_view: null };
+
+/**
+ * Last N hours (hour buckets, the current one included):
+ *   campaign LIVE    — tiktok_live_hourly (LIVE sync, every 2–10 min)
+ *   campaign Product — tiktok_gmv_hourly campaign rows (item_group_id '')
+ *   product          — tiktok_gmv_hourly per product of the campaign
+ *   live_room        — room total now − room total at the window start (snapshots); a room that started
+ *                      inside the window counts whole; no snapshot near the start = no data (never matches)
+ *   creative         — none (TikTok has no hourly data per video).
+ * Ratios are rebuilt from the summed parts. An ad account whose time zone is not a whole hour gets no data.
+ */
 export function hourly(ctx: DataCtx, hours: number): Promise<Map<string, Vals>> {
   return memo(ctx, `h|${hours}`, async () => {
-    const nowLocal = localParts(ctx.now, ctx.tz);
-    const curHour = Number(nowLocal.time.slice(0, 2));
-    const startHour = curHour - (hours - 1);
-    const buckets: { day: string; from: number }[] = [{ day: ctx.today, from: Math.max(0, startHour) }];
-    if (startHour < 0) buckets.push({ day: addDays(ctx.today, -1), from: 24 + startHour });
     const out = new Map<string, Vals>();
-    const add = (cid: string, v: Vals) => {
-      const p = out.get(cid) ?? {};
-      for (const [k, x] of Object.entries(v)) if (ADDITIVE.has(k)) p[k] = (p[k] ?? 0) + (x ?? 0);
-      out.set(cid, p);
-    };
-    for (const b of buckets) {
-      if (ctx.demo || !ctx.token) {
-        const rows = await db
-          .prepare(
-            `SELECT campaign_id, SUM(cost)::float8 AS cost, SUM(orders)::float8 AS orders, SUM(gross_revenue)::float8 AS gross_revenue,
-                    SUM(live_views)::float8 AS live_views
-               FROM tiktok_live_hourly
-              WHERE brand_user_id = ? AND advertiser_id = ? AND demo = ? AND campaign_id = ANY(?::text[])
-                AND stat_hour::date = ?::date AND extract(hour FROM stat_hour) >= ?
-              GROUP BY campaign_id`
-          )
-          .all<any>(ctx.bid, ctx.adv, ctx.demo, ctx.campaignIds, b.day, b.from);
-        for (const r of rows) add(String(r.campaign_id), { cost: num(r.cost), orders: num(r.orders), gross_revenue: num(r.gross_revenue), live_views: num(r.live_views) });
-        continue;
-      }
-      const metrics = ctx.need.filter((k) => ADDITIVE.has(k));
-      const list = await report(ctx, {
-        start_date: b.day, end_date: b.day, dimensions: ["campaign_id", "stat_time_hour"], metrics,
-        filtering: { campaign_ids: ctx.campaignIds, gmv_max_promotion_types: ["LIVE"] },
-      });
-      for (const r of list) {
-        const h = Number(String(r.dimensions?.stat_time_hour ?? "").slice(11, 13));
-        if (!Number.isFinite(h) || h < b.from) continue;
-        add(String(r.dimensions?.campaign_id ?? ""), readVals(r.metrics, metrics));
-      }
+    if (!Number.isInteger(tzOffsetHours(ctx.tz))) {
+      ctx.warn.add(TZ_HOUR_WARN);
+      out.set("*", { ...NO_DATA }); // "*" = every object: no data
+      return out;
     }
-    for (const [k, v] of out) out.set(k, derive(v));
+    if (!ctx.demo && ctx.token && ctx.scope === "campaign" && ctx.type === "LIVE") return hourlyApi(ctx, hours);
+    const start = hourStart(ctx.now, hours);
+    if (ctx.scope === "live_room") return roomHours(ctx, start);
+    let rows: any[];
+    if (ctx.scope === "campaign" && ctx.type === "LIVE")
+      rows = await db
+        .prepare(
+          `SELECT campaign_id AS id, SUM(cost)::float8 AS cost, SUM(orders)::float8 AS orders, SUM(gross_revenue)::float8 AS gross_revenue,
+                  SUM(live_views)::float8 AS live_views
+             FROM tiktok_live_hourly
+            WHERE brand_user_id = ? AND advertiser_id = ? AND demo = ? AND campaign_id = ANY(?::text[]) AND stat_hour >= ?::text::timestamp
+            GROUP BY campaign_id`
+        )
+        .all<any>(ctx.bid, ctx.adv, ctx.demo, ctx.campaignIds, start);
+    else if (ctx.scope === "campaign" || ctx.scope === "product")
+      rows = await db
+        .prepare(
+          `SELECT ${ctx.scope === "campaign" ? "campaign_id" : "item_group_id"} AS id, SUM(cost)::float8 AS cost, SUM(orders)::float8 AS orders,
+                  SUM(gross_revenue)::float8 AS gross_revenue
+             FROM tiktok_gmv_hourly
+            WHERE brand_user_id = ? AND advertiser_id = ? AND demo = ? AND campaign_id = ANY(?::text[])
+              AND ${ctx.scope === "campaign" ? "item_group_id = ''" : "item_group_id <> ''"} AND stat_hour >= ?::text::timestamp
+            GROUP BY 1`
+        )
+        .all<any>(ctx.bid, ctx.adv, ctx.demo, ctx.campaignIds, start);
+    else return out;
+    for (const r of rows) {
+      const id = String(r.id);
+      out.set(id, derive({
+        cost: num(r.cost), orders: num(r.orders), gross_revenue: num(r.gross_revenue),
+        ...(ctx.scope === "campaign" && ctx.type === "LIVE" ? { live_views: num(r.live_views) } : {}),
+      }));
+      if (ctx.scope === "product") ctx.seen.add(id);
+    }
     return out;
   });
+}
+
+/** LIVE rooms on air in the window: total now − the snapshot at (or up to 12 min before) the window start. */
+async function roomHours(ctx: DataCtx, start: string): Promise<Map<string, Vals>> {
+  const rows = await db
+    .prepare(
+      `SELECT r.room_id, r.cost::float8 AS cost, r.orders::float8 AS orders, r.gross_revenue::float8 AS gross_revenue,
+              r.live_views::float8 AS live_views, (r.launched_at >= ?::text::timestamp) AS inside,
+              s.cost::float8 AS s_cost, s.orders::float8 AS s_orders, s.gross_revenue::float8 AS s_gmv, s.live_views::float8 AS s_views
+         FROM tiktok_live_rooms r
+         LEFT JOIN LATERAL (
+           SELECT x.cost, x.orders, x.gross_revenue, x.live_views FROM tiktok_live_room_snaps x
+            WHERE x.brand_user_id = r.brand_user_id AND x.advertiser_id = r.advertiser_id AND x.campaign_id = r.campaign_id
+              AND x.room_id = r.room_id AND x.demo = r.demo
+              AND x.captured_at <= ?::text::timestamp AND x.captured_at >= ?::text::timestamp - make_interval(mins => ?::int)
+            ORDER BY x.captured_at DESC LIMIT 1) s ON true
+        WHERE r.brand_user_id = ? AND r.advertiser_id = ? AND r.demo = ? AND r.campaign_id = ANY(?::text[]) AND r.room_id IS NOT NULL
+          AND (r.live_status = 'ONGOING' OR r.ended_at >= ?::text::timestamp)`
+    )
+    .all<any>(start, start, start, ROOM_SNAP_TOLERANCE_MIN, ctx.bid, ctx.adv, ctx.demo, ctx.campaignIds, start);
+  const out = new Map<string, Vals>();
+  for (const r of rows) {
+    const id = String(r.room_id);
+    if (r.inside) out.set(id, derive({ cost: num(r.cost), orders: num(r.orders), gross_revenue: num(r.gross_revenue), live_views: num(r.live_views) }));
+    else if (r.s_cost != null)
+      out.set(id, derive({
+        cost: Math.max(0, num(r.cost) - num(r.s_cost)), orders: Math.max(0, num(r.orders) - num(r.s_orders)),
+        gross_revenue: Math.max(0, num(r.gross_revenue) - num(r.s_gmv)), live_views: Math.max(0, num(r.live_views) - num(r.s_views)),
+      }));
+    else out.set(id, { ...NO_DATA });
+  }
+  return out;
+}
+
+/**
+ * "Data pada HH:MM": when the numbers this check read were last refreshed (the oldest part).
+ *   campaign / room / LIVE hours — the ad account's last poll (every 2–10 min), or a newer on-air room / hour row;
+ *   product / creative           — the rule refresh of every campaign, or the hourly deep pass if newer;
+ *   Product hours                — the rule refresh of every campaign.
+ * Demo brands: their last demo build.
+ */
+export async function dataAt(ctx: DataCtx, hourlyUsed: boolean): Promise<string | null> {
+  const one = async (sql: string, ...args: unknown[]) => (await db.prepare(sql).get<{ at: string | null }>(...args))?.at ?? null;
+  if (ctx.demo) return one("SELECT to_char(last_sync_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at FROM tiktok_ads_connections WHERE brand_user_id = ?", ctx.bid);
+  const iso = "to_char(%s AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
+  const at = (x: string) => iso.replace("%s", x);
+  const polled = `(SELECT MAX(last_polled_at) FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?)`;
+  const pArgs = [ctx.bid, ctx.adv, ctx.store];
+  const marker = (kind: string) =>
+    `(SELECT CASE WHEN COUNT(*) = ${ctx.campaignIds.length} THEN MIN(fetched_at) END FROM tiktok_rule_fresh
+        WHERE brand_user_id = ${Number(ctx.bid)} AND advertiser_id = ? AND campaign_id = ANY(?::text[]) AND kind = '${kind}')`;
+  const parts: (string | null)[] = [];
+  if (ctx.scope === "campaign" || ctx.scope === "live_room") {
+    parts.push(await one(
+      `SELECT ${at(`GREATEST(${polled}, (SELECT MAX(synced_at) FROM tiktok_live_rooms WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo
+          AND campaign_id = ANY(?::text[]) AND live_status = 'ONGOING' AND ? = 'live_room'))`)} AS at`,
+      ...pArgs, ctx.bid, ctx.adv, ctx.campaignIds, ctx.scope));
+  } else {
+    const kind = ctx.scope === "product" ? "prod" : "cre";
+    parts.push(await one(
+      `SELECT ${at(`GREATEST(${marker(kind)}, (SELECT last_deep_sync_at FROM tiktok_ads_connections WHERE brand_user_id = ?))`)} AS at`,
+      ctx.adv, ctx.campaignIds, ctx.bid));
+  }
+  if (hourlyUsed && ctx.scope === "campaign" && ctx.type === "LIVE")
+    parts.push(await one(
+      `SELECT ${at(`GREATEST(${polled}, (SELECT MAX(synced_at) FROM tiktok_live_hourly WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo
+          AND stat_hour >= ?::text::timestamp))`)} AS at`,
+      ...pArgs, ctx.bid, ctx.adv, hourStart(ctx.now, 1)));
+  else if (hourlyUsed && (ctx.scope === "campaign" || ctx.scope === "product"))
+    parts.push(await one(`SELECT ${at(marker(`${ctx.scope === "campaign" ? "hc" : "hp"}:${ctx.today}`))} AS at`, ctx.adv, ctx.campaignIds));
+  const known = parts.filter((x): x is string => !!x).sort();
+  return known.length ? known[0] : null;
 }
 
 /* ── Objects and their attributes ──────────────────────────────── */
@@ -513,7 +642,7 @@ export async function dataContext(bid: number, adv: string, store: string, tz: s
     bid, adv, store, tz, now, today: localParts(now, tz).day, demo, scope, type, campaignIds, need,
     // Reads come from the synced tables only (no TikTok read calls from the rule engine).
     token: null,
-    memo: new Map(), seen: new Set(),
+    memo: new Map(), seen: new Set(), warn: new Set(),
   };
 }
 

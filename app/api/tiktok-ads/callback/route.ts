@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { encryptToken, exchangeAuthCode, tiktokConfigured, verifyState } from "@/lib/tiktokAds";
 import { purgeBrandData, relinkAdAccounts, syncBrand } from "@/lib/tiktokSync";
+import { auditWho, logAppEvent } from "@/lib/adsAudit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,6 +67,8 @@ export async function GET(req: Request) {
     // New permissions → the ads-control gate asks TikTok again on the next visit.
     await db.prepare("DELETE FROM ads_scope_checks WHERE brand_user_id = ?").run(bid);
     await relinkAdAccounts(bid, token, advIds).catch(() => null);
+    await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "reconnect", object_type: "connection", object_name: "TikTok Ads",
+      after: { ad_accounts: advIds.length } });
     return back("reconnected=1");
   }
 
@@ -92,6 +95,8 @@ export async function GET(req: Request) {
   // WP-02: a fresh token closes the brand's open lost-access incidents for GMV Max.
   await import("@/lib/accessAlerts").then((m) => m.accessRestored(bid, "gmvmax", ["token", "scope", "account"])).catch(() => null);
   const r = await relinkAdAccounts(bid, token, advIds).catch(() => null);
+  await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "connect", object_type: "connection", object_name: "TikTok Ads",
+    after: { ad_accounts: advIds.length } });
   if (r && r.linked > 0) await syncBrand(bid).catch(() => null);
   return back("connected=1");
 }

@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import {
   AlertTriangle, ArrowRight, CalendarClock, CalendarDays, CheckCircle2, ChevronDown, FlaskConical, History, Loader2, Lock, Pause, Pencil, Play, Plug, Plus,
   RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Wallet, X, XCircle, Zap,
-  Circle, EyeOff, Hourglass, Lightbulb, Sparkles, Stethoscope, Info, HelpCircle,
+  Circle, EyeOff, Hourglass, Lightbulb, Sparkles, Stethoscope, Info, HelpCircle, Download,
 } from "lucide-react";
 import Link from "next/link";
 import { fmtRM, fmtNum } from "@/lib/format";
@@ -23,6 +23,7 @@ import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
 import { CreateWizard } from "./gmvCreate";
 import { AccessNote, ProposalsPanel, ProposedNote, commitText, useAdsRole, useGateText, type AccessInfo } from "./adsAccessUi";
 import { lostReasons, protectionHint, protectionImpact, type ProtCounts, type ProtStatus } from "@/lib/roiProtectionRules";
+import { AUDIT_ACTION, AUDIT_GROUPS, AUDIT_RETENTION_NOTE, AUDIT_STATUS } from "@/lib/auditLabels";
 
 /**
  * "Run Iklan GMV": GMV Max campaigns of the brand's ad accounts, with human-click actions
@@ -284,15 +285,7 @@ function ProtectionChip({ p }: { p: ProtStatus | null }) {
 }
 
 export function actionLabel(a: string, t: TFn) {
-  return a === "status" ? t("Status") : a === "delete" ? t("Padam") : a === "budget_roi" ? t("Bajet & ROI")
-    : a === "rename" ? t("Nama") : a === "end_time" ? t("Masa tamat") : a === "auto_budget" ? t("Auto bajet") : a === "promotion_days" ? t("Hari promosi") : a === "control_toggle" ? t("Suis kawalan iklan")
-    : a === "budget" ? t("Bajet") : a === "creative_status" ? t("Kreatif") : a === "appeal" ? t("Rayuan")
-    : a === "creative" ? t("Video kempen") : a === "session_create" ? t("Mula boost") : a === "session_update" ? t("Ubah boost")
-    : a === "session_delete" ? t("Tamat boost") : a === "create" ? t("Kempen baharu")
-    : a === "upload" ? t("Muat naik aset") : a === "authorize" ? t("Kebenaran Spark Ads") : a === "pixel_link" ? t("Pautan Pixel")
-    : a === "bc_assign" ? t("Ikat akaun iklan") : a === "bc_unassign" ? t("Nyahikat akaun iklan") : a === "identity_create" ? t("Identiti baharu")
-    : a === "audience_share" ? t("Kongsi audiens")
-    : a === "marketer_grant" ? t("Akses marketer diberi") : a === "marketer_revoke" ? t("Akses marketer ditarik balik") : a === "guardrails" ? t("Had marketer") : a;
+  return AUDIT_ACTION[a] ? t(AUDIT_ACTION[a]) : a;
 }
 
 export function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, onSession }: {
@@ -464,7 +457,11 @@ const FIELD: Record<string, string> = {
   account: "Akaun iklan", advertiser: "Akaun iklan", member: "Ahli", advertiser_role: "Peranan", pixel_code: "Kod Pixel",
   asset: "Aset", identity: "Identiti", from_advertiser: "Dari akaun iklan", to_advertiser: "Ke akaun iklan", pixel: "Pixel", business_center: "Business Center", audiences: "Audiens",
   method: "Cara muat naik", smart_fix: "Smart Fix", regions: "Lokasi", bid: "Bida", gender: "Jantina", age: "Umur", optimization_goal: "Matlamat pengoptimuman", objective_type: "Objektif", ads: "Iklan", cta_portfolio: "Set CTA dinamik",
+  name: "Nama", enabled: "Status", copied_from: "Disalin daripada", strategy: "Dijana oleh strategi", channel: "Saluran", hint: "Alamat",
+  ad_accounts: "Akaun iklan dibenarkan", shops: "Kedai dibenarkan", shop: "Kedai", rules_off: "Peraturan yang dimatikan",
+  token_revoked: "Token dibatalkan di TikTok", linked: "Akaun TTAM dipaut", rules_mode: "Mod peraturan",
 };
+const HOOK_TXT: Record<string, string> = { slack: "Slack", discord: "Discord", lark: "Lark", dingtalk: "DingTalk", wecom: "WeCom" };
 const GOAL_TXT: Record<string, string> = {
   ENGAGED_VIEW: "Tontonan 6 saat", ENGAGED_VIEW_FIFTEEN: "Tontonan 15 saat", CLICK: "Klik", CONVERT: "Penukaran", FOLLOWERS: "Pengikut",
   INSTALL: "Pemasangan", LEAD_GENERATION: "Prospek", PAGE_VISIT: "Lawatan profil", TRAFFIC_LANDING_PAGE_VIEW: "Paparan laman pendaratan",
@@ -495,7 +492,11 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "start") return v === "NOW" ? t("Serta-merta") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
   if (k === "type") return v === "LIVE" ? "LIVE" : "Product";
   if (k === "method") return v === "UPLOAD_BY_VIDEO_ID" ? t("Dikongsi melalui ID video") : v === "UPLOAD_BY_URL" ? t("Muat naik melalui pautan") : String(v);
-  if (k === "smart_fix") return v ? t("Hidup") : t("Mati");
+  if (k === "smart_fix" || k === "enabled") return v ? t("Hidup") : t("Mati");
+  if (k === "token_revoked" || k === "strategy") return v ? t("Ya") : t("Tidak");
+  if (k === "channel") return HOOK_TXT[String(v)] ?? String(v);
+  if (k === "linked") return Array.isArray(v) ? t("{n} akaun", { n: v.length }) : String(v);
+  if (k === "rules_mode") return v === "auto" ? t("Auto penuh") : v === "suggest" ? t("Cadangan") : String(v);
   if (k === "gender") return v === "GENDER_MALE" ? t("Lelaki") : v === "GENDER_FEMALE" ? t("Wanita") : t("Semua jantina");
   if (k === "age") return (Array.isArray(v) ? v : [v]).map((x) => AGE_TXT[String(x)] ?? String(x).replace(/^AGE_(\d+)_(\d+)$/, "$1–$2")).join(", ");
   if (k === "advertiser_role") return v === "ADMIN" ? t("Admin") : v === "OPERATOR" ? t("Operator") : v === "ANALYST" ? t("Penganalisis") : String(v);
@@ -1468,7 +1469,8 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
 /* ── History (our audit log) ────────────────────────────────────── */
 
 type AuditRow = {
-  id: number; at: string; actor_name: string; actor_role: string; object_name: string | null; object_id: string | null;
+  id: number; at: string; actor_name: string | null; actor_role: string | null; object_name: string | null; object_id: string | null;
+  object_type?: string | null; platform?: string;
   action: string; before: any; after: any; mode: string; status: string; response_code: number | null;
   response_message: string | null; request_id: string | null;
 };
@@ -1515,35 +1517,123 @@ function AuditStatus({ s }: { s: string }) {
   const [label, tone] = m[s] ?? [s, "bg-slate-100 text-slate-700"];
   return <span className={`chip ${tone}`}>{label}</span>;
 }
+/** App-side rows (lib/adsAudit.ts): an unchanged value is not a change; the rule name already heads the row. */
+const APP_OBJ = new Set(["rule", "webhook", "connection"]);
 function summarize(r: AuditRow, t: TFn) {
   if (r.action === "control_toggle") return r.after?.enabled ? t("Dihidupkan") : t("Dimatikan");
   const after = r.after && typeof r.after === "object" ? r.after : {};
+  const before = r.before && typeof r.before === "object" ? r.before : {};
+  const app = APP_OBJ.has(r.object_type ?? "");
+  // A delete / removal: say what it was.
+  if (app && !Object.keys(after).length && Object.keys(before).length)
+    return Object.keys(before).filter((k) => !HIDE.has(k) && k !== "name").map((k) => `${t(FIELD[k] ?? k)}: ${fmtField(k, before[k], "", t)}`).join(" · ");
   const parts = Object.keys(after)
     .filter((k) => !HIDE.has(k))
+    .filter((k) => !app || (k === "name" ? before.name != null && before.name !== after.name : !(k in before) || JSON.stringify(before[k]) !== JSON.stringify(after[k])))
     .map((k) => `${t(FIELD[k] ?? k)}: ${fmtField(k, r.before?.[k], "", t) === "—" ? "" : `${fmtField(k, r.before?.[k], "", t)} → `}${fmtField(k, after[k], "", t)}`);
   if (typeof after.video === "string") parts.unshift(`${t("Video")}: ${after.video}`);
   return parts.join(" · ");
 }
 
-/** inline: always open, no fold (IKLAN → Tasks & Logs → "Sejarah perubahan"). */
+type HistResp = { rows: AuditRow[]; external?: ExtRow[]; next?: { before: number | null; ext_before: string | null } };
+type HistItem = { k: string; at: string; r: AuditRow; e?: undefined } | { k: string; at: string; e: ExtRow; r?: undefined };
+
+/**
+ * "Sejarah perubahan" (WP-21): ad writes + app-side changes (connections, rules, webhook) + TikTok's own change log,
+ * with action / status / date filters, "Muat lagi" (100 a page from each source) and a CSV export of the same filters.
+ * inline: always open, no fold (IKLAN → Tasks & Logs → "Sejarah perubahan").
+ */
 export function HistorySection({ reloadKey, platform = "gmv_max", inline = false }: { reloadKey: number; platform?: "gmv_max" | "smart_plus"; inline?: boolean }) {
   const t = useT();
   const tx = useText();
   const [open, setOpen] = useState(inline);
-  const { data, loading, error, reload } = useJson<{ rows: AuditRow[]; external?: ExtRow[] }>(open ? `/api/brand/ads/audit?platform=${platform}&k=${reloadKey}` : null);
+  const [group, setGroup] = useState("");
+  const [status, setStatus] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const qs = useMemo(() => {
+    const q = new URLSearchParams({ platform });
+    if (group) q.set("group", group);
+    if (status) q.set("status", status);
+    if (from) q.set("from", from);
+    if (to) q.set("to", to);
+    return q.toString();
+  }, [platform, group, status, from, to]);
+  const { data, loading, error, reload } = useJson<HistResp>(open ? `/api/brand/ads/audit?${qs}&k=${reloadKey}` : null);
+  const [more, setMore] = useState<{ rows: AuditRow[]; external: ExtRow[]; next: NonNullable<HistResp["next"]> } | null>(null);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreErr, setMoreErr] = useState("");
+  useEffect(() => { setMore(null); setMoreErr(""); }, [data]);
+  const next = more?.next ?? data?.next ?? { before: null, ext_before: null };
+  const rows = useMemo(() => [...(data?.rows ?? []), ...(more?.rows ?? [])], [data, more]);
+  const ext = useMemo(() => [...(data?.external ?? []), ...(more?.external ?? [])], [data, more]);
   const items = useMemo(() => {
-    if (!data) return [];
-    const list: ({ k: string; at: string; r: AuditRow; e?: undefined } | { k: string; at: string; e: ExtRow; r?: undefined })[] = [
-      ...data.rows.map((r) => ({ k: `a${r.id}`, at: r.at, r })),
-      ...(data.external ?? []).map((e) => ({ k: `t${e.id}`, at: e.at, e })),
-    ];
-    return list.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0)).slice(0, 120);
-  }, [data]);
+    const list: HistItem[] = [...rows.map((r) => ({ k: `a${r.id}`, at: r.at, r })), ...ext.map((e) => ({ k: `t${e.id}`, at: e.at, e }))];
+    list.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0));
+    // Two sources, each paged: show only down to the older of the two "last loaded" times, so nothing in between is missing.
+    const cuts = [next.before && rows.length ? rows[rows.length - 1].at : null, next.ext_before && ext.length ? ext[ext.length - 1].at : null].filter(Boolean) as string[];
+    const cut = cuts.length ? cuts.reduce((m, c) => (c > m ? c : m)) : null;
+    return cut ? list.filter((i) => i.at >= cut) : list;
+  }, [rows, ext, next]);
+  const hasMore = !!(next.before || next.ext_before);
+  async function loadMore() {
+    setMoreBusy(true); setMoreErr("");
+    try {
+      const q = new URLSearchParams(qs);
+      if (next.before) q.set("before", String(next.before)); else q.set("app", "0");
+      if (next.ext_before) q.set("ext_before", next.ext_before); else q.set("ext", "0");
+      const r = await fetch(`/api/brand/ads/audit?${q.toString()}`, { cache: "no-store" });
+      const j = (await r.json().catch(() => null)) as (HistResp & { error?: string }) | null;
+      if (!r.ok || !j) throw new Error(j?.error || t("Gagal memuatkan."));
+      setMore((m) => ({ rows: [...(m?.rows ?? []), ...j.rows], external: [...(m?.external ?? []), ...(j.external ?? [])],
+        next: { before: next.before ? j.next?.before ?? null : null, ext_before: next.ext_before ? j.next?.ext_before ?? null : null } }));
+    } catch (e: any) {
+      setMoreErr(String(e?.message || e));
+    } finally {
+      setMoreBusy(false);
+    }
+  }
+  const filtered = !!(group || status || from || to);
+  const sel = "input min-h-[40px] !w-auto !py-1.5 text-xs";
+  const lbl = "flex min-w-0 flex-col gap-1 text-[11px] font-semibold text-muted-fg";
   const body = (
       <div className={inline ? "" : "mt-3"}>
+        {open && (
+          <div className="mb-3 space-y-2">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className={lbl}>{t("Tindakan")}
+                <select className={sel} value={group} onChange={(e) => setGroup(e.target.value)}>
+                  <option value="">{t("Semua tindakan")}</option>
+                  {AUDIT_GROUPS.filter(([k]) => k !== "external" || platform === "gmv_max").map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}
+                </select>
+              </label>
+              <label className={lbl}>{t("Status")}
+                <select className={sel} value={status} onChange={(e) => setStatus(e.target.value)}>
+                  <option value="">{t("Semua status")}</option>
+                  {Object.entries(AUDIT_STATUS).map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}
+                </select>
+              </label>
+              <label className={lbl}>{t("Dari tarikh")}
+                <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+              </label>
+              <label className={lbl}>{t("Hingga tarikh")}
+                <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+              </label>
+              {filtered && (
+                <button type="button" className="btn-ghost min-h-[40px] !py-1.5 text-xs" onClick={() => { setGroup(""); setStatus(""); setFrom(""); setTo(""); }}>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />{t("Kosongkan penapis")}
+                </button>
+              )}
+              <a className="btn-ghost min-h-[40px] !py-1.5 text-xs sm:ml-auto" href={`/api/brand/ads/audit?${qs}&format=csv`} download>
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />{t("Eksport CSV")}
+              </a>
+            </div>
+            <p className="text-[11px] text-muted-fg">{t(AUDIT_RETENTION_NOTE)} {t("Eksport CSV ikut penapis di atas (sehingga 10,000 baris).")}</p>
+          </div>
+        )}
         {open && loading && !data && <Loading />}
         {open && error && <ErrorBox text={error} retry={reload} />}
-        {data && !items.length && <p className="text-sm text-muted-fg">{t("Belum ada perubahan.")}</p>}
+        {data && !items.length && <p className="text-sm text-muted-fg">{filtered ? t("Tiada perubahan untuk penapis ini.") : t("Belum ada perubahan.")}</p>}
         {data && items.length > 0 && (
           <div className="space-y-2">
             {items.map(({ k, r, e }) => e ? <ExtItem key={k} e={e} /> : r && (
@@ -1551,11 +1641,11 @@ export function HistorySection({ reloadKey, platform = "gmv_max", inline = false
                 <p className="flex flex-wrap items-center gap-1.5">
                   <AuditStatus s={r.status} />
                   <b className="text-ink">{actionLabel(r.action, t)}</b>
-                  {r.object_name && <span className="pv text-ink">· {r.object_name}</span>}
+                  {r.object_name && <span className="pv break-words text-ink">· {r.object_name}</span>}
                 </p>
                 <p className="mt-0.5 break-words text-ink">{summarize(r, t)}</p>
-                <p className="mt-0.5 text-muted-fg">
-                  {r.at} · <span className="pv">{r.actor_name}</span> ({r.actor_role})
+                <p className="mt-0.5 break-words text-muted-fg">
+                  {r.at} · <span className="pv">{r.actor_name ?? t("Sistem")}</span>{r.actor_role && <> ({r.actor_role})</>}
                   {r.request_id && <> · request_id <span className="font-mono">{r.request_id}</span></>}
                 </p>
                 {(r.status === "error" || r.status === "blocked") && r.response_message && (
@@ -1563,6 +1653,16 @@ export function HistorySection({ reloadKey, platform = "gmv_max", inline = false
                 )}
               </div>
             ))}
+          </div>
+        )}
+        {data && (hasMore || moreErr) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {hasMore && (
+              <button type="button" className="btn-ghost text-xs" disabled={moreBusy} onClick={() => void loadMore()}>
+                {moreBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}{t("Muat lagi")}
+              </button>
+            )}
+            {moreErr && <p className="text-xs text-red-700" role="alert">{tx(moreErr)}</p>}
           </div>
         )}
       </div>

@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import { adsWriteModeFor, type Actor } from "@/lib/adsWrite";
+import { logAppEvent, ruleSnap } from "@/lib/adsAudit";
 import { getConn, smartAccounts } from "@/lib/adsSmart";
 import { localParts } from "@/lib/roiProtection";
 import { rulesMode, webhookInfo } from "@/lib/adsRuleEngine";
@@ -216,9 +217,13 @@ export async function POST(req: Request) {
           )
           .run(r.scope, r.name, r.trigger_mode, r.check_interval_min, r.effective_start, r.effective_end, r.timezone,
             JSON.stringify(r.status_filter), JSON.stringify(r.targets), JSON.stringify(r.branches), noTargets, noTargets, cur.id, bid);
+        await logAppEvent(bid, actor, { platform: "smart_plus", action: "rule_update", object_type: "rule", object_id: cur.id, object_name: r.name,
+          before: ruleSnap(cur), after: { name: r.name, enabled: cur.enabled && !noTargets } });
         return ok({ id: cur.id });
       }
-      return ok({ id: await insertRule(bid, r, me) });
+      const id = await insertRule(bid, r, me);
+      await logAppEvent(bid, actor, { platform: "smart_plus", action: "rule_create", object_type: "rule", object_id: id, object_name: r.name, after: { name: r.name, enabled: false } });
+      return ok({ id });
     }
 
     if (op === "toggle") {
@@ -237,6 +242,9 @@ export async function POST(req: Request) {
                                 auto_off_reason = CASE WHEN ? THEN NULL ELSE auto_off_reason END, auto_off_at = CASE WHEN ? THEN NULL ELSE auto_off_at END
                           WHERE id = ? AND brand_user_id = ? AND engine = 'ads'`)
         .run(on, on, on, on, r.id, bid);
+      if (on !== r.enabled)
+        await logAppEvent(bid, actor, { platform: "smart_plus", action: "rule_toggle", object_type: "rule", object_id: r.id, object_name: r.name,
+          before: ruleSnap(r), after: { name: r.name, enabled: on } });
       return ok({ id: r.id, enabled: on });
     }
 
@@ -244,7 +252,10 @@ export async function POST(req: Request) {
       const r = await loadTtRule(bid, Number(b?.id));
       if (!r) return fail("Peraturan tidak dijumpai.", 404);
       const copy = cleanTtRule({ ...r, name: `${r.name} (salinan)`.slice(0, 120) });
-      return ok({ id: await insertRule(bid, copy, me) });
+      const id = await insertRule(bid, copy, me);
+      await logAppEvent(bid, actor, { platform: "smart_plus", action: "rule_create", object_type: "rule", object_id: id, object_name: copy.name,
+        after: { name: copy.name, enabled: false, copied_from: r.name } });
+      return ok({ id });
     }
 
     if (op === "delete") {
@@ -253,6 +264,7 @@ export async function POST(req: Request) {
       await db.prepare(`UPDATE ads_proposals SET status = 'expired', decided_at = now() WHERE rule_id = ? AND status = 'pending'`).run(r.id);
       await db.prepare(`UPDATE ads_rule_executions SET result = 'expired', decided_at = now() WHERE rule_id = ? AND result = 'pending_approval'`).run(r.id);
       await db.prepare("DELETE FROM ads_rules WHERE id = ? AND brand_user_id = ? AND engine = 'ads'").run(r.id, bid);
+      await logAppEvent(bid, actor, { platform: "smart_plus", action: "rule_delete", object_type: "rule", object_id: r.id, object_name: r.name, before: ruleSnap(r) });
       return ok({ deleted: r.id });
     }
 
@@ -261,7 +273,9 @@ export async function POST(req: Request) {
       // Mark the copy so it is never a same-named twin of the rule it came from.
       const suf = " (import)";
       if (!r.name.endsWith(suf)) r.name = r.name.slice(0, 120 - suf.length).trimEnd() + suf;
-      return ok({ id: await insertRule(bid, r, me, "Diimport: pilih akaun iklan sasaran sebelum menghidupkan.") });
+      const id = await insertRule(bid, r, me, "Diimport: pilih akaun iklan sasaran sebelum menghidupkan.");
+      await logAppEvent(bid, actor, { platform: "smart_plus", action: "rule_import", object_type: "rule", object_id: id, object_name: r.name, after: { name: r.name, enabled: false } });
+      return ok({ id });
     }
 
     if (op === "smart") {
@@ -273,7 +287,11 @@ export async function POST(req: Request) {
         if (bad) return fail(bad);
       }
       const made: number[] = [];
-      for (const r of rules) made.push(await insertRule(bid, r, me));
+      for (const r of rules) {
+        const id = await insertRule(bid, r, me);
+        made.push(id);
+        await logAppEvent(bid, actor, { platform: "smart_plus", action: "rule_create", object_type: "rule", object_id: id, object_name: r.name, after: { name: r.name, enabled: false, strategy: true } });
+      }
       return ok({ ids: made });
     }
 

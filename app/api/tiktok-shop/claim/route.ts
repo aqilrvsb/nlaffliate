@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { CLAIM_COOKIE, attachShop, consumeClaim, isClaimId, openClaim, shopTakenBy } from "@/lib/shopConnect";
 import { serverT } from "@/lib/i18nServer";
+import { auditWho, logAppEvent } from "@/lib/adsAudit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,6 +45,9 @@ export async function POST(req: Request) {
 
   const pick = await attachShop(ctx.brandUserId, claim, claim.shops);
   cookies().delete(CLAIM_COOKIE);
+  if (pick)
+    await logAppEvent(ctx.brandUserId, await auditWho(ctx), { platform: "all", action: "connect", object_type: "connection", object_name: "TikTok Shop",
+      after: { shop: pick.name ?? null, shops: claim.shops.length } });
   if (pick) await syncShop(ctx.brandUserId, 30_000).catch(() => null);
   return NextResponse.json({ ok: true, shop: pick?.name ?? null });
 }

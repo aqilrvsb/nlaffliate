@@ -3,6 +3,7 @@ import { getBrandContext } from "@/lib/brand";
 import { ShopError, exchangeShopCode, listAuthorizedShops, shopConfigured, verifyShopState } from "@/lib/tiktokShop";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { CLAIM_COOKIE, CLAIM_TTL_MIN, attachShop, createClaim, reauthShop, sealToken, type ClaimShop } from "@/lib/shopConnect";
+import { auditWho, logAppEvent } from "@/lib/adsAudit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -78,9 +79,16 @@ export async function GET(req: Request) {
   }
   // Reconnecting the same shop ("Sambung semula"): new tokens + scopes, all data kept.
   const sealed = sealToken(t);
-  if (await reauthShop(bid, sealed, shops)) return back("shop=reconnected");
+  if (await reauthShop(bid, sealed, shops)) {
+    await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "reconnect", object_type: "connection", object_name: "TikTok Shop",
+      after: { shops: shops.length } });
+    return back("shop=reconnected");
+  }
   // A first / different-shop connection replaces any DEMO (or older) shop data outright.
   const pick = await attachShop(bid, sealed, shops);
+  if (pick)
+    await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "connect", object_type: "connection", object_name: "TikTok Shop",
+      after: { shop: pick.name ?? null, shops: shops.length } });
   if (pick) await syncShop(bid, 30_000).catch(() => null);
   return back(shops.length ? "shop=connected" : "shop_err=noshop");
 }

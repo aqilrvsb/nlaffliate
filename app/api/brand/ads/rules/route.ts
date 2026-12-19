@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import { adsWriteModeFor, type Actor } from "@/lib/adsWrite";
+import { logAppEvent, ruleSnap } from "@/lib/adsAudit";
 import { brandLinks, unsyncedCampaigns } from "@/lib/adsControl";
 import { localParts } from "@/lib/roiProtection";
 import { RuleError, cleanRule, importCode, smartGenerate, SCOPE_MAX_CAMPAIGNS, targetPairs, targetsReady, type RuleInput } from "@/lib/adsRules";
@@ -249,9 +250,13 @@ export async function POST(req: Request) {
           )
           .run(r.rule_type, r.scope, r.name, r.trigger_mode, r.check_interval_min, r.effective_start, r.effective_end, r.timezone, r.priority,
             JSON.stringify(r.targets), r.unconditional, JSON.stringify(r.branches), r.protect_roi, noTargets, noTargets, cur.id, bid);
+        await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_update", object_type: "rule", object_id: cur.id, object_name: r.name,
+          before: ruleSnap(cur), after: { name: r.name, enabled: cur.enabled && !noTargets } });
         return ok({ id: cur.id });
       }
-      return ok({ id: await insertRule(bid, r, me) });
+      const id = await insertRule(bid, r, me);
+      await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_create", object_type: "rule", object_id: id, object_name: r.name, after: { name: r.name, enabled: false } });
+      return ok({ id });
     }
 
     if (op === "toggle") {
@@ -270,6 +275,9 @@ export async function POST(req: Request) {
                                 auto_off_reason = CASE WHEN ? THEN NULL ELSE auto_off_reason END, auto_off_at = CASE WHEN ? THEN NULL ELSE auto_off_at END
                           WHERE id = ? AND brand_user_id = ?`)
         .run(on, on, on, on, r.id, bid);
+      if (on !== r.enabled)
+        await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_toggle", object_type: "rule", object_id: r.id, object_name: r.name,
+          before: ruleSnap(r), after: { name: r.name, enabled: on } });
       return ok({ id: r.id, enabled: on });
     }
 
@@ -277,7 +285,10 @@ export async function POST(req: Request) {
       const r = await loadRule(bid, Number(b?.id));
       if (!r) return fail("Peraturan tidak dijumpai.", 404);
       const copy = cleanRule({ ...r, name: `${r.name} (salinan)`.slice(0, 120) });
-      return ok({ id: await insertRule(bid, copy, me) });
+      const id = await insertRule(bid, copy, me);
+      await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_create", object_type: "rule", object_id: id, object_name: copy.name,
+        after: { name: copy.name, enabled: false, copied_from: r.name } });
+      return ok({ id });
     }
 
     if (op === "delete") {
@@ -286,12 +297,14 @@ export async function POST(req: Request) {
       await db.prepare(`UPDATE ads_proposals SET status = 'expired', decided_at = now() WHERE rule_id = ? AND status = 'pending'`).run(r.id);
       await db.prepare(`UPDATE ads_rule_executions SET result = 'expired', decided_at = now() WHERE rule_id = ? AND result = 'pending_approval'`).run(r.id);
       await db.prepare("DELETE FROM ads_rules WHERE id = ? AND brand_user_id = ?").run(r.id, bid);
+      await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_delete", object_type: "rule", object_id: r.id, object_name: r.name, before: ruleSnap(r) });
       return ok({ deleted: r.id });
     }
 
     if (op === "import") {
       const r = importCode(String(b?.code ?? ""));
       const id = await insertRule(bid, r, me, "Diimport: tetapkan akaun iklan dan ikat sasaran sebelum menghidupkan.");
+      await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_import", object_type: "rule", object_id: id, object_name: r.name, after: { name: r.name, enabled: false } });
       return ok({ id });
     }
 
@@ -310,7 +323,11 @@ export async function POST(req: Request) {
         if (bad) return fail(bad);
       }
       const made: number[] = [];
-      for (const r of rules) made.push(await insertRule(bid, r, me));
+      for (const r of rules) {
+        const id = await insertRule(bid, r, me);
+        made.push(id);
+        await logAppEvent(bid, actor, { platform: "gmv_max", action: "rule_create", object_type: "rule", object_id: id, object_name: r.name, after: { name: r.name, enabled: false, strategy: true } });
+      }
       return ok({ ids: made });
     }
 
@@ -353,16 +370,22 @@ export async function POST(req: Request) {
     }
 
     if (op === "webhook") {
+      // Logged as channel + masked host only (webhookInfo) — never the URL, which works as a password.
+      const hook = (w: Awaited<ReturnType<typeof webhookInfo>>) => (w.set ? { channel: w.kind, hint: w.hint } : null);
+      const was = await webhookInfo(bid);
       const url = typeof b?.url === "string" ? b.url.trim() : "";
       if (!url) {
         await saveWebhook(bid, null, null, me.id);
+        if (was.set) await logAppEvent(bid, actor, { platform: "all", action: "webhook_remove", object_type: "webhook", before: hook(was) });
         return ok({ webhook: await webhookInfo(bid) });
       }
       const kind = String(b?.kind ?? "");
       const bad = checkWebhook(kind, url);
       if (bad) return fail(bad, 400, { k: kind });
       await saveWebhook(bid, kind as WebhookKind, url, me.id);
-      return ok({ webhook: await webhookInfo(bid) });
+      const now = await webhookInfo(bid);
+      await logAppEvent(bid, actor, { platform: "all", action: "webhook_set", object_type: "webhook", before: hook(was), after: hook(now) });
+      return ok({ webhook: now });
     }
     if (op === "webhook_test") {
       const r = await postWebhook(bid, `[NL Affiliate] Ujian webhook Peraturan Auto — ${me.name}`);

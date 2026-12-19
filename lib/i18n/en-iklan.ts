@@ -1922,4 +1922,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Pilih ikut label": "Pick by label",
   "Nyahtanda akaun label ini": "Untick this label's accounts",
   "Tanda akaun label ini": "Tick this label's accounts",
+  "Anggaran: margin {m}%, yuran TikTok Shop MY, nilai pesanan purata LIVE 30 hari {p}.": "Estimate: {m}% margin, TikTok Shop MY fees, 30-day average LIVE order value {p}.",
+  "Anggaran: margin {m}%, yuran TikTok Shop MY (belum ada pesanan LIVE 30 hari — yuran setiap pesanan tidak dikira).": "Estimate: {m}% margin, TikTok Shop MY fees (no LIVE orders in 30 days — the per-order fee is not included).",
+  "Pulang modal = ROI minimum supaya tidak rugi; Disyorkan = sasaran TikTok untuk skala.": "Break-even = the minimum ROI to avoid a loss; TikTok's suggestion = a target for scaling.",
 };

@@ -387,13 +387,14 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
     return [...list].sort((a, b) => Number(b.usable) - Number(a.usable));
   }, [sp, q]);
   const liveList = useMemo(() => [...(sp?.identities ?? [])].sort((a, b) => Number(b.live_ok) - Number(a.live_ok)), [sp]);
-  // Order value for "ROI pulang modal": the chosen products' price (all available products when none are picked).
+  // Order value for "ROI pulang modal": the chosen products' price (all available products when none are picked);
+  // for LIVE, the brand's 30-day average LIVE order value.
   const aov = useMemo(() => {
-    if (type !== "PRODUCT") return null;
+    if (type !== "PRODUCT") return margin.live_aov ?? null;
     const list = sp?.products ?? [];
     const chosen = spus.length ? list.filter((p) => spus.includes(p.spu)) : list.filter((p) => p.usable);
     return avgPrice(chosen.map((p) => p.price));
-  }, [type, sp, spus]);
+  }, [type, sp, spus, margin.live_aov]);
   const vidList = useMemo(() => (sp?.identities ?? []).filter((i) => i.product_ok), [sp]);
   const okStores = (stores?.stores ?? []).filter((s) => s.usable);
   const hiddenStores = (stores?.stores ?? []).filter((s) => !s.usable);
@@ -544,7 +545,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                       {t("Disyorkan: {v}", { v: rec.roas_bid })}
                     </button>
                   )}
-                  <BreakEvenHint m={margin} cur={cur} aov={aov} roas={roas} onSet={(v) => { setRoas(v); setRoasSet(true); }} />
+                  <BreakEvenHint m={margin} cur={cur} aov={aov} live={type !== "PRODUCT"} roas={roas} onSet={(v) => { setRoas(v); setRoasSet(true); }} />
                   <span className="block text-[11px] text-muted-fg">{t("Contoh: 3 = sasaran jualan RM3 untuk setiap RM1 iklan.")}</span>
                 </label>
               </div>

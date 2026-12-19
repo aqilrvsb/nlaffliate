@@ -2,7 +2,8 @@
 
 /**
  * WP-04 — "ROI pulang modal" next to the ROI target on GMV Max Create and Batch.
- * From the Profile margin (lib/margin.ts breakEvenRoi), with the products' price as the order value.
+ * From the Profile margin (lib/margin.ts breakEvenRoi), with the products' price as the order value (PRODUCT) or
+ * the brand's 30-day average LIVE order value (LIVE).
  * Brand logins only: /api/brand/margin refuses a granted marketer (the margin reveals product cost), so the
  * helper doesn't show for them. MYR stores only (the fees are TikTok Shop Malaysia's). Everything is an estimate.
  */
@@ -13,7 +14,7 @@ import { useT } from "@/lib/lang";
 import { fmtRM } from "@/lib/format";
 import { breakEvenRoi, type Margin } from "@/lib/margin";
 
-export type BrandMargin = { state: "loading" | "hidden" | "none" | "set"; margin: Margin | null };
+export type BrandMargin = { state: "loading" | "hidden" | "none" | "set"; margin: Margin | null; live_aov?: number | null };
 
 // One read per minute across the Create / Batch pages (a margin changed in Profile shows on the next visit).
 let cached: { at: number; p: Promise<BrandMargin> } | null = null;
@@ -25,7 +26,8 @@ function readMargin(): Promise<BrandMargin> {
         .then(async (r): Promise<BrandMargin> => {
           if (!r.ok) return { state: "hidden", margin: null };
           const j = await r.json().catch(() => null);
-          return j?.margin ? { state: "set", margin: j.margin as Margin } : { state: "none", margin: null };
+          const live = typeof j?.live_aov === "number" && j.live_aov > 0 ? j.live_aov : null;
+          return j?.margin ? { state: "set", margin: j.margin as Margin, live_aov: live } : { state: "none", margin: null };
         })
         .catch((): BrandMargin => ({ state: "hidden", margin: null })),
     };
@@ -61,8 +63,10 @@ const up1 = (n: number) => Math.ceil(n * 10 - 1e-9) / 10;
  * Under an ROI target: the break-even ROI, a one-click "pulang modal + 20%" chip, and a red warning when the
  * typed target is below break-even. aov null → the per-order platform fee is left out (said in the note).
  */
-export function BreakEvenHint({ m, cur, aov, roas, onSet }: {
+export function BreakEvenHint({ m, cur, aov, roas, onSet, live = false }: {
   m: BrandMargin; cur: string; aov: number | null; roas: string; onSet: (v: string) => void;
+  /** LIVE campaign: aov is the 30-day average LIVE order value, not a product price. */
+  live?: boolean;
 }) {
   const t = useT();
   if (cur !== "MYR" || m.state === "loading" || m.state === "hidden") return null;
@@ -96,8 +100,13 @@ export function BreakEvenHint({ m, cur, aov, roas, onSet }: {
       </div>
       <p className="text-[10px] leading-snug text-muted-fg">
         {aov != null
-          ? t("Anggaran: margin {m}%, yuran TikTok Shop MY, harga purata produk {p}.", { m: mg.margin_pct, p: fmtRM(aov) })
+          ? live
+            ? t("Anggaran: margin {m}%, yuran TikTok Shop MY, nilai pesanan purata LIVE 30 hari {p}.", { m: mg.margin_pct, p: fmtRM(aov) })
+            : t("Anggaran: margin {m}%, yuran TikTok Shop MY, harga purata produk {p}.", { m: mg.margin_pct, p: fmtRM(aov) })
+          : live
+          ? t("Anggaran: margin {m}%, yuran TikTok Shop MY (belum ada pesanan LIVE 30 hari — yuran setiap pesanan tidak dikira).", { m: mg.margin_pct })
           : t("Anggaran: margin {m}%, yuran TikTok Shop MY (tiada harga produk — yuran setiap pesanan tidak dikira).", { m: mg.margin_pct })}
+        {" "}{t("Pulang modal = ROI minimum supaya tidak rugi; Disyorkan = sasaran TikTok untuk skala.")}
       </p>
       {under && (
         <p className="flex items-start gap-1.5 rounded-lg border border-red-300 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-900" role="alert">

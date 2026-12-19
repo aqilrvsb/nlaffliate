@@ -145,6 +145,53 @@ export async function GET(req: Request) {
     return NextResponse.json({ advertiser_id: adv, level, ...res });
   }
 
+  // ?set=gmvhour[&day=YYYY-MM-DD]: does /gmv_max/report/get/ give hour buckets (stat_time_hour) for PRODUCT campaigns,
+  // products (item_group_id), videos (item_id) and LIVE rooms? READ only. Per query: ok / TikTok message, row count,
+  // dimension and metric KEYS, and the first hour labels — never metric values.
+  if (url.searchParams.get("set") === "gmvhour") {
+    if (!store) return NextResponse.json({ error: "No shop-matched ad account." }, { status: 404 });
+    const dayQ = url.searchParams.get("day") ?? "";
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(dayQ) ? dayQ : new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const top = (type: string) => db
+      .prepare(
+        `SELECT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND promotion_type = ?
+           AND stat_date >= ?::date - 3 GROUP BY campaign_id ORDER BY SUM(cost) DESC NULLS LAST LIMIT 1`
+      )
+      .get<{ campaign_id: string }>(bid, adv, type, day);
+    const pc = (await top("PRODUCT"))?.campaign_id ?? null, lc = (await top("LIVE"))?.campaign_id ?? null;
+    const room = lc ? await db
+      .prepare("SELECT room_id FROM tiktok_live_rooms WHERE brand_user_id = ? AND campaign_id = ? AND NOT demo AND room_id IS NOT NULL ORDER BY launched_at DESC NULLS LAST LIMIT 1")
+      .get<{ room_id: string }>(bid, lc) : null;
+    const spu = pc ? await db
+      .prepare("SELECT item_group_id FROM tiktok_gmv_product_daily WHERE brand_user_id = ? AND campaign_id = ? AND NOT demo AND item_group_id NOT IN ('', '-1') ORDER BY stat_date DESC, cost DESC NULLS LAST LIMIT 1")
+      .get<{ item_group_id: string }>(bid, pc) : null;
+    const res: Record<string, unknown> = { advertiser_id: adv, day, product_campaign: !!pc, live_campaign: !!lc, room: !!room, spu: !!spu };
+    const tryQ = async (name: string, q: Record<string, unknown>) => {
+      try {
+        const r = await ttFetchMeta("/gmv_max/report/get/", {
+          token, bigIntSafe: true, timeoutMs: 20_000,
+          query: { advertiser_id: adv, store_ids: [store], start_date: day, end_date: day, metrics: ["cost", "orders", "gross_revenue"], page: 1, page_size: 1000, ...q },
+        });
+        const list: any[] = Array.isArray(r.data?.list) ? r.data.list : [];
+        const hours = [...new Set(list.map((x) => String(x?.dimensions?.stat_time_hour ?? "")).filter(Boolean))].sort();
+        res[name] = { ok: true, rows: list.length, total_pages: r.data?.page_info?.total_page ?? null, dims: Object.keys(list[0]?.dimensions ?? {}),
+          metric_keys: Object.keys(list[0]?.metrics ?? {}), hours_first: hours.slice(0, 3), hours_last: hours.slice(-2), hour_count: hours.length };
+      } catch (e: any) {
+        res[name] = { ok: false, code: e instanceof TikTokError ? e.code : null, message: String(e?.message || e).slice(0, 220) };
+      }
+    };
+    await withTtContext(bid, "ui", 55_000, async () => {
+      if (lc) await tryQ("live_campaign_hour", { dimensions: ["campaign_id", "stat_time_hour"], filtering: { campaign_ids: [lc], gmv_max_promotion_types: ["LIVE"] } });
+      if (pc) {
+        await tryQ("product_campaign_hour", { dimensions: ["campaign_id", "stat_time_hour"], filtering: { campaign_ids: [pc], gmv_max_promotion_types: ["PRODUCT"] } });
+        await tryQ("product_item_group_hour", { dimensions: ["item_group_id", "stat_time_hour"], filtering: { campaign_ids: [pc] } });
+        if (spu) await tryQ("product_item_hour", { dimensions: ["item_group_id", "item_id", "stat_time_hour"], filtering: { campaign_ids: [pc], item_group_ids: [spu.item_group_id] } });
+      }
+      if (lc && room) await tryQ("live_room_hour", { dimensions: ["room_id", "stat_time_hour"], filtering: { campaign_ids: [lc], room_ids: [room.room_id] } });
+    });
+    return NextResponse.json(res);
+  }
+
   if (url.searchParams.get("set") === "create") {
     const bc = /^\d{5,25}$/.test(url.searchParams.get("bc") ?? "") ? String(url.searchParams.get("bc")) : null;
     const vals: Record<string, unknown> = {};

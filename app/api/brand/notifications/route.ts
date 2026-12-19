@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
-import { serverT } from "@/lib/i18nServer";
+import { serverT, serverText } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ export async function GET() {
     .prepare("SELECT COUNT(*)::int AS n FROM brand_notifications WHERE brand_user_id = ? AND read_at IS NULL")
     .get<{ n: number }>(ctx.brandUserId);
   return NextResponse.json(
-    { unread: Number(unread?.n ?? 0), items: rows.map((r) => ({ ...r, id: Number(r.id), title: t(r.title, r.params ?? {}), body: r.body ? t(r.body, r.params ?? {}) : null })) },
+    { unread: Number(unread?.n ?? 0), items: rows.map((r) => ({ ...r, id: Number(r.id), title: t(r.title, r.params ?? {}), body: r.body ? (serverText(t(r.body, r.params ?? {})) ?? r.body) : null })) },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

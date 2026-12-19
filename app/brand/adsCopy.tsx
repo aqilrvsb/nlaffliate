@@ -296,7 +296,10 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     const accts = new Set((pv?.copies ?? []).map((c) => c.advertiser_id)).size;
     const agCopies = sum((pv?.copies ?? []).map((c) => c.requests.filter((r) => r.step.startsWith("adgroup:")).length));
     const blocked = pv?.blocked ?? 0;
-    const sendLabel = mode === "adgroup" ? t("Hantar {n} salinan ad group", { n: agCopies }) : t("Hantar {n} salinan", { n: pv?.copies.length ?? 0 });
+    const nCopies = pv?.copies.length ?? 0;
+    const sendLabel = mode === "adgroup"
+      ? agCopies === 1 ? t("Hantar 1 salinan ad group") : t("Hantar {n} salinan ad group", { n: agCopies })
+      : nCopies === 1 ? t("Hantar 1 salinan") : t("Hantar {n} salinan", { n: nCopies });
     const skippedN = pv?.skipped?.length ?? 0;
     return (
       <div className="space-y-4">

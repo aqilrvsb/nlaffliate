@@ -330,6 +330,10 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   // TikTok Manual sunset (lib/adsSunset.ts) — countdown warnings in Cipta Iklan / Salin Iklan previews
   [/^TikTok berhenti menerima kempen Manual \(legacy\) untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 \((\d+) hari lagi\) — selepas tarikh itu gunakan Smart\+\.$/, "TikTok stops accepting Manual (legacy) campaigns for the Sales, App and Lead objectives from 1 Jan 2027 ($1 days left) — after that, use Smart+."],
   [/^Kempen Manual Jualan\/Prospek\/Aplikasi: TikTok berhenti menerima salinan mulai 1 Jan 2027 \((\d+) hari lagi\) — selepas itu cipta semula sebagai Smart\+\.$/, "Manual Sales/Lead/App campaign: TikTok stops accepting copies from 1 Jan 2027 ($1 days left) — after that, recreate it as Smart+."],
+  // Low-balance alerts (lib/adsBalance.ts) — reading / save errors
+  [/^Tiada kadar tukaran untuk ([A-Z]{3}) — tetapkan di Profil → Tukaran Mata Wang\.$/, "No exchange rate for $1 — set it in Profile → Currency Exchange."],
+  [/^Had baki mesti antara RM0\.01 dan RM([\d,.]+)\.$/, "The balance floor must be between RM0.01 and RM$1."],
+  [/^Had hari mesti antara 0\.1 dan ([\d.]+) hari\.$/, "The days floor must be between 0.1 and $1 days."],
   // Lib shopJoin reason with amounts
   [/^Bajet harian kempen habis \(RM([\d.,]+) \/ RM([\d.,]+)\)$/, "Campaign daily budget used up (RM$1 / RM$2)"],
   // Generic TikTok answer + our "(kod N, request_id …)" suffix

@@ -34,6 +34,7 @@ import { GmvCreateTab } from "./gmvCreatePage";
 import { GmvBatchTab } from "./gmvBatchPage";
 import { AdsControlBlock } from "./adsControlBlock";
 import { TtamLinksBlock } from "./ttamLinks";
+import { BalanceAlerts } from "./balanceAlerts";
 import { AdsCampaignsTab } from "./adsCampaigns";
 import { AdsCreateTab } from "./adsCreatePage";
 import { AdsCopyTab } from "./adsCopy";
@@ -1929,6 +1930,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           )}
         </div>
       )}
+
+      {conn && <BalanceAlerts />}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="glass rounded-2xl p-5 text-sm">

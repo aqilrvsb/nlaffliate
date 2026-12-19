@@ -77,7 +77,35 @@ export async function GET(req: Request) {
   // every keyword hit contains the word, exact-SPU lookup), plus how many campaigns TikTok lists that reports lack. READ only.
   if (url.searchParams.get("set") === "prodpage") {
     const got = await createContext(bid, adv);
-    if (!got || got.ctx.source === "none") return NextResponse.json({ ...out, error: "no create context", source: got?.ctx.source ?? null });
+    if (!got || got.ctx.source === "none") {
+      // Tokens without our GMV Max scope gate: the same raw reads (store/list → store/product/get), shapes + counts only.
+      if (!store) return NextResponse.json({ ...out, error: "no store", source: got?.ctx.source ?? null });
+      const raw: Record<string, unknown> = {};
+      await withTtContext(bid, "ui", 50_000, async () => {
+        const sl = await run("store_list", "/gmv_max/store/list/", { advertiser_id: adv });
+        const bc = (sl?.store_list ?? []).find((s: any) => String(s.store_id) === store)?.store_authorized_bc_id;
+        if (!bc) { raw.bc = null; return; }
+        const q = (filtering: Record<string, unknown>, page = 1) => ({ advertiser_id: adv, bc_id: String(bc), store_id: store,
+          filtering: { ad_creation_eligible: "GMV_MAX", ...filtering }, sort_field: "historical_sales", sort_type: "DESC", page, page_size: 100 });
+        const p1 = await run("p1", "/store/product/get/", q({}));
+        raw.p1 = p1 ? { n: (p1.store_products ?? []).length, page_info: p1.page_info ?? null } : null;
+        const first = p1?.store_products?.[0];
+        if (p1 && Number(p1.page_info?.total_page ?? 1) > 1) {
+          const p2 = await run("p2", "/store/product/get/", q({}, 2));
+          raw.p2 = p2 ? { n: (p2.store_products ?? []).length, overlap: (p2.store_products ?? []).filter((x: any) => (p1.store_products ?? []).some((y: any) => String(y.item_group_id) === String(x.item_group_id))).length } : null;
+        }
+        if (first) {
+          const title = String(first.title ?? "");
+          const word = (url.searchParams.get("kw") ?? "").trim() || (title.split(/\s+/).find((w: string) => w.length >= 4) ?? title.slice(0, 4));
+          const k = await run("kw", "/store/product/get/", q({ product_name: word }));
+          raw.kw = k ? { len: word.length, n: (k.store_products ?? []).length, total: k.page_info?.total_number ?? null,
+            all_contain: (k.store_products ?? []).every((x: any) => String(x.title ?? "").toLowerCase().includes(word.toLowerCase())) } : null;
+          const s = await run("spu", "/store/product/get/", q({ item_group_ids: [String(first.item_group_id)] }));
+          raw.spu = s ? { n: (s.store_products ?? []).length, match: String(s.store_products?.[0]?.item_group_id ?? "") === String(first.item_group_id) } : null;
+        }
+      });
+      return NextResponse.json({ ...out, source: got?.ctx.source ?? null, raw });
+    }
     const stores = await listStores(bid, adv, got.conn, got.link);
     const st = stores.find((s) => s.usable && s.bc_id);
     if (!st) return NextResponse.json({ ...out, error: "no usable store", stores: stores.length });

@@ -2020,4 +2020,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Tindakan ini tidak disokong untuk bahan kreatif.": "This action is not supported for creatives.",
   "Bahan Kreatif hanya untuk iklan Smart+ (dinaik taraf): setiap video / karusel dalam iklan dinilai sendiri. Sekurang-kurangnya satu kreatif kekal hidup dalam setiap iklan — kreatif terakhir yang hidup tidak akan dimatikan. \"Sedang dihantar\" = hanya kreatif yang hidup.": "Creative Material works on Upgraded Smart+ ads only: each video / carousel in an ad is judged on its own. At least one creative stays on in every ad — the last creative that is on is never turned off. \"Delivering\" = only creatives that are on.",
   "Pilih akaun iklan secara terus atau melalui label (maksimum 10 akaun). Hanya iklan Smart+ di dalamnya disemak (kempen Manual dan GMV Max tidak termasuk).": "Choose ad accounts directly or via a label (max 10 accounts). Only the Smart+ ads in them are checked (Manual and GMV Max campaigns are not included).",
+  "Salin & Bina Semula #{id} gagal{u}: {f} langkah gagal — semak kempen sumber": "Copy & Rebuild #{id} failed{u}: {f} step(s) failed — check the source campaign",
+  "{k} #{id} selesai{u}: {d} berjaya": "{k} #{id} finished{u}: {d} succeeded",
+  "{k} #{id} selesai{u}: {d} berjaya, {f} gagal": "{k} #{id} finished{u}: {d} succeeded, {f} failed",
+  "{k} #{id} gagal{u}: {f} gagal": "{k} #{id} failed{u}: {f} failed",
 };

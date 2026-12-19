@@ -15,7 +15,7 @@ import { useT, useText } from "@/lib/lang";
 import { toast } from "@/lib/swal";
 import { ErrorBox, Loading, useJson } from "./kit";
 import { HistorySection } from "./tabsAds";
-import { Chip, DryRunChip, Empty, JobDrawer, JOB_STATUS, jobKind, type Job, type JobDetail, type JobStatus } from "./iklan";
+import { Chip, DryRunChip, Empty, JobDrawer, JOB_STATUS, jobKind, useJobParam, type Job, type JobDetail, type JobStatus } from "./iklan";
 import { RECREATE_KEY, type Recreate } from "./adsCreatePage";
 import type { BatchOvDraft } from "./adsBatchCreate";
 import { TtRuleExecPanel } from "./ttRules";
@@ -86,6 +86,7 @@ function TaskPanel({ list, reloadKey, goTab }: { list: "copy" | "create" | "bulk
   const [status, setStatus] = useState("");
   const [who, setWho] = useState("");
   const [open, setOpen] = useState<number | null>(null);
+  const dropJob = useJobParam(setOpen);
   const [busy, setBusy] = useState<number | null>(null);
   const running = !!data?.jobs.some((j) => j.status === "pending" || j.status === "processing");
   useEffect(() => {
@@ -214,7 +215,7 @@ function TaskPanel({ list, reloadKey, goTab }: { list: "copy" | "create" | "bulk
           </table>
         </div>
       )}
-      {open != null && <JobDrawer id={open} onClose={() => { setOpen(null); reload(); }} onOpen={setOpen} />}
+      {open != null && <JobDrawer id={open} onClose={() => { setOpen(null); dropJob(); reload(); }} onOpen={setOpen} />}
     </div>
   );
 }

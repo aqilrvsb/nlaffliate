@@ -473,14 +473,67 @@ async function settle(jobId: number) {
     .get<{ done: number; failed: number; open: number; total: number }>(jobId);
   if (!c) return;
   const status = c.open > 0 ? "processing" : c.failed > 0 ? (c.done > 0 ? "partial" : "failed") : "completed";
+  // notified_at: a job running again (a retry) is told again when it finishes.
   await db
     .prepare(
       `UPDATE ads_batch_jobs SET done = ?, failed = ?, total = ?,
               status = CASE WHEN status = 'cancelled' THEN status ELSE ? END,
-              finished_at = CASE WHEN ? = 0 THEN COALESCE(finished_at, now()) ELSE NULL END
+              finished_at = CASE WHEN ? = 0 THEN COALESCE(finished_at, now()) ELSE NULL END,
+              notified_at = CASE WHEN ? > 0 THEN NULL ELSE notified_at END
         WHERE id = ?`
     )
-    .run(c.done, c.failed, c.total, status, c.open, jobId);
+    .run(c.done, c.failed, c.total, status, c.open, c.open, jobId);
+  if (c.open === 0) await notifyFinished(jobId).catch(() => null);
+}
+
+const SITE = "https://www.nlaffliatearmy.com";
+const KIND_LABEL: Record<string, string> = { create: "Cipta kempen", bulk: "Edit pukal", copy: "Salin & Bina Semula", undo: "Buat asal batch" };
+/** Same names as the task log (app/brand/iklan.tsx jobKind / adsLog.tsx). */
+function kindLabel(platform: string, kind: string, cfg: Record<string, unknown>) {
+  if (kind === "create" && cfg.batch_create) return "Batch Cipta";
+  if (kind === "create" && cfg.wizard) return "Cipta Iklan";
+  if (kind === "copy" && cfg.material_copy) return "Salin Bahan";
+  if (kind === "copy" && (cfg.ads_copy || platform === "smart_plus")) return "Salin Iklan";
+  return KIND_LABEL[kind] ?? kind;
+}
+/** Where the bell sends you: the job's own list, with its drawer open. */
+function jobLink(platform: string, kind: string, id: number) {
+  if (platform === "smart_plus") return `/brand?tab=ads-log&sub=${kind === "copy" ? "copy" : kind === "create" ? "create" : "bulk"}&job=${id}`;
+  return `/brand?tab=gmv-log&sub=${kind === "copy" ? "copy" : "tasks"}&job=${id}`;
+}
+
+/**
+ * Once per finish: a bell item + a webhook line with the done / failed counts and a link to the task.
+ * A cancelled job (the user stopped it) or one where nothing ran (all skipped) is not announced.
+ * Copy & Rebuild (GMV Max) that fails gets its own alert: the source campaign may need a look.
+ */
+async function notifyFinished(jobId: number) {
+  const j = await db
+    .prepare(
+      `UPDATE ads_batch_jobs SET notified_at = now()
+        WHERE id = ? AND notified_at IS NULL AND status IN ('completed', 'partial', 'failed') AND (done > 0 OR failed > 0)
+        RETURNING brand_user_id, platform, kind, title, mode, status, done, failed, config`
+    )
+    .get<{ brand_user_id: number; platform: string; kind: string; title: string | null; mode: string | null; status: string; done: number; failed: number; config: unknown }>(jobId);
+  if (!j) return;
+  const cfg = obj<Record<string, unknown>>(j.config) ?? {};
+  const k = kindLabel(j.platform, j.kind, cfg);
+  const link = jobLink(j.platform, j.kind, jobId);
+  const test = j.mode !== "live";
+  const rebuild = j.platform === "gmv_max" && j.kind === "copy" && !cfg.ads_copy && !cfg.material_copy;
+  const params = { k, id: jobId, d: j.done, f: j.failed, u: test ? " (ujian)" : "" };
+  const title = rebuild && j.status !== "completed"
+    ? "Salin & Bina Semula #{id} gagal{u}: {f} langkah gagal — semak kempen sumber"
+    : j.status === "completed" ? "{k} #{id} selesai{u}: {d} berjaya"
+    : j.status === "partial" ? "{k} #{id} selesai{u}: {d} berjaya, {f} gagal"
+    : "{k} #{id} gagal{u}: {f} gagal";
+  const { notify, postWebhook } = await import("@/lib/adsRuleEngine"); // dynamic: adsRuleEngine imports this module
+  await notify(j.brand_user_id, {
+    kind: rebuild && j.status !== "completed" ? "copy_rebuild_failed" : j.status === "completed" ? "task_done" : "task_failed",
+    title, body: j.title && !/^#\d+$/.test(j.title) ? j.title : null, params, link,
+  });
+  const line = title.replace(/\{(\w+)\}/g, (_, p: string) => String((params as Record<string, unknown>)[p] ?? ""));
+  await postWebhook(j.brand_user_id, `${j.status === "completed" ? "✓" : "⚠"} [NL Affiliate] ${line}${j.title && !/^#\d+$/.test(j.title) ? ` (${j.title})` : ""} — ${SITE}${link}`).catch(() => null);
 }
 
 /**

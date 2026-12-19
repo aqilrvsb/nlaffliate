@@ -525,12 +525,27 @@ export function Empty({ icon: Icon, text, sub }: { icon: typeof Inbox; text: str
   );
 }
 
+/** ?job=<id> (a bell item's link) opens that task's drawer; closing it drops the id from the URL. */
+export function useJobParam(setOpen: (id: number | null) => void) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const job = Number(params.get("job")) || null;
+  useEffect(() => { if (job) setOpen(job); }, [job, setOpen]);
+  return () => {
+    if (!params.get("job")) return;
+    const q = new URLSearchParams(params.toString());
+    q.delete("job");
+    router.replace(`/brand?${q.toString()}`, { scroll: false });
+  };
+}
+
 /** Batch Tasks / Copy Tasks: one row per job; View opens every item. */
 function JobsPanel({ platform, list, reloadKey }: { platform: "gmv_max" | "smart_plus"; list: "batch" | "copy"; reloadKey: number }) {
   const t = useT();
   const tx = useText();
   const { data, loading, error, reload } = useJson<{ jobs: Job[] }>(`/api/brand/ads/tasks?platform=${platform}&list=${list}&k=${reloadKey}`);
   const [open, setOpen] = useState<number | null>(null);
+  const dropJob = useJobParam(setOpen);
   // Jobs still running: refresh every 5 s.
   const running = !!data?.jobs.some((j) => j.status === "pending" || j.status === "processing");
   useEffect(() => {
@@ -596,7 +611,7 @@ function JobsPanel({ platform, list, reloadKey }: { platform: "gmv_max" | "smart
           </tbody>
         </table>
       </div>
-      {open != null && <JobDrawer id={open} onClose={() => { setOpen(null); reload(); }} onOpen={setOpen} />}
+      {open != null && <JobDrawer id={open} onClose={() => { setOpen(null); dropJob(); reload(); }} onOpen={setOpen} />}
     </>
   );
 }

@@ -25,7 +25,13 @@ export async function GET() {
     .prepare("SELECT COUNT(*)::int AS n FROM brand_notifications WHERE brand_user_id = ? AND read_at IS NULL")
     .get<{ n: number }>(ctx.brandUserId);
   return NextResponse.json(
-    { unread: Number(unread?.n ?? 0), items: rows.map((r) => ({ ...r, id: Number(r.id), title: t(r.title, r.params ?? {}), body: r.body ? (serverText(t(r.body, r.params ?? {})) ?? r.body) : null })) },
+    { unread: Number(unread?.n ?? 0), items: rows.map((r) => {
+      // Task alerts carry the job's kind name (k) and test marker (u) in BM: translate them too.
+      const p: Record<string, string | number | null> = { ...(r.params ?? {}) };
+      if (String(r.kind).startsWith("task_") || r.kind === "copy_rebuild_failed")
+        for (const key of ["k", "u"]) if (typeof p[key] === "string" && p[key]) p[key] = key === "u" ? ` (${t("ujian")})` : t(p[key] as string);
+      return { ...r, id: Number(r.id), title: t(r.title, p), body: r.body ? (serverText(t(r.body, p)) ?? r.body) : null };
+    }) },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

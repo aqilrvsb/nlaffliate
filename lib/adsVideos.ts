@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { storageAdmin } from "@/lib/storage";
 import { runWrite, writeGate, type Actor, type Gate } from "@/lib/adsWrite";
 import { getConn, smartAccounts } from "@/lib/adsSmart";
+import type { BatchAsset } from "@/lib/adsBatchCreate";
 
 /**
  * Aset → Pustaka Video (key asset-videos): the brand's own video assets (AdRate "Video Library").
@@ -11,8 +12,12 @@ import { getConn, smartAccounts } from "@/lib/adsSmart";
  *  - "Tolak" (Push) = POST /file/video/ad/upload/ UPLOAD_BY_URL to one or more of the brand's ad accounts, through
  *    lib/adsWrite.ts (gate, dry-run, audit). TikTok downloads the file from a 15-minute signed read URL; the audit
  *    row keeps the URL with its token masked. Every push is a row in ads_video_pushes (the Push Log).
- *  - Pematuhan (compliance) is what TikTok said on the last push: accepted → compliant; rejected for the video
- *    itself (size, ratio, resolution, duration, format) → non-compliant with TikTok's reason; never pushed → unknown.
+ *  - Pematuhan (compliance): checked on upload against TikTok's In-Feed spec (specCheck: ratio, minimum resolution,
+ *    duration) from the width / height / duration the browser read. A push TikTok rejects for the video itself
+ *    (size, ratio, resolution, duration, format) → non-compliant with TikTok's reason; an accepted push → compliant
+ *    unless our spec check already failed it. Not enough metadata and never pushed → unknown.
+ *  - Create Ad can use a library video not yet in the ad account: the picker gives it the placeholder VCOPY_LIB<id>
+ *    and the task uploads it first (an asset step, as Batch Cipta does), then the ad uses the new TikTok video ID.
  */
 
 export const VIDEO_BUCKET = "ad-videos";
@@ -20,6 +25,33 @@ export const VIDEO_BUCKET = "ad-videos";
 export const VIDEO_LIMITS = { bytes: 1024 * 1024 * 1024, count: 100, file: 50 * 1024 * 1024 } as const;
 /** Push limits per click: one video to up to 10 accounts, or up to 10 videos to one account (10 TikTok calls). */
 export const PUSH_MAX_PAIRS = 10;
+/** Create Ad picker: a library video not yet in the ad account (the task uploads it first — asset step vcopy:LIB<id>). */
+export const LIB_PH = "VCOPY_LIB";
+
+/** TikTok In-Feed video spec (Ads Manager): ratio 9:16 / 1:1 / 16:9, a minimum size per ratio, 5 s – 10 min. */
+export const VIDEO_SPEC = {
+  ratios: [
+    { label: "9:16", r: 9 / 16, minW: 540, minH: 960 },
+    { label: "1:1", r: 1, minW: 640, minH: 640 },
+    { label: "16:9", r: 16 / 9, minW: 960, minH: 540 },
+  ],
+  tolerance: 0.02, minSec: 5, maxSec: 600,
+} as const;
+
+/** Spec check from the stored width / height / duration. null = not enough to judge (TikTok decides on push). */
+export function specCheck(w: number | null | undefined, h: number | null | undefined, dur: number | null | undefined): { ok: boolean; note: string | null } | null {
+  if (!w || !h) return null;
+  const r = w / h;
+  const fit = VIDEO_SPEC.ratios.find((x) => Math.abs(r - x.r) / x.r <= VIDEO_SPEC.tolerance);
+  const bad: string[] = [];
+  if (!fit) bad.push(`Nisbah ${w}×${h} tidak disokong — TikTok terima 9:16, 1:1 atau 16:9`);
+  else if (w < fit.minW || h < fit.minH) bad.push(`Resolusi ${w}×${h} terlalu rendah — minimum ${fit.minW}×${fit.minH} untuk ${fit.label}`);
+  if (dur != null && dur < VIDEO_SPEC.minSec) bad.push(`Durasi ${Math.round(dur * 10) / 10} saat terlalu pendek — minimum 5 saat`);
+  if (dur != null && dur > VIDEO_SPEC.maxSec) bad.push("Durasi melebihi 10 minit — maksimum TikTok 10 minit");
+  if (bad.length) return { ok: false, note: bad.join(" · ") };
+  return dur == null ? null : { ok: true, note: null };
+}
+const specState = (s: ReturnType<typeof specCheck>): VideoRow["compliance"] => (!s ? "unknown" : s.ok ? "compliant" : "non_compliant");
 const MIME_EXT: Record<string, string> = {
   "video/mp4": "mp4", "video/quicktime": "mov", "video/mpeg": "mpeg", "video/x-msvideo": "avi", "video/avi": "avi", "video/msvideo": "avi",
 };
@@ -74,6 +106,14 @@ export async function listVideos(bid: number): Promise<{
          FROM ads_videos v WHERE v.brand_user_id = ? ORDER BY v.created_at DESC LIMIT 200`
     )
     .all<Omit<VideoRow, "url"> & { path: string; size_bytes: string | number }>(bid);
+  for (const r of rows) {
+    if (r.compliance !== "unknown") continue;
+    const sc = specCheck(r.width, r.height, r.duration_s);
+    if (!sc) continue;
+    r.compliance = specState(sc);
+    r.compliance_note = sc.note;
+    await db.prepare("UPDATE ads_videos SET compliance = ?, compliance_note = ? WHERE id = ? AND compliance = 'unknown'").run(r.compliance, sc.note, r.id);
+  }
   // One signed read URL per video (1 h) for the in-page player; Storage signs them in one request.
   const urls = new Map<string, string>();
   if (rows.length) {
@@ -134,13 +174,17 @@ export async function finishUpload(bid: number, actor: Actor, f: {
   }
   const mime = String((obj.metadata as any)?.mimetype || f.mime || "video/mp4").slice(0, 60);
   const num = (v: unknown, max: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= max ? n : null; };
+  const w = num(f.width, 10000) ? Math.round(Number(f.width)) : null;
+  const h = num(f.height, 10000) ? Math.round(Number(f.height)) : null;
+  const dur = num(f.duration, 36000);
+  // Spec check right away from what the browser read (ratio, minimum size, duration) — "Patuh / Tidak patuh".
+  const sc = specCheck(w, h, dur);
   const row = await db
     .prepare(
-      `INSERT INTO ads_videos (brand_user_id, name, path, size_bytes, mime, width, height, duration_s, demo, created_by, created_by_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO NOTHING RETURNING id`
+      `INSERT INTO ads_videos (brand_user_id, name, path, size_bytes, mime, width, height, duration_s, demo, created_by, created_by_name, compliance, compliance_note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO NOTHING RETURNING id`
     )
-    .get<{ id: number }>(bid, name, path, size, mime, num(f.width, 10000) && Math.round(Number(f.width)), num(f.height, 10000) && Math.round(Number(f.height)),
-      num(f.duration, 36000), await isDemo(bid), actor.id, actor.name);
+    .get<{ id: number }>(bid, name, path, size, mime, w, h, dur, await isDemo(bid), actor.id, actor.name, specState(sc), sc?.note ?? null);
   if (!row) throw new Error("Video ini sudah disimpan.");
   return Number(row.id);
 }
@@ -184,8 +228,11 @@ export async function pushVideos(bid: number, actor: Actor, videoIds: unknown, a
   const accounts = new Map((await smartAccounts(bid, demo)).map((a) => [a.advertiser_id, a.advertiser_name]));
   if (advs.some((a) => !accounts.has(a))) throw new Error("Akaun iklan ini bukan milik brand ini.");
   const videos = await db
-    .prepare(`SELECT id::int AS id, name, path, size_bytes::bigint AS size_bytes, status FROM ads_videos WHERE brand_user_id = ? AND id = ANY(?::bigint[])`)
-    .all<{ id: number; name: string; path: string; size_bytes: string; status: string }>(bid, vids);
+    .prepare(
+      `SELECT id::int AS id, name, path, size_bytes::bigint AS size_bytes, status, width, height, duration_s::float AS duration_s
+         FROM ads_videos WHERE brand_user_id = ? AND id = ANY(?::bigint[])`
+    )
+    .all<{ id: number; name: string; path: string; size_bytes: string; status: string; width: number | null; height: number | null; duration_s: number | null }>(bid, vids);
   if (videos.length !== vids.length) throw new Error("Video tidak dijumpai.");
   if (videos.some((v) => v.status === "archived")) throw new Error("Video yang diarkib tidak boleh ditolak — pulihkan dahulu.");
   const gate = await writeGate(bid, "smart_plus");
@@ -225,7 +272,7 @@ export async function pushVideos(bid: number, actor: Actor, videoIds: unknown, a
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(bid, v.id, v.name, adv, accounts.get(adv) ?? null, w.mode === "live" ? "live" : "dry_run", status, tiktokId, error?.slice(0, 500) ?? null, w.auditId || null, actor.id, actor.name);
-      if (status === "success")
+      if (status === "success" && specCheck(v.width, v.height, v.duration_s)?.ok !== false)
         await db.prepare("UPDATE ads_videos SET compliance = 'compliant', compliance_note = NULL WHERE id = ?").run(v.id);
       else if (status === "failed" && error && VIDEO_FLAW_RX.test(error))
         await db.prepare("UPDATE ads_videos SET compliance = 'non_compliant', compliance_note = ? WHERE id = ?").run(error.slice(0, 300), v.id);
@@ -235,15 +282,62 @@ export async function pushVideos(bid: number, actor: Actor, videoIds: unknown, a
   return { results, gate };
 }
 
-/** Create Ad → video picker → "Pustaka Video": library videos already in this ad account (pushed with a TikTok ID). */
-export async function libraryForAdvertiser(bid: number, adv: string): Promise<{ video_id: string; name: string; at: string }[]> {
+export type LibPick = {
+  id: number; name: string; at: string; tiktok_id: string | null; width: number | null; height: number | null; duration_s: number | null;
+  compliance: VideoRow["compliance"]; compliance_note: string | null;
+};
+
+/** Create Ad → video picker → "Pustaka Video": every ready library video, with its TikTok ID in this ad account if pushed. */
+export async function libraryForPicker(bid: number, adv: string): Promise<LibPick[]> {
   return db
     .prepare(
-      `SELECT DISTINCT ON (p.video_id) p.tiktok_video_id AS video_id, COALESCE(v.name, p.video_name) AS name,
-              to_char(p.created_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at
-         FROM ads_video_pushes p JOIN ads_videos v ON v.id = p.video_id
-        WHERE p.brand_user_id = ? AND p.advertiser_id = ? AND p.tiktok_video_id IS NOT NULL AND v.status = 'ready'
-        ORDER BY p.video_id, p.created_at DESC`
+      `SELECT v.id::int AS id, v.name, v.width, v.height, v.duration_s::float AS duration_s, v.compliance, v.compliance_note,
+              to_char(v.created_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at,
+              (SELECT p.tiktok_video_id FROM ads_video_pushes p
+                WHERE p.brand_user_id = v.brand_user_id AND p.video_id = v.id AND p.advertiser_id = ? AND p.tiktok_video_id IS NOT NULL
+                ORDER BY p.id DESC LIMIT 1) AS tiktok_id
+         FROM ads_videos v WHERE v.brand_user_id = ? AND v.status = 'ready' ORDER BY v.created_at DESC LIMIT 200`
     )
-    .all<{ video_id: string; name: string; at: string }>(bid, adv);
+    .all<LibPick>(adv, bid);
+}
+
+/**
+ * Create Ad (preview / commit): library videos picked as VCOPY_LIB<id>. One pushed to the account meanwhile uses its
+ * TikTok ID; the rest become upload steps (BatchAsset, lib = the row) that run before the campaign. Deleted / archived → error.
+ */
+export async function resolveLibraryPicks(bid: number, raw: any): Promise<{ value: any; assets: BatchAsset[]; flagged: { name: string; note: string }[] }> {
+  const vids: any[] = Array.isArray(raw?.creative?.videos) ? raw.creative.videos : [];
+  const libId = (x: any) => {
+    const s = String(x?.video_id ?? "");
+    const n = s.startsWith(LIB_PH) ? Number(s.slice(LIB_PH.length)) : NaN;
+    return Number.isInteger(n) && n > 0 ? n : null;
+  };
+  const ids = [...new Set(vids.map(libId).filter((n): n is number => n != null))];
+  if (!ids.length) return { value: raw, assets: [], flagged: [] };
+  const adv = String(raw?.advertiser_id ?? "");
+  if (!ADV_RX.test(adv)) throw new Error("Permintaan tidak sah.");
+  const rows = await db
+    .prepare(
+      `SELECT v.id::int AS id, v.name, v.status, v.compliance, v.compliance_note,
+              (SELECT p.tiktok_video_id FROM ads_video_pushes p
+                WHERE p.brand_user_id = v.brand_user_id AND p.video_id = v.id AND p.advertiser_id = ? AND p.tiktok_video_id IS NOT NULL
+                ORDER BY p.id DESC LIMIT 1) AS tiktok_id
+         FROM ads_videos v WHERE v.brand_user_id = ? AND v.id = ANY(?::bigint[])`
+    )
+    .all<{ id: number; name: string; status: string; compliance: string; compliance_note: string | null; tiktok_id: string | null }>(adv, bid, ids);
+  const by = new Map(rows.map((r) => [r.id, r]));
+  if (ids.some((id) => by.get(id)?.status !== "ready")) throw new Error("Video Pustaka Video yang dipilih sudah dipadam atau diarkib — pilih semula.");
+  const demo = await isDemo(bid);
+  const accName = (await smartAccounts(bid, demo)).find((a) => a.advertiser_id === adv)?.advertiser_name ?? adv;
+  const assets: BatchAsset[] = [];
+  const videos = vids.map((x) => {
+    const id = libId(x);
+    if (id == null) return x;
+    const r = by.get(id)!;
+    if (r.tiktok_id) return { ...x, video_id: r.tiktok_id };
+    if (!assets.some((a) => a.lib === id)) assets.push({ adv, adv_name: accName, kind: "video", src: `LIB${id}`, src_adv: adv, lib: id, name: r.name });
+    return x;
+  });
+  const flagged = rows.filter((r) => r.compliance === "non_compliant").map((r) => ({ name: r.name, note: r.compliance_note ?? "" }));
+  return { value: { ...raw, creative: { ...raw.creative, videos } }, assets, flagged };
 }

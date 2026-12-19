@@ -310,7 +310,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
     if (p.kind === "wiz_create" && isAssetStep(p.step)) {
       // Batch Create: copy one video / carousel image into this account (its copies use the new ID).
       const a = (obj<{ assets?: BatchAsset[] } | null>(job.config)?.assets ?? [])[p.asset ?? -1];
-      if (!a) throw new Error("Aset ini tiada lagi dalam tugasan — mulakan semula dari Batch Cipta.");
+      if (!a) throw new Error("Aset ini tiada lagi dalam tugasan — mulakan semula.");
       const g = await writeGate(bid, "smart_plus");
       const live = g.mode === "live" && !g.demo;
       const s = await assetStepRequest(bid, a, live);
@@ -1043,13 +1043,18 @@ export async function createTtamCreateJob(bid: number, actor: Actor, plan: TtamP
  * "Enable after creation" is on — a step that starts the new campaign. The wizard's value lives once in the job's
  * config (items carry only their step); each step is re-planned when it runs and gets the IDs the steps before returned.
  */
-export async function createWizardJob(bid: number, actor: Actor, plan: WizPlan): Promise<number> {
+export async function createWizardJob(bid: number, actor: Actor, plan: WizPlan, assets: BatchAsset[] = []): Promise<number> {
   const v = plan.value;
   const adv = v.advertiser_id;
-  const items: NewItem[] = plan.steps.map((s) => ({
+  // Pustaka Video picks not yet in the account: uploaded first (a failed upload stops the chain before the campaign).
+  const items: NewItem[] = assets.map((a, i) => ({
+    advertiser_id: adv, object_type: "asset", object_id: null, object_name: a.name, action: "upload",
+    payload: { kind: "wiz_create", step: `vcopy:${a.src}`, asset: i } as Payload, before: {}, after: { asset: a.name, kind: a.kind, library: true },
+  }));
+  items.push(...plan.steps.map((s) => ({
     advertiser_id: adv, object_type: wizStepObjectType(s.step), object_id: null, object_name: s.name, action: s.kind === "cover" ? "upload" : "create",
     payload: { kind: "wiz_create", step: s.step } as Payload, before: {}, after: wizStepAfter(plan, s.step),
-  }));
+  })));
   if (v.campaign.enable)
     items.push({
       advertiser_id: adv, object_type: "campaign", object_id: null, object_name: v.campaign.name, action: "status",
@@ -1058,7 +1063,7 @@ export async function createWizardJob(bid: number, actor: Actor, plan: WizPlan):
     });
   return createJob(bid, actor, {
     platform: "smart_plus", kind: "create", title: v.campaign.name,
-    config: { advertiser_id: adv, wizard: true, ad_type: v.ad_type, objective: v.objective, start_now: v.campaign.enable, cleanup: v.cleanup, value: v },
+    config: { advertiser_id: adv, wizard: true, ad_type: v.ad_type, objective: v.objective, start_now: v.campaign.enable, cleanup: v.cleanup, value: v, assets },
     items,
   });
 }

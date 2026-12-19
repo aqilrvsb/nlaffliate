@@ -7,7 +7,7 @@ import { newRequestId } from "@/lib/adsCreate";
 import { readManual } from "@/lib/adsCampaigns";
 import { readAdRaw, readAdgroupRaw } from "@/lib/adsManual";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
-import { libraryForAdvertiser } from "@/lib/adsVideos";
+import { LIB_PH, libraryForPicker, type VideoRow } from "@/lib/adsVideos";
 import { LOCAL_RX, accountTz, localToDate, utcString } from "@/lib/adsSession";
 import { type MinBudget, dailyBudgetError, lifetimeBudgetError, minDailyBudget, scheduleDays } from "@/lib/adsBudgetMin";
 import {
@@ -223,7 +223,11 @@ export type WizRegion = { id: string; name: string };
 export type WizLanguage = { code: string; name: string };
 export type WizInterest = { id: string; name: string; level: number; parent: string | null };
 export type WizPostRow = { item_id: string; text: string; poster: string | null; duration: number | null; created: string | null; organic: boolean };
-export type WizVideoRow = { video_id: string; name: string; poster: string | null; duration: number | null; width: number | null; height: number | null; created: string | null };
+export type WizVideoRow = {
+  video_id: string; name: string; poster: string | null; duration: number | null; width: number | null; height: number | null; created: string | null;
+  /** Pustaka Video only: not in this ad account yet (uploaded first when the ad is created); our spec check. */
+  pending?: boolean; compliance?: VideoRow["compliance"]; compliance_note?: string | null;
+};
 export type WizImageRow = { image_id: string; url: string | null; width: number | null; height: number | null; carousel: boolean };
 export type WizMusicRow = { music_id: string; name: string; author: string | null; duration: number | null; cover: string | null };
 
@@ -257,23 +261,27 @@ export async function wizardLookup(bid: number, adv: string, part: LookupPart, q
   const page = Math.max(1, Math.min(200, Number(q.page) || 1));
   const kw = (q.keyword ?? "").trim().slice(0, 100);
   if (part === "library") {
-    // Aset → Pustaka Video: our videos already pushed to this ad account (TikTok video IDs from the Push Log).
-    const lib = await libraryForAdvertiser(bid, adv);
+    // Aset → Pustaka Video: every ready library video. One already in this ad account uses its TikTok video ID; one that
+    // isn't gets the placeholder VCOPY_LIB<id> and the Create Ad task uploads it first (asset step), then makes the ad.
+    const lib = await libraryForPicker(bid, adv);
+    const pushed = lib.map((r) => r.tiktok_id).filter((x): x is string => !!x);
     const info = new Map<string, any>();
-    if (!demo && lib.length) {
+    if (!demo && pushed.length) {
       try {
         const token = await liveToken(bid);
         const d = await withTtContext(bid, "ui", 20_000, () => ttFetch("/file/video/ad/info/", {
-          token, bigIntSafe: true, query: { advertiser_id: adv, video_ids: lib.slice(0, 60).map((v) => v.video_id) },
+          token, bigIntSafe: true, query: { advertiser_id: adv, video_ids: pushed.slice(0, 60) },
         }));
         for (const v of listOf(d, "list")) info.set(str(v?.video_id), v);
       } catch { /* posters are optional — the list still works */ }
     }
     const videos: WizVideoRow[] = lib.map((r) => {
-      const v = info.get(r.video_id);
+      const v = r.tiktok_id ? info.get(r.tiktok_id) : null;
       return {
-        video_id: r.video_id, name: r.name, poster: httpsOrNull(v?.video_cover_url) ?? httpsOrNull(v?.poster_url),
-        duration: Number(v?.duration) ? Math.round(Number(v.duration)) : null, width: Number(v?.width) || null, height: Number(v?.height) || null, created: r.at,
+        video_id: r.tiktok_id ?? `${LIB_PH}${r.id}`, name: r.name, poster: httpsOrNull(v?.video_cover_url) ?? httpsOrNull(v?.poster_url),
+        duration: Number(v?.duration) ? Math.round(Number(v.duration)) : r.duration_s != null ? Math.round(r.duration_s) : null,
+        width: Number(v?.width) || r.width || null, height: Number(v?.height) || r.height || null, created: r.at,
+        pending: !r.tiktok_id, compliance: r.compliance, compliance_note: r.compliance_note,
       };
     }).filter((v) => !kw || v.name.toLowerCase().includes(kw.toLowerCase()));
     return { videos, has_more: false };

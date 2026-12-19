@@ -339,6 +339,9 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Pengguna yang menyambung TikTok tiada peranan kewangan dalam Business Center (.+?) — minta Admin BC beri peranan Finance Manager atau Finance Analyst, kemudian semak semula\.$/, "The TikTok user who connected has no finance role in Business Center $1 — ask a BC Admin to grant Finance Manager or Finance Analyst, then check again."],
   [/^Baki Business Center (.+?) tidak dapat dibaca: (.+)$/, "Business Center $1 balance can't be read: $2"],
   [/^Akaun ini dibiayai Business Center — senarai Business Center tidak dapat dibaca: (.+)$/, "This account is funded by a Business Center — the Business Center list can't be read: $1"],
+  [/^Nisbah (\d+)×(\d+) tidak disokong — TikTok terima 9:16, 1:1 atau 16:9$/, "Ratio $1×$2 is not supported — TikTok accepts 9:16, 1:1 or 16:9"],
+  [/^Resolusi (\d+)×(\d+) terlalu rendah — minimum (\d+)×(\d+) untuk (9:16|1:1|16:9)$/, "Resolution $1×$2 is too low — minimum $3×$4 for $5"],
+  [/^Durasi ([\d.]+) saat terlalu pendek — minimum 5 saat$/, "Duration $1 s is too short — minimum 5 seconds"],
   // Lib shopJoin reason with amounts
   [/^Bajet harian kempen habis \(RM([\d.,]+) \/ RM([\d.,]+)\)$/, "Campaign daily budget used up (RM$1 / RM$2)"],
   // Generic TikTok answer + our "(kod N, request_id …)" suffix

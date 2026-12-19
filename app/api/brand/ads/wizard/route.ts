@@ -9,6 +9,8 @@ import { createWizardJob, runJob } from "@/lib/adsBatch";
 import { newRequestId } from "@/lib/adsCreate";
 import { manualSunset } from "@/lib/adsSunset";
 import { planWizard, startRequest, wizardContext, wizardLookup, wizStepRequest, type LookupPart } from "@/lib/adsWizard";
+import { LIB_PH, resolveLibraryPicks } from "@/lib/adsVideos";
+import { assetStepRequest, type BatchAsset } from "@/lib/adsBatchCreate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -121,9 +123,17 @@ export async function POST(req: Request) {
     : null;
   if (dup) return NextResponse.json(await finish(bid, Number(dup.id), actor, t, true));
   let plan;
+  let libAssets: BatchAsset[] = [];
+  let libFlagged: { name: string; note: string }[] = [];
   try {
+    // Pustaka Video picks not yet in the account (VCOPY_LIB<id>) → upload steps before the campaign.
+    const lib = await resolveLibraryPicks(bid, b?.value ?? {});
+    libFlagged = lib.flagged;
     // The preview checks identities, pixel, pages and the name with TikTok; the commit re-checks (a person may wait a while).
-    plan = await planWizard(bid, b?.value ?? {}, { check: true });
+    const planned = await planWizard(bid, lib.value, { check: true });
+    plan = planned;
+    // Only uploads an ad still uses (e.g. a Spark-code identity drops videos).
+    libAssets = lib.assets.filter((a) => planned.value.creative.videos.some((x) => x.video_id === `${LIB_PH}${a.lib}`));
   } catch (e: any) {
     return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
@@ -132,9 +142,20 @@ export async function POST(req: Request) {
     platform: "smart_plus", action: "create", before: plan.before, after: { ...plan.after, budget: plan.access.budget },
     currency: plan.currency, lifetime: plan.access.lifetime,
   }, t);
-  const warnings = [...plan.warnings.map((w) => serverText(w) ?? w), ...access.notes];
+  const warnings = [
+    ...(libAssets.length ? [libAssets.length === 1
+      ? t("1 video Pustaka Video belum ada dalam akaun iklan ini — ia dimuat naik dahulu (melalui URL), kemudian iklan menggunakannya.")
+      : t("{n} video Pustaka Video belum ada dalam akaun iklan ini — ia dimuat naik dahulu (melalui URL), kemudian iklan menggunakannya.", { n: libAssets.length })] : []),
+    ...libFlagged.map((f) => t("{name} tidak patuh spesifikasi video TikTok ({note}) — TikTok mungkin menolak iklan ini.", { name: f.name, note: serverText(f.note) ?? f.note })),
+    ...plan.warnings.map((w) => serverText(w) ?? w), ...access.notes,
+  ];
   if (!commit) {
     const requests = [];
+    for (const a of libAssets) {
+      const r = await assetStepRequest(bid, a, false);
+      requests.push({ step: `vcopy:${a.src}`, kind: "asset", name: t("Muat naik video: {n}", { n: r.name }), path: r.path, body: r.body,
+        note: t("Video Pustaka Video ke akaun iklan ini — pautan fail ditandatangani semasa langkah ini dijalankan.") });
+    }
     for (const s of plan.steps) {
       const r = await wizStepRequest(bid, plan, s.step, NO_CHAIN, false);
       requests.push({ step: s.step, kind: s.kind, name: r.name, path: r.path, body: r.body, note: s.note ? t(s.note) : null });
@@ -153,7 +174,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: t("Cipta iklan perlu dibuat oleh brand sendiri buat masa ini.") }, { status: 403 });
   if (!gate.allowed) return NextResponse.json({ error: gate.reason ? t(gate.reason) : t("Dikunci") }, { status: 403 });
 
-  const jobId = await createWizardJob(bid, actor, plan);
+  const jobId = await createWizardJob(bid, actor, plan, libAssets);
   return NextResponse.json({ ...(await finish(bid, jobId, actor, t, false)), mode: gate.mode, demo: gate.demo, warnings });
 }
 

@@ -60,6 +60,8 @@ const EMOJI = /\p{Extended_Pictographic}/u;
 const HTTPS = /^https?:\/\/[^\s/$.?#][^\s]*$/i;
 const DAYS = ["Isn", "Sel", "Rab", "Kha", "Jum", "Sab", "Ahd"];
 const OBJ_LABEL: Record<string, string> = { campaign: "Kempen", adgroup: "Ad group", asset: "Aset", ad: "Iklan" };
+/** A Pustaka Video pick not yet in the ad account (lib/adsVideos LIB_PH): the task uploads it before the ad. */
+const LIB_PH = "VCOPY_LIB";
 const newRid = () => `${Date.now()}${String(Math.floor(Math.random() * 1e5)).padStart(5, "0")}`;
 const ddmm = () => {
   const d = new Date();
@@ -533,24 +535,39 @@ function VideoPicker({ adv, max, initial, onDone, onClose }: {
             tab === "library" ? (
               <div className="py-8 text-center text-xs text-muted-fg">
                 <Film className="mx-auto mb-2 h-6 w-6" aria-hidden="true" />
-                {t("Belum ada video Pustaka Video dalam akaun iklan ini. Tolak video ke akaun iklan ini di Aset → Pustaka Video.")}
+                {t("Belum ada video dalam Pustaka Video. Muat naik video di Aset → Pustaka Video.")}
               </div>
             ) : <p className="py-8 text-center text-xs text-muted-fg">{t("Tiada video dalam akaun iklan ini.")}</p>
           ) : (
+            <>
+            {tab === "library" && rows.some((r) => r.pending) && (
+              <p className="mb-2 rounded-lg bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                {t("Video bertanda \"Akan dimuat naik\" belum ada dalam akaun iklan ini — ia dimuat naik dahulu semasa iklan dicipta, kemudian iklan menggunakannya.")}
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {rows.map((v) => {
                 const on = sel.some((x) => x.video_id === v.video_id);
+                const bad = v.compliance === "non_compliant";
                 return (
                   <button key={v.video_id} type="button" onClick={() => toggle(v)} aria-pressed={on}
-                    className={`relative rounded-xl border p-1.5 text-left transition ${on ? "border-primary bg-primary/5" : "border-line hover:bg-slate-50"}`}>
+                    className={`relative flex flex-col justify-start rounded-xl border p-1.5 text-left transition ${on ? "border-primary bg-primary/5" : "border-line hover:bg-slate-50"}`}>
                     <Poster src={v.poster} wide />
+                    {(v.pending || bad) && (
+                      <span className="absolute left-2.5 top-2.5 flex flex-col items-start gap-0.5">
+                        {v.pending && <span className="chip bg-sky-100 !text-[10px] text-sky-800">{t("Akan dimuat naik")}</span>}
+                        {bad && <span className="chip bg-red-100 !text-[10px] text-red-800">{t("Tidak patuh")}</span>}
+                      </span>
+                    )}
                     <span className="mt-1 block truncate text-[11px] font-semibold text-ink" title={v.name}>{v.name || v.video_id}</span>
                     <span className="block text-[10px] text-muted-fg">{[mmss(v.duration), v.width && v.height ? `${v.width}×${v.height}` : null, dmy(v.created)].filter(Boolean).join(" · ")}</span>
+                    {bad && v.compliance_note && <span className="line-clamp-2 block text-[10px] text-red-700" title={tx(v.compliance_note)}>{tx(v.compliance_note)}</span>}
                     {on && <CheckCircle2 className="absolute right-2 top-2 h-4 w-4 rounded-full bg-white text-primary" aria-hidden="true" />}
                   </button>
                 );
               })}
             </div>
+            </>
           )}
           {more && (
             <button type="button" className="btn-ghost mt-3 w-full" disabled={busy} onClick={() => load(page + 1)}>
@@ -1685,7 +1702,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   )}
                 </Card>
               )}
-              <Card title={t("Kreatif")} hint={t("Video dari akaun iklan — kulit video dimuat naik automatik.")}
+              <Card title={t("Kreatif")} hint={t("Video dari akaun iklan atau Pustaka Video — kulit video dimuat naik automatik.")}
                 right={<button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setPicker("videos")}><Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Pilih video")}</button>}>
                 {!v.creative.videos.length ? <p className="text-xs text-muted-fg">{t("Belum ada video dipilih.")}</p> : (
                   <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1693,6 +1710,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                       <li key={x.video_id} className="relative rounded-xl border border-line p-1.5">
                         <Poster src={x.poster} wide />
                         <span className="mt-1 block truncate text-[11px] text-ink" title={x.name}>{x.name || x.video_id}</span>
+                        {x.video_id.startsWith(LIB_PH) && <span className="chip mt-0.5 bg-sky-100 !text-[10px] text-sky-800">{t("Akan dimuat naik")}</span>}
                         <button type="button" className="absolute right-2 top-2 rounded-full bg-white/90 p-0.5 shadow" onClick={() => setK({ videos: v.creative.videos.filter((y) => y.video_id !== x.video_id) })} aria-label={t("Buang")}><X className="h-3 w-3" aria-hidden="true" /></button>
                       </li>
                     ))}

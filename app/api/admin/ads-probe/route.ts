@@ -96,20 +96,28 @@ export async function GET(req: Request) {
   }
 
   // ?set=create: what a first TTAM ad needs (account state, identities, Spark posts, pixels, balance reads). READ only.
-  // ?set=metrics&m=a,b,c[&level=campaign|adgroup|ad]: which BASIC auction report metric names TikTok accepts (READ only).
+  // ?set=metrics&m=a,b,c[&level=campaign|adgroup|ad|material]: which report metric names TikTok accepts (READ only).
+  // level=material: the Smart+ creative report (/smart_plus/material_report/overview/, lifetime, advertiser × main_material_id).
   // One call for all; on a refusal, chunks of 8, then one by one inside a refused chunk. Values are never returned.
   if (url.searchParams.get("set") === "metrics") {
     const ms = [...new Set((url.searchParams.get("m") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9_]{2,60}$/.test(x)))].slice(0, 160);
     const lv = url.searchParams.get("level");
-    const level = lv === "adgroup" ? "AUCTION_ADGROUP" : lv === "ad" ? "AUCTION_AD" : "AUCTION_CAMPAIGN";
+    const material = lv === "material";
+    const level = material ? "SMART_PLUS_MATERIAL" : lv === "adgroup" ? "AUCTION_ADGROUP" : lv === "ad" ? "AUCTION_AD" : "AUCTION_CAMPAIGN";
     const dim = level === "AUCTION_ADGROUP" ? "adgroup_id" : level === "AUCTION_AD" ? "ad_id" : "campaign_id";
     const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
     const tryM = async (list: string[]) => {
       try {
-        await ttFetchMeta("/report/integrated/get/", {
-          token, bigIntSafe: true, timeoutMs: 15_000,
-          query: { advertiser_id: adv, report_type: "BASIC", service_type: "AUCTION", data_level: level, dimensions: [dim], metrics: list, start_date: day, end_date: day, page_size: 1 },
-        });
+        if (material)
+          await ttFetchMeta("/smart_plus/material_report/overview/", {
+            token, bigIntSafe: true, timeoutMs: 15_000,
+            query: { advertiser_id: adv, dimensions: ["advertiser_id", "main_material_id"], metrics: list, query_lifetime: true, page: 1, page_size: 1 },
+          });
+        else
+          await ttFetchMeta("/report/integrated/get/", {
+            token, bigIntSafe: true, timeoutMs: 15_000,
+            query: { advertiser_id: adv, report_type: "BASIC", service_type: "AUCTION", data_level: level, dimensions: [dim], metrics: list, start_date: day, end_date: day, page_size: 1 },
+          });
         return null;
       } catch (e: any) {
         return String(e?.message || e).slice(0, 200);

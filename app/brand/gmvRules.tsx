@@ -835,9 +835,10 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
 
   async function save() {
     if (!targetsReady(r?.targets)) {
+      const partial = targetPairs(r?.targets).some((p) => p.advertiser_id);
       const ok = await confirmDialog({
-        title: t("Tiada sasaran"),
-        text: targetPairs(r?.targets).some((p) => p.advertiser_id)
+        title: partial ? t("Sasaran belum lengkap") : t("Tiada sasaran"),
+        text: partial
           ? t("Sebahagian akaun iklan & kedai belum ada kempen — peraturan tidak boleh dihidupkan sehingga lengkap. Simpan juga?")
           : t("Peraturan ini belum ada sasaran — ia tidak akan berjalan. Simpan juga?"),
         confirmText: t("Simpan juga"), cancelText: t("Batal"),

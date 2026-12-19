@@ -21,6 +21,7 @@ import {
   type AdsCopyConfig, type CopyChain, type CopyPlan as AdsCopyPlan,
 } from "@/lib/adsCopy";
 import { SUNSET_COPY_MSG, manualSunset } from "@/lib/adsSunset";
+import { copyRoas, type CopyRoiMode } from "@/lib/adsRules";
 import { copyIdentity, materialItems, runMaterialItem, type MaterialPayload, type MaterialPlan } from "@/lib/adsMaterial";
 
 /**
@@ -1264,7 +1265,7 @@ export async function createBulkJob(bid: number, actor: Actor, adv: string, item
 /* ── Copy & Rebuild ─────────────────────────────────────────────── */
 
 export type CopyPlan = {
-  source: { campaign_id: string; name: string; status: string };
+  source: { campaign_id: string; name: string; status: string; roas_bid: number | null };
   create: any; after: Record<string, unknown>; warnings: string[]; notCopied: string[];
   /** The create request TikTok gets for the copy (shown before confirming). */
   request: { path: string; body: Record<string, unknown> };
@@ -1283,8 +1284,20 @@ export async function copyProtectedUntil(bid: number, cid: string): Promise<stri
   return r?.until ?? null;
 }
 
-/** Build the copy: every setting of the source we can send to /campaign/gmv_max/create/ (Product only). */
-export async function planCopy(bid: number, adv: string, cid: string, newName: string): Promise<CopyPlan> {
+export type CopyRoi = { mode: CopyRoiMode; value?: number | null };
+export const COPY_OPEN_MSG = "Salin & Bina Semula untuk kempen ini masih berjalan — tunggu tugasan itu selesai.";
+
+/** An open (pending / processing) Copy & Rebuild task of this source campaign. */
+export async function openCopyJob(bid: number, cid: string): Promise<number | null> {
+  const r = await db
+    .prepare("SELECT id FROM ads_batch_jobs WHERE brand_user_id = ? AND kind = 'copy' AND config->>'source_id' = ? AND status IN ('pending', 'processing') LIMIT 1")
+    .get<{ id: number }>(bid, cid);
+  return r ? Number(r.id) : null;
+}
+
+/** Build the copy: every setting of the source we can send to /campaign/gmv_max/create/ (Product only).
+ *  roi: the copy's ROI target (default: the source's). Hand-picked videos are copied as the same pick. */
+export async function planCopy(bid: number, adv: string, cid: string, newName: string, roi?: CopyRoi | null): Promise<CopyPlan> {
   const s = await campaignState(bid, adv, cid);
   if (!s) throw new Error("Kempen tidak dijumpai dalam akaun iklan brand ini.");
   if (s.status === "DELETE") throw new Error("Kempen ini sudah dipadam.");
@@ -1293,6 +1306,9 @@ export async function planCopy(bid: number, adv: string, cid: string, newName: s
   if (!s.store_id) throw new Error("Kedai kempen ini tidak diketahui.");
   const until = await copyProtectedUntil(bid, cid);
   if (until) throw new Error(`Kempen ini hasil Salin & Bina Semula dan dilindungi sehingga ${until.split("-").reverse().join("-")}.`);
+  if (await openCopyJob(bid, cid)) throw new Error(COPY_OPEN_MSG);
+  const roas = copyRoas(s.roas_bid, roi?.mode, roi?.value);
+  if (roas == null) throw new Error("ROI target kempen sumber tidak diketahui — tetapkan ROI target salinan.");
   const name = newName.trim();
   if (!name) throw new Error("Nama kempen diperlukan.");
 
@@ -1302,12 +1318,29 @@ export async function planCopy(bid: number, adv: string, cid: string, newName: s
   let spus: string[] = [];
   let identity_ids: string[] = [];
   let affiliate_posts = true;
+  let items: { item_id: string; spus: string[] | null; src: { identity_info: any; video_id: string } | null }[] = [];
   if (raw) {
     product_mode = String(raw.product_specific_type ?? "") === "CUSTOMIZED_PRODUCTS" ? "CUSTOM" : "ALL";
     spus = Array.isArray(raw.item_group_ids) ? raw.item_group_ids.map(String) : [];
     identity_ids = Array.isArray(raw.identity_list) ? raw.identity_list.map((i: any) => String(i.identity_id)).filter(Boolean) : [];
     affiliate_posts = raw.affiliate_posts_enabled !== false;
-    if (String(raw.product_video_specific_type ?? "") === "CUSTOM_SELECTION") notCopied.push("Video pilihan manual (salinan guna pemilihan video automatik)");
+    if (String(raw.product_video_specific_type ?? "") === "CUSTOM_SELECTION") {
+      // The same hand-picked posts; each keeps the source's identity + video as a fallback when /gmv_max/video/get
+      // does not list it (a post still held by the source campaign until it is paused).
+      for (const it of Array.isArray(raw.item_list) ? raw.item_list : []) {
+        const id = it?.item_id != null ? String(it.item_id) : "";
+        if (!id) continue;
+        const idn = it.identity_info;
+        const vid = it.video_info?.video_id != null ? String(it.video_info.video_id) : "";
+        items.push({
+          item_id: id,
+          spus: Array.isArray(it.spu_id_list) ? it.spu_id_list.map(String) : null,
+          src: idn?.identity_id && idn?.identity_type && vid ? { identity_info: idn, video_id: vid } : null,
+        });
+      }
+      items = items.slice(0, 50);
+      if (!items.length) notCopied.push("Video pilihan manual (salinan guna pemilihan video automatik)");
+    }
   } else {
     const demo = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
     if (!demo?.demo) throw new Error("Tidak dapat membaca tetapan penuh kempen dari TikTok — sambung semula akaun iklan, kemudian cuba lagi.");
@@ -1324,12 +1357,16 @@ export async function planCopy(bid: number, adv: string, cid: string, newName: s
   if (s.auto_budget?.auto_budget_enabled) notCopied.push("Bajet automatik (hidupkan semula pada salinan selepas dicipta)");
   if (s.promotion_days?.is_enabled) notCopied.push("Hari promosi (tetapkan semula pada salinan selepas dicipta)");
 
-  const create = {
-    advertiser_id: adv, type: "PRODUCT", campaign_name: name, budget: s.budget, roas_bid: s.roas_bid, store_id: s.store_id,
+  const create: Record<string, unknown> = {
+    advertiser_id: adv, type: "PRODUCT", campaign_name: name, budget: s.budget, roas_bid: roas, store_id: s.store_id,
     product_mode, spus, identity_ids, affiliate_posts, request_id: newRequestId(),
+    ...(items.length ? { creative_mode: "MANUAL", items } : {}),
   };
   const plan = await planCreate(bid, create, { copyOf: cid });
-  return { source: { campaign_id: cid, name: s.name, status: s.status }, create, after: plan.after, warnings: plan.warnings, notCopied, request: { path: plan.path, body: plan.body } };
+  return {
+    source: { campaign_id: cid, name: s.name, status: s.status, roas_bid: s.roas_bid ?? null }, create, after: plan.after,
+    warnings: plan.warnings, notCopied, request: { path: plan.path, body: plan.body },
+  };
 }
 
 /** Copy & Rebuild as a 2-step chain: pause the source, then create the copy (TikTok starts it active). */
@@ -1345,12 +1382,19 @@ export async function createCopyJob(bid: number, actor: Actor, adv: string, plan
   items.push({ advertiser_id: adv, object_type: "campaign", object_id: null, object_name: plan.create.campaign_name, action: "create",
     payload: { kind: "gmv_create", value: plan.create, copyOf: plan.source.campaign_id, step: "create_copy" },
     before: {}, after: plan.after, warnings: plan.warnings });
-  return createJob(bid, actor, {
-    platform: "gmv_max", kind: "copy", title: plan.create.campaign_name,
-    config: { source_id: plan.source.campaign_id, source_name: plan.source.name, new_name: plan.create.campaign_name,
-      protect_days: protectDays, protect_until: today.toISOString().slice(0, 10), not_copied: plan.notCopied },
-    items,
-  });
+  try {
+    return await createJob(bid, actor, {
+      platform: "gmv_max", kind: "copy", title: plan.create.campaign_name,
+      config: { source_id: plan.source.campaign_id, source_name: plan.source.name, new_name: plan.create.campaign_name,
+        protect_days: protectDays, protect_until: today.toISOString().slice(0, 10), not_copied: plan.notCopied,
+        source_roas_bid: plan.source.roas_bid, roas_bid: plan.create.roas_bid },
+      items,
+    });
+  } catch (e: any) {
+    // ads_batch_jobs_copy_open: one open Copy & Rebuild per source campaign.
+    if (String(e?.code ?? "") === "23505" || /ads_batch_jobs_copy_open/.test(String(e?.message ?? ""))) throw new Error(COPY_OPEN_MSG);
+    throw e;
+  }
 }
 
 /* ── Ads → Campaigns bulk bar (Manual + Smart+, across accounts) ── */

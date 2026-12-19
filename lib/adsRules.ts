@@ -47,6 +47,19 @@ export type SessionSchedule = "SCHEDULE_FROM_NOW" | "SCHEDULE_START_END";
 export type HeatMode = "set" | "inc$" | "inc%" | "dec$" | "dec%";
 /** Session length unit ("for N minutes / hours / days"); rules saved before it are days. */
 export type DurUnit = "min" | "hour" | "day";
+/** Copy & Rebuild: the copy's ROI target — the source's, a set value, or the source's changed by a percent. */
+export type CopyRoiMode = "same" | "set" | "pct";
+export const COPY_ROI_SET: [number, number] = [0.1, 100];
+export const COPY_ROI_PCT: [number, number] = [-90, 300];
+
+/** The copy's ROI target (1 decimal), or null when the source's is unknown and the mode needs it. */
+export function copyRoas(source: number | null, mode: CopyRoiMode | null | undefined, value: number | null | undefined): number | null {
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  if (mode === "set" && value != null) return r1(value);
+  if (source == null || !(source > 0)) return null;
+  if (mode === "pct" && value != null) return Math.max(0.1, r1(source * (1 + value / 100)));
+  return r1(source);
+}
 export const DUR_LIMITS: Record<DurUnit, [number, number]> = { min: [15, 1440], hour: [1, 720], day: [1, 365] };
 const DUR_MS: Record<DurUnit, number> = { min: 60_000, hour: 3_600_000, day: 86_400_000 };
 /** A session action's length in ms (Start & End only), or null when it runs on. */
@@ -65,8 +78,9 @@ export type Action = {
   dur_unit?: DurUnit | null;
   /** Update Heating Session mode. */
   heat_mode?: HeatMode | null;
-  /** Copy & Rebuild: protection days (≥ 1). */
+  /** Copy & Rebuild: protection days (≥ 1); the copy's ROI target (value = the set target or the % change). */
   protect_days?: number | null;
+  roi_mode?: CopyRoiMode | null;
 };
 export type TopN = { count: number; metric: string; window: WindowKey; gran?: Gran; hours?: number | null; custom?: DayRange | null; order: "desc" | "asc" };
 export type Branch = { conditions: Group; actions: Action[]; match: MatchMode; top_n?: TopN | null };
@@ -465,6 +479,17 @@ function cleanAction(raw: any, scope: RuleScope, type: RuleType): Action {
   if (code === "campaign:copy_rebuild") {
     a.protect_days = intIn(raw?.protect_days ?? 3, 1, 90);
     if (a.protect_days === null) bad("Hari perlindungan mesti 1–90.");
+    const m: CopyRoiMode = raw?.roi_mode === "set" || raw?.roi_mode === "pct" ? raw.roi_mode : "same";
+    a.roi_mode = m;
+    if (m === "set") {
+      const v = num(raw?.value);
+      if (v === null || v < COPY_ROI_SET[0] || v > COPY_ROI_SET[1]) bad("ROI target salinan mesti 0.1–100.");
+      a.value = Math.round((v as number) * 10) / 10;
+    } else if (m === "pct") {
+      const v = intIn(raw?.value, COPY_ROI_PCT[0], COPY_ROI_PCT[1]);
+      if (v === null || v === 0) bad("Perubahan ROI target mesti nombor bulat -90% hingga +300% (bukan 0).");
+      a.value = v;
+    }
   }
   return a;
 }
@@ -589,7 +614,11 @@ export function actionText(a: Action, t: T): string {
     const sign = a.heat_mode?.startsWith("inc") ? "+" : "−";
     return `${label} (${sign}${a.value}${a.heat_mode?.endsWith("%") ? "%" : ""})`;
   }
-  if (a.code === "campaign:copy_rebuild") return `${label} (${t("perlindungan {n} hari", { n: a.protect_days ?? 3 })})`;
+  if (a.code === "campaign:copy_rebuild") {
+    const roi = a.roi_mode === "set" && a.value != null ? `, ${t("ROI target {v}", { v: a.value })}`
+      : a.roi_mode === "pct" && a.value != null ? `, ${t("ROI target {v}%", { v: (a.value > 0 ? "+" : "") + a.value })}` : "";
+    return `${label} (${t("perlindungan {n} hari", { n: a.protect_days ?? 3 })}${roi})`;
+  }
   return label;
 }
 

@@ -3,7 +3,7 @@ import { adsWriteModeFor, runWrite, type Actor, type WriteMode } from "@/lib/ads
 import { campaignState, planGmvAction, verifyCampaign, type CampaignState, type GmvAction } from "@/lib/adsGmv";
 import { listSessions, type BoostSession } from "@/lib/adsSession";
 import { brandLinks, dropCampaignCache } from "@/lib/adsControl";
-import { copyProtectedUntil, createCopyJob, planCopy } from "@/lib/adsBatch";
+import { COPY_OPEN_MSG, copyProtectedUntil, createCopyJob, openCopyJob, planCopy, type CopyRoi } from "@/lib/adsBatch";
 import { localParts, validTz } from "@/lib/roiProtection";
 import { decryptToken, encryptToken } from "@/lib/tiktokAds";
 import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
@@ -826,6 +826,9 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
           if (state.status === "DELETE") { await logExec({ ...base, result: "skipped", reason: "Kempen ini sudah dipadam." }); continue; }
 
           if (act.code === "campaign:copy_rebuild") {
+            // Only running campaigns are rebuilt by a rule (a paused one is left for a human to decide).
+            if (state.status !== "ENABLE") { await logExec({ ...base, result: "skipped", reason: "Kempen sumber tidak aktif — Salin & Bina Semula hanya untuk kempen yang sedang berjalan." }); continue; }
+            if (await openCopyJob(bid, o.campaign_id)) { await logExec({ ...base, result: "skipped", reason: COPY_OPEN_MSG }); continue; }
             const until = await copyProtectedUntil(bid, o.campaign_id);
             if (until) { await logExec({ ...base, result: "skipped", reason: `Hari perlindungan Salin & Bina Semula sehingga ${until}.` }); continue; }
             if (r.protect_roi && state.status === "ENABLE") {
@@ -839,13 +842,14 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
             }
             const d = localParts(new Date(), ctx.tz).day;
             const newName = `${state.name} · rebuild ${d.slice(8, 10)}-${d.slice(5, 7)}`.slice(0, 512);
-            const value = { protect_days: act.protect_days ?? 3, new_name: newName };
+            const roi: CopyRoi = { mode: act.roi_mode ?? "same", value: act.value ?? null };
+            const value = { protect_days: act.protect_days ?? 3, new_name: newName, roi_mode: roi.mode, roi_value: roi.value };
             if (mode === "suggest") {
               const pid = await propose(r, ctx, o, state, "copy_rebuild", value, { campaign_id: o.campaign_id }, { new_name: newName }, []);
               const eid = await logExec({ ...base, result: "pending_approval", proposalId: pid, value, after: { new_name: newName } });
               await linkProposal(pid, eid);
             } else {
-              const plan = await planCopy(bid, ctx.adv, o.campaign_id, newName);
+              const plan = await planCopy(bid, ctx.adv, o.campaign_id, newName, roi);
               const job = await createCopyJob(bid, actor, ctx.adv, plan, act.protect_days ?? 3);
               await logExec({ ...base, result: "success", value, after: { job_id: job, new_name: newName }, warnings: plan.warnings, mode: wmode === "live" ? "live" : "dry_run" });
             }
@@ -986,6 +990,13 @@ export type ApprovalPreview = {
   requests: { path: string; body: unknown }[];
 };
 
+/** A Copy & Rebuild proposal's ROI choice (proposals saved before WP-16 keep the source's target). */
+function proposalRoi(v: any): CopyRoi {
+  const mode = v?.roi_mode === "set" || v?.roi_mode === "pct" ? v.roi_mode : "same";
+  const n = Number(v?.roi_value);
+  return mode === "same" || !Number.isFinite(n) ? { mode: "same" } : { mode, value: n };
+}
+
 /** Re-plan each pending action against the campaign as it is NOW (the confirm dialog). */
 export async function previewApprovals(bid: number, ids: number[]): Promise<ApprovalPreview[]> {
   const rows = await pending(bid, ids.slice(0, 50));
@@ -995,7 +1006,7 @@ export async function previewApprovals(bid: number, ids: number[]): Promise<Appr
       if (!e.p_action || e.p_status !== "pending") throw new Error("Cadangan ini sudah tamat tempoh.");
       if (e.p_action === "copy_rebuild") {
         const v = obj<any>(e.p_value) ?? {};
-        const plan = await planCopy(bid, e.advertiser_id, e.campaign_id, String(v.new_name ?? ""));
+        const plan = await planCopy(bid, e.advertiser_id, e.campaign_id, String(v.new_name ?? ""), proposalRoi(v));
         out.push({ id: e.id, campaign_id: e.campaign_id, name: plan.source.name, action: e.action_code, before: { campaign: plan.source.name }, after: plan.after, warnings: plan.warnings, error: null, requests: [plan.request] });
         continue;
       }
@@ -1028,7 +1039,7 @@ export async function approve(bid: number, ids: number[], me: Actor): Promise<{ 
       if (!e.p_action || e.p_status !== "pending") throw new Error("Cadangan ini sudah tamat tempoh.");
       if (e.p_action === "copy_rebuild") {
         const v = obj<any>(e.p_value) ?? {};
-        const plan = await planCopy(bid, e.advertiser_id, e.campaign_id, String(v.new_name ?? ""));
+        const plan = await planCopy(bid, e.advertiser_id, e.campaign_id, String(v.new_name ?? ""), proposalRoi(v));
         const job = await createCopyJob(bid, me, e.advertiser_id, plan, Number(v.protect_days ?? 3));
         await decide("success", { after: { job_id: job, new_name: v.new_name }, mode: adsWriteModeFor(bid) === "live" ? "live" : "dry_run" });
         out.push({ id: e.id, result: "success", message: null });

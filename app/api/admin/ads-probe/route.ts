@@ -71,6 +71,31 @@ export async function GET(req: Request) {
     }
   };
 
+  // ?set=cinfo[&cids=a,b]: /campaign/gmv_max/info/ SHAPE (keys only) for up to 10 of the brand's Product campaigns
+  // (default: its latest synced ones), plus the video-selection mode and list length. READ only.
+  if (url.searchParams.get("set") === "cinfo") {
+    const asked = (url.searchParams.get("cids") ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{5,25}$/.test(x)).slice(0, 10);
+    const rows = await db
+      .prepare(
+        `SELECT advertiser_id, campaign_id FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND NOT demo AND promotion_type ILIKE '%PRODUCT%' AND stat_date >= CURRENT_DATE - 60
+          GROUP BY 1, 2 ORDER BY MAX(stat_date) DESC LIMIT 40`
+      )
+      .all<{ advertiser_id: string; campaign_id: string }>(bid);
+    const pick = asked.length ? rows.filter((r) => asked.includes(r.campaign_id)) : rows.slice(0, 10);
+    const modes: Record<string, unknown> = {};
+    await withTtContext(bid, "ui", 50_000, async () => {
+      for (const r of pick) {
+        const d = await run(`info_${r.campaign_id}`, "/campaign/gmv_max/info/", { advertiser_id: r.advertiser_id, campaign_id: r.campaign_id });
+        if (d) modes[r.campaign_id] = {
+          product_video_specific_type: d.product_video_specific_type ?? null, product_specific_type: d.product_specific_type ?? null,
+          item_list: Array.isArray(d.item_list) ? d.item_list.length : null, operation_status: d.operation_status ?? null,
+        };
+      }
+    });
+    return NextResponse.json({ ...out, modes });
+  }
+
   // ?set=video: the Asset Library video fields (names + URL scheme/host only) from /file/video/ad/search/ and /info/. READ only.
   if (url.searchParams.get("set") === "video") {
     const urlish = (v: unknown) => (typeof v === "string" && /^[a-z]+:\/\//i.test(v) ? v.replace(/^([a-z]+:\/\/[^/?#]+).*$/i, "$1/…") : v);

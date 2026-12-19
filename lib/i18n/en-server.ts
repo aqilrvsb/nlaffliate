@@ -229,6 +229,11 @@ export const EN_SERVER: Record<string, string> = {
   "Tiada akaun iklan dipadankan lagi — akaun iklan GMV Max dipadankan ikut kedai TikTok Shop di tab Sambungan.": "No ad account linked yet — GMV Max ad accounts are matched by TikTok Shop in the Connections tab.",
   "Tiada akaun iklan dipadankan lagi — pilih akaun iklan di tab Sambungan.": "No ad account linked yet — pick an ad account in the Connections tab.",
   "Tiada akaun iklan dipadankan lagi": "No ad account linked yet",
+  "ROI target salinan mesti 0.1–100.": "The copy's ROI target must be 0.1–100.",
+  "Perubahan ROI target mesti nombor bulat -90% hingga +300% (bukan 0).": "The ROI target change must be a whole number from -90% to +300% (not 0).",
+  "Salin & Bina Semula untuk kempen ini masih berjalan — tunggu tugasan itu selesai.": "A Copy & Rebuild of this campaign is still running — wait for that task to finish.",
+  "ROI target kempen sumber tidak diketahui — tetapkan ROI target salinan.": "The source campaign's ROI target is unknown — set the copy's ROI target.",
+  "Kempen sumber tidak aktif — Salin & Bina Semula hanya untuk kempen yang sedang berjalan.": "The source campaign is not active — Copy & Rebuild only runs on campaigns that are running.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

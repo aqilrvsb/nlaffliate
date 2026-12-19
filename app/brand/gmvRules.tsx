@@ -22,11 +22,11 @@ import { DateRangeButton, InfoTip } from "./iklan";
 import { confirmDialog, toast } from "@/lib/swal";
 import { GMV_RULE_ACTIONS, GMV_RULE_SCOPES, RULE_RESULTS } from "@/lib/gmvRuleActions";
 import {
-  ACTION_LABEL, COMPARES, DUR_LIMITS, ENUM_OPS, ID_OPS, MAX_PAIRS, METRIC, NUM_OPS, ROI_RISK_ACTIONS, SCENARIOS, SCOPE_LABEL, SCOPE_MAX_CAMPAIGNS,
+  ACTION_LABEL, COMPARES, COPY_ROI_PCT, COPY_ROI_SET, DUR_LIMITS, ENUM_OPS, ID_OPS, MAX_PAIRS, METRIC, NUM_OPS, ROI_RISK_ACTIONS, SCENARIOS, SCOPE_LABEL, SCOPE_MAX_CAMPAIGNS,
   SESSION_CREATE, STR_OPS, TEMPLATES, TIMEZONES, TYPE_LABEL, UNAVAILABLE_TIP, VALUE_ACTIONS, WINDOWS,
   actionText, actionsFor, blankRule, condsOf, condText, exportCode, fromTemplate, hourlyOk, isGroup, metricsFor, ruleScore, ruleSummary,
   pairReady, scopeTypes, targetPairs, targetsReady,
-  type Action, type Branch, type Cond, type DurUnit, type Group, type MetricDef, type RuleInput, type RuleScope, type RuleType, type TargetPair, type Targets,
+  type Action, type Branch, type Cond, type CopyRoiMode, type DurUnit, type Group, type MetricDef, type RuleInput, type RuleScope, type RuleType, type TargetPair, type Targets,
 } from "@/lib/adsRules";
 
 /* ── Shared ─────────────────────────────────────────────────────── */
@@ -1319,7 +1319,7 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
     if (VALUE_ACTIONS.has(code)) n.value = code.startsWith("roas") ? (code.endsWith(":%") ? 10 : 0.5) : code.endsWith(":%") ? 20 : 50;
     if (SESSION_CREATE.has(code) || code === "product_session:update_no_bid") { n.budget = 50; n.schedule = "SCHEDULE_FROM_NOW"; }
     if (code === "creative_session:update_heat") { n.heat_mode = "inc%"; n.value = 20; }
-    if (code === "campaign:copy_rebuild") n.protect_days = 3;
+    if (code === "campaign:copy_rebuild") { n.protect_days = 3; n.roi_mode = "same"; }
     onChange(n);
   };
   return (
@@ -1356,7 +1356,7 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
           <label className="flex items-center gap-1 text-xs">{t("Bajet")}
             <input className={`${smallField} !w-20`} inputMode="decimal" value={a.budget ?? 50} onChange={(e) => onChange({ ...a, budget: e.target.value as unknown as number })} />
           </label>
-          <select className={`${smallField} !w-auto`} value={a.schedule ?? "SCHEDULE_FROM_NOW"} aria-label={t("Jadual")} onChange={(e) => onChange({ ...a, schedule: e.target.value as Action["schedule"], days: e.target.value === "SCHEDULE_START_END" ? a.days ?? 1 : null, dur_unit: e.target.value === "SCHEDULE_START_END" ? a.dur_unit ?? "day" : null })}>
+          <select className={`${smallField} !w-auto`} value={a.schedule ?? "SCHEDULE_FROM_NOW"} aria-label={t("Jadual sesi")} onChange={(e) => onChange({ ...a, schedule: e.target.value as Action["schedule"], days: e.target.value === "SCHEDULE_START_END" ? a.days ?? 1 : null, dur_unit: e.target.value === "SCHEDULE_START_END" ? a.dur_unit ?? "day" : null })}>
             <option value="SCHEDULE_FROM_NOW">{t("Mula sekarang, berterusan")}</option>
             <option value="SCHEDULE_START_END">{t("Mula sekarang, untuk tempoh tertentu")}</option>
           </select>
@@ -1383,9 +1383,37 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
         </>
       )}
       {a.code === "campaign:copy_rebuild" && (
-        <label className="flex items-center gap-1 text-xs">{t("Hari perlindungan")}
-          <input className={`${smallField} !w-14`} inputMode="numeric" value={a.protect_days ?? 3} onChange={(e) => onChange({ ...a, protect_days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />
-        </label>
+        <>
+          <label className="flex items-center gap-1 text-xs">{t("Hari perlindungan")}
+            <input className={`${smallField} !w-14`} inputMode="numeric" value={a.protect_days ?? 3} onChange={(e) => onChange({ ...a, protect_days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />
+          </label>
+          <select className={`${smallField} !w-auto`} aria-label={t("ROI target salinan")} value={a.roi_mode ?? "same"}
+            onChange={(e) => { const m = e.target.value as CopyRoiMode; onChange({ ...a, roi_mode: m, value: m === "set" ? 3 : m === "pct" ? -10 : null }); }}>
+            <option value="same">{t("ROI target sama seperti sumber")}</option>
+            <option value="set">{t("Tetapkan ROI target salinan")}</option>
+            <option value="pct">{t("Ubah ROI target sumber (%)")}</option>
+          </select>
+          {(a.roi_mode === "set" || a.roi_mode === "pct") && (() => {
+            const [lo, hi] = a.roi_mode === "set" ? COPY_ROI_SET : COPY_ROI_PCT;
+            const v = Number(a.value ?? NaN);
+            const bad = !Number.isFinite(v) || v < lo || v > hi || (a.roi_mode === "pct" && (v === 0 || !Number.isInteger(v)));
+            return (
+              <span className="flex items-center gap-1 text-xs">
+                <input className={`${smallField} !w-16`} inputMode={a.roi_mode === "set" ? "decimal" : "numeric"} aria-label={a.roi_mode === "set" ? t("ROI target salinan") : t("Perubahan ROI target (%)")}
+                  value={a.value ?? ""} aria-invalid={bad || undefined}
+                  onChange={(e) => {
+                    // Kept as typed ("-", "2.") like the other value inputs; the server parses and checks it.
+                    const raw = a.roi_mode === "set" ? e.target.value.replace(/[^\d.]/g, "") : e.target.value.replace(/[^\d+-]/g, "").replace(/(?!^)[+-]/g, "");
+                    onChange({ ...a, value: raw as unknown as number });
+                  }} />
+                {a.roi_mode === "pct" && <span>%</span>}
+                <span className={`text-[11px] ${bad ? "font-medium text-red-600" : "text-muted-fg"}`} role={bad ? "alert" : undefined}>
+                  {a.roi_mode === "set" ? t("({a}–{b})", { a: lo, b: hi }) : t("({a}% hingga +{b}%, bukan 0)", { a: lo, b: hi })}
+                </span>
+              </span>
+            );
+          })()}
+        </>
       )}
       {a.code === "notify:webhook" && <span className="text-xs text-muted-fg">{t("Notifikasi dalam aplikasi + webhook kumpulan (jika ditetapkan di Profil).")}</span>}
       {onDelete && (

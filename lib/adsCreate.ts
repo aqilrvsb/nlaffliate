@@ -505,23 +505,33 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string; m
     if (v?.creative_mode === "MANUAL") {
       // Manual selection: the chosen posts, each with the campaign products it features (fresh from video/get).
       const seen = new Set<string>();
-      const picks: { item_id: string; spus: string[] | null }[] = [];
+      // Copy & Rebuild only: each pick may carry the source campaign's identity + video (server-read from
+      // /campaign/gmv_max/info/), used when /gmv_max/video/get does not list the post.
+      type Src = { identity_info: any; video_id: string };
+      const picks: { item_id: string; spus: string[] | null; src: Src | null }[] = [];
       for (const x of Array.isArray(v?.items) ? v.items : []) {
         const id = String(x?.item_id ?? "");
         if (!POST_RX.test(id)) throw new Error("Video tidak sah.");
         if (seen.has(id)) continue;
         seen.add(id);
-        picks.push({ item_id: id, spus: Array.isArray(x?.spus) ? x.spus.map((s: unknown) => String(s)) : null });
+        const src: Src | null = opts.copyOf && x?.src?.identity_info?.identity_id && x?.src?.identity_info?.identity_type && x?.src?.video_id
+          ? { identity_info: x.src.identity_info, video_id: String(x.src.video_id) } : null;
+        picks.push({ item_id: id, spus: Array.isArray(x?.spus) ? x.spus.map((s: unknown) => String(s)) : null, src });
       }
       if (!picks.length) throw new Error("Pilih sekurang-kurangnya satu video.");
       if (picks.length > 50) throw new Error("Maksimum 50 video dalam satu kempen.");
       const posts = new Map((await rawPosts(bid, adv, conn, store, spus)).map((p) => [String(p.item_id), p]));
       // A post found by search may sit past the first pages: look it up by its exact ID (at most 10).
-      const missing = picks.filter((p) => !posts.has(p.item_id));
+      const missing = picks.filter((p) => !posts.has(p.item_id) && !p.src);
       if (missing.length > 10) throw new Error("Video tidak dijumpai untuk kedai ini — muat semula senarai video.");
       for (const m of missing) for (const p of await rawPosts(bid, adv, conn, store, spus, m.item_id)) posts.set(String(p.item_id), p);
       const items = picks.map((pk) => {
         const p = posts.get(pk.item_id);
+        if (!p && pk.src) {
+          const linked = (pk.spus ?? []).filter((s) => mode !== "CUSTOM" || spus.includes(s));
+          if (!linked.length) throw new Error("Video yang dipilih tidak dikaitkan dengan produk kempen ini.");
+          return { item_id: pk.item_id, spu_id_list: linked, identity_info: identityRef(pk.src.identity_info, store.store_id), video_info: { video_id: pk.src.video_id } };
+        }
         if (!p) throw new Error("Video tidak dijumpai untuk kedai ini — muat semula senarai video.");
         const own: string[] = Array.isArray(p.spu_id_list) ? p.spu_id_list.map(String) : [];
         let linked = mode === "CUSTOM" ? own.filter((s) => spus.includes(s)) : own;

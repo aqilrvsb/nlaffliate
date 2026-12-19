@@ -506,18 +506,23 @@ function BulkDialog({ kind, adv, campaigns, currency, onClose, onJob }: {
 
 /* ── Copy & Rebuild ─────────────────────────────────────────────── */
 
-type CopyPreview = { source: { campaign_id: string; name: string; status: string }; after: Record<string, unknown>; warnings: string[]; not_copied: string[] };
+type CopyPreview = { source: { campaign_id: string; name: string; status: string; roas_bid: number | null }; after: Record<string, unknown>; warnings: string[]; not_copied: string[] };
 
 function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void; onJob: (id: number) => void }) {
   const t = useT();
   const tx = useText();
   const [name, setName] = useState(`${c.name} - R1`);
   const [days, setDays] = useState("3");
+  const [roi, setRoi] = useState(c.roas_bid != null ? String(c.roas_bid) : "");
   const [pv, setPv] = useState<CopyPreview | null>(null);
   const [busy, setBusy] = useState<"" | "preview" | "commit">("");
   const [err, setErr] = useState("");
   const daysOk = /^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 365;
-  const body = () => ({ advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, new_name: name, protect_days: Number(days) });
+  const roiOk = roi.trim() === "" || (/^\d+(\.\d+)?$/.test(roi.trim()) && Number(roi) >= 0.1 && Number(roi) <= 100);
+  const body = () => ({ advertiser_id: c.advertiser_id, campaign_id: c.campaign_id, new_name: name, protect_days: Number(days), roas_bid: roi.trim() === "" ? null : Number(roi) });
+  const srcRoi = pv?.source.roas_bid ?? c.roas_bid;
+  const newRoi = pv ? Number(pv.after.roas_bid) : null;
+  const roiChanged = srcRoi != null && newRoi != null && Number.isFinite(newRoi) && Math.round(srcRoi * 10) / 10 !== newRoi;
 
   async function preview() {
     setBusy("preview"); setErr(""); setPv(null);
@@ -548,7 +553,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
         </div>
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 text-sm">
           <p className="text-xs text-muted-fg">{t("Bina semula kempen Produk yang merosot: kempen baharu dengan tetapan yang sama dicipta, dan kempen sumber dijeda dahulu.")}</p>
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+          <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
             <label className="flex flex-col gap-1 text-xs font-semibold text-muted-fg">
               {t("Nama kempen baharu")}
               <input className="input min-h-[40px] !py-1.5 text-sm" value={name} maxLength={512} onChange={(e) => { setName(e.target.value); setPv(null); }} />
@@ -559,9 +564,19 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
               </span>
               <input className="input min-h-[40px] !w-28 !py-1.5 text-sm tabular-nums" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
             </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted-fg">
+              <span className="inline-flex items-center gap-1">{t("ROI target salinan")}
+                <InfoTip label={t("Maksud {h}", { h: t("ROI target salinan") })} text={t("Sama seperti kempen sumber secara lalai. Ubah jika anda mahu kempen baharu bermula dengan ROI target lain (0.1–100).")} />
+              </span>
+              <input className="input min-h-[40px] !w-28 !py-1.5 text-sm tabular-nums" inputMode="decimal" value={roi} aria-invalid={!roiOk || undefined}
+                aria-describedby="copy-roi-hint" onChange={(e) => { setRoi(e.target.value.replace(/[^\d.]/g, "")); setPv(null); }} />
+              <span id="copy-roi-hint" className={`text-[11px] font-normal ${roiOk ? "text-muted-fg" : "text-red-700"}`}>
+                {roiOk ? t("Sumber: {v}", { v: c.roas_bid ?? "—" }) : t("ROI target salinan mesti 0.1–100.")}
+              </span>
+            </label>
           </div>
           {!pv && (
-            <button type="button" className="btn-ghost" disabled={busy === "preview" || !name.trim() || !daysOk} onClick={() => void preview()}>
+            <button type="button" className="btn-ghost" disabled={busy === "preview" || !name.trim() || !daysOk || !roiOk} onClick={() => void preview()}>
               {busy === "preview" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}{t("Pratonton tetapan")}
             </button>
           )}
@@ -570,6 +585,9 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
               <div className="rounded-xl border border-line p-3">
                 <p className="mb-2 text-xs font-semibold text-muted-fg">{t("Tetapan salinan")}</p>
                 <BeforeAfter before={{}} after={pv.after} cur={c.currency} />
+                {roiChanged && (
+                  <p className="mt-2 text-xs text-ink">{t("ROI target: {a} (sumber) → {b} (salinan)", { a: srcRoi!, b: newRoi! })}</p>
+                )}
               </div>
               <ol className="list-decimal space-y-1 pl-5 text-xs text-ink">
                 {pv.source.status === "ENABLE" && <li>{t("Jeda kempen sumber.")}</li>}
@@ -595,7 +613,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3">
           <button type="button" className="btn-ghost" onClick={onClose} disabled={!!busy}>{t("Batal")}</button>
-          <button type="button" className="btn" disabled={!pv || !daysOk || !name.trim() || !!busy} onClick={() => void commit()}>
+          <button type="button" className="btn" disabled={!pv || !daysOk || !roiOk || !name.trim() || !!busy} onClick={() => void commit()}>
             {busy === "commit" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Sahkan Salin & Bina Semula")}
           </button>
         </div>

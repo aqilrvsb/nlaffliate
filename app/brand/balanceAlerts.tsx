@@ -114,10 +114,20 @@ export function BalanceAlerts() {
       return <span className="inline-flex items-center gap-1 rounded-full bg-danger/10 px-2 py-0.5 text-xs font-semibold text-danger" title={r.last_error ?? ""}><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Tidak dapat dibaca")}</span>;
     if (r.balance_rm == null)
       return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-muted-fg">{t("Belum disemak")}</span>;
+    // Alert off: no judgement against a floor the brand hasn't switched on — only say when it's empty.
+    if (!r.enabled)
+      return r.balance_rm <= 0
+        ? <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900"><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Baki habis")}</span>
+        : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-muted-fg">{t("Tiada amaran")}</span>;
     if (r.low_now)
       return <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900"><AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Bawah had")}</span>;
     return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Cukup")}</span>;
   };
+
+  // TikTok's API doesn't say whether an account pays by automatic card charge (no prepaid balance), so say it plainly.
+  const zeroNote = (r: BalRow) => (!data?.demo && r.balance_rm === 0
+    ? <p className="mt-1 max-w-[260px] text-xs text-muted-fg">{t("Jika akaun ini dibayar automatik dengan kad, RM0 adalah normal — tiada baki prabayar untuk dibaca.")}</p>
+    : null);
 
   const controls = (r: BalRow) => {
     const d = draftOf(r);
@@ -228,6 +238,7 @@ export function BalanceAlerts() {
                 <span>{t("Cukup untuk")}: <span className="tabular-nums text-ink">{daysText(r)}</span></span>
               </div>
               {r.last_error && <p className="text-xs text-danger">{r.last_error}</p>}
+              {zeroNote(r)}
               {controls(r)}
               {billLink(r)}
             </li>
@@ -256,6 +267,7 @@ export function BalanceAlerts() {
                   <td className="px-4 py-2.5">
                     {chip(r)}
                     {r.last_error && <p className="mt-1 max-w-[220px] text-xs text-danger">{r.last_error}</p>}
+                    {zeroNote(r)}
                   </td>
                   <td className="px-4 py-2.5">{controls(r)}</td>
                   <td className="px-4 py-2.5 text-right">{billLink(r)}</td>

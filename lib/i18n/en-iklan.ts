@@ -1888,4 +1888,7 @@ export const EN_IKLAN: Record<string, string> = {
   "1 amaran dihantar ke loceng": "1 alert sent to the bell",
   "{a} amaran dihantar ke loceng": "{a} alerts sent to the bell",
   "Amaran hidup untuk 1 akaun.": "Alert on for 1 account.",
+  "Baki habis": "Balance empty",
+  "Tiada amaran": "No alert",
+  "Jika akaun ini dibayar automatik dengan kad, RM0 adalah normal — tiada baki prabayar untuk dibaca.": "If this account is paid automatically by card, RM0 is normal — there's no prepaid balance to read.",
 };

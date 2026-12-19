@@ -168,6 +168,28 @@ export const VALUE_STRATEGIES: { key: ValueStrategy; label: string }[] = [
 export const ROAS_MIN = 0.01, ROAS_MAX = 1000;
 /** TikTok's answer for one Pixel + event (+ Smart+/Manual, CBO). reason: why not (BM, shown as is). */
 export type VboCheck = { eligible: boolean; strategies: ValueStrategy[]; reason: string | null };
+/** Purchase events that report a value (Value optimization optimizes these). */
+export const PURCHASE_EVENTS = ["SHOPPING", "COMPLETE_PAYMENT"];
+
+/** Manual CBO "Bajet Harian" goes to TikTok as Dynamic Daily for these objectives (campaign create). */
+export const manualDynamicOk = (obj: ObjKey) =>
+  ["TRAFFIC", "APP_PROMOTION", "WEB_CONVERSIONS", "LEAD_GENERATION"].includes(String(OBJ[obj].manual?.objective_type ?? ""));
+/** The budget mode TikTok actually gets for this create — the campaign's with CBO, the ad group's without. */
+export function effectiveBudgetMode(v: WizValue): string {
+  const smart = v.ad_type === "SMART_PLUS";
+  const cbo = smart ? v.campaign.sp_strategy === "CAMPAIGN" : v.campaign.cbo;
+  if (!cbo) return v.adgroup.budget_mode;
+  if (smart) return v.campaign.sp_budget_mode;
+  return v.campaign.budget_mode === "BUDGET_MODE_DAY" && manualDynamicOk(v.objective) ? "BUDGET_MODE_DYNAMIC_DAILY_BUDGET" : v.campaign.budget_mode;
+}
+/** Minimum ROAS needs a Dynamic Daily budget; on Manual that means CBO with Bajet Harian (the ad group has no dynamic option). */
+export function minRoasBudgetError(v: WizValue): string | null {
+  if (v.adgroup.goal !== "VALUE" || v.adgroup.deep_bid !== "VO_MIN_ROAS" || effectiveBudgetMode(v) === "BUDGET_MODE_DYNAMIC_DAILY_BUDGET") return null;
+  const cbo = v.ad_type === "SMART_PLUS" ? v.campaign.sp_strategy === "CAMPAIGN" : v.campaign.cbo;
+  return v.ad_type !== "SMART_PLUS" && !cbo
+    ? "Manual: ROAS Minimum perlukan CBO dengan Bajet Harian di langkah Kempen — atau pilih Nilai Tertinggi."
+    : "ROAS Minimum perlukan Bajet Harian Dinamik — tukar jenis bajet, atau pilih Nilai Tertinggi.";
+}
 export type Pacing = "PACING_MODE_SMOOTH" | "PACING_MODE_FAST";
 export type PlacementMode = "AUTO" | "MANUAL";
 export const PLACEMENTS: { key: string; label: string }[] = [

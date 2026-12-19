@@ -22,7 +22,7 @@ import {
   ACO_IDENTITY_MODES, AGE_GROUPS, AG_BUDGET_DEFAULT, AG_BUDGET_MODES, AG_SECTIONS, ALL_HOURS, CAMP_BUDGET_MODES, CLICK_WINDOWS,
   CONVERSION_EVENTS, DEFAULT_AGES, GENDERS, LANDINGS, LIMITS, NAME_MAX, NETWORKS, OBJ, OBJECTIVES, OSES, PLACEMENTS, PRICE_MAX,
   PRICE_MIN, PRICE_TOP, ROAS_MAX, ROAS_MIN, SPECIAL_INDUSTRIES, SPENDING_POWER, SP_BUDGET_MODES, STANDARD_IDENTITY_MODES, TIKTOK_OPTIONAL,
-  VALUE_STRATEGIES, VIEW_WINDOWS, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, ttLen,
+  VALUE_STRATEGIES, VIEW_WINDOWS, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, minRoasBudgetError, ttLen,
   type AdType, type IdentityMode, type Landing, type ObjKey, type VboCheck, type WizCarousel, type WizImage, type WizPost, type WizValue,
   type WizVideo,
 } from "@/lib/adsWizardSpec";
@@ -861,6 +861,9 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   const [lookErr, setLookErr] = useState<Record<string, string>>({});
   // WP-22: TikTok's Value optimization answer for the chosen Pixel + event (key = account|pixel|event|smart|cbo).
   const [vbo, setVbo] = useState<{ key: string; res: VboCheck | null; err: string } | null>(null);
+  const [goalReset, setGoalReset] = useState(false);
+  /** The schedule was switched to start/end only because a lifetime budget needs it (undone when the budget changes back). */
+  const lifeForced = useRef(false);
   // Confirm
   const [pv, setPv] = useState<Preview | null>(null);
   const [pvBusy, setPvBusy] = useState(false);
@@ -1009,13 +1012,22 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   // A Value goal that no longer qualifies (or lost its Pixel / Sales-Website) goes back to Conversion.
   useEffect(() => {
     if (!v || v.adgroup.goal !== "VALUE" || step !== 2) return;
-    if (!vboKey || (vboRes && !vboRes.eligible)) setG({ goal: "CONVERT" });
+    if (!vboKey || (vboRes && !vboRes.eligible)) { setG({ goal: "CONVERT" }); setGoalReset(true); }
     else if (vboRes && !vboRes.strategies.includes(v.adgroup.deep_bid)) setG({ deep_bid: vboRes.strategies[0] });
   }, [vboKey, vboRes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lifeOn = !!v && (cboOf(v) ? (v.ad_type === "SMART_PLUS" ? v.campaign.sp_budget_mode : v.campaign.budget_mode) : v.adgroup.budget_mode) === "BUDGET_MODE_TOTAL";
   useEffect(() => {
-    if (lifeOn) setV((o) => (o && o.adgroup.schedule !== "SCHEDULE_START_END" ? { ...o, adgroup: { ...o.adgroup, schedule: "SCHEDULE_START_END" } } : o));
+    if (lifeOn) {
+      setV((o) => {
+        if (!o || o.adgroup.schedule === "SCHEDULE_START_END") return o;
+        lifeForced.current = true;
+        return { ...o, adgroup: { ...o.adgroup, schedule: "SCHEDULE_START_END" } };
+      });
+    } else if (lifeForced.current) {
+      lifeForced.current = false;
+      setV((o) => (o && o.adgroup.schedule === "SCHEDULE_START_END" ? { ...o, adgroup: { ...o.adgroup, schedule: "SCHEDULE_FROM_NOW" } } : o));
+    }
   }, [lifeOn]);
 
   if (scope.loading && !data) return <Loading />;
@@ -1095,9 +1107,8 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       if (valueGoal) {
         if (g.deep_bid === "VO_MIN_ROAS" && !(g.roas_bid != null && g.roas_bid >= ROAS_MIN && g.roas_bid <= ROAS_MAX))
           add("g-roas", t("Masukkan sasaran ROAS antara 0.01 dan 1000."));
-        const mode = cbo ? (smart ? v.campaign.sp_budget_mode : v.campaign.budget_mode) : g.budget_mode;
-        if (g.deep_bid === "VO_MIN_ROAS" && mode !== "BUDGET_MODE_DYNAMIC_DAILY_BUDGET")
-          add("g-roas", t("ROAS Minimum perlukan Bajet Harian Dinamik — tukar jenis bajet, atau pilih Nilai Tertinggi."));
+        const budgetErr = minRoasBudgetError(v);
+        if (budgetErr) add("g-roas", t(budgetErr));
       } else if (g.bid === "MANUAL" && !(g.bid_price != null && g.bid_price > 0)) add("g-bid", t("Masukkan harga bida."));
       if (g.placement === "MANUAL" && !g.placements.length) add("g-place", t("Pilih sekurang-kurangnya satu penempatan."));
       if (!g.locations.length) add("g-region", t("Pilih sekurang-kurangnya satu wilayah."));
@@ -1536,7 +1547,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
               </Field>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label={t("Matlamat Pengoptimuman")} req>
-                  <select className="input" value={v.adgroup.goal} onChange={(e) => setG({ goal: e.target.value })}>
+                  <select className="input" value={v.adgroup.goal} onChange={(e) => { setGoalReset(false); setG({ goal: e.target.value }); }}>
                     {goals.map((g) => <option key={g.goal} value={g.goal}>{t(g.label)} ({g.goal})</option>)}
                   </select>
                 </Field>
@@ -1573,7 +1584,10 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 ) : vboRes?.eligible ? (
                   <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">{t("Pixel ini layak untuk Nilai (ROAS) — pilih dalam Matlamat Pengoptimuman untuk mengoptimumkan nilai pembelian.")}</p>
                 ) : vboRes ? (
-                  <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-muted-fg">{vboRes.reason ? tx(vboRes.reason) : null}</p>
+                  <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-muted-fg">
+                    {goalReset && <strong className="block text-amber-900">{t("Matlamat ditukar semula ke Penukaran — Nilai (ROAS) tidak tersedia untuk pilihan ini.")}</strong>}
+                    {vboRes.reason ? tx(vboRes.reason) : null}
+                  </p>
                 ) : null
               )}
               {v.objective === "APP" && (

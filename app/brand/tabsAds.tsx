@@ -460,7 +460,7 @@ const FIELD: Record<string, string> = {
   name: "Nama", enabled: "Status", copied_from: "Disalin daripada", strategy: "Dijana oleh strategi", channel: "Saluran", hint: "Alamat",
   ad_accounts: "Akaun iklan dibenarkan", shops: "Kedai dibenarkan", shop: "Kedai", rules_off: "Peraturan yang dimatikan",
   token_revoked: "Token dibatalkan di TikTok", linked: "Akaun TTAM dipaut", rules_mode: "Mod peraturan",
-  ad_type: "Jenis iklan", video_id: "ID video", deep_bid_type: "Strategi bida", roas_target: "Sasaran ROAS",
+  ad_type: "Jenis iklan", video_id: "ID video", deep_bid_type: "Strategi bida", roas_target: "Sasaran ROAS", budget_by: "Bajet ad group",
 };
 const HOOK_TXT: Record<string, string> = { slack: "Slack", discord: "Discord", lark: "Lark", dingtalk: "DingTalk", wecom: "WeCom" };
 const GOAL_TXT: Record<string, string> = {
@@ -510,6 +510,7 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "videos") return t("{n} video", { n: Number(v) });
   if (k === "objective") return v === "VIDEO_VIEWS" ? t("Tontonan video") : String(v);
   if (k === "goal" || k === "optimization_goal") return GOAL_TXT[String(v)] ? t(GOAL_TXT[String(v)]) : String(v);
+  if (k === "budget_by") return v === "campaign" ? t("Ikut bajet kempen (CBO)") : String(v);
   if (k === "deep_bid_type") return v === "VO_MIN_ROAS" ? t("ROAS Minimum") : v === "VO_HIGHEST_VALUE" ? t("Nilai Tertinggi") : String(v);
   if (k === "regions" && typeof v === "number") return v === 1 ? t("1 lokasi") : t("{n} lokasi", { n: v });
   if (k === "audience" && v && typeof v === "object") {

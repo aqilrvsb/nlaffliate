@@ -291,6 +291,8 @@ export const EN_SERVER: Record<string, string> = {
   "Pixel ini belum layak untuk Nilai (ROAS) — TikTok perlukan sekurang-kurangnya 20 pembelian yang menghantar nilai & mata wang dalam 7 hari berturut-turut.": "This Pixel doesn't qualify for Value (ROAS) yet — TikTok needs at least 20 purchases that send value & currency within 7 consecutive days.",
   "Pilih Pixel dan acara penukaran dahulu.": "Choose a Pixel and conversion event first.",
   "Strategi bida ini tidak tersedia untuk Pixel ini — pilih strategi lain.": "This bid strategy isn't available for this Pixel — choose another one.",
+  "Manual: ROAS Minimum perlukan CBO dengan Bajet Harian di langkah Kempen — atau pilih Nilai Tertinggi.": "Manual: Minimum ROAS needs CBO with a Daily Budget in the Campaign step — or choose Highest Value.",
+  "Nilai (ROAS) perlukan acara pembelian (Shopping Complete / Complete Payment) — tukar Acara Penukaran.": "Value (ROAS) needs a purchase event (Shopping Complete / Complete Payment) — change the Conversion Event.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */

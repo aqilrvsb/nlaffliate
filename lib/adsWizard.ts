@@ -13,8 +13,8 @@ import { LOCAL_RX, accountTz, localToDate, utcString } from "@/lib/adsSession";
 import { type MinBudget, dailyBudgetError, lifetimeBudgetError, minDailyBudget, scheduleDays } from "@/lib/adsBudgetMin";
 import {
   AGE_GROUPS, ALL_HOURS, CAMP_BUDGET_MODES, CONVERSION_EVENTS, DEFAULT_AGES, GENDERS, LANDINGS, LIMITS, NAME_MAX, NETWORKS, OBJ, OSES,
-  PLACEMENTS, PRICE_MAX, PRICE_MIN, PRICE_TOP, ROAS_MAX, ROAS_MIN, SPECIAL_INDUSTRIES, SP_BUDGET_MODES, TIKTOK_OPTIONAL, VALUE_STRATEGIES,
-  WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, ttLen,
+  PLACEMENTS, PRICE_MAX, PRICE_MIN, PRICE_TOP, PURCHASE_EVENTS, ROAS_MAX, ROAS_MIN, SPECIAL_INDUSTRIES, SP_BUDGET_MODES, TIKTOK_OPTIONAL,
+  VALUE_STRATEGIES, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, manualDynamicOk, minRoasBudgetError, ttLen,
   type AdType, type AgBudgetMode, type CampBudgetMode, type IdentityMode, type ObjKey, type ValueStrategy, type VboCheck, type WizCarousel,
   type WizPost, type WizValue, type WizVideo,
 } from "@/lib/adsWizardSpec";
@@ -276,7 +276,11 @@ const demoMusic = (): WizMusicRow[] => [
 export type LookupPart = "regions" | "languages" | "interests" | "posts" | "videos" | "images" | "music" | "library" | "vbo";
 
 const VBO_NO_DATA = "Pixel ini belum layak untuk Nilai (ROAS) — TikTok perlukan sekurang-kurangnya 20 pembelian yang menghantar nilai & mata wang dalam 7 hari berturut-turut.";
+const VBO_NOT_PURCHASE = "Nilai (ROAS) perlukan acara pembelian (Shopping Complete / Complete Payment) — tukar Acara Penukaran.";
 const STRATS: ValueStrategy[] = VALUE_STRATEGIES.map((s) => s.key);
+/** Not eligible with a non-purchase event: say that, not "the pixel lacks data". */
+const vboReason = (r: VboCheck, event: string): VboCheck =>
+  !r.eligible && r.reason === VBO_NO_DATA && !PURCHASE_EVENTS.includes(event) ? { ...r, reason: VBO_NOT_PURCHASE } : r;
 
 /**
  * /tool/vbo_status/ answer → eligible + strategies. Its response fields are not documented to us, so this reads it
@@ -320,12 +324,12 @@ export async function vboCheck(bid: number, adv: string, q: { pixel_id: string; 
   const { demo } = await ownAccount(bid, adv);
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(q.pixel_id) || !/^[A-Z_]{2,40}$/.test(q.event)) return { eligible: false, strategies: [], reason: "Pilih Pixel dan acara penukaran dahulu." };
   if (demo)
-    return q.pixel_id === "DEMO-PIXEL-1" && (q.event === "SHOPPING" || q.event === "COMPLETE_PAYMENT")
+    return vboReason(q.pixel_id === "DEMO-PIXEL-1" && PURCHASE_EVENTS.includes(q.event)
       ? { eligible: true, strategies: [...STRATS], reason: null }
-      : { eligible: false, strategies: [], reason: VBO_NO_DATA };
+      : { eligible: false, strategies: [], reason: VBO_NO_DATA }, q.event);
   const key = `${adv}:wiz:vbo:${q.pixel_id}:${q.event}:${q.smart ? "sp" : "m"}:${q.cbo ? 1 : 0}`;
   const hit = await cacheGet<VboCheck>(bid, key, CTX_TTL_MIN);
-  if (hit) return hit;
+  if (hit) return vboReason(hit, q.event);
   try {
     const token = await liveToken(bid);
     const d = await withTtContext(bid, "ui", 20_000, () => ttFetch("/tool/vbo_status/", {
@@ -338,7 +342,7 @@ export async function vboCheck(bid: number, adv: string, q: { pixel_id: string; 
     }));
     const res = parseVbo(d);
     await cachePut(bid, key, res);
-    return res;
+    return vboReason(res, q.event);
   } catch (e: any) {
     if (e?.message === NO_SCOPE) throw e;
     return { eligible: false, strategies: [], reason: `Tidak dapat menyemak kelayakan Nilai (ROAS) dengan TikTok: ${String(e?.message || e).slice(0, 200)}` };
@@ -680,9 +684,7 @@ function campaignStep(v: WizValue): WizStepPlan {
       },
     };
   }
-  const obj = String(o.manual!.objective_type);
-  const dynamicOk = ["TRAFFIC", "APP_PROMOTION", "WEB_CONVERSIONS", "LEAD_GENERATION"].includes(obj);
-  const mode = c.cbo && c.budget_mode === "BUDGET_MODE_DAY" && dynamicOk ? "BUDGET_MODE_DYNAMIC_DAILY_BUDGET" : c.budget_mode;
+  const mode = c.cbo && c.budget_mode === "BUDGET_MODE_DAY" && manualDynamicOk(v.objective) ? "BUDGET_MODE_DYNAMIC_DAILY_BUDGET" : c.budget_mode;
   return {
     step: "campaign", kind: "campaign", name: c.name, path: "/campaign/create/",
     body: {
@@ -720,13 +722,12 @@ function adgroupStep(v: WizValue, tz: string): WizStepPlan {
   const placement = g.placement === "AUTO" && !tiktokOnly
     ? { placement_type: "PLACEMENT_TYPE_AUTOMATIC" }
     : { placement_type: "PLACEMENT_TYPE_NORMAL", placements: tiktokOnly ? ["PLACEMENT_TIKTOK"] : g.placements };
-  // Value optimization: Highest Value = Maximum Delivery (no bid); Minimum ROAS = a ROAS target (roas_bid). vbo_window is
-  // left to TikTok's default (Day 7) — the other windows are allowlist-only.
+  // Value optimization: no cost bid (BID_TYPE_NO_BID, so pacing stays Standard); the strategy is deep_bid_type — Highest
+  // Value, or Minimum ROAS with its target in roas_bid. vbo_window is left to TikTok's default (Day 7); other windows are
+  // allowlist-only.
   const value = goal.goal === "VALUE";
   const bid = value
-    ? g.deep_bid === "VO_MIN_ROAS"
-      ? { bid_type: "BID_TYPE_CUSTOM", deep_bid_type: "VO_MIN_ROAS", roas_bid: g.roas_bid }
-      : { bid_type: "BID_TYPE_NO_BID", deep_bid_type: "VO_HIGHEST_VALUE" }
+    ? { bid_type: "BID_TYPE_NO_BID", deep_bid_type: g.deep_bid, ...(g.deep_bid === "VO_MIN_ROAS" ? { roas_bid: g.roas_bid } : {}) }
     : g.bid === "MANUAL"
       ? { bid_type: "BID_TYPE_CUSTOM", ...(goal.billing === "OCPM" ? { conversion_bid_price: g.bid_price } : { bid_price: g.bid_price }) }
       : { bid_type: "BID_TYPE_NO_BID" };
@@ -894,9 +895,8 @@ function validate(v: WizValue, ctx: WizContext | null, cur: string, pending: Wiz
   if (goal.goal === "VALUE") {
     if (g.deep_bid === "VO_MIN_ROAS") {
       if (!(g.roas_bid != null && g.roas_bid >= ROAS_MIN && g.roas_bid <= ROAS_MAX)) throw new Error("Masukkan sasaran ROAS antara 0.01 dan 1000.");
-      const mode = cbo ? (smart ? c.sp_budget_mode : c.budget_mode) : g.budget_mode;
-      if (mode !== "BUDGET_MODE_DYNAMIC_DAILY_BUDGET")
-        throw new Error("ROAS Minimum perlukan Bajet Harian Dinamik — tukar jenis bajet, atau pilih Nilai Tertinggi.");
+      const budgetErr = minRoasBudgetError(v);
+      if (budgetErr) throw new Error(budgetErr);
     }
   } else if (g.bid === "MANUAL") {
     if (!(g.bid_price != null && g.bid_price > 0)) throw new Error("Masukkan bida (Manual Bid).");
@@ -1254,7 +1254,8 @@ export function wizStepAfter(plan: WizPlan, step: string): Record<string, unknow
   if (step === "campaign") return { campaign_name: v.campaign.name, ad_type: v.ad_type === "SMART_PLUS" ? "Smart+" : "Manual", objective: OBJ[v.objective].label, status_after: "DISABLE" };
   if (step === "adgroup")
     return {
-      adgroup_name: v.adgroup.name, goal: v.adgroup.goal, budget: isCbo(v) ? null : v.adgroup.budget, budget_mode: isCbo(v) ? null : v.adgroup.budget_mode,
+      adgroup_name: v.adgroup.name, goal: v.adgroup.goal,
+      ...(isCbo(v) ? { budget_by: "campaign" } : { budget: v.adgroup.budget, budget_mode: v.adgroup.budget_mode }),
       ...(v.adgroup.goal === "VALUE" ? { deep_bid_type: v.adgroup.deep_bid, ...(v.adgroup.deep_bid === "VO_MIN_ROAS" ? { roas_target: v.adgroup.roas_bid } : {}) } : {}),
       regions: v.adgroup.locations.length,
     };

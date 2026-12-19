@@ -2183,4 +2183,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Nilai Tertinggi: TikTok membelanjakan bajet sepenuhnya untuk mendapatkan nilai pembelian paling tinggi. Tiada sasaran ROAS diperlukan.": "Highest Value: TikTok spends the full budget to get the highest purchase value. No ROAS target needed.",
   "Menyemak kelayakan Nilai (ROAS)…": "Checking Value (ROAS) eligibility…",
   "Pixel ini layak untuk Nilai (ROAS) — pilih dalam Matlamat Pengoptimuman untuk mengoptimumkan nilai pembelian.": "This Pixel qualifies for Value (ROAS) — choose it under Optimization Goal to optimize for purchase value.",
+  "Matlamat ditukar semula ke Penukaran — Nilai (ROAS) tidak tersedia untuk pilihan ini.": "Goal switched back to Conversion — Value (ROAS) isn't available for this choice.",
+  "Ikut bajet kempen (CBO)": "Uses the campaign budget (CBO)",
 };

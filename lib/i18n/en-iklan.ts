@@ -2024,4 +2024,6 @@ export const EN_IKLAN: Record<string, string> = {
   "{k} #{id} selesai{u}: {d} berjaya": "{k} #{id} finished{u}: {d} succeeded",
   "{k} #{id} selesai{u}: {d} berjaya, {f} gagal": "{k} #{id} finished{u}: {d} succeeded, {f} failed",
   "{k} #{id} gagal{u}: {f} gagal": "{k} #{id} failed{u}: {f} failed",
+  "Kombinasi: {a} aset × {x} teks × {c} CTA = {n}": "Combinations: {a} assets × {x} texts × {c} CTAs = {n}",
+  "Lebih 10 kombinasi — pertimbang kurangkan CTA atau guna CTA Dinamik supaya TikTok cepat jumpa gabungan terbaik.": "Over 10 combinations — consider fewer CTAs or Dynamic CTA so TikTok finds the best mix sooner.",
 };

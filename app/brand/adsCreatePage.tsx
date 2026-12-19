@@ -8,7 +8,7 @@
  * campaign → ad group → (Dynamic CTA) → (video covers) → ads → (start), through lib/adsBatch.ts → lib/adsWrite.ts.
  * TikTok is read only when a person opens the page, picks an account or opens a picker.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, FileDown, Film, FileText, Globe,
   Image as ImageIcon, Layers, Loader2, Music, Plug, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
@@ -203,22 +203,36 @@ function rebaseRaw(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) 
 
 /* ── Small pieces ───────────────────────────────────────────────── */
 
-export function Field({ label, req, hint, count, children }: { label: string; req?: boolean; hint?: ReactNode; count?: string; children: ReactNode }) {
+/** A step's problems by field id (check()), shown on the field itself. */
+type Issue = { f: string; m: string };
+const BadFields = createContext<Map<string, string[]>>(new Map());
+function FieldErrors({ fid }: { fid?: string }) {
+  const msgs = useContext(BadFields).get(fid ?? "");
+  return fid && msgs?.length ? <>{msgs.map((m) => <p key={m} className="text-xs font-semibold text-danger">{m}</p>)}</> : null;
+}
+const badRing = "-m-1.5 rounded-xl bg-danger/5 p-1.5 ring-2 ring-danger/50";
+
+export function Field({ label, req, hint, count, fid, children }: { label: string; req?: boolean; hint?: ReactNode; count?: string; fid?: string; children: ReactNode }) {
+  const badMap = useContext(BadFields);
+  const bad = !!fid && badMap.has(fid);
   return (
-    <div className="flex flex-col gap-1">
+    <div data-wf={fid} aria-invalid={bad || undefined} className={`flex scroll-mt-28 flex-col gap-1 ${bad ? badRing : ""}`}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-xs font-semibold text-muted-fg">{label}{req && <span className="text-danger"> *</span>}</span>
         {count && <span className="text-[11px] tabular-nums text-muted-fg">{count}</span>}
       </div>
       {children}
+      <FieldErrors fid={fid} />
       {hint && <p className="text-[11px] text-muted-fg">{hint}</p>}
     </div>
   );
 }
 
-export function Card({ id, title, hint, right, children }: { id?: string; title: string; hint?: ReactNode; right?: ReactNode; children: ReactNode }) {
+export function Card({ id, fid, title, hint, right, children }: { id?: string; fid?: string; title: string; hint?: ReactNode; right?: ReactNode; children: ReactNode }) {
+  const badMap = useContext(BadFields);
+  const bad = !!fid && badMap.has(fid);
   return (
-    <section id={id} className="glass scroll-mt-24 rounded-2xl p-4">
+    <section id={id} data-wf={fid} className={`glass scroll-mt-24 rounded-2xl p-4 ${bad ? "ring-2 ring-danger/50" : ""}`}>
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="font-bold text-ink">{title}</h2>
@@ -226,7 +240,7 @@ export function Card({ id, title, hint, right, children }: { id?: string; title:
         </div>
         {right}
       </div>
-      <div className="space-y-3">{children}</div>
+      <div className="space-y-3"><FieldErrors fid={fid} />{children}</div>
     </section>
   );
 }
@@ -799,7 +813,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   const ctx = ctxRes.data;
   const [v, setV] = useState<WizValue | null>(null);
   const [step, setStep] = useState(0);
-  const [issues, setIssues] = useState<string[]>([]);
+  const [issues, setIssues] = useState<Issue[]>([]);
   const [authText, setAuthText] = useState<string | null>(null);
   // Pickers / dialogs
   const [picker, setPicker] = useState<"" | "posts" | "videos" | "tpl" | "tpl-t" | "save-t" | "save-full" | { kind: "images" | "music" | "bulk"; i: number }>("");
@@ -938,6 +952,11 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     if (!ints) loadPart("interests");
   }, [step, v?.objective, v?.ad_type, adv]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const lifeOn = !!v && (cboOf(v) ? (v.ad_type === "SMART_PLUS" ? v.campaign.sp_budget_mode : v.campaign.budget_mode) : v.adgroup.budget_mode) === "BUDGET_MODE_TOTAL";
+  useEffect(() => {
+    if (lifeOn) setV((o) => (o && o.adgroup.schedule !== "SCHEDULE_START_END" ? { ...o, adgroup: { ...o.adgroup, schedule: "SCHEDULE_START_END" } } : o));
+  }, [lifeOn]);
+
   if (scope.loading && !data) return <Loading />;
   if (scope.error) return <ErrorBox text={scope.error} retry={scope.reload} />;
   if (!data) return null;
@@ -986,64 +1005,66 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     return !k || a.id.includes(k) || (a.name ?? "").toLowerCase().includes(k) || a.id === adv;
   });
 
-  function check(s: number): string[] {
-    const out: string[] = [];
-    if (!v || !ctx) return [t("Pilih akaun iklan dahulu.")];
+  /** Each problem names the field it belongs to (Field/Card fid), so the step can ring and scroll to it. */
+  function check(s: number): Issue[] {
+    const out: Issue[] = [];
+    const add = (f: string, m: string) => { out.push({ f, m }); };
+    if (!v || !ctx) return [{ f: "adv", m: t("Pilih akaun iklan dahulu.") }];
     if (s === 0) {
-      if (!auth) out.push(t("Pilih kebenaran."));
-      if (o?.blocked) out.push(t(o.blocked));
-      if (smart && !o?.smart) out.push(t("Objektif ini tiada dalam Smart+ — pilih Manual."));
+      if (!auth) add("auth", t("Pilih kebenaran."));
+      if (o?.blocked) add("objective", t(o.blocked));
+      if (smart && !o?.smart) add("objective", t("Objektif ini tiada dalam Smart+ — pilih Manual."));
     }
     if (s === 1) {
-      if (!v.campaign.name.trim()) out.push(t("Masukkan nama kempen."));
-      if (EMOJI.test(v.campaign.name)) out.push(t("Nama kempen tidak boleh mengandungi emoji."));
+      if (!v.campaign.name.trim()) add("c-name", t("Masukkan nama kempen."));
+      if (EMOJI.test(v.campaign.name)) add("c-name", t("Nama kempen tidak boleh mengandungi emoji."));
       const needs = smart ? cbo : v.campaign.budget_mode !== "BUDGET_MODE_INFINITE";
-      if (needs && !(v.campaign.budget != null && v.campaign.budget > 0)) out.push(t("Masukkan bajet kempen."));
-      if (!smart && v.campaign.cbo && v.campaign.budget_mode === "BUDGET_MODE_INFINITE") out.push(t("Tiada Had tidak boleh digunakan dengan CBO — pilih Bajet Harian atau Sepanjang Hayat."));
+      if (needs && !(v.campaign.budget != null && v.campaign.budget > 0)) add("c-budget", t("Masukkan bajet kempen."));
+      if (!smart && v.campaign.cbo && v.campaign.budget_mode === "BUDGET_MODE_INFINITE") add("c-mode", t("Tiada Had tidak boleh digunakan dengan CBO — pilih Bajet Harian atau Sepanjang Hayat."));
     }
     if (s === 2) {
       const g = v.adgroup;
-      if (!g.name.trim()) out.push(t("Masukkan nama ad group."));
-      if (EMOJI.test(g.name)) out.push(t("Nama ad group tidak boleh mengandungi emoji."));
-      if (goal?.pixel && !g.pixel_id) out.push(t("Pilih Pixel."));
-      if (goal?.pixel && !g.event) out.push(t("Pilih acara penukaran."));
-      if (v.objective === "APP" && !g.app_id) out.push(t("Pilih aplikasi."));
-      if (g.bid === "MANUAL" && !(g.bid_price != null && g.bid_price > 0)) out.push(t("Masukkan harga bida."));
-      if (g.placement === "MANUAL" && !g.placements.length) out.push(t("Pilih sekurang-kurangnya satu penempatan."));
-      if (!g.locations.length) out.push(t("Pilih sekurang-kurangnya satu wilayah."));
-      if (g.price_min != null && g.price_max != null && g.price_min >= g.price_max) out.push(t("Harga peranti minimum mesti lebih rendah daripada maksimum."));
-      if (g.aud_include.some((a) => g.aud_exclude.includes(a))) out.push(t("Audiens yang sama tidak boleh disertakan dan dikecualikan."));
-      if (!cbo && !(g.budget != null && g.budget > 0)) out.push(t("Masukkan bajet ad group."));
-      if (agLow) out.push(tx(agLow));
-      if (g.schedule === "SCHEDULE_START_END" && !g.end) out.push(t("Pilih masa tamat."));
-      if (g.budget_mode === "BUDGET_MODE_TOTAL" && !cbo && g.schedule !== "SCHEDULE_START_END") out.push(t("Bajet sepanjang hayat perlukan tarikh mula dan tamat."));
-      if (g.dayparting && !g.hours.includes("1")) out.push(t("Pilih sekurang-kurangnya satu slot waktu tayangan."));
+      if (!g.name.trim()) add("g-name", t("Masukkan nama ad group."));
+      if (EMOJI.test(g.name)) add("g-name", t("Nama ad group tidak boleh mengandungi emoji."));
+      if (goal?.pixel && !g.pixel_id) add("g-pixel", t("Pilih Pixel."));
+      if (goal?.pixel && !g.event) add("g-event", t("Pilih acara penukaran."));
+      if (v.objective === "APP" && !g.app_id) add("g-app", t("Pilih aplikasi."));
+      if (g.bid === "MANUAL" && !(g.bid_price != null && g.bid_price > 0)) add("g-bid", t("Masukkan harga bida."));
+      if (g.placement === "MANUAL" && !g.placements.length) add("g-place", t("Pilih sekurang-kurangnya satu penempatan."));
+      if (!g.locations.length) add("g-region", t("Pilih sekurang-kurangnya satu wilayah."));
+      if (g.price_min != null && g.price_max != null && g.price_min >= g.price_max) add("g-price", t("Harga peranti minimum mesti lebih rendah daripada maksimum."));
+      if (g.aud_include.some((a) => g.aud_exclude.includes(a))) add("g-aud", t("Audiens yang sama tidak boleh disertakan dan dikecualikan."));
+      if (!cbo && !(g.budget != null && g.budget > 0)) add("g-budget", t("Masukkan bajet ad group."));
+      if (agLow) add("g-budget", tx(agLow));
+      if (g.schedule === "SCHEDULE_START_END" && !g.end) add("g-end", t("Pilih masa tamat."));
+      if (lifeOn && g.schedule !== "SCHEDULE_START_END") add("g-schedule", t("Bajet sepanjang hayat perlukan tarikh mula dan tamat."));
+      if (g.dayparting && !g.hours.includes("1")) add("g-hours", t("Pilih sekurang-kurangnya satu slot waktu tayangan."));
     }
     if (s === 3) {
       const k = v.creative;
-      if (!k.identity_id) out.push(t("Pilih identiti."));
+      if (!k.identity_id) add("k-ident", t("Pilih identiti."));
       // Same rule as the server (lib/adsWizard.ts): caught here, not only at Sahkan.
       if (k.mode === "ACO" && k.identity_mode === "CUSTOMIZED_USER" && (v.adgroup.placement === "AUTO" || v.adgroup.placements.includes("PLACEMENT_TIKTOK")))
-        out.push(t("Identiti tersuai tidak lagi diterima TikTok untuk penempatan TikTok/Automatik — pilih Pangle sahaja, atau guna akaun TikTok (Spark Ads)."));
-      if (k.identity_mode === "AUTH_CODE" && authBad.length) out.push(t("ID siaran mesti nombor sahaja: {ids}", { ids: authBad.slice(0, 5).join(", ") }));
-      if (k.identity_mode === "AUTH_CODE" && k.auth_items.length > LIMITS.posts) out.push(t("Maksimum {n} siaran.", { n: LIMITS.posts }));
-      if (!assetCount) out.push(t("Pilih sekurang-kurangnya satu siaran TikTok, video atau karusel."));
-      if (k.mode === "ACO" && k.videos.length + k.posts.length > LIMITS.acoAssets) out.push(t("Kreatif Pintar: maksimum {n} video.", { n: LIMITS.acoAssets }));
+        add("k-ident", t("Identiti tersuai tidak lagi diterima TikTok untuk penempatan TikTok/Automatik — pilih Pangle sahaja, atau guna akaun TikTok (Spark Ads)."));
+      if (k.identity_mode === "AUTH_CODE" && authBad.length) add("k-auth", t("ID siaran mesti nombor sahaja: {ids}", { ids: authBad.slice(0, 5).join(", ") }));
+      if (k.identity_mode === "AUTH_CODE" && k.auth_items.length > LIMITS.posts) add("k-auth", t("Maksimum {n} siaran.", { n: LIMITS.posts }));
+      if (!assetCount) add("k-assets", t("Pilih sekurang-kurangnya satu siaran TikTok, video atau karusel."));
+      if (k.mode === "ACO" && k.videos.length + k.posts.length > LIMITS.acoAssets) add("k-assets", t("Kreatif Pintar: maksimum {n} video.", { n: LIMITS.acoAssets }));
       k.carousels.forEach((c, i) => {
-        if (!c.images.length) out.push(`${t("Karusel {n}", { n: i + 1 })}: ${t("Tambah sekurang-kurangnya satu imej")}`);
-        if (!c.music_id) out.push(`${t("Karusel {n}", { n: i + 1 })}: ${t("Tiada muzik dipilih (wajib)")}`);
+        if (!c.images.length) add("k-carousel", `${t("Karusel {n}", { n: i + 1 })}: ${t("Tambah sekurang-kurangnya satu imej")}`);
+        if (!c.music_id) add("k-carousel", `${t("Karusel {n}", { n: i + 1 })}: ${t("Tiada muzik dipilih (wajib)")}`);
       });
       const texts = k.texts.map((x) => x.trim()).filter(Boolean);
       const needText = k.videos.length > 0 || k.carousels.length > 0 || k.mode === "ACO" || (smart && !k.posts.length && !k.auth_items.length);
-      if (needText && !texts.length) out.push(t("Masukkan teks iklan."));
-      if (texts.some((x) => ttLen(x) > LIMITS.adText)) out.push(t("Teks iklan melebihi {n} aksara (aksara CJK dikira 2).", { n: LIMITS.adText }));
-      if (texts.some((x) => EMOJI.test(x))) out.push(t("Teks iklan tidak boleh mengandungi emoji."));
-      if (v.adgroup.landing === "WEBSITE" && !HTTPS.test(k.landing_url.trim())) out.push(t("Masukkan URL laman web penuh (bermula dengan https://)."));
-      if ((v.adgroup.landing === "INSTANT_PAGE" || v.adgroup.landing === "INSTANT_FORM") && !k.page_id) out.push(v.adgroup.landing === "INSTANT_FORM" ? t("Pilih Instant Form.") : t("Pilih Instant Page."));
-      if (v.adgroup.landing !== "PROFILE" && !k.dynamic_cta && !k.ctas.length) out.push(t("Pilih CTA."));
-      if (!displayNameOk(k.display_name)) out.push(t("Nama paparan: 1–40 aksara Inggeris atau 1–20 aksara CJK."));
+      if (needText && !texts.length) add("k-text", t("Masukkan teks iklan."));
+      if (texts.some((x) => ttLen(x) > LIMITS.adText)) add("k-text", t("Teks iklan melebihi {n} aksara (aksara CJK dikira 2).", { n: LIMITS.adText }));
+      if (texts.some((x) => EMOJI.test(x))) add("k-text", t("Teks iklan tidak boleh mengandungi emoji."));
+      if (v.adgroup.landing === "WEBSITE" && !HTTPS.test(k.landing_url.trim())) add("k-url", t("Masukkan URL laman web penuh (bermula dengan https://)."));
+      if ((v.adgroup.landing === "INSTANT_PAGE" || v.adgroup.landing === "INSTANT_FORM") && !k.page_id) add("k-page", v.adgroup.landing === "INSTANT_FORM" ? t("Pilih Instant Form.") : t("Pilih Instant Page."));
+      if (v.adgroup.landing !== "PROFILE" && !k.dynamic_cta && !k.ctas.length) add("k-cta", t("Pilih CTA."));
+      if (!displayNameOk(k.display_name)) add("k-display", t("Nama paparan: 1–40 aksara Inggeris atau 1–20 aksara CJK."));
     }
-    if (s === 4 && batch) out.push(...batchIssues(bsel, bmatch, t, tx, v));
+    if (s === 4 && batch) out.push(...batchIssues(bsel, bmatch, t, tx, v).map((m) => ({ f: "", m })));
     return out;
   }
 
@@ -1052,12 +1073,22 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     try { setPv(await postJson<Preview>({ step: "preview", value })); } catch (e: any) { setPvErr(tx(String(e?.message || e))); }
     setPvBusy(false);
   }
+  /** Scroll to (and focus) the first field with a problem, once the step has rendered. */
+  function jumpTo(f: string) {
+    if (!f || typeof window === "undefined") return;
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-wf="${f}"]`);
+      if (!el) { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea, button")?.focus({ preventScroll: true });
+    }, 80);
+  }
   function go(to: number) {
     if (!v) return;
     if (to > step) {
       for (let s = step; s < to; s++) {
         const bad = check(s);
-        if (bad.length) { setIssues(bad); setStep(s); return; }
+        if (bad.length) { setIssues(bad); setStep(s); jumpTo(bad[0].f); return; }
       }
     }
     setIssues([]); setStep(to);
@@ -1180,7 +1211,13 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     return <Globe className={cls} aria-hidden="true" />;
   };
 
+  // Once a step was checked, re-read its problems on every change: a fixed field clears at once.
+  const live: Issue[] = issues.length ? check(step) : [];
+  const badMap = new Map<string, string[]>();
+  for (const x of live) if (x.f) badMap.set(x.f, [...(badMap.get(x.f) ?? []), x.m]);
+
   return (
+    <BadFields.Provider value={badMap}>
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -1219,10 +1256,16 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
           <span>{t("Sebahagian data akaun tidak dapat dibaca dari TikTok:")} {ctx.errors.join(" · ")}</span>
         </p>
       ) : null}
-      {issues.length > 0 && (
+      {live.length > 0 && (
         <div className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">
           <p className="font-semibold">{t("Sesetengah medan perlu dibetulkan.")}</p>
-          <ul className="mt-1 list-disc pl-4">{issues.map((x) => <li key={x}>{x}</li>)}</ul>
+          <ul className="mt-1 list-disc pl-4">
+            {live.map((x) => (
+              <li key={x.f + x.m}>
+                {x.f ? <button type="button" className="text-left underline decoration-dotted underline-offset-2 hover:decoration-solid" onClick={() => jumpTo(x.f)}>{x.m}</button> : x.m}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -1231,7 +1274,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
         <>
           <Card title={t("Akaun")}>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={t("Pilih Identiti")} req>
+              <Field label={t("Pilih Identiti")} req fid="auth">
                 <select className="input" value={auth} onChange={(e) => setAuth(e.target.value)}>
                   {data.auths.length > 1 && <option value="">{t("Pilih kebenaran")}</option>}
                   {data.auths.map((a) => (
@@ -1241,7 +1284,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   ))}
                 </select>
               </Field>
-              <Field label={t("Pilih Akaun Iklan")} req>
+              <Field label={t("Pilih Akaun Iklan")} req fid="adv">
                 {data.accounts.length > 8 && (
                   <input className="input mb-1" value={accQ} onChange={(e) => setAccQ(e.target.value)} placeholder={t("Cari nama atau ID")} aria-label={t("Cari nama atau ID")} />
                 )}
@@ -1272,7 +1315,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   ))}
                 </div>
               </Card>
-              <Card title={t("Objektif")}>
+              <Card title={t("Objektif")} fid="objective">
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {OBJECTIVES.map((x) => {
                     const gone = !smart && x.sunset && !!ctx.sunset?.passed;
@@ -1308,7 +1351,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       {step === 1 && v && ctx && (
         <>
           <Card title={t("Tetapan Asas")}>
-            <Field label={t("Nama Kempen")} req count={`${[...v.campaign.name].length}/${NAME_MAX}`}>
+            <Field label={t("Nama Kempen")} req fid="c-name" count={`${[...v.campaign.name].length}/${NAME_MAX}`}>
               <input className="input" value={v.campaign.name} maxLength={NAME_MAX} onChange={(e) => setC({ name: e.target.value })} />
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -1334,7 +1377,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                         {SP_BUDGET_MODES.map((m) => <option key={m.key} value={m.key}>{t(m.label)}</option>)}
                       </select>
                     </Field>
-                    <Field label={t("Jumlah Bajet")} req hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
+                    <Field label={t("Jumlah Bajet")} req fid="c-budget" hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
                       <NumInput value={v.campaign.budget} onChange={(n) => setC({ budget: n })} placeholder="0.00" label={t("Jumlah Bajet")} />
                     </Field>
                   </div>
@@ -1351,13 +1394,13 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                     onChange={(x) => setC({ cbo: x, budget_mode: x && v.campaign.budget_mode === "BUDGET_MODE_INFINITE" ? "BUDGET_MODE_DAY" : v.campaign.budget_mode })} />
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label={t("Mod Bajet")} req>
+                  <Field label={t("Mod Bajet")} req fid="c-mode">
                     <select className="input" value={v.campaign.budget_mode} onChange={(e) => setC({ budget_mode: e.target.value as WizValue["campaign"]["budget_mode"] })}>
                       {CAMP_BUDGET_MODES.map((m) => <option key={m.key} value={m.key} disabled={v.campaign.cbo && m.key === "BUDGET_MODE_INFINITE"}>{t(m.label)}</option>)}
                     </select>
                   </Field>
                   {v.campaign.budget_mode !== "BUDGET_MODE_INFINITE" && (
-                    <Field label={t("Jumlah Bajet")} req hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
+                    <Field label={t("Jumlah Bajet")} req fid="c-budget" hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
                       <NumInput value={v.campaign.budget} onChange={(n) => setC({ budget: n })} placeholder="0.00" label={t("Jumlah Bajet")} />
                     </Field>
                   )}
@@ -1395,7 +1438,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
           </nav>
           <div className="space-y-4">
             <Card id="ag-basics" title={t("Asas Ad Group")}>
-              <Field label={t("Nama Ad Group")} req count={`${[...v.adgroup.name].length}/${NAME_MAX}`}>
+              <Field label={t("Nama Ad Group")} req fid="g-name" count={`${[...v.adgroup.name].length}/${NAME_MAX}`}>
                 <input className="input" value={v.adgroup.name} maxLength={NAME_MAX} onChange={(e) => setG({ name: e.target.value })} />
               </Field>
               <div className="flex items-center justify-between gap-3">
@@ -1418,7 +1461,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
               </div>
               {goal?.pixel && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Pixel" req>
+                  <Field label="Pixel" req fid="g-pixel">
                     {ctx.pixels.length ? (
                       <select className="input" value={v.adgroup.pixel_id} onChange={(e) => {
                         const p = ctx.pixels.find((x) => x.pixel_id === e.target.value);
@@ -1429,7 +1472,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                       </select>
                     ) : <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("Tiada Pixel. Cipta satu di TikTok Ads Manager dahulu.")}</p>}
                   </Field>
-                  <Field label={t("Acara Penukaran")} req>
+                  <Field label={t("Acara Penukaran")} req fid="g-event">
                     <select className="input" value={v.adgroup.event} onChange={(e) => setG({ event: e.target.value })}>
                       {events.map((x) => <option key={x.key} value={x.key}>{x.label} ({x.key})</option>)}
                     </select>
@@ -1437,7 +1480,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 </div>
               )}
               {v.objective === "APP" && (
-                <Field label={t("Aplikasi")} req>
+                <Field label={t("Aplikasi")} req fid="g-app">
                   {ctx.apps.length ? (
                     <select className="input" value={v.adgroup.app_id} onChange={(e) => setG({ app_id: e.target.value, app_platform: ctx.apps.find((a) => a.app_id === e.target.value)?.platform ?? "" })}>
                       <option value="">{t("Pilih aplikasi")}</option>
@@ -1454,7 +1497,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   <Seg value={v.adgroup.bid} onChange={(x) => setG({ bid: x })} options={[{ key: "AUTO", label: "Bida Automatik" }, { key: "MANUAL", label: "Bida Manual" }]} />
                 </Field>
                 {v.adgroup.bid === "MANUAL" && (
-                  <Field label={goal?.billing === "OCPM" ? t("Bida Penukaran") : t("Bida")} req hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
+                  <Field label={goal?.billing === "OCPM" ? t("Bida Penukaran") : t("Bida")} req fid="g-bid" hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
                     <NumInput value={v.adgroup.bid_price} onChange={(n) => setG({ bid_price: n })} placeholder="0.00" label={t("Bida")} />
                   </Field>
                 )}
@@ -1474,7 +1517,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 <>
                   <Seg value={v.adgroup.placement} onChange={(x) => setG({ placement: x })} options={[{ key: "AUTO", label: "Automatik" }, { key: "MANUAL", label: "Manual" }]} />
                   {v.adgroup.placement === "MANUAL" && (
-                    <Field label={t("Penempatan Khusus")} req hint={t("Tidak boleh diubah selepas dicipta.")}>
+                    <Field label={t("Penempatan Khusus")} req fid="g-place" hint={t("Tidak boleh diubah selepas dicipta.")}>
                       <Chips value={v.adgroup.placements} onChange={(x) => setG({ placements: x })}
                         options={PLACEMENTS.map((p) => ({ ...p, disabled: p.key === "PLACEMENT_TIKTOK" && v.adgroup.placements.includes(p.key) && !TIKTOK_OPTIONAL.includes(v.objective) }))} />
                     </Field>
@@ -1486,7 +1529,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
             <Card id="ag-region" title={t("Wilayah Penghantaran")} right={
               <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setPicker("tpl-t")}><FileDown className="h-3.5 w-3.5" aria-hidden="true" />{t("Import Sasaran")}</button>
             }>
-              <Field label={t("Wilayah")} req>
+              <Field label={t("Wilayah")} req fid="g-region">
                 <PickList placeholder={t("Cari negara")} value={v.adgroup.locations} onChange={(x) => setG({ locations: x })} max={50}
                   items={(regions?.rows ?? []).map((r) => ({ id: r.id, label: r.name }))} loading={!regions && !lookErr.regions}
                   error={lookErr.regions} retry={loadRegions} />
@@ -1518,7 +1561,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 <Field label={t("Rangkaian")}>
                   <Chips value={v.adgroup.network} onChange={(x) => setG({ network: x })} options={NETWORKS} />
                 </Field>
-                <Field label={t("Julat Harga Peranti")} hint={t("Tidak boleh digabung dengan sasaran model peranti.")}>
+                <Field label={t("Julat Harga Peranti")} fid="g-price" hint={t("Tidak boleh digabung dengan sasaran model peranti.")}>
                   <div className="flex flex-wrap items-center gap-2">
                     <select className="input !w-auto" value={v.adgroup.price_min ?? ""} onChange={(e) => setG({ price_min: e.target.value === "" ? null : Number(e.target.value) })} aria-label={t("Minimum")}>
                       <option value="">{t("Tiada had")}</option>
@@ -1539,7 +1582,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
               </Field>
             </Card>
 
-            <Card id="ag-incl" title={t("Sertakan & Kecualikan Audiens")} hint={t("Audiens tersuai (DMP) akaun iklan ini.")}>
+            <Card id="ag-incl" fid="g-aud" title={t("Sertakan & Kecualikan Audiens")} hint={t("Audiens tersuai (DMP) akaun iklan ini.")}>
               {!ctx.audiences.length ? (
                 <p className="text-xs text-muted-fg">{t("Tiada audiens tersuai dalam akaun iklan ini.")}</p>
               ) : (
@@ -1583,7 +1626,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                       {AG_BUDGET_MODES.filter((m) => (smart ? m.key !== "BUDGET_MODE_DAY" : m.key !== "BUDGET_MODE_DYNAMIC_DAILY_BUDGET")).map((m) => <option key={m.key} value={m.key}>{t(m.label)}</option>)}
                     </select>
                   </Field>
-                  <Field label={t("Jumlah Bajet")} req hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
+                  <Field label={t("Jumlah Bajet")} req fid="g-budget" hint={t("Mata wang ikut tetapan akaun iklan ({c})", { c: cur })}>
                     <NumInput value={v.adgroup.budget} onChange={(n) => setG({ budget: n })} placeholder={String(AG_BUDGET_DEFAULT)} label={t("Jumlah Bajet")} />
                     {agLow && <p className="mt-1 text-xs font-semibold text-danger" role="alert">{tx(agLow)}</p>}
                   </Field>
@@ -1593,9 +1636,9 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
 
             <Card id="ag-schedule" title={t("Jadual & Waktu Tayangan")}>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t("Jenis Jadual")}>
+                <Field label={t("Jenis Jadual")} fid="g-schedule" hint={lifeOn ? t("Bajet sepanjang hayat perlukan tarikh mula dan tamat.") : undefined}>
                   <Seg value={v.adgroup.schedule} onChange={(x) => setG({ schedule: x })}
-                    options={[{ key: "SCHEDULE_FROM_NOW", label: "Penghantaran Berterusan" }, { key: "SCHEDULE_START_END", label: "Tetapkan Tarikh Mula & Tamat" }]} />
+                    options={[{ key: "SCHEDULE_FROM_NOW", label: "Penghantaran Berterusan", disabled: lifeOn }, { key: "SCHEDULE_START_END", label: "Tetapkan Tarikh Mula & Tamat" }]} />
                 </Field>
                 <Field label={t("Zon Masa")} hint={t("Ditukar automatik ke UTC+0 semasa dihantar.")}>
                   <select className="input" value={v.adgroup.tz} onChange={(e) => setG({ tz: e.target.value })}>
@@ -1606,7 +1649,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   <input type="datetime-local" className="input" value={v.adgroup.start} onChange={(e) => setG({ start: e.target.value })} />
                 </Field>
                 {v.adgroup.schedule === "SCHEDULE_START_END" && (
-                  <Field label={t("Masa tamat")} req>
+                  <Field label={t("Masa tamat")} req fid="g-end">
                     <input type="datetime-local" className="input" value={v.adgroup.end} min={v.adgroup.start || undefined} onChange={(e) => setG({ end: e.target.value })} />
                   </Field>
                 )}
@@ -1615,7 +1658,12 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 <span className={lab}>{t("Waktu Tayangan")}</span>
                 <Switch on={v.adgroup.dayparting} onChange={(x) => setG({ dayparting: x })} label={t("Waktu Tayangan")} />
               </div>
-              {v.adgroup.dayparting && <Dayparting hours={v.adgroup.hours} onChange={(h) => setG({ hours: h })} />}
+              {v.adgroup.dayparting && (
+                <div data-wf="g-hours" className={`scroll-mt-28 ${badMap.has("g-hours") ? badRing : ""}`}>
+                  <Dayparting hours={v.adgroup.hours} onChange={(h) => setG({ hours: h })} />
+                  <FieldErrors fid="g-hours" />
+                </div>
+              )}
             </Card>
 
             <Card id="ag-advanced" title={t("Tetapan Lanjutan")}>
@@ -1679,7 +1727,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
             </div>
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-[220px] flex-1">
-                <Field label={t("Identiti")} req>
+                <Field label={t("Identiti")} req fid="k-ident">
                   {idents.length ? (
                     <select className="input" value={v.creative.identity_id} onChange={(e) => setK({ ...identFields(idents.find((i) => i.identity_id === e.target.value) ?? null), posts: [] })}>
                       {idents.map((i) => <option key={i.identity_id} value={i.identity_id}>{i.username ? `@${i.username}` : i.name}{i.username && i.name && i.name !== i.username ? ` · ${i.name}` : ""}</option>)}
@@ -1700,7 +1748,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
           </Card>
 
           {v.creative.identity_mode === "AUTH_CODE" ? (
-            <Card title={t("Siaran TikTok")} hint={t("Masukkan ID siaran yang dibenarkan dengan kod kebenaran — satu ID setiap baris.")}>
+            <Card title={t("Siaran TikTok")} fid="k-auth" hint={t("Masukkan ID siaran yang dibenarkan dengan kod kebenaran — satu ID setiap baris.")}>
               <textarea className="input min-h-[96px] font-mono text-xs" value={authShown}
                 onChange={(e) => { setAuthText(e.target.value); setK({ auth_items: parseAuth(e.target.value).valid }); }}
                 placeholder="7400000000000000000" aria-label={t("ID siaran")} aria-invalid={authBad.length > 0} />
@@ -1710,7 +1758,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
           ) : (
             <>
               {v.creative.identity_mode !== "CUSTOMIZED_USER" && (
-                <Card title={t("Siaran TikTok")} hint={v.creative.mode === "ACO" ? t("Siaran digabung ke dalam satu iklan Kreatif Pintar.") : t("Setiap siaran menjadi satu iklan.")}
+                <Card title={t("Siaran TikTok")} fid="k-assets" hint={v.creative.mode === "ACO" ? t("Siaran digabung ke dalam satu iklan Kreatif Pintar.") : t("Setiap siaran menjadi satu iklan.")}
                   right={<button type="button" className="btn-ghost !py-1 text-xs" disabled={!ident} onClick={() => setPicker("posts")}><Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Pilih siaran")}</button>}>
                   {!v.creative.posts.length ? <p className="text-xs text-muted-fg">{t("Belum ada siaran dipilih.")}</p> : (
                     <ul className="grid gap-2 sm:grid-cols-2">
@@ -1728,7 +1776,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   )}
                 </Card>
               )}
-              <Card title={t("Kreatif")} hint={t("Video dari akaun iklan atau Pustaka Video — kulit video dimuat naik automatik.")}
+              <Card title={t("Kreatif")} fid="k-assets" hint={t("Video dari akaun iklan atau Pustaka Video — kulit video dimuat naik automatik.")}
                 right={<button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setPicker("videos")}><Plus className="h-3.5 w-3.5" aria-hidden="true" />{t("Pilih video")}</button>}>
                 {!v.creative.videos.length ? <p className="text-xs text-muted-fg">{t("Belum ada video dipilih.")}</p> : (
                   <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1756,7 +1804,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 )}
               </Card>
               {v.creative.mode === "STANDARD" && (
-                <Card title={t("Karusel")} hint={t("1–35 imej + satu muzik bagi setiap karusel.")} right={
+                <Card title={t("Karusel")} fid="k-carousel" hint={t("1–35 imej + satu muzik bagi setiap karusel.")} right={
                   <div className="flex gap-1">
                     <button type="button" className="btn-ghost !py-1 text-xs" disabled={v.creative.carousels.length >= LIMITS.carousels}
                       onClick={() => setK({ carousels: [...v.creative.carousels, { images: [], music_id: null, music_name: null }] })}>
@@ -1799,7 +1847,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
             <Field label={t("Nama Iklan")} count={`${[...v.creative.ad_name].length}/${NAME_MAX}`}>
               <input className="input" value={v.creative.ad_name} maxLength={NAME_MAX} onChange={(e) => setK({ ad_name: e.target.value })} />
             </Field>
-            <Field label={manyTexts ? t("Teks Iklan (1–5 baris)") : t("Teks Iklan")} req={assetCount > v.creative.posts.length + v.creative.auth_items.length || v.creative.mode === "ACO"}
+            <Field label={manyTexts ? t("Teks Iklan (1–5 baris)") : t("Teks Iklan")} fid="k-text" req={assetCount > v.creative.posts.length + v.creative.auth_items.length || v.creative.mode === "ACO"}
               hint={v.creative.posts.length && !manyTexts ? t("Iklan dari siaran TikTok guna kapsyen siaran itu.") : undefined}>
               <div className="space-y-1.5">
                 {v.creative.texts.map((x, i) => (
@@ -1817,7 +1865,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
               </div>
             </Field>
             {v.adgroup.landing !== "PROFILE" && (
-              <Field label="CTA" req hint={v.creative.mode === "ACO" ? t("Sehingga {n} CTA.", { n: LIMITS.acoCtas }) : undefined}>
+              <Field label="CTA" req fid="k-cta" hint={v.creative.mode === "ACO" ? t("Sehingga {n} CTA.", { n: LIMITS.acoCtas }) : undefined}>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" aria-pressed={v.creative.dynamic_cta} disabled={smart}
                     onClick={() => setK({ dynamic_cta: !v.creative.dynamic_cta })}
@@ -1831,13 +1879,25 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 {v.creative.dynamic_cta && <p className="text-[11px] text-muted-fg">{t("TikTok pilih CTA terbaik bagi setiap penonton.")}</p>}
               </Field>
             )}
+            {v.creative.mode === "ACO" && (() => {
+              const a = v.creative.videos.length + v.creative.posts.length + v.creative.auth_items.length;
+              const x = Math.max(1, v.creative.texts.filter((y) => y.trim()).length);
+              const c = v.creative.dynamic_cta || v.adgroup.landing === "PROFILE" ? 1 : Math.max(1, v.creative.ctas.length);
+              const n = a * x * c;
+              return a > 0 ? (
+                <div className={`rounded-lg px-3 py-2 text-xs ${n > 10 ? "bg-amber-50 text-amber-900" : "bg-slate-50 text-ink"}`} aria-live="polite">
+                  <p className="font-semibold tabular-nums">{t("Kombinasi: {a} aset × {x} teks × {c} CTA = {n}", { a, x, c, n })}</p>
+                  {n > 10 && <p className="mt-0.5">{t("Lebih 10 kombinasi — pertimbang kurangkan CTA atau guna CTA Dinamik supaya TikTok cepat jumpa gabungan terbaik.")}</p>}
+                </div>
+              ) : null;
+            })()}
             {v.adgroup.landing === "WEBSITE" && (
-              <Field label={t("URL Laman Web")} req>
+              <Field label={t("URL Laman Web")} req fid="k-url">
                 <input className="input" type="url" value={v.creative.landing_url} onChange={(e) => setK({ landing_url: e.target.value })} placeholder="https://" />
               </Field>
             )}
             {(v.adgroup.landing === "INSTANT_PAGE" || v.adgroup.landing === "INSTANT_FORM") && (
-              <Field label={v.adgroup.landing === "INSTANT_FORM" ? "Instant Form" : "Instant Page"} req>
+              <Field label={v.adgroup.landing === "INSTANT_FORM" ? "Instant Form" : "Instant Page"} req fid="k-page">
                 {pages.length ? (
                   <select className="input" value={v.creative.page_id} onChange={(e) => setK({ page_id: e.target.value })}>
                     <option value="">{t("Pilih")}</option>
@@ -1846,7 +1906,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 ) : <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("Tiada Instant Page diterbitkan. Cipta dan terbitkan satu di TikTok Ads Manager dahulu.")}</p>}
               </Field>
             )}
-            <Field label={t("Nama Paparan")} count={`${[...v.creative.display_name].length}/${LIMITS.displayNameEn}`} hint={t("1–40 aksara Inggeris atau 1–20 aksara CJK.")}>
+            <Field label={t("Nama Paparan")} fid="k-display" count={`${[...v.creative.display_name].length}/${LIMITS.displayNameEn}`} hint={t("1–40 aksara Inggeris atau 1–20 aksara CJK.")}>
               <input className="input" value={v.creative.display_name} maxLength={LIMITS.displayNameEn} onChange={(e) => setK({ display_name: e.target.value })} />
             </Field>
           </Card>
@@ -1996,5 +2056,6 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       {picker === "save-full" && <SaveTemplate kind="full" payload={fullPayload()} onClose={() => setPicker("")} />}
       {jobOpen != null && <JobDrawer id={jobOpen} onClose={() => setJobOpen(null)} autoRun />}
     </div>
+    </BadFields.Provider>
   );
 }

@@ -277,6 +277,15 @@ export const EN_SERVER: Record<string, string> = {
   "Hanya kempen Manual Jualan, Penukaran laman web, Prospek atau Aplikasi boleh disalin sebagai Smart+.": "Only Manual Sales, Website conversions, Lead or App campaigns can be copied as Smart+.",
   "Ad group ini tiada lagi dalam kempen ini.": "This ad group is no longer in this campaign.",
   "Kempen ini tiada ad group dengan iklan untuk disalin.": "This campaign has no ad group with ads to copy.",
+  "Label tidak boleh kosong.": "Label can't be empty.",
+  "Video ini sudah dipadam dari Pustaka Video.": "This video was already deleted from the Video Library.",
+  "Salinan yang dikongsi melalui ID tidak boleh digunakan untuk iklan — video dimuat naik semula melalui pautan.": "The copy shared by ID can't be used for ads — the video was re-uploaded by link.",
+  "Kongsi melalui ID tidak berjaya — video dimuat naik melalui pautan.": "Sharing by ID didn't work — the video was uploaded by link.",
+  "TikTok menerima video tetapi tidak memulangkan ID — semak pustaka video akaun iklan.": "TikTok accepted the video but returned no ID — check the ad account's video library.",
+  "Smart Fix tidak memulangkan ID tugasan.": "Smart Fix returned no task ID.",
+  "Smart Fix tidak dapat disemak — sambungan TikTok tiada.": "Smart Fix couldn't be checked — the TikTok connection is missing.",
+  "Smart Fix selesai tetapi TikTok tidak memulangkan ID video yang dibaiki — semak pustaka video akaun iklan.": "Smart Fix finished but TikTok returned no fixed video ID — check the ad account's video library.",
+  "Smart Fix TikTok gagal membaiki video ini.": "TikTok Smart Fix could not fix this video.",
 };
 
 /** GMV Max sync step labels (lib/tiktokSync.ts) → English. Shop sync labels are already English and stay as-is. */
@@ -307,6 +316,14 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Maksimum (\d+) akaun iklan sasaran\.$/, "Up to $1 target ad accounts."],
   [/^Akaun sumber ada lebih daripada (\d+) video — Salin Bahan menyalin semua video; ini melebihi had satu tugasan\.$/, "The source account has more than $1 videos — Material Copy copies every video; this is over one task's limit."],
   [/^Terlalu banyak salinan \((\d+)\) — maksimum (\d+) setiap tugasan\. Kurangkan akaun sasaran\.$/, "Too many copies ($1) — max $2 per task. Use fewer target accounts."],
+  [/^Terlalu banyak salinan \((\d+)\) — maksimum (\d+) sekali gus\. Kurangkan akaun sasaran\.$/, "Too many copies ($1) — max $2 at once. Use fewer target accounts."],
+  // Pustaka Video push (lib/adsVideos.ts)
+  [/^Fail melebihi (\d+) MB\.$/, "File exceeds $1 MB."],
+  [/^Storan (\d+) GB penuh — padam video lama dahulu\.$/, "$1 GB storage is full — delete old videos first."],
+  [/^Maksimum (\d+) tolakan setiap tugasan \(video × akaun iklan\)\.$/, "Up to $1 pushes per task (video × ad account)."],
+  [/^Smart Fix TikTok gagal membaiki video ini: (.+)$/s, "TikTok Smart Fix could not fix this video: $1"],
+  [/^Smart Fix tidak dapat disemak: (.+)$/s, "Smart Fix could not be checked: $1"],
+  [/^Smart Fix tidak selesai dalam (\d+) minit — semak pustaka video akaun iklan di TikTok\.$/, "Smart Fix did not finish within $1 minutes — check the ad account's video library in TikTok."],
   [/^Maksimum (\d+) akaun iklan setiap permintaan\.$/, "Up to $1 ad accounts per request."],
   [/^Maksimum (\d+) pasangan setiap permintaan\.$/, "Up to $1 pairs per request."],
   [/^Maksimum (\d+) akaun iklan sekali gus\.$/, "Up to $1 ad accounts at once."],

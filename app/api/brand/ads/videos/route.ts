@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
-import { deleteVideo, finishUpload, listVideos, pushLog, pushVideos, signUpload, updateVideo } from "@/lib/adsVideos";
+import { addLabel, deleteVideo, finishUpload, listVideos, planPush, pushLog, signUpload, updateVideo } from "@/lib/adsVideos";
+import { createVideoPushJob } from "@/lib/adsBatch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// A push is up to 10 TikTok uploads one after another (each waits up to ~25 s).
-export const maxDuration = 300;
+// A push only creates its background task now (lib/adsBatch.ts runs it); reads may follow a Smart Fix task.
+export const maxDuration = 60;
 
 /**
  * Aset → Pustaka Video (lib/adsVideos.ts). Brand login only (a marketer never sees Aset).
@@ -15,8 +16,9 @@ export const maxDuration = 300;
  *   GET ?part=pushes         → Push Log
  *   POST { op: "sign", name, size, mime }                 → one-time signed upload URL (the browser PUTs the file to Storage)
  *   POST { op: "finish", path, name, mime, width, height, duration } → the row (size read from Storage)
- *   POST { op: "update", id, name? | labels? | status? }  /  { op: "delete", id }
- *   POST { op: "push", video_ids, advertiser_ids }        → POST /file/video/ad/upload/ per pair via lib/adsWrite.ts
+ *   POST { op: "update", id, name? | labels? | status? }  /  { op: "delete", id }  /  { op: "label", ids, label } (bulk add)
+ *   POST { op: "push", video_ids, advertiser_ids, smart_fix } → a background task (Tasks & Logs), one item per pair;
+ *        each runs POST /file/video/ad/upload/ through lib/adsWrite.ts. Answers { job } at once.
  */
 export async function GET(req: Request) {
   const t = serverT();
@@ -55,12 +57,11 @@ export async function POST(req: Request) {
         if (!Number.isInteger(id) || id <= 0) break;
         await deleteVideo(bid, id);
         return NextResponse.json({ ok: true });
+      case "label":
+        return NextResponse.json({ ok: true, n: await addLabel(bid, b?.ids, b?.label) });
       case "push": {
-        const r = await pushVideos(bid, actor, b?.video_ids, b?.advertiser_ids);
-        return NextResponse.json({
-          mode: r.gate.mode, demo: r.gate.demo,
-          results: r.results.map((x) => ({ ...x, error: x.error ? serverText(x.error) : null })),
-        });
+        const plan = await planPush(bid, b?.video_ids, b?.advertiser_ids, b?.smart_fix);
+        return NextResponse.json({ job: await createVideoPushJob(bid, actor, plan), pairs: plan.videos.length * plan.accounts.length });
       }
     }
     return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });

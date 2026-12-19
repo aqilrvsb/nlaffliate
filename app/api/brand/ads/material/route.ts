@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
-import { createMaterialJob } from "@/lib/adsBatch";
+import { createMaterialJobs } from "@/lib/adsBatch";
 import { materialJobs, materialMeta, materialSource, planMaterial } from "@/lib/adsMaterial";
 
 export const runtime = "nodejs";
@@ -56,8 +56,9 @@ export async function POST(req: Request) {
         source: plan.source, content: plan.content, items: plan.items, live: plan.config.live,
         videos: plan.src.videos.length, identities: plan.src.identities.map((x) => x.name), targets: plan.targets,
       });
-    const job = await createMaterialJob(ctx.brandUserId, actor, plan);
-    return NextResponse.json({ job });
+    // Over 400 copies: several tasks of at most 400, queued in order (lib/adsBatch.ts createMaterialJobs).
+    const jobs = await createMaterialJobs(ctx.brandUserId, actor, plan);
+    return NextResponse.json({ job: jobs[0], jobs });
   } catch (e: any) {
     return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }

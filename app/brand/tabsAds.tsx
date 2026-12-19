@@ -463,7 +463,7 @@ const FIELD: Record<string, string> = {
   ad_name: "Nama iklan", ad_text: "Teks iklan", call_to_action: "Butang tindakan (CTA)", landing_page_url: "Laman destinasi",
   account: "Akaun iklan", advertiser: "Akaun iklan", member: "Ahli", advertiser_role: "Peranan", pixel_code: "Kod Pixel",
   asset: "Aset", identity: "Identiti", from_advertiser: "Dari akaun iklan", pixel: "Pixel", business_center: "Business Center", audiences: "Audiens",
-  regions: "Lokasi", bid: "Bida", gender: "Jantina", age: "Umur", optimization_goal: "Matlamat pengoptimuman", objective_type: "Objektif", ads: "Iklan", cta_portfolio: "Set CTA dinamik",
+  method: "Cara muat naik", smart_fix: "Smart Fix", regions: "Lokasi", bid: "Bida", gender: "Jantina", age: "Umur", optimization_goal: "Matlamat pengoptimuman", objective_type: "Objektif", ads: "Iklan", cta_portfolio: "Set CTA dinamik",
 };
 const GOAL_TXT: Record<string, string> = {
   ENGAGED_VIEW: "Tontonan 6 saat", ENGAGED_VIEW_FIFTEEN: "Tontonan 15 saat", CLICK: "Klik", CONVERT: "Penukaran", FOLLOWERS: "Pengikut",
@@ -494,6 +494,8 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "end_local") return v === "SCHEDULE_FROM_NOW" ? t("Berterusan") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
   if (k === "start") return v === "NOW" ? t("Serta-merta") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
   if (k === "type") return v === "LIVE" ? "LIVE" : "Product";
+  if (k === "method") return v === "UPLOAD_BY_VIDEO_ID" ? t("Dikongsi melalui ID video") : v === "UPLOAD_BY_URL" ? t("Muat naik melalui pautan") : String(v);
+  if (k === "smart_fix") return v ? t("Hidup") : t("Mati");
   if (k === "gender") return v === "GENDER_MALE" ? t("Lelaki") : v === "GENDER_FEMALE" ? t("Wanita") : t("Semua jantina");
   if (k === "age") return (Array.isArray(v) ? v : [v]).map((x) => AGE_TXT[String(x)] ?? String(x).replace(/^AGE_(\d+)_(\d+)$/, "$1–$2")).join(", ");
   if (k === "advertiser_role") return v === "ADMIN" ? t("Admin") : v === "OPERATOR" ? t("Operator") : v === "ANALYST" ? t("Penganalisis") : String(v);

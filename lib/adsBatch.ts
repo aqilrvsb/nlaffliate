@@ -23,7 +23,8 @@ import {
 } from "@/lib/adsCopy";
 import { SUNSET_COPY_MSG, manualSunset } from "@/lib/adsSunset";
 import { copyRoas, type CopyRoiMode } from "@/lib/adsRules";
-import { copyIdentity, materialItems, runMaterialItem, type MaterialPayload, type MaterialPlan } from "@/lib/adsMaterial";
+import { MATERIAL_LIMITS, copyIdentity, materialItems, runMaterialItem, type MaterialConfig, type MaterialPayload, type MaterialPlan } from "@/lib/adsMaterial";
+import { cancelPendingPushes, insertPendingPushes, pollFixing, runPushItem, type PushPlan } from "@/lib/adsVideos";
 
 /**
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
@@ -63,7 +64,9 @@ type Payload =
    */
   | { kind: "ads_copy"; step: string; copy?: number; asset?: number; cta?: number; path?: string; body?: Record<string, unknown>; ctype?: AdsCtype }
   /** One Salin Bahan copy (lib/adsMaterial.ts): vcopy:<video> or idcopy:<identity> into the item's account; each fails alone. */
-  | MaterialPayload;
+  | MaterialPayload
+  /** One Pustaka Video push (lib/adsVideos.ts): this library video into the item's ad account; each fails alone. */
+  | { kind: "video_push"; video: number };
 
 export const MAX_BULK = 50;
 const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
@@ -299,6 +302,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
   try {
     if (p.kind === "ads_copy") return await runCopyItem(bid, job, it, actor, p, copyChain);
     if (p.kind === "asset_copy") return await runMaterialItem(bid, job, it, actor, p);
+    if (p.kind === "video_push") return await runPushItem(bid, job, it, actor, p);
     if (p.kind === "ttam_create") {
       const plan: TtamPlan = await planTtamCreate(bid, p.value);
       const ids = chain ?? NO_CHAIN;
@@ -515,11 +519,13 @@ function kindLabel(platform: string, kind: string, cfg: Record<string, unknown>)
   if (kind === "create" && cfg.batch_create) return "Batch Cipta";
   if (kind === "create" && cfg.wizard) return "Cipta Iklan";
   if (kind === "copy" && cfg.material_copy) return "Salin Bahan";
+  if (kind === "copy" && cfg.video_push) return "Tolak Video";
   if (kind === "copy" && (cfg.ads_copy || platform === "smart_plus")) return "Salin Iklan";
   return KIND_LABEL[kind] ?? kind;
 }
 /** Where the bell sends you: the job's own list, with its drawer open. */
-function jobLink(platform: string, kind: string, id: number) {
+function jobLink(platform: string, kind: string, id: number, cfg: Record<string, unknown> = {}) {
+  if (cfg.video_push) return "/brand?tab=asset-videos";
   if (platform === "smart_plus") return `/brand?tab=ads-log&sub=${kind === "copy" ? "copy" : kind === "create" ? "create" : "bulk"}&job=${id}`;
   return `/brand?tab=gmv-log&sub=${kind === "copy" ? "copy" : "tasks"}&job=${id}`;
 }
@@ -540,7 +546,7 @@ async function notifyFinished(jobId: number) {
   if (!j) return;
   const cfg = obj<Record<string, unknown>>(j.config) ?? {};
   const k = kindLabel(j.platform, j.kind, cfg);
-  const link = jobLink(j.platform, j.kind, jobId);
+  const link = jobLink(j.platform, j.kind, jobId, cfg);
   const test = j.mode !== "live";
   const rebuild = j.platform === "gmv_max" && j.kind === "copy" && !cfg.ads_copy && !cfg.material_copy;
   const params = { k, id: jobId, d: j.done, f: j.failed, u: test ? " (ujian)" : "" };
@@ -786,6 +792,7 @@ export async function cancelJob(bid: number, jobId: number) {
   const n = await db.prepare("UPDATE ads_batch_jobs SET status = 'cancelled', finished_at = now() WHERE id = ? AND brand_user_id = ? AND status IN ('pending', 'processing') RETURNING id").get(jobId, bid);
   if (!n) throw new Error("Tugasan ini sudah selesai.");
   await db.prepare("UPDATE ads_batch_items SET status = 'cancelled', error = ? WHERE job_id = ? AND status = 'pending'").run("Dibatalkan.", jobId);
+  if (obj<{ video_push?: boolean } | null>(j?.config)?.video_push) await cancelPendingPushes(jobId);
   await settle(jobId);
 }
 
@@ -794,7 +801,7 @@ export async function retryJob(bid: number, jobId: number, itemId: number | null
   const job = await db.prepare("SELECT kind, status, config FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ kind: string; status: string; config: unknown }>(jobId, bid);
   if (!job) throw new Error("Tugasan tidak dijumpai.");
   if (obj<{ ads_copy?: boolean } | null>(job.config)?.ads_copy) return retryAdsCopy(jobId, itemId);
-  if (job.kind === "copy" && !obj<{ material_copy?: boolean } | null>(job.config)?.material_copy)
+  if (job.kind === "copy" && !obj<{ material_copy?: boolean; video_push?: boolean } | null>(job.config)?.material_copy && !obj<{ video_push?: boolean } | null>(job.config)?.video_push)
     throw new Error("Salin & Bina Semula tidak boleh dicuba semula — mulakan semula dari senarai kempen.");
   if (obj<{ batch_create?: boolean } | null>(job.config)?.batch_create) return retryBatchCreate(jobId, itemId);
   const cleaned = await db
@@ -992,10 +999,53 @@ async function retryAdsCopy(jobId: number, itemId: number | null) {
  */
 /** Salin Bahan: one item per identity / video × target account (lib/adsMaterial.ts), created from a confirmed preview. */
 export async function createMaterialJob(bid: number, actor: Actor, plan: MaterialPlan): Promise<number> {
-  return createJob(bid, actor, {
-    platform: "smart_plus", kind: "copy", title: `Salin Bahan · ${plan.source.name}`, config: plan.config,
-    items: materialItems(plan).map((x) => ({ ...x, warnings: [] })),
+  return (await createMaterialJobs(bid, actor, plan))[0];
+}
+
+/**
+ * Salin Bahan over MATERIAL_LIMITS.items (400) copies: split into several tasks of at most 400 items, queued in order
+ * (the background worker takes the oldest open task first). Each task carries only its own video copies.
+ */
+export async function createMaterialJobs(bid: number, actor: Actor, plan: MaterialPlan): Promise<number[]> {
+  const all = materialItems(plan);
+  const size = MATERIAL_LIMITS.items;
+  const parts = Math.max(1, Math.ceil(all.length / size));
+  const ids: number[] = [];
+  for (let k = 0; k < parts; k++) {
+    const chunk = all.slice(k * size, (k + 1) * size);
+    // Re-index this task's video copies (vcopy items point into config.assets by index).
+    const assets: MaterialConfig["assets"] = [];
+    const items = chunk.map((x) => {
+      if (x.payload.asset == null) return { ...x, warnings: [] };
+      assets.push(plan.config.assets[x.payload.asset]);
+      return { ...x, payload: { ...x.payload, asset: assets.length - 1 }, warnings: [] };
+    });
+    const title = parts > 1 ? `Salin Bahan · ${plan.source.name} (${k + 1}/${parts})` : `Salin Bahan · ${plan.source.name}`;
+    ids.push(await createJob(bid, actor, {
+      platform: "smart_plus", kind: "copy", title, items,
+      config: { ...plan.config, assets, ...(parts > 1 ? { part: k + 1, parts } : {}) },
+    }));
+  }
+  return ids;
+}
+
+/** Pustaka Video → Tolak: one background task, one item per video × ad account (video by video, so later accounts share by ID). */
+export async function createVideoPushJob(bid: number, actor: Actor, plan: PushPlan): Promise<number> {
+  const g = await writeGate(bid, "smart_plus");
+  const items: NewItem[] = [];
+  for (const v of plan.videos)
+    for (const a of plan.accounts)
+      items.push({
+        advertiser_id: a.advertiser_id, object_type: "asset", object_id: null, object_name: v.name, action: "upload",
+        payload: { kind: "video_push", video: v.id }, before: {}, after: { asset: v.name, smart_fix: plan.smart_fix },
+      });
+  const title = plan.videos.length === 1 ? `Tolak video · ${plan.videos[0].name}` : `Tolak video · ${plan.videos.length} video`;
+  const id = await createJob(bid, actor, {
+    platform: "smart_plus", kind: "copy", title, items,
+    config: { video_push: true, smart_fix: plan.smart_fix, live: g.mode === "live" && !g.demo, videos: plan.videos.length, accounts: plan.accounts.length },
   });
+  await insertPendingPushes(bid, actor, id, plan);
+  return id;
 }
 
 export async function createAdsCopyJob(bid: number, actor: Actor, plan: AdsCopyPlan, meta: {
@@ -1276,6 +1326,8 @@ export async function runOpenJobs(budgetMs: number): Promise<number[]> {
       // The next minute's run picks it up again.
     }
   }
+  // Pustaka Video pushes TikTok is still fixing (Smart Fix): follow them while the worker is up anyway.
+  await pollFixing(null, 10).catch(() => 0);
   return seen;
 }
 

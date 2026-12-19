@@ -191,6 +191,11 @@ export type WriteInput = {
   verify?: (token: string, data: any) => Promise<unknown>;
   /** Set when the write is one item of a batch (ads_batch_jobs.id): stamped on the audit row. */
   batchId?: number | null;
+  /**
+   * A try with a fallback (e.g. share a video by ID, else upload by URL): a TikTok refusal here says nothing about the
+   * token or account access, so it raises no access alert (WP-02). Still gated, limited and audited like any write.
+   */
+  attempt?: boolean;
 };
 export type WriteResult = {
   auditId: number; mode: WriteMode; status: "dry_run" | "ok" | "error" | "blocked";
@@ -307,7 +312,7 @@ export async function runWrite(w: WriteInput): Promise<WriteResult> {
   }
   const id = await audit(w, "live", status, { code, message, requestId });
   // WP-02 (best-effort, after the audit): 40102 / 40104 / 40105 = the token; 40001 = no permission on this account.
-  if (status === "error" && code != null && (code === 40001 || code === 40102 || code === 40104 || code === 40105)) {
+  if (status === "error" && !w.attempt && code != null && (code === 40001 || code === 40102 || code === 40104 || code === 40105)) {
     const { accessLost } = await import("@/lib/accessAlerts");
     await accessLost(w.bid, "gmvmax", code === 40001 ? "scope" : "token",
       code === 40001 ? { subject: w.advertiserId, code, detail: `${w.path}: ${message ?? ""}` } : { code, detail: `${w.path}: ${message ?? ""}` });

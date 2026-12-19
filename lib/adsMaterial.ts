@@ -6,6 +6,7 @@ import { httpsOrNull } from "@/lib/adsSmartCreative";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { assetNewId, assetStepRequest, knownCopies, recordAssetCopy, type BatchAsset } from "@/lib/adsBatchCreate";
+import { shareVideoById } from "@/lib/adsVideos";
 
 /**
  * Aset → Salin Bahan (key asset-copy), AdRate "Material Copy": copy a source ad account's custom identities
@@ -19,7 +20,8 @@ import { assetNewId, assetStepRequest, knownCopies, recordAssetCopy, type BatchA
  * Every write goes through lib/adsWrite.ts (gate, dry run, audit, per-account lock). Images are not copied.
  */
 
-export const MATERIAL_LIMITS = { targets: 50, items: 400, videoPages: 4 } as const;
+/** items = copies per task (a bigger copy is split into several queued tasks); total = copies per Salin Bahan. */
+export const MATERIAL_LIMITS = { targets: 50, items: 400, total: 4000, videoPages: 10 } as const;
 export type MatContent = { identity: boolean; video: boolean };
 export type MatVideo = { video_id: string; name: string; duration: number | null };
 export type MatIdentity = { identity_id: string; name: string; avatar: string | null };
@@ -130,7 +132,7 @@ export async function planMaterial(bid: number, raw: any): Promise<MaterialPlan>
     items += videos + src.identities.length;
   }
   if (!items) throw new Error("Semua video sudah disalin ke akaun sasaran ini sebelum ini — tiada apa untuk disalin.");
-  if (items > MATERIAL_LIMITS.items) throw new Error(`Terlalu banyak salinan (${items}) — maksimum ${MATERIAL_LIMITS.items} setiap tugasan. Kurangkan akaun sasaran.`);
+  if (items > MATERIAL_LIMITS.total) throw new Error(`Terlalu banyak salinan (${items}) — maksimum ${MATERIAL_LIMITS.total} sekali gus. Kurangkan akaun sasaran.`);
   const live = (await writeGate(bid, "smart_plus")).mode === "live" && !demo;
   return {
     source: { advertiser_id: srcAdv, name: srcName }, content, src, targets, items,
@@ -163,17 +165,29 @@ export async function runMaterialItem(
     const after = { asset: a.name, kind: "video", from_advertiser: srcName || a.src_adv };
     const known = (await knownCopies(bid, "video", a.src_adv, [a.src], a.adv)).get(a.src);
     if (known) return { ok: true, result: { status: "exists", step: p.step, id: known }, error: null, auditId: null, action: "upload", before: {}, after };
+    // WP-20: share the same video by ID first (lossless, nothing re-downloaded); by URL only if that isn't usable.
+    const sh = await shareVideoById({ bid, actor, jobId: job.id, adv: a.adv, srcVideoId: a.src, name: a.name, after });
+    const shAfter = { ...after, method: "UPLOAD_BY_VIDEO_ID" };
+    if (sh.w.status === "blocked") return { ok: false, result: { status: "blocked", step: p.step }, error: writeError(sh.w), auditId: sh.w.auditId, action: "upload", before: {}, after: shAfter };
+    if (sh.usable) {
+      if (sh.w.status === "ok" && sh.id) await recordAssetCopy(bid, actor, job.id, a, sh.id, sh.w.auditId || null);
+      return { ok: true, result: { status: sh.w.status, step: p.step, id: sh.id, method: "video_id" }, error: null, auditId: sh.w.auditId, action: "upload", before: {}, after: shAfter };
+    }
+    const fallback = sh.w.status === "ok"
+      ? "Salinan yang dikongsi melalui ID tidak boleh digunakan untuk iklan — video dimuat naik semula melalui pautan."
+      : "Kongsi melalui ID tidak berjaya — video dimuat naik melalui pautan.";
     const s = await assetStepRequest(bid, a, live);
+    const urlAfter = { ...after, method: "UPLOAD_BY_URL" };
     const r = await runWrite({
       bid, platform: "smart_plus", actor, advertiserId: a.adv, objectType: "asset", objectId: "new", objectName: s.name,
-      action: "upload", before: {}, after, warnings: [], path: s.path, body: s.body,
+      action: "upload", before: {}, after: urlAfter, warnings: [fallback], path: s.path, body: s.body,
       verify: async (_t, data) => ({ id: assetNewId("video", data) }), batchId: job.id,
     });
     const id = ((r.verified ?? {}) as { id?: string | null }).id ?? null;
     if (r.status === "ok" && id) await recordAssetCopy(bid, actor, job.id, a, id, r.auditId || null);
     const noId = r.status === "ok" && !id;
     const ok = (r.status === "ok" && !noId) || r.status === "dry_run";
-    return { ok, result: { status: r.status, step: p.step, id }, error: ok ? null : noId ? NO_ID : writeError(r), auditId: r.auditId, action: "upload", before: {}, after };
+    return { ok, result: { status: r.status, step: p.step, id, method: "url" }, error: ok ? null : noId ? NO_ID : writeError(r), auditId: r.auditId, action: "upload", before: {}, after: urlAfter, warnings: [fallback] };
   }
 
   if (p.step.startsWith("idcopy:")) {

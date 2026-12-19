@@ -105,13 +105,14 @@ function CreatePanel({ meta, goTab, onStarted }: { meta: Meta; goTab: (k: string
         text: [
           t("{v} salinan video + {i} salinan identiti = {n} item (satu permintaan setiap item).", { v: vids, i: ids, n: p.items }),
           reused ? t("{n} video sudah disalin sebelum ini — dilangkau.", { n: reused }) : "",
-          live ? t("Video dimuat naik semula ke setiap akaun sasaran; setiap item berjaya atau gagal sendiri.") : t("Mod ujian — tiada perubahan dihantar ke TikTok."),
+          p.items > 400 ? t("Lebih 400 item — dipecah kepada {n} tugasan yang berjalan satu demi satu.", { n: Math.ceil(p.items / 400) }) : "",
+          live ? t("Setiap video dikongsi ke akaun sasaran melalui ID video (sama, tanpa muat naik semula); jika tidak boleh, ia dimuat naik melalui pautan. Setiap item berjaya atau gagal sendiri.") : t("Mod ujian — tiada perubahan dihantar ke TikTok."),
         ].filter(Boolean).join(" "),
         confirmText: t("Mula Salin"), cancelText: t("Batal"),
       });
       if (!ok) return;
-      const r = await post<{ job: number }>({ op: "start", ...body });
-      toast(t("Tugasan #{id} dimulakan", { id: r.job }), "success");
+      const r = await post<{ job: number; jobs?: number[] }>({ op: "start", ...body });
+      toast((r.jobs?.length ?? 1) > 1 ? t("{n} tugasan dimulakan (#{a}–#{b})", { n: r.jobs!.length, a: r.jobs![0], b: r.jobs![r.jobs!.length - 1] }) : t("Tugasan #{id} dimulakan", { id: r.job }), "success");
       onStarted(r.job);
     } catch (e: any) {
       setErr(tx(String(e?.message || e)));

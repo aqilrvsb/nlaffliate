@@ -569,7 +569,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
                 <InfoTip label={t("Maksud {h}", { h: t("ROI target salinan") })} text={t("Sama seperti kempen sumber secara lalai. Ubah jika anda mahu kempen baharu bermula dengan ROI target lain (0.1–100).")} />
               </span>
               <input className="input min-h-[40px] !w-28 !py-1.5 text-sm tabular-nums" inputMode="decimal" value={roi} aria-invalid={!roiOk || undefined}
-                aria-describedby="copy-roi-hint" onChange={(e) => { setRoi(e.target.value.replace(/[^\d.]/g, "")); setPv(null); }} />
+                aria-describedby="copy-roi-hint" maxLength={8} onChange={(e) => { setRoi(e.target.value.replace(/,/g, ".")); setPv(null); }} />
               <span id="copy-roi-hint" className={`text-[11px] font-normal ${roiOk ? "text-muted-fg" : "text-red-700"}`}>
                 {roiOk ? t("Sumber: {v}", { v: c.roas_bid ?? "—" }) : t("ROI target salinan mesti 0.1–100.")}
               </span>

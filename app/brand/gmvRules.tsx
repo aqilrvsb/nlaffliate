@@ -1395,16 +1395,17 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
           </select>
           {(a.roi_mode === "set" || a.roi_mode === "pct") && (() => {
             const [lo, hi] = a.roi_mode === "set" ? COPY_ROI_SET : COPY_ROI_PCT;
-            const v = Number(a.value ?? NaN);
-            const bad = !Number.isFinite(v) || v < lo || v > hi || (a.roi_mode === "pct" && (v === 0 || !Number.isInteger(v)));
+            const txt = String(a.value ?? "").trim();
+            const v = Number(txt);
+            const shapeOk = a.roi_mode === "set" ? /^\d+(\.\d+)?$/.test(txt) : /^[+-]?\d+$/.test(txt);
+            const bad = !shapeOk || !Number.isFinite(v) || v < lo || v > hi || (a.roi_mode === "pct" && v === 0);
             return (
               <span className="flex items-center gap-1 text-xs">
                 <input className={`${smallField} !w-16`} inputMode={a.roi_mode === "set" ? "decimal" : "numeric"} aria-label={a.roi_mode === "set" ? t("ROI target salinan") : t("Perubahan ROI target (%)")}
                   value={a.value ?? ""} aria-invalid={bad || undefined}
-                  onChange={(e) => {
-                    // Kept as typed ("-", "2.") like the other value inputs; the server parses and checks it.
-                    const raw = a.roi_mode === "set" ? e.target.value.replace(/[^\d.]/g, "") : e.target.value.replace(/[^\d+-]/g, "").replace(/(?!^)[+-]/g, "");
-                    onChange({ ...a, value: raw as unknown as number });
+                  maxLength={8} onChange={(e) => {
+                    // Kept as typed (a comma read as a decimal point); a wrong shape shows red here and the server refuses it.
+                    onChange({ ...a, value: e.target.value.replace(/,/g, ".") as unknown as number });
                   }} />
                 {a.roi_mode === "pct" && <span>%</span>}
                 <span className={`text-[11px] ${bad ? "font-medium text-red-600" : "text-muted-fg"}`} role={bad ? "alert" : undefined}>

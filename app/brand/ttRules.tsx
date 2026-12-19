@@ -265,7 +265,9 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                 <th className="px-3 py-3">{t("Skop")}</th>
                 <th className="px-3 py-3">{t("Sasaran")}</th>
                 <th className="px-3 py-3">{t("Selang")}</th>
-                <th className="px-3 py-3">{t("Pelaksanaan (7 hari)")}</th>
+                <th className="px-3 py-3">
+                  <span className="inline-flex items-center gap-1">{t("Pelaksanaan (7 hari)")}<InfoTip label={t("Maksud {h}", { h: t("Pelaksanaan (7 hari)") })} text={t("Tindakan yang benar-benar dilaksanakan dalam 7 hari (berjaya, gagal atau separa). Cadangan yang belum diluluskan, ditolak, tamat tempoh atau dilangkau tidak dikira.")} /></span>
+                </th>
                 <th className="px-3 py-3">{t("Mod pencetus")}</th>
                 <th className="px-3 py-3">{t("Terakhir dicetuskan")}</th>
                 <th className="px-3 py-3">
@@ -290,6 +292,11 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                         : <span className={!advs.length && !r.enabled ? "inline-flex opacity-50" : "inline-flex"} title={!advs.length && !r.enabled ? t("Pilih akaun iklan dahulu") : undefined}>
                             <Switch on={r.enabled} onChange={(v) => void toggle(r, v)} label={t("Hidupkan peraturan")} />
                           </span>}
+                      {!advs.length && !r.enabled && busy !== r.id && (
+                        <button type="button" className="mt-1 block whitespace-nowrap text-[11px] font-semibold text-primary hover:underline" onClick={() => nav({ edit: String(r.id) })}>
+                          {t("Pilih akaun")}
+                        </button>
+                      )}
                     </td>
                     <td className="max-w-[260px] px-3 py-3">
                       <button type="button" className="text-left font-semibold text-ink hover:text-primary hover:underline" onClick={() => nav({ edit: String(r.id) })}>{r.name}</button>
@@ -459,13 +466,14 @@ function SmartDialog({ accounts, onClose, onDone }: { accounts: Account[]; onClo
       setBusy(false);
     }
   }
-  const ready = advs.length > 0 && Object.values(v).every((x) => Number(x) > 0);
+  const capErr = Number(v.zero_cap) > 0 && Number(v.max_cpa) > 0 && Number(v.zero_cap) > Number(v.max_cpa);
+  const ready = advs.length > 0 && Object.values(v).every((x) => Number(x) > 0) && !capErr;
   return (
     <Dialog title={t("Jana Pintar")} onClose={onClose} wide
       footer={<>
         <button type="button" className="btn-ghost" onClick={onClose}>{t("Batal")}</button>
         <button type="button" className="btn" disabled={!ready || busy} onClick={() => void go()}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}{t("Jana peraturan")}
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}{busy ? t("Menjana…") : t("Jana peraturan")}
         </button>
       </>}>
       <p className="text-sm text-muted-fg">{t("Isi had harian anda. Kami bina empat peraturan asas: jeda ad group tanpa penukaran, jeda ad group CPA melebihi had, jeda iklan CPC tinggi, serta uji & tapis kreatif. Semua dicipta dalam keadaan mati supaya anda boleh semak dahulu.")}</p>
@@ -482,6 +490,7 @@ function SmartDialog({ accounts, onClose, onDone }: { accounts: Account[]; onClo
               <span className="block text-xs text-muted-fg">{t(r.hint)}</span>
             </label>
           ))}
+          {capErr && <p className="text-sm font-semibold text-danger" role="alert">{t("Had belanja ad group tanpa penukaran mesti ≤ CPA maksimum.")}</p>}
         </div>
       </div>
       {err && <p className="mt-2 text-sm text-danger">{err}</p>}
@@ -1039,6 +1048,7 @@ type Exec = {
   object_name: string | null; branch_idx: number | null; action_code: string; action_value: any; conditions: Snap[] | null; before: any; after: any;
   warnings: string[] | null; result: string; reason: string | null; error: string | null; mode: string | null; executed_at: string;
   decided_name: string | null; decided_at: string | null; audit_id: number | null; proposal_id: number | null;
+  match_mode: string | null; top_n: number | null;
 };
 type ExecResp = { rows: Exec[]; total: number; page: number; pending: number; rules: { id: number; name: string }[] };
 type Preview = { id: number; object_id: string; name: string; action: string; before: any; after: any; warnings: string[]; error: string | null; requests?: { path: string; body: unknown }[] };
@@ -1113,15 +1123,20 @@ export function TtRuleExecPanel({ reloadKey = 0, goTab }: { reloadKey?: number; 
   const [busy, setBusy] = useState("");
   const setv = (key: keyof typeof blank) => (e: { target: { value: string } }) => { setF((x) => ({ ...x, [key]: e.target.value })); setPage(1); };
   const sel = "input min-h-[40px] w-full min-w-0 !py-1.5 text-sm";
-  const rows = data?.rows ?? [];
+  // Results we already know after Tolak / Sahkan & laksana, shown at once and cleared when the refetch lands.
+  const [patched, setPatched] = useState<Map<number, string>>(new Map());
+  useEffect(() => { setPatched(new Map()); }, [data]);
+  const raw = data?.rows ?? [];
+  const rows = raw.map((r) => (patched.has(r.id) ? { ...r, result: patched.get(r.id)! } : r));
   const pend = rows.filter((r) => r.result === "pending_approval");
+  const pendingNow = Math.max(0, (data?.pending ?? 0) - raw.filter((r) => r.result === "pending_approval" && (patched.get(r.id) ?? "pending_approval") !== "pending_approval").length);
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / 50));
   const ids = [...picked].filter((id) => pend.some((p) => p.id === id));
 
-  async function startApprove() {
+  async function startApprove(list: number[] = ids) {
     setBusy("preview");
     try {
-      setPreview((await post<{ rows: Preview[] }>({ op: "approve_preview", ids })).rows);
+      setPreview((await post<{ rows: Preview[] }>({ op: "approve_preview", ids: list })).rows);
     } catch (e: any) {
       toast(String(e?.message || e), "error");
     } finally {
@@ -1136,6 +1151,7 @@ export function TtRuleExecPanel({ reloadKey = 0, goTab }: { reloadKey?: number; 
       const okN = j.results.filter((x) => x.result === "success").length;
       const bad = j.results.filter((x) => x.result !== "success");
       toast(bad.length ? t("{a} diluluskan, {b} gagal", { a: okN, b: bad.length }) : t("{a} cadangan diluluskan", { a: okN }), bad.length ? "error" : "success");
+      setPatched(new Map(j.results.map((x) => [x.id, x.result] as [number, string])));
       setPreview(null); setPicked(new Set()); setK((x) => x + 1);
     } catch (e: any) {
       toast(String(e?.message || e), "error");
@@ -1143,13 +1159,14 @@ export function TtRuleExecPanel({ reloadKey = 0, goTab }: { reloadKey?: number; 
       setBusy("");
     }
   }
-  async function doReject() {
-    const ok = await confirmDialog({ title: t("Tolak {n} cadangan?", { n: ids.length }), text: t("Tiada perubahan akan dibuat untuk cadangan ini."), confirmText: t("Tolak"), cancelText: t("Batal"), danger: true });
+  async function doReject(list: number[] = ids) {
+    const ok = await confirmDialog({ title: t("Tolak {n} cadangan?", { n: list.length }), text: t("Tiada perubahan akan dibuat untuk cadangan ini."), confirmText: t("Tolak"), cancelText: t("Batal"), danger: true });
     if (!ok) return;
     setBusy("reject");
     try {
-      const j = await post<{ rejected: number }>({ op: "reject", ids });
+      const j = await post<{ rejected: number }>({ op: "reject", ids: list });
       toast(t("{n} cadangan ditolak", { n: j.rejected }));
+      setPatched(new Map(list.map((id) => [id, "rejected"] as [number, string])));
       setPicked(new Set()); setK((x) => x + 1);
     } catch (e: any) {
       toast(String(e?.message || e), "error");
@@ -1178,11 +1195,11 @@ export function TtRuleExecPanel({ reloadKey = 0, goTab }: { reloadKey?: number; 
   ];
   return (
     <div className="space-y-3">
-      {(data?.pending ?? 0) > 0 && f.result !== "pending_approval" && (
+      {pendingNow > 0 && f.result !== "pending_approval" && (
         <button type="button" onClick={() => { setF({ ...blank, result: "pending_approval" }); setPage(1); }}
           className="flex w-full items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm font-semibold text-amber-900">
           <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="flex-1">{t("{n} cadangan menunggu kelulusan anda", { n: data!.pending })}</span>
+          <span className="flex-1">{t("{n} cadangan menunggu kelulusan anda", { n: pendingNow })}</span>
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </button>
       )}
@@ -1209,6 +1226,9 @@ export function TtRuleExecPanel({ reloadKey = 0, goTab }: { reloadKey?: number; 
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-ghost" onClick={() => { setF(blank); setRules([]); setPage(1); }}>{t("Set semula")}</button>
+        {loading && data && (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-fg" role="status"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Memuat semula…")}</span>
+        )}
         {pend.length > 0 && (
           <>
             <span className="flex-1" />
@@ -1281,7 +1301,11 @@ export function TtRuleExecPanel({ reloadKey = 0, goTab }: { reloadKey?: number; 
           )}
         </div>
       )}
-      {open && <ExecDrawer e={open} onClose={() => setOpen(null)} />}
+      {open && (
+        <ExecDrawer e={rows.find((r) => r.id === open.id) ?? open} busy={!!busy} onClose={() => setOpen(null)}
+          onApprove={() => { const id = open.id; setOpen(null); void startApprove([id]); }}
+          onReject={() => { const id = open.id; setOpen(null); void doReject([id]); }} />
+      )}
       {preview && (
         <Dialog title={t("Luluskan {n} cadangan?", { n: preview.filter((p) => !p.error).length })} onClose={() => setPreview(null)} wide
           footer={<>
@@ -1319,7 +1343,7 @@ export function TtRuleExecPanel({ reloadKey = 0, goTab }: { reloadKey?: number; 
   );
 }
 
-function ExecDrawer({ e, onClose }: { e: Exec; onClose: () => void }) {
+function ExecDrawer({ e, onClose, onApprove, onReject, busy }: { e: Exec; onClose: () => void; onApprove: () => void; onReject: () => void; busy: boolean }) {
   const t = useT();
   const tx = useText();
   useEscClose(onClose);
@@ -1346,7 +1370,9 @@ function ExecDrawer({ e, onClose }: { e: Exec; onClose: () => void }) {
             {row("Akaun Iklan", e.advertiser_id)}
             {row("Tindakan", actionLabel(e.action_code, t, e.action_value))}
             {e.branch_idx != null && row("Cabang", e.branch_idx + 1)}
-            {row("Mod", e.mode === "dry_run" ? t("Ujian (dry run) — tiada perubahan dihantar ke TikTok") : e.mode === "live" ? t("Sebenar") : e.mode ?? "—")}
+            {e.match_mode && row("Mod padanan", e.match_mode === "any_match" ? t("Satu sahaja setiap semakan")
+              : e.match_mode === "top_n_match" ? (e.top_n ? t("Top {n}", { n: e.top_n }) : t("Top N")) : t("Semua yang sepadan"))}
+            {e.mode && row("Mod tulis", e.mode === "dry_run" ? t("Ujian (dry run) — tiada perubahan dihantar ke TikTok") : e.mode === "live" ? t("Sebenar") : e.mode)}
             {e.decided_name && row("Diputuskan oleh", <>{e.decided_name} · {myt(e.decided_at)}</>)}
             {e.audit_id && row("ID audit", `#${e.audit_id}`)}
           </div>
@@ -1366,6 +1392,12 @@ function ExecDrawer({ e, onClose }: { e: Exec; onClose: () => void }) {
           )}
           {(e.warnings ?? []).map((w) => <p key={w} className="flex items-start gap-1.5 text-xs text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{tx(w)}</p>)}
         </div>
+        {e.result === "pending_approval" && (
+          <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
+            <button type="button" className="btn-ghost !text-red-700" disabled={busy} onClick={onReject}><Ban className="h-4 w-4" aria-hidden="true" />{t("Tolak")}</button>
+            <button type="button" className="btn" disabled={busy} onClick={onApprove}><Check className="h-4 w-4" aria-hidden="true" />{t("Semak & luluskan")}</button>
+          </div>
+        )}
       </div>
     </div>
   );

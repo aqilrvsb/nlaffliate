@@ -490,7 +490,9 @@ export function ttStatusWarning(r: Pick<TtRuleInput, "status_filter" | "branches
 
 /* ── Score (rule-based, 0–100; AdRate's "AI Score" slot) ──────── */
 
-export function ttRuleScore(r: Pick<TtRuleInput, "branches" | "trigger_mode" | "check_interval_min" | "status_filter">): { score: number; reasons: string[] } {
+export function ttRuleScore(
+  r: Pick<TtRuleInput, "branches" | "trigger_mode" | "check_interval_min" | "status_filter"> & { targets?: { advertiser_ids?: string[] } | null }
+): { score: number; reasons: string[] } {
   const reasons: string[] = [];
   let score = 100;
   const once = r.trigger_mode === "stop_once_daily";
@@ -513,6 +515,7 @@ export function ttRuleScore(r: Pick<TtRuleInput, "branches" | "trigger_mode" | "
   if (noCap) { score -= 20; reasons.push("Kenaikan tanpa syarat had (contoh: Jumlah bajet < X) — tiada siling."); }
   if (fast) { score -= 15; reasons.push("Nisbah hari ini disemak kurang dari setiap 30 minit — angka awal hari masih tidak stabil."); }
   if (del) { score -= 10; reasons.push("Padam tidak boleh dibuat asal — pertimbangkan Jeda dahulu."); }
+  if (r.targets && !r.targets.advertiser_ids?.length) { score -= 40; reasons.unshift("Tiada akaun iklan sasaran — peraturan ini tidak akan berjalan."); }
   if (!reasons.length) reasons.push("Tetapan peraturan kemas.");
   return { score: Math.max(0, score), reasons };
 }

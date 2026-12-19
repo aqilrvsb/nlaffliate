@@ -1547,4 +1547,12 @@ export const EN_IKLAN: Record<string, string> = {
   "Nisbah hari ini disemak kurang dari setiap 30 minit — angka awal hari masih tidak stabil.": "Today's ratios are checked more often than every 30 minutes, and early-day numbers are still unstable.",
   "Padam tidak boleh dibuat asal — pertimbangkan Jeda dahulu.": "Delete cannot be undone, so consider Pause first.",
   "1 jam": "1 hour",
+  "Menjana…": "Generating…",
+  "Had belanja ad group tanpa penukaran mesti ≤ CPA maksimum.": "The no-conversion ad group spend cap must be ≤ the max CPA.",
+  "Pilih akaun": "Choose accounts",
+  "Tindakan yang benar-benar dilaksanakan dalam 7 hari (berjaya, gagal atau separa). Cadangan yang belum diluluskan, ditolak, tamat tempoh atau dilangkau tidak dikira.": "Actions actually carried out in the last 7 days (successful, failed or partial). Suggestions that are pending, rejected, expired or skipped are not counted.",
+  "Mod tulis": "Write mode",
+  "Top {n}": "Top {n}",
+  "Tiada akaun iklan sasaran — peraturan ini tidak akan berjalan.": "No target ad account — this rule will not run.",
+  "Diimport: pilih akaun iklan sasaran sebelum menghidupkan.": "Imported: choose target ad accounts before turning it on.",
 };

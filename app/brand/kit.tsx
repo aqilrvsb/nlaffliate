@@ -362,19 +362,23 @@ export function useJson<T>(url: string | null) {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Only the newest request may write state: an older, slower response must never overwrite a newer one.
+  const seq = useRef(0);
   const load = useCallback(async () => {
     if (!url) return;
+    const my = ++seq.current;
     setLoading(true);
     setError("");
     try {
       const res = await fetch(url, { cache: "no-store" });
       const d = await res.json().catch(() => ({}));
+      if (my !== seq.current) return;
       if (!res.ok) throw new Error((typeof d.error === "string" ? tx(d.error) : d.error) || t("Gagal memuatkan data."));
       setData(d);
     } catch (e: any) {
-      setError(e?.message || t("Gagal memuatkan data."));
+      if (my === seq.current) setError(e?.message || t("Gagal memuatkan data."));
     } finally {
-      setLoading(false);
+      if (my === seq.current) setLoading(false);
     }
   }, [url, t, tx]);
   useEffect(() => { load(); }, [load]);

@@ -104,8 +104,11 @@ export async function GET(req: Request) {
         `SELECT e.id, e.rule_id, e.rule_name, e.scope, e.advertiser_id, e.campaign_id, e.object_type, e.object_id, e.object_name, e.branch_idx,
                 e.action_code, e.action_value, e.conditions, e.before, e.after, e.warnings, e.result, e.reason, e.error, e.mode,
                 e.executed_at::text AS executed_at, e.decided_name, e.decided_at::text AS decided_at, e.audit_id, e.proposal_id,
+                CASE WHEN e.branch_idx IS NULL THEN NULL ELSE r.branches -> e.branch_idx::int ->> 'match' END AS match_mode,
+                CASE WHEN e.branch_idx IS NULL THEN NULL ELSE (r.branches -> e.branch_idx::int -> 'top_n' ->> 'count')::int END AS top_n,
                 COUNT(*) OVER () AS total
            FROM ads_rule_executions e
+           LEFT JOIN ads_rules r ON r.id = e.rule_id AND r.brand_user_id = e.brand_user_id
           WHERE e.brand_user_id = ? AND e.engine = 'ads'
             AND (cardinality(?::bigint[]) = 0 OR e.rule_id = ANY(?::bigint[]))
             AND (?::text = '' OR e.advertiser_id = ?::text)
@@ -246,6 +249,9 @@ export async function POST(req: Request) {
 
     if (op === "import") {
       const r = ttImportCode(String(b?.code ?? ""));
+      // Mark the copy so it is never a same-named twin of the rule it came from.
+      const suf = " (import)";
+      if (!r.name.endsWith(suf)) r.name = r.name.slice(0, 120 - suf.length).trimEnd() + suf;
       return ok({ id: await insertRule(bid, r, me, "Diimport: pilih akaun iklan sasaran sebelum menghidupkan.") });
     }
 

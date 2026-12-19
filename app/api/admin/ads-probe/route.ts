@@ -228,22 +228,23 @@ export async function GET(req: Request) {
     if (!store) return NextResponse.json({ error: "No shop-matched ad account." }, { status: 404 });
     const ms = [...new Set((url.searchParams.get("m") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9_]{2,60}$/.test(x)))].slice(0, 30);
     const creative = url.searchParams.get("level") === "creative";
+    const ptype = !creative && url.searchParams.get("type") === "LIVE" ? "LIVE" : "PRODUCT";
     const to = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
     const from = new Date(Date.now() + 8 * 3_600_000 - 3 * 86_400_000).toISOString().slice(0, 10);
     const pc = await db
       .prepare(
-        `SELECT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND promotion_type = 'PRODUCT'
+        `SELECT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND promotion_type = ?
            AND stat_date >= ?::date GROUP BY campaign_id ORDER BY SUM(cost) DESC NULLS LAST LIMIT 1`
       )
-      .get<{ campaign_id: string }>(bid, adv, from);
-    if (!pc) return NextResponse.json({ error: "No recent Product campaign." }, { status: 404 });
+      .get<{ campaign_id: string }>(bid, adv, ptype, from);
+    if (!pc) return NextResponse.json({ error: `No recent ${ptype} campaign.` }, { status: 404 });
     const spus = creative ? (await db
       .prepare(`SELECT item_group_id FROM tiktok_gmv_creative_daily WHERE brand_user_id = ? AND campaign_id = ? AND NOT demo AND stat_date >= ?::date
                   GROUP BY 1 ORDER BY SUM(cost) DESC NULLS LAST LIMIT 5`)
       .all<{ item_group_id: string }>(bid, pc.campaign_id, from)).map((r) => r.item_group_id) : [];
     const q = creative
       ? { dimensions: ["campaign_id", "item_group_id", "item_id", "stat_time_day"], filtering: { campaign_ids: [pc.campaign_id], item_group_ids: spus } }
-      : { dimensions: ["campaign_id", "stat_time_day"], filtering: { campaign_ids: [pc.campaign_id], gmv_max_promotion_types: ["PRODUCT"] } };
+      : { dimensions: ["campaign_id", "stat_time_day"], filtering: { campaign_ids: [pc.campaign_id], gmv_max_promotion_types: [ptype] } };
     const tryM = async (list: string[]) => {
       try {
         const r = await ttFetchMeta("/gmv_max/report/get/", {
@@ -269,7 +270,7 @@ export async function GET(req: Request) {
       for (const m of ms) one[m] = await tryM([m]);
       return { all, one };
     });
-    return NextResponse.json({ advertiser_id: adv, level: creative ? "creative" : "campaign", spus: spus.length, from, to, ...res });
+    return NextResponse.json({ advertiser_id: adv, level: creative ? "creative" : "campaign", type: ptype, spus: spus.length, from, to, ...res });
   }
 
   if (url.searchParams.get("set") === "gmvhour") {

@@ -1237,7 +1237,7 @@ function CondEditor({ c, scope, type, metrics, onChange, onDelete }: {
         <label className="flex items-center gap-1 text-xs">
           <input className={`${smallField} !w-14`} inputMode="numeric" value={c.hours ?? 3} aria-label={t("Jam")}
             onChange={(e) => onChange({ ...c, hours: Math.max(1, Math.min(24, Number(e.target.value.replace(/\D/g, "")) || 1)) })} />{t("jam lepas")}
-          <span className="text-[11px] text-muted-fg">{t("= {n} jam penuh terakhir + jam semasa", { n: c.hours ?? 3 })}</span>
+          <span className="text-[11px] text-muted-fg">{(c.hours ?? 3) === 1 ? t("= 1 jam penuh terakhir + jam semasa") : t("= {n} jam penuh terakhir + jam semasa", { n: c.hours ?? 3 })}</span>
         </label>
       )}
       {m.windowed && c.gran === "daily" && (
@@ -1653,7 +1653,7 @@ function ExecDrawer({ e, onClose }: { e: Exec; onClose: () => void }) {
             {row("Akaun Iklan", e.advertiser_id)}
             {row("Tindakan", t(ACTION_LABEL[e.action_code] ?? e.action_code))}
             {e.branch_idx != null && row("Cabang", e.branch_idx + 1)}
-            {row("Mod", e.mode === "dry_run" ? t("Ujian (dry run) — tiada perubahan dihantar ke TikTok") : e.mode === "live" ? t("Sebenar") : e.mode ?? "—")}
+            {row("Mod", e.mode === "dry_run" ? t("Ujian (dry run) — tiada perubahan dihantar ke TikTok") : e.mode === "live" ? t("Sebenar") : t("Tiada perubahan dihantar (cadangan / dilangkau)"))}
             {e.data_at !== undefined && row("Data pada", <>{myt(e.data_at)}{e.data_stale && <StaleChip />}</>)}
             {e.decided_name && row("Diputuskan oleh", <>{e.decided_name} · {myt(e.decided_at)}</>)}
             {e.audit_id && row("ID audit", `#${e.audit_id}`)}

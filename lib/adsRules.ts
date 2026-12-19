@@ -546,7 +546,7 @@ export function condText(c: Cond, t: T): string {
   }
   const pct = m.kind === "pct" ? "%" : "";
   if (!m.windowed) return `${name} ${sym} ${c.value}${pct}`;
-  const win = c.gran === "hourly" ? t("{n} jam lepas", { n: c.hours ?? 3 })
+  const win = c.gran === "hourly" ? ((c.hours ?? 3) === 1 ? t("1 jam lepas") : t("{n} jam lepas", { n: c.hours ?? 3 }))
     : c.window === "custom" && c.custom ? t("{a}–{b} hari lalu", { a: c.custom.from, b: c.custom.to })
     : t(WINDOW_LABEL[c.window]).replace(/\s*\(.*\)$/, "");
   return `${win} ${name} ${sym} ${c.value}${pct}`;

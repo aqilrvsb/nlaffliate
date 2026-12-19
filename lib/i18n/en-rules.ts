@@ -318,7 +318,7 @@ export const EN_RULES: Record<string, string> = {
   "Tanpa syarat (bertindak setiap kali dalam masa berkuat kuasa, contoh set semula bajet tengah malam)": "Unconditional (acts every time within the effective time, e.g. reset budget at midnight)",
   "Tambah cabang": "Add branch",
   "Perlindungan": "Protection",
-  "Lindungi ROI protection": "Protect ROI protection",
+  "Lindungi ROI protection": "Respect ROI protection",
   "Langkau tindakan (jeda, ubah ROI target, Max Delivery, salin & bina semula) yang akan menggugurkan ROI protection TikTok untuk hari ini.": "Skip actions (pause, change target ROI, Max Delivery, copy & rebuild) that would void TikTok's ROI protection for today.",
   "Tindakan dalam peraturan ini boleh menggugurkan ROI protection (pampasan TikTok apabila ROI sebenar jauh di bawah sasaran). Jeda, ubah ROI target atau Max Delivery semasa hari berjalan boleh menyebabkan kempen hilang perlindungan untuk hari itu.":
     "Actions in this rule can void ROI protection (TikTok's compensation when actual ROI falls far below target). Pausing, changing the target ROI or Max Delivery during the day can make the campaign lose protection for that day.",
@@ -453,4 +453,8 @@ export const EN_RULES: Record<string, string> = {
   "= {n} jam penuh terakhir + jam semasa": "= the last {n} full hours + the current hour",
   "Peraturan \"{r}\": tindakan dilangkau — kempen dalam ROI protection hari ini ({list})": "Rule \"{r}\": action skipped — the campaign is under ROI protection today ({list})",
   "Data demo sedang dibina semula — semakan ini dilangkau; ia disemak semula pada kitaran seterusnya.": "Demo data is being rebuilt — this check was skipped; it runs again next cycle.",
+  "1 jam lepas": "last 1 hour",
+  "= 1 jam penuh terakhir + jam semasa": "= the last full hour + the current hour",
+  "Tiada perubahan dihantar (cadangan / dilangkau)": "No change sent (suggestion / skipped)",
+  "Mod": "Mode",
 };

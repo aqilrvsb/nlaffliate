@@ -206,23 +206,32 @@ function rebaseRaw(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) 
 /** A step's problems by field id (check()), shown on the field itself. */
 type Issue = { f: string; m: string };
 const BadFields = createContext<Map<string, string[]>>(new Map());
-function FieldErrors({ fid }: { fid?: string }) {
+function FieldErrors({ fid, id }: { fid?: string; id?: string }) {
   const msgs = useContext(BadFields).get(fid ?? "");
-  return fid && msgs?.length ? <>{msgs.map((m) => <p key={m} className="text-xs font-semibold text-danger">{m}</p>)}</> : null;
+  return fid && msgs?.length ? <div id={id}>{msgs.map((m) => <p key={m} className="text-xs font-semibold text-danger">{m}</p>)}</div> : null;
 }
 const badRing = "-m-1.5 rounded-xl bg-danger/5 p-1.5 ring-2 ring-danger/50";
 
 export function Field({ label, req, hint, count, fid, children }: { label: string; req?: boolean; hint?: ReactNode; count?: string; fid?: string; children: ReactNode }) {
   const badMap = useContext(BadFields);
   const bad = !!fid && badMap.has(fid);
+  // Screen readers: the field's own input is marked invalid and described by the message under it.
+  const box = useRef<HTMLDivElement>(null);
+  const errId = fid ? `wf-err-${fid}` : undefined;
+  useEffect(() => {
+    const el = box.current?.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea");
+    if (!el || !errId) return;
+    if (bad) { el.setAttribute("aria-invalid", "true"); el.setAttribute("aria-describedby", errId); }
+    else if (el.getAttribute("aria-describedby") === errId) { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); }
+  }, [bad, errId]);
   return (
-    <div data-wf={fid} aria-invalid={bad || undefined} className={`flex scroll-mt-28 flex-col gap-1 ${bad ? badRing : ""}`}>
+    <div ref={box} data-wf={fid} className={`flex scroll-mt-28 flex-col gap-1 ${bad ? badRing : ""}`}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-xs font-semibold text-muted-fg">{label}{req && <span className="text-danger"> *</span>}</span>
         {count && <span className="text-[11px] tabular-nums text-muted-fg">{count}</span>}
       </div>
       {children}
-      <FieldErrors fid={fid} />
+      <FieldErrors fid={fid} id={errId} />
       {hint && <p className="text-[11px] text-muted-fg">{hint}</p>}
     </div>
   );

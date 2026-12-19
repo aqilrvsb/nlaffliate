@@ -17,6 +17,7 @@ import {
   copyAssetPlaceholder, copyMadeId, ctaStepRequest, existingCopyObject, isCopyAssetStep, swapCopyIds,
   type AdsCopyConfig, type CopyChain, type CopyPlan as AdsCopyPlan,
 } from "@/lib/adsCopy";
+import { materialItems, runMaterialItem, type MaterialPayload, type MaterialPlan } from "@/lib/adsMaterial";
 
 /**
  * Batch jobs (ads_batch_jobs + ads_batch_items): the bulk bar, Copy & Rebuild, Batch Create and
@@ -54,7 +55,9 @@ type Payload =
    * config.ctas index), or one copy's campaign / adgroup:<key> / ads:<key>:<n> / ad:<key>:<id> / finish with its
    * exact request (placeholders swapped for the IDs the steps before returned).
    */
-  | { kind: "ads_copy"; step: string; copy?: number; asset?: number; cta?: number; path?: string; body?: Record<string, unknown>; ctype?: AdsCtype };
+  | { kind: "ads_copy"; step: string; copy?: number; asset?: number; cta?: number; path?: string; body?: Record<string, unknown>; ctype?: AdsCtype }
+  /** One Salin Bahan copy (lib/adsMaterial.ts): vcopy:<video> or idcopy:<identity> into the item's account; each fails alone. */
+  | MaterialPayload;
 
 export const MAX_BULK = 50;
 const MODES: BulkMode[] = ["set", "inc$", "dec$", "inc%", "dec%"];
@@ -263,6 +266,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
   const p = obj<Payload>(it.payload);
   try {
     if (p.kind === "ads_copy") return await runCopyItem(bid, job, it, actor, p, copyChain);
+    if (p.kind === "asset_copy") return await runMaterialItem(bid, job, it, actor, p);
     if (p.kind === "ttam_create") {
       const plan: TtamPlan = await planTtamCreate(bid, p.value);
       const ids = chain ?? NO_CHAIN;
@@ -631,7 +635,7 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
       }
     }
     if (pl.kind === "ads_copy" && !r.ok) await stopCopyAfterFail(jobId, it.advertiser_id, pl);
-    if (job.kind === "copy" && pl.kind !== "ads_copy") {
+    if (job.kind === "copy" && pl.kind !== "ads_copy" && pl.kind !== "asset_copy") {
       const p = obj<Payload>(it.payload);
       if (r.ok && p.kind === "gmv_create") {
         const res = (r.result ?? {}) as { campaign_id?: string | null };
@@ -680,7 +684,8 @@ export async function retryJob(bid: number, jobId: number, itemId: number | null
   const job = await db.prepare("SELECT kind, status, config FROM ads_batch_jobs WHERE id = ? AND brand_user_id = ?").get<{ kind: string; status: string; config: unknown }>(jobId, bid);
   if (!job) throw new Error("Tugasan tidak dijumpai.");
   if (obj<{ ads_copy?: boolean } | null>(job.config)?.ads_copy) return retryAdsCopy(jobId, itemId);
-  if (job.kind === "copy") throw new Error("Salin & Bina Semula tidak boleh dicuba semula — mulakan semula dari senarai kempen.");
+  if (job.kind === "copy" && !obj<{ material_copy?: boolean } | null>(job.config)?.material_copy)
+    throw new Error("Salin & Bina Semula tidak boleh dicuba semula — mulakan semula dari senarai kempen.");
   if (obj<{ batch_create?: boolean } | null>(job.config)?.batch_create) return retryBatchCreate(jobId, itemId);
   const cleaned = await db
     .prepare("SELECT 1 AS x FROM ads_batch_items WHERE job_id = ? AND payload->>'step' = 'cleanup' AND status = 'success'")
@@ -875,6 +880,14 @@ async function retryAdsCopy(jobId: number, itemId: number | null) {
  * it needs, then each copy's steps (campaign → ad groups → ads → finish) with the exact requests the preview showed.
  * A submitted copy can't be cancelled (as AdRate); failed steps can be retried.
  */
+/** Salin Bahan: one item per identity / video × target account (lib/adsMaterial.ts), created from a confirmed preview. */
+export async function createMaterialJob(bid: number, actor: Actor, plan: MaterialPlan): Promise<number> {
+  return createJob(bid, actor, {
+    platform: "smart_plus", kind: "copy", title: `Salin Bahan · ${plan.source.name}`, config: plan.config,
+    items: materialItems(plan).map((x) => ({ ...x, warnings: [] })),
+  });
+}
+
 export async function createAdsCopyJob(bid: number, actor: Actor, plan: AdsCopyPlan, meta: {
   title: string; mode: AdsCopyConfig["mode"]; base_rid: string; status: AdsCopyConfig["status"]; cleanup: boolean;
 }): Promise<number> {

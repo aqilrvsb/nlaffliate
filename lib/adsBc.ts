@@ -24,7 +24,9 @@ export type BcPixel = { pixel_id: string; name: string; code: string | null; own
 export type BcMember = { user_id: string; name: string; email: string | null; role: string | null; status: string | null };
 export type PairResult = {
   advertiser_id: string; user_id?: string | null; pixel_code?: string | null;
-  status: "success" | "dry_run" | "failed" | "blocked"; error: string | null;
+  status: "success" | "dry_run" | "failed" | "blocked" | "skipped"; error: string | null;
+  /** skipped: "bound" = the member already has this account (role); "no_access" = nothing to unbind. */
+  note?: "bound" | "no_access" | null; role?: string | null;
 };
 
 const BC_RX = /^(\d{5,25}|DEMO-BC-\d+)$/;
@@ -78,6 +80,7 @@ export async function bcList(bid: number): Promise<{ demo: boolean; gate: Gate; 
   return { demo, gate, bcs };
 }
 
+const checkBcConn = conn;
 async function checkBc(bid: number, bcId: string): Promise<{ demo: boolean; tok: string; bc: Bc }> {
   if (!BC_RX.test(bcId)) throw new Error("Pilih Business Center.");
   const { demo, tok } = await conn(bid);
@@ -168,6 +171,18 @@ function toMember(x: any): BcMember {
 /** Members who can reach one ad account (and their role on it). */
 export async function accountMembers(bid: number, bcId: string, adv: string): Promise<BcMember[]> {
   const { demo, tok } = await checkBc(bid, bcId);
+  return readAccountMembers(bid, demo, tok, bcId, adv);
+}
+/** Who already has which of these accounts (pre-check before a bind; up to BC_LIMITS.pairs accounts). */
+export async function boundPairs(bid: number, bcId: string, rawAdvs: unknown): Promise<{ advertiser_id: string; user_id: string; role: string | null }[]> {
+  const { demo, tok } = await checkBc(bid, bcId);
+  const advs = [...new Set<string>((Array.isArray(rawAdvs) ? rawAdvs : String(rawAdvs ?? "").split(",")).map((x: unknown) => str(x).trim()).filter(Boolean))];
+  if (advs.length > BC_LIMITS.pairs) throw new Error(`Maksimum ${BC_LIMITS.pairs} akaun iklan sekali gus.`);
+  const out: { advertiser_id: string; user_id: string; role: string | null }[] = [];
+  for (const adv of advs) for (const m of await readAccountMembers(bid, demo, tok, bcId, adv)) out.push({ advertiser_id: adv, user_id: m.user_id, role: m.role });
+  return out;
+}
+async function readAccountMembers(bid: number, demo: boolean, tok: string, bcId: string, adv: string): Promise<BcMember[]> {
   if (!ID_RX.test(adv)) throw new Error("Akaun iklan tidak sah.");
   if (demo) {
     const first = (await demoAccounts(bid))[0]?.advertiser_id;
@@ -255,8 +270,16 @@ export async function bindPairs(
     throw new Error("Hanya ahli berstatus BOUND boleh diberi akaun iklan (jemputan PENDING atau REJECTED tidak boleh).");
   const gate = await writeGate(bid, "smart_plus");
   if (!gate.allowed) throw new Error(gate.reason ?? "Dikunci");
+  // Who already has each account: a bind of a pair that exists is skipped (TikTok would refuse it or quietly change
+  // the role — to change a role, unbind first); an unbind of a pair with no access is skipped too.
+  const { demo, tok } = await checkBcConn(bid);
+  const has = new Map<string, string | null>();
+  for (const adv of advs) for (const m of await readAccountMembers(bid, demo, tok, bcId, adv)) has.set(`${adv}:${m.user_id}`, m.role);
   const results: PairResult[] = [];
   for (const { adv, user: u } of pairs) {
+      const key = `${adv}:${u}`;
+      if (op === "bind" && has.has(key)) { results.push({ advertiser_id: adv, user_id: u, status: "skipped", error: null, note: "bound", role: has.get(key) ?? null }); continue; }
+      if (op === "unbind" && !has.has(key)) { results.push({ advertiser_id: adv, user_id: u, status: "skipped", error: null, note: "no_access", role: null }); continue; }
       const m = members.get(u)!;
       const who = m.name || m.email || u;
       const w = await runWrite({

@@ -118,7 +118,15 @@ type Job = { advertiser_id: string; user_id?: string | null };
 
 function StatusChip({ r }: { r: PairResult }) {
   const t = useT();
+  const role = useRoleLabel();
   const ok = r.status === "success" || r.status === "dry_run";
+  if (r.status === "skipped")
+    return (
+      <>
+        <span className="chip bg-slate-100 text-slate-700">{t("Dilangkau")}</span>
+        <p className="mt-1 text-muted-fg">{r.note === "bound" ? t("Sudah diikat · {r}", { r: role(r.role ?? null) }) : t("Tiada akses untuk dinyahikat")}</p>
+      </>
+    );
   return (
     <>
       <span className={`chip inline-flex items-center gap-1 ${r.status === "success" ? "bg-emerald-100 text-emerald-800" : r.status === "dry_run" ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-800"}`}>
@@ -135,8 +143,10 @@ function PickRunModal(p: {
   /** Most items one run may pick (pairs cap ÷ the other side). */
   max: number; meta: Meta; admin: boolean;
   jobs: (ids: string[]) => Job[];
+  /** Optional pre-check before the confirm: drops pairs that already exist (counted as skipped). */
+  prepare?: (ids: string[]) => Promise<{ jobs: Job[]; skipped: number }>;
   send: (part: Job[]) => Promise<{ results: PairResult[] }>;
-  ask: (ids: string[]) => { title: string; text: string; confirmText: string };
+  ask: (ids: string[], n: number, skipped: number) => { title: string; text: string; confirmText: string };
   runLabel: string; runIcon: ReactNode; danger?: boolean;
   preview: { path: string; body: unknown };
   nameOf: (r: PairResult) => { a: string; b?: string };
@@ -171,8 +181,10 @@ function PickRunModal(p: {
         setRows([...out.values()]);
       }
       const all = [...out.values()];
-      const ok = all.filter((r) => r.status === "success" || r.status === "dry_run").length;
+      const ok = all.filter((r) => r.status === "success" || r.status === "dry_run" || r.status === "skipped").length;
       toast(t("{a} daripada {b} berjaya", { a: ok, b: all.length }), ok === all.length ? "success" : "error");
+      // Done: clear the picks (a second click would send the same requests again) and refresh the locks.
+      setSel([]);
       p.onDone();
     } catch (e: any) {
       setErr(tx(String(e?.message || e)));
@@ -181,7 +193,14 @@ function PickRunModal(p: {
     }
   }
   async function start() {
-    const a = p.ask(sel);
+    let jobs = p.jobs(sel), skipped = 0;
+    if (p.prepare) {
+      setBusy(true); setErr("");
+      try { ({ jobs, skipped } = await p.prepare(sel)); } catch (e: any) { setErr(tx(String(e?.message || e))); setBusy(false); return; }
+      setBusy(false);
+    }
+    if (!jobs.length) { toast(t("Semua pasangan yang dipilih sudah diikat — tiada apa dihantar."), "error"); return; }
+    const a = p.ask(sel, jobs.length, skipped);
     const live = p.meta.gate.mode === "live" && !p.meta.gate.demo;
     const ok = await confirmDialog({
       title: a.title,
@@ -190,7 +209,7 @@ function PickRunModal(p: {
     });
     if (!ok) return;
     setRows(null);
-    await run(p.jobs(sel));
+    await run(jobs);
   }
 
   return (
@@ -389,7 +408,7 @@ function Binding({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) {
         <div role="tablist" className="flex flex-1 gap-1 border-b border-line">
           {([["account", "Ikut Akaun"], ["user", "Ikut Pengguna"]] as const).map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setFind(""); }}
-              className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${tab === k ? "border-primary text-primary" : "border-transparent text-muted-fg hover:text-ink"}`}>
+              className={`whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors sm:px-4 ${tab === k ? "border-primary text-primary" : "border-transparent text-muted-fg hover:text-ink"}`}>
               {t(label)}
             </button>
           ))}
@@ -515,7 +534,9 @@ function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, me
   const statusLabel = (s: string | null) => s === "PENDING" ? t("Menunggu") : s === "REJECTED" ? t("Ditolak") : s ?? "—";
   const send = (op: "bind" | "unbind") => (part: Job[]) => post({ op, bc_id: bc.bc_id, pairs: part, role: op === "bind" ? role : undefined });
   const nameOf = (r: PairResult) => ({ a: accName(r.advertiser_id), b: r.user_id ? memName(r.user_id) : undefined });
-  const common = { meta, admin, nameOf, onDone, onClose };
+  const done = () => { onDone(); if (one && admin) accMembers.reload(); if (userId) memAccs.reload(); };
+  const common = { meta, admin, nameOf, onDone: done, onClose };
+  const skipNote = (k: number) => (k ? ` ${t("{n} pasangan sudah diikat — dilangkau.", { n: k })}` : "");
 
   const items = useMemo((): Item[] | null => {
     switch (dlg.kind) {
@@ -555,10 +576,19 @@ function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, me
         pickLabel={t("Ahli Business Center")} items={items} error={accMembers.error} retry={accMembers.reload}
         max={Math.max(1, Math.floor(P / n))}
         jobs={(ids) => dlg.advs.flatMap((advertiser_id) => ids.map((user_id) => ({ advertiser_id, user_id })))}
+        prepare={async (ids) => {
+          const all = dlg.advs.flatMap((advertiser_id) => ids.map((user_id) => ({ advertiser_id, user_id })));
+          const r = await fetch(q({ view: "bound", bc_id: bc.bc_id, advertiser_ids: dlg.advs.join(",") }));
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+          const had = new Set((j.pairs as { advertiser_id: string; user_id: string }[]).map((x) => `${x.advertiser_id}|${x.user_id}`));
+          const jobs = all.filter((x) => !had.has(`${x.advertiser_id}|${x.user_id}`));
+          return { jobs, skipped: all.length - jobs.length };
+        }}
         send={send("bind")}
-        ask={(ids) => ({
+        ask={(ids, jn, skipped) => ({
           title: t("Ikat {m} ahli kepada {a} akaun iklan sebagai {r}?", { m: ids.length, a: n, r: roleLabel(role) }),
-          text: t("{n} pasangan (akaun × ahli), satu permintaan setiap pasangan.", { n: ids.length * n }),
+          text: t("{n} pasangan (akaun × ahli), satu permintaan setiap pasangan.", { n: jn }) + skipNote(skipped),
           confirmText: t("Ikat"),
         })}
         runLabel={t("Ikat")} runIcon={<UserPlus className="h-4 w-4" aria-hidden="true" />}
@@ -594,7 +624,7 @@ function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, me
         jobs={(ids) => ids.map((advertiser_id) => ({ advertiser_id, user_id: u.user_id }))}
         send={send("bind")}
         ask={(ids) => ({
-          title: t("Ikat {a} akaun iklan sebagai {r}?", { a: ids.length, r: roleLabel(role) }),
+          title: t("Ikat {a} akaun iklan kepada {u} sebagai {r}?", { a: ids.length, u: u.name || u.email || u.user_id, r: roleLabel(role) }),
           text: t("{n} pasangan (akaun × ahli), satu permintaan setiap pasangan.", { n: ids.length }),
           confirmText: t("Ikat"),
         })}
@@ -611,7 +641,7 @@ function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, me
       jobs={(ids) => ids.map((advertiser_id) => ({ advertiser_id, user_id: u.user_id }))}
       send={send("unbind")}
       ask={(ids) => ({
-        title: t("Nyahikat {n} akaun iklan daripada ahli ini?", { n: ids.length }),
+        title: t("Nyahikat {n} akaun iklan daripada {u}?", { n: ids.length, u: u.name || u.email || u.user_id }),
         text: t("Ahli ini tidak lagi boleh mengakses akaun iklan yang dipilih."),
         confirmText: t("Nyahikat"),
       })}

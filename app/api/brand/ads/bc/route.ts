@@ -3,7 +3,7 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import {
-  BC_LIMITS, BC_ROLES, accountMembers, bcAccounts, bcList, bcMembers, bcPixels, bindPairs, linkPixel, memberAccounts, pixelLinks,
+  BC_LIMITS, BC_ROLES, accountMembers, bcAccounts, boundPairs, bcList, bcMembers, bcPixels, bindPairs, linkPixel, memberAccounts, pixelLinks,
 } from "@/lib/adsBc";
 
 export const runtime = "nodejs";
@@ -18,6 +18,7 @@ export const maxDuration = 120;
  *   GET ?view=pixel_links&bc_id=&code=                 → ad accounts the Pixel is linked to
  *   GET ?view=account_members&bc_id=&advertiser_id=    → members who can reach one ad account
  *   GET ?view=member_accounts&bc_id=&user_id=          → ad accounts one member can reach
+ *   GET ?view=bound&bc_id=&advertiser_ids=a,b          → existing account × member pairs (a bind skips them)
  *   POST { op: "pixel_link", bc_id, pixel_code, advertiser_ids } → /bc/pixel/link/update/ LINK, one call per account
  *   POST { op: "bind" | "unbind", bc_id, pairs: [{ advertiser_id, user_id }], role } → /bc/asset/assign|unassign/
  */
@@ -37,6 +38,7 @@ export async function GET(req: Request) {
       case "members": return NextResponse.json({ members: await bcMembers(bid, bc) }, NO_STORE);
       case "pixel_links": return NextResponse.json({ advertiser_ids: await pixelLinks(bid, bc, String(sp.get("code") ?? "")) }, NO_STORE);
       case "account_members": return NextResponse.json({ members: await accountMembers(bid, bc, String(sp.get("advertiser_id") ?? "")) }, NO_STORE);
+      case "bound": return NextResponse.json({ pairs: await boundPairs(bid, bc, String(sp.get("advertiser_ids") ?? "")) }, NO_STORE);
       case "member_accounts": return NextResponse.json({ accounts: await memberAccounts(bid, bc, String(sp.get("user_id") ?? "")) }, NO_STORE);
       default: {
         const r = await bcList(bid);

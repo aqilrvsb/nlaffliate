@@ -252,6 +252,13 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Bajet ad group "(.+)" \(([A-Z]{3} [\d.]+)\) melebihi bajet kempen \(([A-Z]{3} [\d.]+)\) — TikTok menghadkan belanja kepada bajet kempen; penghantaran boleh terjejas\.$/, 'Ad group "$1" budget ($2) is above the campaign budget ($3) — TikTok caps spend at the campaign budget; delivery may suffer.'],
   [/^Maksimum (\d+) kempen sekali gus\.$/, "Up to $1 campaigns at once."],
   [/^Maksimum (\d+) akaun sasaran\.$/, "Up to $1 target accounts."],
+  // Salin Bahan (lib/adsMaterial.ts) and Business Center assets (lib/adsBc.ts)
+  [/^Maksimum (\d+) akaun iklan sasaran\.$/, "Up to $1 target ad accounts."],
+  [/^Akaun sumber ada lebih daripada (\d+) video — Salin Bahan menyalin semua video; ini melebihi had satu tugasan\.$/, "The source account has more than $1 videos — Material Copy copies every video; this is over one task's limit."],
+  [/^Terlalu banyak salinan \((\d+)\) — maksimum (\d+) setiap tugasan\. Kurangkan akaun sasaran\.$/, "Too many copies ($1) — max $2 per task. Use fewer target accounts."],
+  [/^Maksimum (\d+) akaun iklan setiap permintaan\.$/, "Up to $1 ad accounts per request."],
+  [/^Maksimum (\d+) pasangan setiap permintaan\.$/, "Up to $1 pairs per request."],
+  [/^Maksimum (\d+) akaun iklan sekali gus\.$/, "Up to $1 ad accounts at once."],
   [/^Maksimum (\d+) salinan sekali gus \(sekarang (\d+)\)\.$/, "Up to $1 copies at once (now $2)."],
   [/^Maksimum (\d+) ad group\.$/, "Up to $1 ad groups."],
   [/^Mata wang (\S+) — hanya akaun (\S+) boleh menerima salinan\.$/, "Currency $1 — only $2 accounts can receive copies."],

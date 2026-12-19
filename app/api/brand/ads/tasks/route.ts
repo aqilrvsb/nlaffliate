@@ -55,6 +55,7 @@ export async function GET(req: Request) {
          LEFT JOIN LATERAL (SELECT object_id, object_name, advertiser_id, result FROM ads_batch_items i
                              WHERE i.job_id = j.id ORDER BY seq LIMIT 1) f ON true
         WHERE j.brand_user_id = ? AND j.platform = ? AND j.kind = ANY(?::text[])
+          AND (j.config->>'material_copy') IS DISTINCT FROM 'true'
         ORDER BY j.created_at DESC LIMIT 200`
     )
     .all<Record<string, unknown>>(bid, platform, `{${kinds.join(",")}}`);

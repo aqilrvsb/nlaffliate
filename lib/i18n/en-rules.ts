@@ -466,4 +466,6 @@ export const EN_RULES: Record<string, string> = {
   "Produk ini ada video dalam creative boost — max delivery dilangkau.": "This product has a video in Creative Boost — Max Delivery skipped.",
   "Produk ini ada video dalam creative boost — max delivery tidak dibenarkan serentak. Tamatkan creative boost dahulu.": "This product has a video in Creative Boost — Max Delivery can't run at the same time. End the Creative Boost first.",
   "Dibuang oleh peraturan ini kurang 2 jam lalu — heating video ini tidak diubah.": "Removed by this rule less than 2 hours ago — this video's heating is left unchanged.",
+  "Tempoh sesi mesti 1–365 hari.": "Session duration must be 1–365 days.",
+  "Luar julat ({a}–{b})": "Out of range ({a}–{b})",
 };

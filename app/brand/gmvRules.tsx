@@ -1363,6 +1363,7 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
           {a.schedule === "SCHEDULE_START_END" && (
             <span className="flex items-center gap-1 text-xs">
               <input className={`${smallField} !w-16`} inputMode="numeric" aria-label={t("Tempoh")} value={a.days ?? 1}
+                aria-invalid={(a.days ?? 1) < DUR_LIMITS[a.dur_unit ?? "day"][0] || (a.days ?? 1) > DUR_LIMITS[a.dur_unit ?? "day"][1] || undefined}
                 onChange={(e) => onChange({ ...a, days: Number(e.target.value.replace(/\D/g, "")) || 1 })} />
               <select className={`${smallField} !w-auto`} aria-label={t("Unit tempoh")} value={a.dur_unit ?? "day"}
                 onChange={(e) => { const u = e.target.value as DurUnit; const [lo, hi] = DUR_LIMITS[u]; onChange({ ...a, dur_unit: u, days: Math.min(hi, Math.max(lo, a.days ?? lo)) }); }}>
@@ -1370,7 +1371,13 @@ function ActionEditor({ a, scope, type, onChange, onDelete }: { a: Action; scope
                 <option value="hour">{t("jam")}</option>
                 <option value="day">{t("hari")}</option>
               </select>
-              <span className="text-[11px] text-muted-fg">{t("({a}–{b})", { a: DUR_LIMITS[a.dur_unit ?? "day"][0], b: DUR_LIMITS[a.dur_unit ?? "day"][1] })}</span>
+              {(() => {
+                const [lo, hi] = DUR_LIMITS[a.dur_unit ?? "day"];
+                const out = (a.days ?? 1) < lo || (a.days ?? 1) > hi;
+                return <span className={`text-[11px] ${out ? "font-medium text-red-600" : "text-muted-fg"}`} role={out ? "alert" : undefined}>
+                  {out ? t("Luar julat ({a}–{b})", { a: lo, b: hi }) : t("({a}–{b})", { a: lo, b: hi })}
+                </span>;
+              })()}
             </span>
           )}
         </>

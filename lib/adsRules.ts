@@ -450,7 +450,7 @@ function cleanAction(raw: any, scope: RuleScope, type: RuleType): Action {
       const [lo, hi] = DUR_LIMITS[unit];
       a.dur_unit = unit;
       a.days = intIn(raw?.days, lo, hi);
-      if (a.days === null) bad(unit === "min" ? "Tempoh sesi mesti 15–1440 minit." : unit === "hour" ? "Tempoh sesi mesti 1–720 jam." : "Tempoh sesi mesti sekurang-kurangnya 1 hari.");
+      if (a.days === null) bad(unit === "min" ? "Tempoh sesi mesti 15–1440 minit." : unit === "hour" ? "Tempoh sesi mesti 1–720 jam." : "Tempoh sesi mesti 1–365 hari.");
     }
   }
   if (code === "creative_session:update_heat") {
@@ -576,7 +576,7 @@ export function durText(a: Pick<Action, "days" | "dur_unit">, t: T): string {
   const n = a.days ?? 1;
   if (a.dur_unit === "min") return t("{n} minit", { n });
   if (a.dur_unit === "hour") return n === 1 ? t("1 jam") : t("{n} jam", { n });
-  return t("{n} hari", { n });
+  return n === 1 ? t("1 hari") : t("{n} hari", { n });
 }
 
 export function actionText(a: Action, t: T): string {
@@ -585,7 +585,7 @@ export function actionText(a: Action, t: T): string {
   if (SESSION_CREATE.has(a.code) || a.code === "product_session:update_no_bid")
     return `${label} (${t("bajet {b}", { b: a.budget ?? 50 })}${a.schedule === "SCHEDULE_START_END" ? `, ${durText(a, t)}` : ""})`;
   if (a.code === "creative_session:update_heat") {
-    if (a.heat_mode === "set") return `${label} (${t("bajet {b}", { b: a.budget ?? 50 })})`;
+    if (a.heat_mode === "set") return `${label} (${t("bajet {b}", { b: a.budget ?? 50 })}${a.schedule === "SCHEDULE_START_END" ? `, ${durText(a, t)}` : ""})`;
     const sign = a.heat_mode?.startsWith("inc") ? "+" : "−";
     return `${label} (${sign}${a.value}${a.heat_mode?.endsWith("%") ? "%" : ""})`;
   }

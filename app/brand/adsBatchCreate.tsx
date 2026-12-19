@@ -78,7 +78,7 @@ export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx
       else if (!ov.alt?.identity_id) out.push(`${who}: ${t("siaran TikTok tidak boleh diiklankan di sini — pilih identiti dan video untuk akaun ini, atau buang akaun ini.")}`);
       else out.push(`${who}: ${t("pilih sekurang-kurangnya satu video untuk akaun ini.")}`);
     }
-    if (altOn(a, ov) && v && !v.creative.texts.length) out.push(`${who}: ${t("teks iklan diperlukan untuk video akaun ini — isi Teks Iklan di Kreatif Iklan (langkah 4).")}`);
+    if (altOn(a, ov) && v && !v.creative.texts.some((x) => x.trim())) out.push(`${who}: ${t("teks iklan diperlukan untuk video akaun ini — isi Teks Iklan di Kreatif Iklan (langkah 4).")}`);
     if (a.identity.status === "select" && !ov.identity_id && !make) out.push(`${who}: ${t("pilih identiti.")}`);
     for (const [f, key, label] of [[a.pixel, "pixel_id", "Pixel"], [a.page, "page_id", t("Halaman")], [a.app, "app_id", t("aplikasi")]] as const) {
       if (!f) continue;
@@ -254,7 +254,7 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
                     <div className={m.identity.status === "missing" && m.identity.alt.length ? "sm:col-span-2" : ""}>
                       <span className="block text-[11px] font-semibold text-muted-fg">{t("Identiti")}</span>
                       {m.identity.status === "ok" ? <Ok>{t("Dipadankan")}</Ok>
-                        : m.identity.status === "missing" && m.identity.alt.length ? <AltPick m={m} ov={ov} setOv={(p) => setOv(id, p)} onPick={() => setVp(id)} noText={!v.creative.texts.length} />
+                        : m.identity.status === "missing" && m.identity.alt.length ? <AltPick m={m} ov={ov} setOv={(p) => setOv(id, p)} onPick={() => setVp(id)} noText={!v.creative.texts.some((x) => x.trim())} />
                           : m.identity.status === "missing" && !m.identity.make ? <Bad>{m.identity.note ? tx(m.identity.note) : t("Tiada dalam akaun ini")}</Bad>
                             : (
                               <>

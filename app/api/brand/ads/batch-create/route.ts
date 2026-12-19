@@ -72,10 +72,16 @@ export async function POST(req: Request) {
   const n = batch.plans.length;
   const media = batch.assets.filter((a) => a.kind === "video" || a.kind === "image").length;
   const setup = batch.assets.length - media;
+  const kinds = new Set(batch.assets.map((a) => a.kind));
+  const what = [
+    kinds.has("pixel") ? t("pautan Pixel melalui Business Center") : null,
+    kinds.has("audience") ? t("perkongsian audiens") : null,
+    kinds.has("identity") ? t("identiti baharu") : null,
+  ].filter(Boolean).join(", ");
   const warnings = [
     t("Batch Cipta membuat {n} kempen dalam {a} akaun iklan, satu demi satu. Salinan yang gagal tidak menghentikan salinan lain.", { n, a: new Set(batch.copies.map((c) => c.adv)).size }),
     ...(media ? [t("{n} video/imej disalin dahulu ke akaun lain (muat naik melalui URL) sebelum salinan yang menggunakannya.", { n: media })] : []),
-    ...(setup ? [t("{n} langkah persediaan (pautan Pixel melalui Business Center, perkongsian audiens, identiti baharu) dijalankan dahulu dalam akaun lain sebelum salinannya.", { n: setup })] : []),
+    ...(setup ? [t("{n} langkah persediaan ({what}) dijalankan dahulu dalam akaun lain sebelum salinannya.", { n: setup, what })] : []),
     t("Batch yang sudah dihantar tidak boleh dibatalkan."),
     ...first.warnings.map((w) => serverText(w) ?? w),
     ...access.notes,

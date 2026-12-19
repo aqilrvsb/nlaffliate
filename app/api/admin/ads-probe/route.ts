@@ -251,7 +251,13 @@ export async function GET(req: Request) {
           query: { advertiser_id: adv, store_ids: [store], start_date: from, end_date: to, metrics: ["cost", ...list], page: 1, page_size: 200, ...q },
         });
         const rows: any[] = Array.isArray(r.data?.list) ? r.data.list : [];
-        return { rows: rows.length, present: Object.fromEntries(list.map((m) => [m, rows.filter((x) => x?.metrics?.[m] != null && x.metrics[m] !== "" && x.metrics[m] !== "-").length])) };
+        // Unit check (one ratio, no values): TikTok's product_click_rate ÷ (clicks ÷ impressions × 100) — 1 = percent.
+        const ratios = rows
+          .map((x) => { const m = x?.metrics ?? {}; const i = Number(m.product_impressions), c = Number(m.product_clicks), pr = Number(m.product_click_rate);
+            return i > 0 && c > 0 && pr > 0 ? pr / ((c / i) * 100) : NaN; })
+          .filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+        const unit = ratios.length ? Math.round(ratios[Math.floor(ratios.length / 2)] * 1000) / 1000 : null;
+        return { rows: rows.length, click_rate_unit_ratio: unit, present: Object.fromEntries(list.map((m) => [m, rows.filter((x) => x?.metrics?.[m] != null && x.metrics[m] !== "" && x.metrics[m] !== "-").length])) };
       } catch (e: any) {
         return { error: String(e?.message || e).slice(0, 200), code: e instanceof TikTokError ? e.code : null };
       }

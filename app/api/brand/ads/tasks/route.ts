@@ -94,13 +94,17 @@ async function jobDetail(bid: number, id: number) {
   const items = await db
     .prepare(
       `SELECT id, seq, advertiser_id, object_type, object_id, object_name, action, before, after, warnings, status,
-              attempts, result, error, audit_id, ${MYT("started_at")} AS started_at, ${MYT("finished_at")} AS finished_at
+              attempts, result, error, audit_id, ${MYT("started_at")} AS started_at, ${MYT("finished_at")} AS finished_at,
+              payload->>'step' AS step, payload->>'copy' AS copy
          FROM ads_batch_items WHERE job_id = ? AND brand_user_id = ? ORDER BY seq`
     )
     .all<Record<string, unknown>>(id, bid);
   return {
     job: { ...job, config: parsed(job.config) },
-    items: items.map((i) => ({ ...i, before: parsed(i.before), after: parsed(i.after), warnings: parsed(i.warnings), result: parsed(i.result) })),
+    items: items.map((i) => ({
+      ...i, before: parsed(i.before), after: parsed(i.after), warnings: parsed(i.warnings), result: parsed(i.result),
+      copy: i.copy == null || i.copy === "" ? null : Number(i.copy),
+    })),
   };
 }
 

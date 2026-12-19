@@ -15,8 +15,9 @@ import {
 import { useLang, useT, useText } from "@/lib/lang";
 import { Loading, ErrorBox, addDays, todayMY, useJson, useEscClose } from "./kit";
 import { BeforeAfter, HistorySection } from "./tabsAds";
-import { confirmDialog } from "@/lib/swal";
+import { confirmDialog, toast } from "@/lib/swal";
 import { RuleExecPanel } from "./gmvRules";
+import { RECREATE_KEY, type Recreate } from "./adsCreatePage";
 
 /* ── Date range button: one button, a two-month calendar (one month on phones), MYT dates ── */
 
@@ -429,6 +430,8 @@ type Item = {
   action: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[] | null;
   status: "pending" | "processing" | "success" | "failed" | "skipped" | "cancelled"; attempts: number;
   result: Record<string, unknown> | null; error: string | null; audit_id: number | null; finished_at: string | null;
+  /** Batch Cipta: the item's step ("vcopy:<id>", "campaign", …) and copy index. */
+  step?: string | null; copy?: number | null;
 };
 
 export const JOB_STATUS: Record<JobStatus, [string, string]> = {
@@ -665,6 +668,36 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
     }
   }
 
+  // Batch Cipta: one failed copy → Cipta Iklan with that copy's form (its account; copied videos/images swapped for their new IDs).
+  const router = useRouter();
+  const params = useSearchParams();
+  function recreateCopy(it: Item) {
+    const cfg = (data?.job.config ?? {}) as Record<string, any>;
+    const src = it.copy != null && Array.isArray(cfg.values) ? cfg.values[it.copy] : null;
+    if (!src?.campaign || !src?.adgroup || !src?.creative) { toast(t("Tugasan ini tiada borang untuk dicipta semula."), "error"); return; }
+    const value = JSON.parse(JSON.stringify(src));
+    const adv = String(value.advertiser_id || it.advertiser_id || "");
+    const got = new Map<string, string>();
+    for (const x of data?.items ?? []) {
+      const nid = x.result && typeof x.result.id === "string" ? x.result.id : null;
+      if (x.advertiser_id === adv && x.status === "success" && nid && x.step && /^[vi]copy:/.test(x.step))
+        got.set(`${x.step.startsWith("vcopy:") ? "VCOPY_" : "ICOPY_"}${x.step.slice(6)}`, nid);
+    }
+    const k = value.creative;
+    let lost = 0;
+    k.videos = (Array.isArray(k.videos) ? k.videos : []).map((x: any) => ({ ...x, video_id: got.get(x.video_id) ?? x.video_id }))
+      .filter((x: any) => (String(x.video_id).startsWith("VCOPY_") ? (lost++, false) : true));
+    k.carousels = (Array.isArray(k.carousels) ? k.carousels : []).map((cr: any) => ({ ...cr, images: (cr.images ?? []).map((im: any) => ({ ...im, image_id: got.get(im.image_id) ?? im.image_id })) }))
+      .filter((cr: any) => (cr.images.some((im: any) => String(im.image_id).startsWith("ICOPY_")) ? (lost++, false) : true));
+    const out: Recreate = { job: id, adv, batch: false, value, accounts: null, distribute: false, keep: true, copy: (it.copy ?? 0) + 1 };
+    try { sessionStorage.setItem(RECREATE_KEY, JSON.stringify(out)); } catch { toast(t("Pelayar menyekat storan sesi — cuba lagi."), "error"); return; }
+    if (lost) toast(t("{n} video/karusel belum disalin ke akaun ini — pilih semula di Kreatif Iklan.", { n: lost }), "error");
+    const q = new URLSearchParams();
+    q.set("tab", "ads-create");
+    for (const p of ["from", "to", "wf", "wt", "ws"]) { const x = params.get(p); if (x) q.set(p, x); }
+    router.push(`/brand?${q.toString()}`);
+  }
+
   useEscClose(onClose);
   const title = t("Tugasan #{id}", { id });
   const j = data?.job;
@@ -756,9 +789,16 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
               ) : null}
               {i.error && <p className={`mt-2 text-xs ${i.status === "failed" ? "text-red-700" : "text-muted-fg"}`}>{tx(i.error)}</p>}
               {i.status === "failed" && !running && j && (j.kind !== "copy" || j.config?.ads_copy || j.config?.material_copy) && j.status !== "cancelled" && (
-                <button type="button" className="btn-ghost mt-1.5 !px-2 !py-1 text-xs" onClick={() => void act("retry", i.id)} disabled={!!busy}>
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Cuba semula")}
-                </button>
+                <span className="mt-1.5 flex flex-wrap gap-1.5">
+                  <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => void act("retry", i.id)} disabled={!!busy}>
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Cuba semula")}
+                  </button>
+                  {j.kind === "create" && (j.config as Record<string, unknown> | null)?.batch_create === true && i.copy != null && (
+                    <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => recreateCopy(i)} disabled={!!busy}>
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Laras & cipta semula salinan ini")}
+                    </button>
+                  )}
+                </span>
               )}
               <p className="mt-1 text-xs text-muted-fg">
                 {i.finished_at ?? ""}{i.attempts > 1 && ` · ${t("cubaan {n}", { n: i.attempts })}`}

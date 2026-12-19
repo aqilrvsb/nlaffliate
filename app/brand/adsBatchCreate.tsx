@@ -11,12 +11,12 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronLeft, Copy, Loade
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { Gate } from "@/lib/adsWrite";
-import { CONVERSION_EVENTS, NAME_MAX, creativeKeys, goalOptions, shareItems, type WizValue } from "@/lib/adsWizardSpec";
-import type { BatchDistribute, BatchMatch, BatchOv } from "@/lib/adsBatchCreate";
+import { CONVERSION_EVENTS, LIMITS, NAME_MAX, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
+import type { BatchAlt, BatchDistribute, BatchMatch, BatchOv } from "@/lib/adsBatchCreate";
 import { ModeBanner } from "./tabsAds";
 import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
 import { JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
-import { Card } from "./adsCreatePage";
+import { Card, VideoPicker } from "./adsCreatePage";
 
 const API = "/api/brand/ads/batch-create";
 export const BATCH_MAX = { accounts: 10, copies: 10, total: 100 };
@@ -46,6 +46,16 @@ async function post<T>(body: unknown): Promise<T> {
 }
 const accountsBody = (sel: BatchSel) => sel.picked.map((a) => ({ advertiser_id: a, copies: sel.copies[a] ?? 1, ov: sel.ov[a] ?? {} }));
 const totalCopies = (sel: BatchSel) => sel.picked.reduce((n, a) => n + (sel.copies[a] ?? 1), 0);
+/** The Spark fallback an account really uses (same rule as lib/adsBatchCreate.ts altFor): posts can't follow it, an offered identity, a video. */
+export function altOn(m: BatchMatch | undefined, ov: BatchOvDraft | undefined): BatchAlt | null {
+  const a = ov?.alt;
+  if (!m || m.identity.status !== "missing" || !a) return null;
+  return m.identity.alt.some((o) => o.id === a.identity_id && o.type === a.identity_type) && a.videos.length ? a : null;
+}
+/** The creatives a copy in this account picks from (the fallback: the form's videos + this account's own videos). */
+const creativesFor = (v: WizValue, alt: BatchAlt | null) =>
+  creativeKeys(alt ? { posts: [], auth_items: [], videos: [...v.creative.videos, ...alt.videos] } : v.creative);
+const ID_TYPE: Record<IdentityMode, string> = { TT_USER: "Akaun TikTok", BC_AUTH_TT: "Akaun TikTok (BC)", CUSTOMIZED_USER: "Identiti tersuai", AUTH_CODE: "Kod Spark" };
 
 /** What still blocks "Seterusnya" on the Akaun step (same checks the server makes). */
 export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx: (s: string) => string): string[] {
@@ -59,7 +69,11 @@ export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx
     const ov = sel.ov[a.advertiser_id] ?? {};
     const who = a.name;
     if (a.error) { out.push(`${who}: ${tx(a.error)}`); continue; }
-    if (a.identity.status === "missing") out.push(`${who}: ${a.identity.note ? tx(a.identity.note) : t("identiti tiada dalam akaun iklan ini.")}`);
+    if (a.identity.status === "missing" && !altOn(a, ov)) {
+      if (!a.identity.alt.length) out.push(`${who}: ${a.identity.note ? tx(a.identity.note) : t("identiti tiada dalam akaun iklan ini.")}`);
+      else if (!ov.alt?.identity_id) out.push(`${who}: ${t("siaran TikTok tidak boleh diiklankan di sini — pilih identiti dan video untuk akaun ini, atau buang akaun ini.")}`);
+      else out.push(`${who}: ${t("pilih sekurang-kurangnya satu video untuk akaun ini.")}`);
+    }
     if (a.identity.status === "select" && !ov.identity_id) out.push(`${who}: ${t("pilih identiti.")}`);
     for (const [f, key, label] of [[a.pixel, "pixel_id", "Pixel"], [a.page, "page_id", t("Halaman")], [a.app, "app_id", t("aplikasi")]] as const) {
       if (!f) continue;
@@ -151,6 +165,9 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
   const creatives = v.creative.posts.length + v.creative.auth_items.length + v.creative.videos.length;
   const hasMany = sel.picked.some((a) => (sel.copies[a] ?? 1) > 1);
   const primaryAud = byId.get(primary)?.audiences.options ?? [];
+  const alts = new Set(sel.picked.filter((a) => altOn(byId.get(a), sel.ov[a])));
+  const [vp, setVp] = useState<string | null>(null);
+  const vmax = v.creative.mode === "ACO" ? LIMITS.acoAssets : LIMITS.videos;
 
   return (
     <div className="space-y-4">
@@ -215,16 +232,20 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
                   <div className="mt-2 text-xs"><Bad>{tx(m.error)}</Bad></div>
                 ) : id === primary ? (
                   <>
-                    <p className="mt-2 text-xs text-muted-fg">{t("Borang langkah 1–4 digunakan tanpa perubahan.")}</p>
-                    <CopySettings v={v} adv={id} sel={sel} setCopy={setCopy} events={m.pixel?.events ?? []} cur={cur} />
+                    <p className="mt-2 text-xs text-muted-fg">{(ov.copy ?? []).slice(0, copies).some((d) => d && Object.keys(tidy(d)).length)
+                      ? t("Borang langkah 1–4 digunakan, kecuali tetapan setiap salinan di bawah.") : t("Borang langkah 1–4 digunakan tanpa perubahan.")}</p>
+                    <CopySettings v={v} adv={id} sel={sel} setCopy={setCopy} events={m.pixel?.events ?? []} cur={cur} alts={alts} />
                   </>
                 ) : (
                   <>
                   <div className="mt-2 grid gap-1.5 text-xs sm:grid-cols-2">
-                    <div>
+                    <div className={m.identity.status === "missing" && m.identity.alt.length ? "sm:col-span-2" : ""}>
                       <span className="block text-[11px] font-semibold text-muted-fg">{t("Identiti")}</span>
                       {m.identity.status === "ok" ? <Ok>{t("Dipadankan")}</Ok>
-                        : m.identity.status === "missing" ? <Bad>{m.identity.note ? tx(m.identity.note) : t("Tiada dalam akaun ini")}</Bad>
+                        : m.identity.status === "missing" ? (
+                          m.identity.alt.length ? <AltPick m={m} ov={ov} setOv={(p) => setOv(id, p)} onPick={() => setVp(id)} />
+                            : <Bad>{m.identity.note ? tx(m.identity.note) : t("Tiada dalam akaun ini")}</Bad>
+                        )
                           : (
                             <select className="input !py-1 text-xs" value={ov.identity_id ?? ""} onChange={(e) => setOv(id, { identity_id: e.target.value || undefined })}>
                               <option value="">{t("Pilih")}</option>
@@ -284,7 +305,8 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
                       </div>
                     )}
                   </div>
-                  <CopySettings v={v} adv={id} sel={sel} setCopy={setCopy} events={m.pixel?.events ?? []} cur={cur} />
+                  <CopySettings v={v} adv={id} sel={sel} setCopy={setCopy} events={m.pixel?.events ?? []} cur={cur} alts={alts}
+                    alt={altOn(m, ov)} />
                   </>
                 )}
               </div>
@@ -304,13 +326,57 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
               </label>
             ))}
             <span className="block text-[11px] text-muted-fg">{t("Ikut urutan dipilih. Karusel kekal dalam setiap salinan. Kreatif setiap salinan boleh diubah di Tetapan setiap salinan.")}</span>
+            {alts.size > 0 && <span className="block text-[11px] text-muted-fg">{t("Akaun yang guna video sendiri diagih antara salinan akaun itu sahaja.")}</span>}
           </fieldset>
         )}
       </Card>
+      {vp && (
+        <VideoPicker adv={vp} max={vmax} initial={sel.ov[vp]?.alt?.videos ?? []}
+          onDone={(x) => { const a = sel.ov[vp]?.alt; if (a) setOv(vp, { alt: { ...a, videos: x } }); }} onClose={() => setVp(null)} />
+      )}
     </div>
   );
 }
 
+
+/** The form's TikTok posts can't be advertised in this account: one of its identities and its own videos instead (WP-06b). */
+function AltPick({ m, ov, setOv, onPick }: { m: BatchMatch; ov: BatchOvDraft; setOv: (p: Partial<BatchOvDraft>) => void; onPick: () => void }) {
+  const t = useT();
+  const tx = useText();
+  const a = ov.alt;
+  const on = altOn(m, ov);
+  return (
+    <>
+      <Warn>{m.identity.note ? tx(m.identity.note) : t("Tiada dalam akaun ini")}</Warn>
+      <div className="mt-1.5 space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/70 p-2">
+        <p className="font-semibold text-sky-900">{t("Pilih video untuk akaun ini")}</p>
+        <p className="text-[11px] text-sky-900/80">{t("Siaran TikTok borang tidak digunakan dalam akaun ini — salinannya guna identiti dan video akaun ini sendiri.")}</p>
+        <select className="input !py-1 text-xs" aria-label={t("Identiti untuk akaun ini")} value={a ? `${a.identity_type}|${a.identity_id}` : ""}
+          onChange={(e) => {
+            const x = m.identity.alt.find((o) => `${o.type}|${o.id}` === e.target.value);
+            setOv({ alt: x ? { identity_id: x.id, identity_type: x.type, videos: a?.videos ?? [] } : undefined });
+          }}>
+          <option value="">{t("Pilih identiti")}</option>
+          {m.identity.alt.map((o) => <option key={`${o.type}|${o.id}`} value={`${o.type}|${o.id}`}>{o.name} · {t(ID_TYPE[o.type])}</option>)}
+        </select>
+        {a && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={onPick}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />{a.videos.length ? t("Tukar video ({n})", { n: a.videos.length }) : t("Pilih video")}
+            </button>
+            {a.videos.length > 0 && (
+              <span className="min-w-0 flex-1 text-[11px] text-ink [overflow-wrap:anywhere]">
+                {a.videos.slice(0, 3).map((x) => x.name || x.video_id).join(", ")}{a.videos.length > 3 ? ` +${a.videos.length - 3}` : ""}
+              </span>
+            )}
+            <button type="button" className="ml-auto text-[11px] font-semibold text-primary hover:underline" onClick={() => setOv({ alt: undefined })}>{t("Batal")}</button>
+          </div>
+        )}
+        {on && <Ok>{t("Salinan akaun ini guna {n} video sendiri.", { n: on.videos.length })}</Ok>}
+      </div>
+    </>
+  );
+}
 
 /* ── Per-copy settings (WP-06) ──────────────────────────────────── */
 
@@ -321,13 +387,13 @@ function tidy(o: CopyDraft): CopyDraft {
   return Object.fromEntries(Object.entries(o).filter(([, x]) => !blank(x))) as CopyDraft;
 }
 /** The creatives a copy gets when nobody picked them by hand (same split as lib/adsBatchCreate.ts). */
-export function defaultItems(keys: string[], sel: BatchSel, adv: string, i: number): string[] {
+export function defaultItems(keys: string[], sel: BatchSel, adv: string, i: number, alts: Set<string> = new Set()): string[] {
   const n = sel.copies[adv] ?? 1;
-  const total = totalCopies(sel);
-  if (sel.distribute === "all" && total > 1) {
+  const shared = sel.picked.filter((a) => !alts.has(a)).reduce((s, a) => s + (sel.copies[a] ?? 1), 0);
+  if (sel.distribute === "all" && !alts.has(adv) && shared > 1) {
     let g = 0;
-    for (const a of sel.picked) { if (a === adv) break; g += sel.copies[a] ?? 1; }
-    return shareItems(keys, g + i, total);
+    for (const a of sel.picked) { if (a === adv) break; if (!alts.has(a)) g += sel.copies[a] ?? 1; }
+    return shareItems(keys, g + i, shared);
   }
   if (sel.distribute && n > 1) return shareItems(keys, i, n);
   return keys;
@@ -343,14 +409,14 @@ function copyFields(v: WizValue) {
 }
 const eventLabel = (k: string) => CONVERSION_EVENTS.find((e) => e.key === k)?.label ?? k;
 
-function CopySettings({ v, adv, sel, setCopy, events, cur }: {
+function CopySettings({ v, adv, sel, setCopy, events, cur, alts, alt = null }: {
   v: WizValue; adv: string; sel: BatchSel; setCopy: (adv: string, i: number, p: Partial<CopyDraft>, reset?: boolean) => void;
-  events: string[]; cur: string;
+  events: string[]; cur: string; alts: Set<string>; alt?: BatchAlt | null;
 }) {
   const t = useT();
   const n = sel.copies[adv] ?? 1;
   const f = copyFields(v);
-  const items = creativeKeys(v.creative);
+  const items = creativesFor(v, alt);
   const keys = items.map((x) => x.key);
   const drafts = sel.ov[adv]?.copy ?? [];
   const changed = drafts.slice(0, n).filter((d) => d && Object.keys(tidy(d)).length).length;
@@ -367,7 +433,7 @@ function CopySettings({ v, adv, sel, setCopy, events, cur }: {
           const d = drafts[i] ?? {};
           // Keys no longer in the form are ignored (same rule as the server), so a copy never ends up with nothing.
           const own = (d.items ?? []).filter((x) => keys.includes(x));
-          const mine = own.length ? own : defaultItems(keys, sel, adv, i);
+          const mine = own.length ? own : defaultItems(keys, sel, adv, i, alts);
           const toggle = (k: string) => {
             const next = mine.includes(k) ? mine.filter((x) => x !== k) : keys.filter((x) => x === k || mine.includes(x));
             if (!next.length && !v.creative.carousels.length) return;
@@ -426,7 +492,8 @@ function CopySettings({ v, adv, sel, setCopy, events, cur }: {
                     {items.map((x) => {
                       const on = mine.includes(x.key);
                       return (
-                        <button key={x.key} type="button" aria-pressed={on} onClick={() => toggle(x.key)} title={x.label}
+                        <button key={x.key} type="button" aria-pressed={on} onClick={() => toggle(x.key)}
+                          title={on && mine.length === 1 && !v.creative.carousels.length ? `${x.label} — ${t("Sekurang-kurangnya satu kreatif setiap salinan.")}` : x.label}
                           className={`inline-flex min-h-[28px] max-w-[14rem] items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${on ? "border-primary/50 bg-primary/10 text-ink" : "border-line bg-white text-muted-fg line-through"}`}>
                           <span className="truncate">{x.kind === "video" ? t("Video") : x.kind === "auth" ? "Spark" : t("Siaran")}: {x.label}</span>
                         </button>

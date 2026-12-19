@@ -66,14 +66,15 @@ export type WizContext = {
   errors: string[];
 };
 
-const DEMO_CTX = (): Omit<WizContext, "advertiser_name" | "currency" | "tz" | "min_budget"> => ({
+/** Demo identities: a Spark code is authorized in one ad account only, so the second demo account has none (Batch Cipta fallback). */
+const DEMO_CTX = (adv = ""): Omit<WizContext, "advertiser_name" | "currency" | "tz" | "min_budget"> => ({
   source: "demo",
-  identities: [
+  identities: ([
     { identity_id: "DEMO-TTUSER-1", identity_type: "TT_USER", bc_id: null, name: "Akaun Demo", username: "brand.demo", avatar: null, can_pull: true, can_push: true },
     { identity_id: "DEMO-BCAUTH-1", identity_type: "BC_AUTH_TT", bc_id: "7000000000000000001", name: "Akaun Demo BC", username: "brand.demo.bc", avatar: null, can_pull: true, can_push: true },
     { identity_id: "DEMO-AUTH-1", identity_type: "AUTH_CODE", bc_id: null, name: "Kreator Demo (kod)", username: "kreator.demo", avatar: null, can_pull: true, can_push: false },
     { identity_id: "DEMO-CUSTOM-1", identity_type: "CUSTOMIZED_USER", bc_id: null, name: "Brand Demo", username: null, avatar: null, can_pull: false, can_push: true },
-  ],
+  ] as WizIdentity[]).filter((i) => !(adv.endsWith("2") && i.identity_type === "AUTH_CODE")),
   pixels: [{ pixel_id: "DEMO-PIXEL-1", name: "Pixel Demo", events: ["SHOPPING", "ON_WEB_CART", "INITIATE_ORDER", "ON_WEB_DETAIL", "FORM"] }],
   pages: [
     { page_id: "DEMO-PAGE-1", name: "Instant Page Demo", kind: "INSTANT_PAGE" },
@@ -194,7 +195,7 @@ export async function wizardContext(bid: number, adv: string, fresh = false): Pr
   if (!got) return null;
   const cur = got.acc.currency || "MYR";
   const base = { advertiser_name: got.acc.advertiser_name ?? null, currency: cur, tz: await accountTz(bid, adv), min_budget: minDailyBudget(cur) };
-  if (got.demo) return { ...base, ...DEMO_CTX() };
+  if (got.demo) return { ...base, ...DEMO_CTX(adv) };
   const key = `${adv}:wiz:ctx`;
   if (!fresh) {
     const hit = await cacheGet<Omit<WizContext, keyof typeof base>>(bid, key, CTX_TTL_MIN);

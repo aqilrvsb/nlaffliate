@@ -55,6 +55,10 @@ export const USE_TPL_KEY = "nl.iklan.usetpl";
 export type Recreate = {
   job: number; adv: string; batch: boolean; value: any;
   accounts: { advertiser_id: string; copies: number; ov?: BatchOvDraft }[] | null; distribute: BatchDistribute;
+  /** Same account as the form: its identity and posts / videos are still valid there, so they stay. */
+  keep?: boolean;
+  /** Batch Cipta: the one copy (1-based) being re-created. */
+  copy?: number;
 };
 const STEPS = ["Pilihan Jenis", "Kempen", "Ad Group", "Kreatif Iklan", "Sahkan"];
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -95,6 +99,20 @@ function firstIdentity(ctx: Ctx, mode: IdentityMode) {
 }
 function identFields(i: WizIdentity | null) {
   return { identity_id: i?.identity_id ?? "", identity_bc_id: i?.bc_id ?? null, identity_name: i ? i.username || i.name : "" };
+}
+
+/** "Laras & cipta semula" into the account the form was made in: keep its identity and posts / videos / carousels. */
+function keepCreative(next: WizValue, from: WizValue, ctx: Ctx): WizValue {
+  const k = from.creative;
+  const id = ctx.identities.find((i) => i.identity_id === k.identity_id && i.identity_type === k.identity_mode);
+  if (!id || next.creative.mode !== k.mode) return next;
+  return {
+    ...next,
+    creative: {
+      ...next.creative, identity_mode: k.identity_mode, ...identFields(id),
+      posts: k.posts ?? [], auth_items: k.auth_items ?? [], videos: k.videos ?? [], carousels: k.carousels ?? [], also_post: !!k.also_post,
+    },
+  };
 }
 
 /** A fresh value for an account (keeps the non-account parts of `prev` — a template or the form before the account changed). */
@@ -471,7 +489,7 @@ function PostPicker({ adv, ident, max, initial, onDone, onClose }: {
   );
 }
 
-function VideoPicker({ adv, max, initial, onDone, onClose }: {
+export function VideoPicker({ adv, max, initial, onDone, onClose }: {
   adv: string; max: number; initial: WizVideo[]; onDone: (v: WizVideo[]) => void; onClose: () => void;
 }) {
   const t = useT();
@@ -825,6 +843,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   // "Laras & cipta semula" from Log Aktiviti: that task's account and form (loaded once the account's context is read).
   const [redo, setRedo] = useState<Recreate | null>(null);
   const [againFrom, setAgainFrom] = useState<number | null>(null);
+  const [againCopy, setAgainCopy] = useState<number | null>(null);
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(RECREATE_KEY);
@@ -871,7 +890,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   useEffect(() => {
     if (!redo || !ctx || ctxRes.loading || adv !== redo.adv || !v || v.advertiser_id !== adv) return;
     const { rid: _r, advertiser_id: _a, ...payload } = redo.value ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
-    loadTemplate({ id: 0, kind: "full", name: "", payload, created_by_name: null, created_at: "" });
+    loadTemplate({ id: 0, kind: "full", name: "", payload, created_by_name: null, created_at: "" }, !!redo.keep);
     if (batch && redo.accounts?.length) {
       const ok = redo.accounts.filter((a) => data?.accounts.some((x) => x.id === a.advertiser_id));
       setBsel({
@@ -880,7 +899,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
         ov: Object.fromEntries(ok.filter((a) => a.ov && typeof a.ov === "object").map((a) => [a.advertiser_id, a.ov!])), distribute: redo.distribute,
       });
     }
-    setAgainFrom(redo.job); setRedo(null);
+    setAgainFrom(redo.job); setAgainCopy(redo.copy ?? null); setRedo(null);
   }, [redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!useTpl || redo || !ctx || ctxRes.loading || !v || v.advertiser_id !== adv) return;
@@ -1062,7 +1081,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     setV((o2) => (o2 ? { ...o2, rid: { campaign: newRid(), adgroup: newRid() }, campaign: { ...o2.campaign, name: `${t(OBJ[o2.objective].label)} ${ddmm()}` } } : o2));
   }
   /** Fills the form from a template / "Cipta semula". true = it was Manual Sales / App / Lead and became Smart+ (already told). */
-  function loadTemplate(x: Tpl): boolean {
+  function loadTemplate(x: Tpl, keep = false): boolean {
     if (!ctx) return false;
     const { _names: _n, ...p } = x.payload ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
     if (x.kind === "targeting") {
@@ -1074,7 +1093,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     }
     const merged = { ...p, advertiser_id: adv, rid: { campaign: newRid(), adgroup: newRid() } } as WizValue;
     if (!merged.campaign || !merged.adgroup || !merged.creative) return false;
-    const next = rebase(merged, adv, { ...ctx, rid: merged.rid }, t);
+    const next = keep ? keepCreative(rebase(merged, adv, { ...ctx, rid: merged.rid }, t), merged, ctx) : rebase(merged, adv, { ...ctx, rid: merged.rid }, t);
     setV(next);
     setIssues([]); setPv(null); setStep(1);
     const converted = (merged.ad_type ?? "MANUAL") === "MANUAL" && next.ad_type === "SMART_PLUS";
@@ -1183,7 +1202,9 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       {againFrom != null && (
         <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900" role="status">
           <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{t("Borang dimuat dari Tugasan #{n} — laras apa yang perlu, kemudian cipta semula. Tiada apa dihantar sehingga anda sahkan.", { n: againFrom })}</span>
+          <span>{againCopy != null
+            ? t("Borang salinan {c} dimuat dari Tugasan #{n} — laras apa yang gagal, kemudian cipta semula salinan ini sahaja. Tiada apa dihantar sehingga anda sahkan.", { c: againCopy, n: againFrom })
+            : t("Borang dimuat dari Tugasan #{n} — laras apa yang perlu, kemudian cipta semula. Tiada apa dihantar sehingga anda sahkan.", { n: againFrom })}</span>
         </p>
       )}
       {ctx?.gate && !ctx.gate.allowed && (

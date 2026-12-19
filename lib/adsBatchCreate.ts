@@ -7,7 +7,7 @@ import { httpsOrNull } from "@/lib/adsSmartCreative";
 import { storageAdmin } from "@/lib/storage";
 import { VIDEO_BUCKET } from "@/lib/adsVideos";
 import { cleanWiz, isCbo, planWizard, wizardContext, wizardLookup, type WizContext, type WizPlan, type WizRegion } from "@/lib/adsWizard";
-import { NAME_MAX, OBJ, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
+import { LIMITS, NAME_MAX, OBJ, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue, type WizVideo } from "@/lib/adsWizardSpec";
 
 /**
  * Batch Create (key ads-batch) — the Create Ad wizard copied into one or more ad accounts.
@@ -34,7 +34,12 @@ export type BatchOv = {
   aud_include?: string[]; aud_exclude?: string[];
   /** ov.copy[i] = copy i of this account. */
   copy?: BatchCopyOv[];
+  /** The form's TikTok posts can't be advertised here: this account's own identity and videos instead (WP-06b). */
+  alt?: BatchAlt;
 };
+export type BatchAlt = { identity_id: string; identity_type: IdentityMode; videos: WizVideo[] };
+/** Identities in an account that can carry its own videos (the Spark fallback's choices). */
+export type AltIdent = { id: string; name: string; type: IdentityMode };
 export type BatchDistribute = boolean | "all";
 export type BatchAccountIn = { advertiser_id: string; copies: number; ov: BatchOv };
 type Status = "ok" | "select" | "missing";
@@ -43,7 +48,7 @@ export type BatchMatch = {
   advertiser_id: string; name: string; currency: string; primary: boolean;
   /** The account can't take a copy at all (other currency, unreadable). */
   error: string | null;
-  identity: { status: Status; id: string | null; options: Opt[]; note: string | null };
+  identity: { status: Status; id: string | null; options: Opt[]; note: string | null; alt: AltIdent[] };
   pixel: { status: Status; id: string | null; options: Opt[]; event_ok: boolean; events: string[] } | null;
   page: { status: Status; id: string | null; options: Opt[] } | null;
   app: { status: Status; id: string | null; options: Opt[] } | null;
@@ -139,7 +144,7 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
     const isPrimary = adv === primary;
     const m: BatchMatch = {
       advertiser_id: adv, name: a.advertiser_name || adv, currency: a.currency || "MYR", primary: isPrimary, error: null,
-      identity: { status: "ok", id: k.identity_id, options: [], note: null }, pixel: null, page: null, app: null,
+      identity: { status: "ok", id: k.identity_id, options: [], note: null, alt: [] }, pixel: null, page: null, app: null,
       audiences: { missing: [], options: [] }, locations: { unsupported: [] },
       videos: k.videos.map((x) => ({ src: x.video_id, name: x.name, target: isPrimary ? x.video_id : null })),
       images: srcImages.map((id) => ({ src: id, target: isPrimary ? id : null })),
@@ -164,13 +169,18 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
       ? same.find((i) => pIdent && lc(i.name) === lc(pIdent.name))
       : same.find((i) => pIdent?.username && lc(i.username) === lc(pIdent.username)) ?? same.find((i) => pIdent && !pIdent.username && lc(i.name) === lc(pIdent.name));
     const postsTied = (k.identity_mode === "TT_USER" || k.identity_mode === "BC_AUTH_TT") ? k.posts.length > 0 : k.identity_mode === "AUTH_CODE";
+    // Posts can't follow → offer this account's own identities that can carry videos ("pilih video untuk akaun ini").
+    const alt: AltIdent[] = postsTied
+      ? ctx.identities.filter((i) => altModes(k.mode).includes(i.identity_type) && i.can_push)
+        .map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name, type: i.identity_type }))
+      : [];
     m.identity = hit
-      ? { status: "ok", id: hit.identity_id, options: [], note: null }
+      ? { status: "ok", id: hit.identity_id, options: [], note: null, alt: [] }
       : postsTied
-        ? { status: "missing", id: null, options: [], note: identityMissing(k.identity_mode, pIdent?.username ?? pIdent?.name ?? null) }
+        ? { status: "missing", id: null, options: [], note: identityMissing(k.identity_mode, pIdent?.username ?? pIdent?.name ?? null), alt }
         : same.length
-          ? { status: "select", id: null, options: same.map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name })), note: null }
-          : { status: "missing", id: null, options: [], note: "Tiada identiti jenis ini dalam akaun iklan ini." };
+          ? { status: "select", id: null, options: same.map((i) => ({ id: i.identity_id, name: i.username ? `${i.name} (@${i.username})` : i.name })), note: null, alt: [] }
+          : { status: "missing", id: null, options: [], note: "Tiada identiti jenis ini dalam akaun iklan ini.", alt: [] };
 
     if (goal?.pixel) {
       const px = ctx.pixels.find((x) => pPixel && lc(x.name) === lc(pPixel.name));
@@ -207,6 +217,9 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
   }
   return { primary, accounts: out };
 }
+
+/** Identity types a copy can use with its own videos (cleanWiz allows these per creative mode; Spark codes carry no videos). */
+const altModes = (mode: WizValue["creative"]["mode"]): IdentityMode[] => (mode === "ACO" ? ["CUSTOMIZED_USER", "TT_USER"] : ["BC_AUTH_TT", "TT_USER"]);
 
 function identityMissing(mode: IdentityMode, who: string | null): string {
   if (mode === "AUTH_CODE") return `Siaran Spark (kod kebenaran) ${who ? `@${who} ` : ""}belum dibenarkan dalam akaun iklan ini — buang akaun ini atau masukkan kod kebenaran di TikTok Ads Manager dahulu.`;
@@ -251,8 +264,27 @@ function cleanOv(x: any, copies: number): BatchOv {
   const inc = ids(x.aud_include), exc = ids(x.aud_exclude);
   if (inc || exc) { o.aud_include = inc ?? []; o.aud_exclude = exc ?? []; }
   if (Array.isArray(x.copy)) o.copy = x.copy.slice(0, copies).map(cleanCopyOv);
+  const a = x.alt;
+  if (a && typeof a === "object" && typeof a.identity_id === "string" && a.identity_id.trim()
+    && ["CUSTOMIZED_USER", "TT_USER", "BC_AUTH_TT"].includes(a.identity_type)) {
+    const vids: WizVideo[] = (Array.isArray(a.videos) ? a.videos : [])
+      .map((y: any) => ({ video_id: str(y?.video_id).trim(), name: str(y?.name).slice(0, 200), poster: httpsOrNull(y?.poster) }))
+      .filter((y: WizVideo) => /^[\w.:\/-]{2,200}$/.test(y.video_id));
+    o.alt = { identity_id: a.identity_id.trim(), identity_type: a.identity_type, videos: [...new Map(vids.map((y) => [y.video_id, y])).values()].slice(0, LIMITS.videos) };
+  }
   return o;
 }
+
+/** The fallback this account really uses: only when the form's posts can't follow it, with an offered identity and a video. */
+function altFor(m: BatchMatch, ov: BatchOv): BatchAlt | null {
+  const a = ov.alt;
+  if (m.identity.status !== "missing" || !a) return null;
+  if (!m.identity.alt.some((o) => o.id === a.identity_id && o.type === a.identity_type) || !a.videos.length) return null;
+  return a;
+}
+/** The creative keys a copy in this account picks from (the fallback: the form's videos + this account's own videos). */
+const keysFor = (v: WizValue, alt: BatchAlt | null) =>
+  creativeKeys(alt ? { posts: [], auth_items: [], videos: [...v.creative.videos, ...alt.videos] } : v.creative).map((x) => x.key);
 
 /**
  * Every copy's form, the assets each account needs, and the match (for the page). Throws (with the account's name)
@@ -272,16 +304,20 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
   const total = [...byAdv.values()].reduce((n, a) => n + a.copies, 0);
   if (total > BATCH_LIMITS.total) throw new Error(`Maksimum ${BATCH_LIMITS.total} salinan sekali gus.`);
   const { primary, accounts } = await matchAccounts(bid, v, [...byAdv.keys()]);
-  const keys = creativeKeys(v.creative).map((x) => x.key);
   const cbo = isCbo(v);
+  // "Antara semua salinan" spreads the form's creatives over the copies that use them — not over accounts on their own videos.
+  const alts = new Map(accounts.map((m) => [m.advertiser_id, altFor(m, byAdv.get(m.advertiser_id)!.ov)]));
+  const shared = accounts.reduce((n, m) => n + (alts.get(m.advertiser_id) ? 0 : byAdv.get(m.advertiser_id)!.copies), 0);
 
   const copies: BatchCopy[] = [];
   const assets: BatchAsset[] = [];
-  let g = 0;
+  let g = 0, gs = 0;
   for (const m of accounts) {
     const want = byAdv.get(m.advertiser_id)!;
     const ov = want.ov;
     const who = m.name;
+    const alt = alts.get(m.advertiser_id) ?? null;
+    const keys = keysFor(v, alt);
     // Errors are "<account> · <message>" so each part translates on its own (lib/i18n translateText).
     if (m.error) throw new Error(`${who} · ${m.error}`);
     const pickOpt = (f: { status: Status; id: string | null; options: Opt[] } | null, chosen: string | undefined, what: "Pixel" | "Instant Page" | "Instant Form" | "Aplikasi") => {
@@ -291,8 +327,11 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
       if (!chosen || !f.options.some((o) => o.id === chosen)) throw new Error(`${who} · ${what === "Aplikasi" ? "Pilih aplikasi." : `Pilih ${what}.`}`);
       return chosen;
     };
-    if (m.identity.status === "missing") throw new Error(`${who} · ${m.identity.note ?? "Identiti tiada dalam akaun iklan ini."}`);
-    const identityId = m.identity.status === "ok" ? m.identity.id! : (() => {
+    if (m.identity.status === "missing" && !alt) {
+      if (m.identity.alt.length) throw new Error(`${who} · ${ov.alt ? "Pilih sekurang-kurangnya satu video untuk akaun ini." : "Siaran TikTok tidak boleh diiklankan dalam akaun ini — pilih identiti dan video untuk akaun ini, atau buang akaun ini."}`);
+      throw new Error(`${who} · ${m.identity.note ?? "Identiti tiada dalam akaun iklan ini."}`);
+    }
+    const identityId = alt ? alt.identity_id : m.identity.status === "ok" ? m.identity.id! : (() => {
       if (!ov.identity_id || !m.identity.options.some((o) => o.id === ov.identity_id)) throw new Error(`${who} · Pilih identiti.`);
       return ov.identity_id;
     })();
@@ -310,7 +349,9 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
     base.advertiser_id = m.advertiser_id;
     if (!m.primary) {
       const ctx = await wizardContext(bid, m.advertiser_id);
-      const ident = ctx?.identities.find((i) => i.identity_id === identityId && i.identity_type === v.creative.identity_mode);
+      const idMode = alt ? alt.identity_type : v.creative.identity_mode;
+      const ident = ctx?.identities.find((i) => i.identity_id === identityId && i.identity_type === idMode);
+      base.creative.identity_mode = idMode;
       base.creative.identity_id = identityId;
       base.creative.identity_bc_id = ident?.bc_id ?? null;
       base.creative.identity_name = ident ? ident.username || ident.name : base.creative.identity_name;
@@ -337,6 +378,13 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
       if (!base.adgroup.locations.length) throw new Error(`${who} · Tiada lokasi yang disokong — buang akaun ini.`);
       const vt = new Map(m.videos.map((x) => [x.src, x.target]));
       base.creative.videos = v.creative.videos.map((x) => ({ ...x, video_id: vt.get(x.video_id) ?? `${VPH}${x.video_id}` }));
+      if (alt) {
+        // The posts / Spark items stay with the main account; this account's own videos are already in it (no copy step).
+        base.creative.posts = [];
+        base.creative.auth_items = [];
+        base.creative.also_post = false;
+        base.creative.videos = [...base.creative.videos, ...alt.videos];
+      }
       const it = new Map(m.images.map((x) => [x.src, x.target]));
       base.creative.carousels = v.creative.carousels.map((c) => ({ ...c, images: c.images.map((i) => ({ ...i, image_id: it.get(i.image_id) ?? `${IPH}${i.image_id}` })) }));
     }
@@ -355,11 +403,13 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
       const o = want.ov.copy?.[i] ?? {};
       const own = (o.items ?? []).filter((x) => keys.includes(x));
       const mine = new Set(own.length ? own
-        : distribute === "all" && total > 1 ? shareItems(keys, g, total)
+        : distribute === "all" && !alt && shared > 1 ? shareItems(keys, gs, shared)
         : distribute && n > 1 ? shareItems(keys, i, n) : keys);
+      // Keys are the source IDs (the form's, or this account's own videos); base holds this account's IDs in the same order.
+      const srcVideos = alt ? [...v.creative.videos, ...alt.videos] : v.creative.videos;
       c.creative.posts = base.creative.posts.filter((_, j) => mine.has(`p:${v.creative.posts[j].item_id}`));
       c.creative.auth_items = base.creative.auth_items.filter((_, j) => mine.has(`a:${v.creative.auth_items[j]}`));
-      c.creative.videos = base.creative.videos.filter((_, j) => mine.has(`v:${v.creative.videos[j].video_id}`));
+      c.creative.videos = base.creative.videos.filter((_, j) => mine.has(`v:${srcVideos[j].video_id}`));
       if (o.name) c.campaign.name = o.name;
       if (o.budget != null) { if (cbo) c.campaign.budget = o.budget; else c.adgroup.budget = o.budget; }
       if (o.bid_price != null && c.adgroup.bid === "MANUAL") c.adgroup.bid_price = o.bid_price;
@@ -367,6 +417,7 @@ export async function buildCopies(bid: number, raw: any, picked: BatchAccountIn[
       if (o.landing_url != null && c.adgroup.landing === "WEBSITE") c.creative.landing_url = o.landing_url;
       copies.push({ adv: m.advertiser_id, adv_name: m.name, copy: g, of: n, value: c });
       g++;
+      if (!alt) gs++;
     }
 
     // The assets this account's copies use that aren't in it yet — copied once, before its first copy.

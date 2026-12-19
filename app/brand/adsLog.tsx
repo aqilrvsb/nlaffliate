@@ -116,7 +116,10 @@ function TaskPanel({ list, reloadKey, goTab }: { list: "copy" | "create" | "bulk
         value.adgroup.name = stripTag(value.adgroup.name);
         if (value.creative.ad_name) value.creative.ad_name = stripTag(value.creative.ad_name);
       }
-      const out: Recreate = { job: j.id, adv, batch, value, accounts: batch ? accounts : null, distribute: c.distribute === "all" ? "all" : !!c.distribute };
+      const out: Recreate = {
+        job: j.id, adv, batch, value, accounts: batch ? accounts : null, distribute: c.distribute === "all" ? "all" : !!c.distribute,
+        keep: String(value.advertiser_id ?? "") === adv,
+      };
       sessionStorage.setItem(RECREATE_KEY, JSON.stringify(out));
       goTab(batch ? "ads-batch" : "ads-create");
     } catch (e: any) {

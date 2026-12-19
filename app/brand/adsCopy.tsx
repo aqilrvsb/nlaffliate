@@ -706,18 +706,19 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                           <label className={`flex cursor-pointer items-start gap-3 px-3 py-2 text-xs ${on ? "bg-primary/5" : "hover:bg-slate-50"} ${full ? "cursor-not-allowed opacity-50" : ""}`}>
                             <input type={mode === "quick" ? "checkbox" : "radio"} name="copy-src" className="mt-0.5" checked={on} disabled={full} onChange={() => pick(c.campaign_id)} />
                             <span className="min-w-0 flex-1">
-                              <span className="pv block font-semibold text-ink [overflow-wrap:anywhere]">{c.name}</span>
+                              <span className="pv block break-words font-semibold text-ink">{c.name}</span>
                               <span className="block text-muted-fg">
                                 <span className="font-mono">{c.campaign_id}</span> · {t(OBJ[c.objective] ?? c.objective)}
                                 {c.budget != null ? ` · ${c.budget} ${cur}${c.cbo ? " (CBO)" : ""}` : ""}
                               </span>
+                              {c.ctype === "MANUAL" && TO_SMART.has(c.objective) && <span className="mt-1 block sm:hidden">{smartBtn(c.campaign_id)}</span>}
                             </span>
                             <span className="flex shrink-0 flex-col items-end gap-1">
                               <span className={`chip ${c.ctype === "SMART" ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-700"}`}>
                                 {c.ctype === "SMART" ? <Sparkles className="h-3 w-3" aria-hidden="true" /> : <Layers className="h-3 w-3" aria-hidden="true" />}{c.ctype === "SMART" ? "Smart+" : "Manual"}
                               </span>
                               <span className={`chip ${c.status === "ENABLE" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{c.status === "ENABLE" ? t("Aktif") : t("Dijeda")}</span>
-                              {c.ctype === "MANUAL" && TO_SMART.has(c.objective) && smartBtn(c.campaign_id)}
+                              {c.ctype === "MANUAL" && TO_SMART.has(c.objective) && <span className="hidden sm:block">{smartBtn(c.campaign_id)}</span>}
                             </span>
                           </label>
                         </li>
@@ -740,17 +741,19 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                 const off = g.aco || g.ads === 0 || (!on && groups.length >= L.adgroups);
                 return (
                   <li key={g.adgroup_id}>
-                    <label className={`flex items-start gap-3 px-3 py-2 text-xs ${off ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
+                    <label className={`flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2 text-xs ${off ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
                       <input type="checkbox" className="mt-0.5" checked={on} disabled={off && !on}
                         onChange={() => setGroups((p) => (p.includes(g.adgroup_id) ? p.filter((x) => x !== g.adgroup_id) : [...p, g.adgroup_id]))} />
                       <span className="min-w-0 flex-1">
-                        <span className="pv block font-semibold text-ink [overflow-wrap:anywhere]">{g.name}</span>
+                        <span className="pv block break-words font-semibold text-ink">{g.name}</span>
                         <span className="block text-muted-fg">
                           <span className="font-mono">{g.adgroup_id}</span> · {t("{n} iklan", { n: g.ads })}{g.budget != null ? ` · ${g.budget} ${cur}` : ""}
                           {g.aco ? ` · ${t("Smart Creative — tidak boleh disalin")}` : g.ads === 0 ? ` · ${t("tiada iklan")}` : ""}
                         </span>
                       </span>
-                      {g.aco && one.ctype === "MANUAL" && TO_SMART.has(one.objective) && smartBtn(one.campaign_id, g.adgroup_id, t("Bina semula sebagai Smart+"))}
+                      {g.aco && one.ctype === "MANUAL" && TO_SMART.has(one.objective) && (
+                        <span className="max-sm:basis-full max-sm:pl-6">{smartBtn(one.campaign_id, g.adgroup_id, t("Bina semula sebagai Smart+"))}</span>
+                      )}
                     </label>
                   </li>
                 );
@@ -817,14 +820,16 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                 const all = !g.aco && ids.length > 0 && ids.every(adOn);
                 return (
                   <div key={g.adgroup_id} className="border-b border-line last:border-b-0">
-                    <label className={`flex items-center gap-2 bg-slate-50 px-3 py-1.5 text-xs ${g.aco || !ids.length ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
+                    <label className={`flex flex-wrap items-center gap-x-2 gap-y-1 bg-slate-50 px-3 py-1.5 text-xs ${g.aco || !ids.length ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                       <input type="checkbox" checked={all} disabled={g.aco || !ids.length} onChange={() => toggleGroup(g)}
                         aria-label={t("Semua iklan dalam {n}", { n: g.name })} />
-                      <span className="pv min-w-0 flex-1 font-semibold text-ink [overflow-wrap:anywhere]">{g.name}</span>
-                      <span className="shrink-0 text-muted-fg">
+                      <span className="pv min-w-0 flex-1 break-words font-semibold text-ink">{g.name}</span>
+                      <span className="text-muted-fg max-sm:basis-full max-sm:pl-6">
                         {g.aco ? t("Smart Creative — tidak boleh disalin") : !ids.length ? t("tiada iklan") : bidText(g.bid)}
                       </span>
-                      {g.aco && one.ctype === "MANUAL" && TO_SMART.has(one.objective) && smartBtn(one.campaign_id, g.adgroup_id, t("Bina semula sebagai Smart+"))}
+                      {g.aco && one.ctype === "MANUAL" && TO_SMART.has(one.objective) && (
+                        <span className="max-sm:basis-full max-sm:pl-6">{smartBtn(one.campaign_id, g.adgroup_id, t("Bina semula sebagai Smart+"))}</span>
+                      )}
                     </label>
                     {!g.aco && (
                       <ul>

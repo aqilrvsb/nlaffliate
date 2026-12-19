@@ -325,6 +325,8 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Iklan "(.+)" tiada kreatif untuk disalin\.$/, "Ad \"$1\" has no creative to copy."],
   [/^Audiens tiada: (.+) — dibuang dari salinan\.$/, "Audiences not found: $1 — removed from the copy."],
   [/^(\d+) ad group Smart Creative\/ACO tidak disalin \(TikTok membina iklannya sendiri\)\.$/, "$1 Smart Creative/ACO ad groups not copied (TikTok builds their ads itself)."],
+  [/^1 ad group Smart Creative\/ACO tidak disalin \(TikTok membina iklannya sendiri\) — guna "Salin sebagai Smart\+" untuk membinanya semula\.$/, "1 Smart Creative/ACO ad group not copied (TikTok builds its ads itself) — use \"Copy as Smart+\" to rebuild it."],
+  [/^1 ad group Smart Creative\/ACO tidak disalin \(TikTok membina iklannya sendiri\)\.$/, "1 Smart Creative/ACO ad group not copied (TikTok builds its ads itself)."],
   [/^(\d+) ad group Smart Creative\/ACO tidak disalin \(TikTok membina iklannya sendiri\) — guna "Salin sebagai Smart\+" untuk membinanya semula\.$/, "$1 Smart Creative/ACO ad groups not copied (TikTok builds their ads itself) — use \"Copy as Smart+\" to rebuild them."],
   [/^Ad group "(.+)" tiada iklan — tidak disalin\.$/, "Ad group \"$1\" has no ads — not copied."],
   [/^(\d+) salinan$/, "$1 copies"],

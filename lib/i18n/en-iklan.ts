@@ -2087,4 +2087,5 @@ export const EN_IKLAN: Record<string, string> = {
   "Matlamat pengoptimuman": "Optimization goal",
   "Set CTA dinamik": "Dynamic CTA set",
   "Salin video/imej/identiti/CTA ke {a}": "Copy videos/images/identities/CTAs to {a}",
+  "1 lokasi": "1 location",
 };

@@ -463,7 +463,11 @@ const FIELD: Record<string, string> = {
   ad_name: "Nama iklan", ad_text: "Teks iklan", call_to_action: "Butang tindakan (CTA)", landing_page_url: "Laman destinasi",
   account: "Akaun iklan", advertiser: "Akaun iklan", member: "Ahli", advertiser_role: "Peranan", pixel_code: "Kod Pixel",
   asset: "Aset", identity: "Identiti", from_advertiser: "Dari akaun iklan", pixel: "Pixel", business_center: "Business Center", audiences: "Audiens",
-  bid: "Bida", gender: "Jantina", age: "Umur", optimization_goal: "Matlamat pengoptimuman", objective_type: "Objektif", ads: "Iklan", cta_portfolio: "Set CTA dinamik",
+  regions: "Lokasi", bid: "Bida", gender: "Jantina", age: "Umur", optimization_goal: "Matlamat pengoptimuman", objective_type: "Objektif", ads: "Iklan", cta_portfolio: "Set CTA dinamik",
+};
+const GOAL_TXT: Record<string, string> = {
+  ENGAGED_VIEW: "Tontonan 6 saat", ENGAGED_VIEW_FIFTEEN: "Tontonan 15 saat", CLICK: "Klik", CONVERT: "Penukaran", FOLLOWERS: "Pengikut",
+  INSTALL: "Pemasangan", LEAD_GENERATION: "Prospek", PAGE_VISIT: "Lawatan profil", TRAFFIC_LANDING_PAGE_VIEW: "Paparan laman pendaratan",
 };
 const AGE_TXT: Record<string, string> = { OVER_EIGHTEEN: "18+", OVER_TWENTY_FIVE: "25+", AGE_55_100: "55+" };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
@@ -500,7 +504,8 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "creative_mode") return v === "MANUAL" ? t("Pilihan manual") : t("Pilihan automatik");
   if (k === "videos") return t("{n} video", { n: Number(v) });
   if (k === "objective") return v === "VIDEO_VIEWS" ? t("Tontonan video") : String(v);
-  if (k === "goal") return v === "ENGAGED_VIEW" ? t("Tontonan 6 saat") : v === "ENGAGED_VIEW_FIFTEEN" ? t("Tontonan 15 saat") : String(v);
+  if (k === "goal" || k === "optimization_goal") return GOAL_TXT[String(v)] ? t(GOAL_TXT[String(v)]) : String(v);
+  if (k === "regions" && typeof v === "number") return v === 1 ? t("1 lokasi") : t("{n} lokasi", { n: v });
   if (k === "audience" && v && typeof v === "object") {
     const g = String((v as { gender?: string }).gender ?? "");
     const gl = g === "GENDER_FEMALE" ? t("Wanita") : g === "GENDER_MALE" ? t("Lelaki") : t("Semua jantina");

@@ -188,6 +188,8 @@ export async function GET(req: Request) {
         if (spu) await tryQ("product_item_hour", { dimensions: ["item_group_id", "item_id", "stat_time_hour"], filtering: { campaign_ids: [pc], item_group_ids: [spu.item_group_id] } });
       }
       if (lc && room) await tryQ("live_room_hour", { dimensions: ["room_id", "stat_time_hour"], filtering: { campaign_ids: [lc], room_ids: [room.room_id] } });
+      if (lc) await tryQ("live_room_hour_nofilter", { dimensions: ["room_id", "stat_time_hour"], filtering: { campaign_ids: [lc] } });
+      if (lc) await tryQ("live_room_day", { dimensions: ["room_id"], filtering: { campaign_ids: [lc] } });
     });
     return NextResponse.json(res);
   }

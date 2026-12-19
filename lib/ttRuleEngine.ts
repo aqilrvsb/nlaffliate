@@ -61,6 +61,7 @@ export function toTtRule(r: any): TtRuleRow {
   };
 }
 export async function loadTtRule(bid: number, id: number): Promise<TtRuleRow | null> {
+  if (!Number.isSafeInteger(id) || id <= 0) return null; // a missing/garbled id is "not found", never a DB error
   const r = await db.prepare(`SELECT ${TT_RULE_COLS} FROM ads_rules WHERE id = ? AND brand_user_id = ? AND engine = 'ads'`).get<any>(id, bid);
   return r ? toTtRule(r) : null;
 }

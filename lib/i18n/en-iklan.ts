@@ -1619,4 +1619,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Templat \"{n}\" diisi — pilih semula video, kemudian semak setiap langkah sebelum cipta.": "Template \"{n}\" filled — choose the video again, then check every step before creating.",
   "Wilayah: {n}": "Regions: {n}",
   "Bahasa: {n}": "Languages: {n}",
+  "Semua label": "All labels",
+  "Label tiada akaun": "Label has no accounts",
+  "Label dipilih belum ada akaun iklan — peraturan tidak akan berjalan sehingga akaun diikat pada label di tab Label.": "The chosen labels have no ad accounts yet — the rule will not run until accounts are bound to the label in the Labels tab.",
+  "Label sasaran belum ada akaun iklan — peraturan ini tidak akan berjalan sehingga akaun diikat pada label di tab Label. Simpan juga?": "The target label has no ad accounts yet — this rule will not run until accounts are bound to the label in the Labels tab. Save anyway?",
 };

@@ -9,6 +9,7 @@ import { useT, useText } from "@/lib/lang";
 import { ErrorBox, Loading, useJson } from "./kit";
 import { Dialog, myt } from "./gmvRules";
 import { confirmDialog, toast } from "@/lib/swal";
+import { RULE_LABEL_KEY } from "./ttRules";
 
 const API = "/api/brand/ads/labels";
 type Label = { id: number; name: string; created_name: string | null; created_at: string; advertiser_ids: string[]; rules: number };
@@ -116,7 +117,7 @@ export function AdsLabelsTab({ goTab }: { goTab: (k: string) => void }) {
                     </td>
                     <td className="px-3 py-3">
                       {l.rules > 0
-                        ? <button type="button" className="inline-flex items-center gap-1 font-semibold tabular-nums text-primary hover:underline" onClick={() => goTab("ads-rules")}><Link2 className="h-3.5 w-3.5" aria-hidden="true" />{l.rules}</button>
+                        ? <button type="button" className="inline-flex items-center gap-1 font-semibold tabular-nums text-primary hover:underline" onClick={() => { try { sessionStorage.setItem(RULE_LABEL_KEY, String(l.id)); } catch { /* private mode */ } goTab("ads-rules"); }}><Link2 className="h-3.5 w-3.5" aria-hidden="true" />{l.rules}</button>
                         : <span className="text-muted-fg">0</span>}
                     </td>
                     <td className="px-3 py-3 text-xs tabular-nums">{myt(l.created_at)}</td>

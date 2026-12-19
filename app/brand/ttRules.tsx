@@ -40,6 +40,9 @@ async function post<T = any>(body: unknown): Promise<T> {
 type Mode = "suggest" | "auto";
 type WriteMode = "off" | "dry_run" | "live";
 type Account = { advertiser_id: string; advertiser_name: string; currency: string };
+/** Label tab → Peraturan Auto filtered to one label (sessionStorage, read once). */
+export const RULE_LABEL_KEY = "nl.iklan.rulelabel";
+
 type RuleRow = TtRuleInput & {
   id: number; enabled: boolean; created_name: string | null; created_at: string; last_triggered_at: string | null; note: string | null;
   exec7: number; pending: number;
@@ -99,7 +102,14 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
   const nav = useNav();
   const [k, setK] = useState(0);
   const { data, loading, error, reload } = useJson<ListResp>(`${API}?view=list&k=${k}`);
-  const [f, setF] = useState({ scope: "", status: "", runs: "", q: "" });
+  const [f, setF] = useState({ scope: "", status: "", runs: "", q: "", label: "" });
+  // "Peraturan Dipautkan" in the Label tab opens this list filtered to that label (read once).
+  useEffect(() => {
+    try {
+      const v = sessionStorage.getItem(RULE_LABEL_KEY);
+      if (v) { sessionStorage.removeItem(RULE_LABEL_KEY); setF((x) => ({ ...x, label: v })); }
+    } catch { /* private mode */ }
+  }, []);
   const [busy, setBusy] = useState<number | "bulk" | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [dialog, setDialog] = useState<null | { kind: "import" } | { kind: "smart" } | { kind: "dry"; rule: RuleRow } | { kind: "export"; rule: RuleRow }>(null);
@@ -109,7 +119,9 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
   const [gone, setGone] = useState<Set<number>>(new Set());
   useEffect(() => { setGone(new Set()); }, [data]);
   const all = (data?.rules ?? []).filter((r) => !gone.has(r.id));
+  const lf = f.label && (data?.labels ?? []).some((l) => String(l.id) === f.label) ? Number(f.label) : 0;
   const rows = all.filter((r) =>
+    (!lf || (r.targets?.label_ids ?? []).includes(lf)) &&
     (!f.scope || r.scope === f.scope) && (!f.status || (f.status === "on" ? r.enabled : !r.enabled)) &&
     (!f.runs || (f.runs === "hit" ? daysAgo(r.last_triggered_at) <= 7 : daysAgo(r.last_triggered_at) > 7)) &&
     (!f.q || r.name.toLowerCase().includes(f.q.toLowerCase())));
@@ -227,7 +239,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
         </button>
       )}
       <TodayCard reloadKey={k} api={API} />
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+      <div className={`grid grid-cols-2 gap-2 ${data?.labels?.length ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
         <select className={sf} value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value })} aria-label={t("Skop")}>
           <option value="">{t("Semua skop")}</option>
           {TT_SCENARIOS.map((s) => <option key={s.scope} value={s.scope}>{t(s.label)}</option>)}
@@ -242,6 +254,12 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
           <option value="hit">{t("Dicetuskan dalam 7 hari")}</option>
           <option value="miss">{t("Tidak dicetuskan dalam 7 hari")}</option>
         </select>
+        {(data?.labels?.length ?? 0) > 0 && (
+          <select className={sf} value={lf ? String(lf) : ""} onChange={(e) => setF({ ...f, label: e.target.value })} aria-label={t("Label")}>
+            <option value="">{t("Semua label")}</option>
+            {(data?.labels ?? []).map((l) => <option key={l.id} value={String(l.id)}>{l.name}</option>)}
+          </select>
+        )}
         <input className={`${sf} col-span-2 lg:col-span-1`} value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={t("Cari nama peraturan")} aria-label={t("Cari nama peraturan")} />
         <button type="button" className="btn-ghost col-span-2 justify-center lg:col-span-1" onClick={refresh}><RefreshCw className="h-4 w-4" aria-hidden="true" />{t("Muat semula")}</button>
       </div>
@@ -289,6 +307,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                 const advs = r.targets?.advertiser_ids ?? [];
                 const lbls = (r.targets?.label_ids ?? []).map((id) => labelName.get(id)).filter((n): n is string => !!n);
                 const noT = !advs.length && !lbls.length;
+                const lblEmpty = !noT && !advs.length && !(data?.labels ?? []).some((l) => (r.targets?.label_ids ?? []).includes(l.id) && l.advertiser_ids.length > 0);
                 return (
                   <tr key={r.id} className="align-top">
                     <td className="px-3 py-3">
@@ -322,6 +341,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                           {lbls.map((n) => (
                             <span key={n} className="chip inline-flex items-center gap-1 whitespace-nowrap bg-violet-100 text-violet-900"><Tag className="h-3 w-3" aria-hidden="true" />{n}</span>
                           ))}
+                          {lblEmpty && <span className="chip whitespace-nowrap bg-amber-100 text-amber-900" title={t("Label sasaran belum ada akaun iklan — ikat akaun iklan pada label di tab Label.")}>{t("Label tiada akaun")}</span>}
                         </span>
                       )}
                     </td>
@@ -445,8 +465,10 @@ function AccountPicker({ value, onChange, accounts, labels, labelValue = [], onL
             })}
           </div>
           {labelValue.length > 0 && (
-            <p className={`mt-1 text-xs ${union.size > MAX_TT_ACCOUNTS ? "font-semibold text-amber-800" : "text-muted-fg"}`}>
-              {union.size > MAX_TT_ACCOUNTS
+            <p className={`mt-1 text-xs ${union.size > MAX_TT_ACCOUNTS || !union.size ? "font-semibold text-amber-800" : "text-muted-fg"}`} role={!union.size ? "alert" : undefined}>
+              {!union.size
+                ? t("Label dipilih belum ada akaun iklan — peraturan tidak akan berjalan sehingga akaun diikat pada label di tab Label.")
+                : union.size > MAX_TT_ACCOUNTS
                 ? t("{n} akaun melalui pilihan ini — hanya {m} pertama disemak setiap kali.", { n: union.size, m: MAX_TT_ACCOUNTS })
                 : t("{n} akaun akan disemak ({m} melalui label). Akaun yang diikat pada label kemudian turut disemak.", { n: union.size, m: [...viaLabel].filter((a) => !value.includes(a)).length })}
             </p>
@@ -668,6 +690,13 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
     if (!ttHasTargets(r?.targets)) {
       const ok = await confirmDialog({
         title: t("Tiada sasaran"), text: t("Peraturan ini belum ada akaun iklan sasaran — ia tidak akan berjalan. Simpan juga?"),
+        confirmText: t("Simpan juga"), cancelText: t("Batal"),
+      });
+      if (!ok) return;
+    } else if (r && !r.targets.advertiser_ids.length && tg?.labels
+      && !tg.labels.some((l) => (r.targets.label_ids ?? []).includes(l.id) && l.advertiser_ids.length > 0)) {
+      const ok = await confirmDialog({
+        title: t("Label tiada akaun"), text: t("Label sasaran belum ada akaun iklan — peraturan ini tidak akan berjalan sehingga akaun diikat pada label di tab Label. Simpan juga?"),
         confirmText: t("Simpan juga"), cancelText: t("Batal"),
       });
       if (!ok) return;

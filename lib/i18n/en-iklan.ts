@@ -1895,4 +1895,5 @@ export const EN_IKLAN: Record<string, string> = {
   "Peraturan Auto GMV Max ({n})": "GMV Max Auto Rules ({n})",
   "Peraturan Auto Iklan TTAM ({n})": "TTAM Ads Auto Rules ({n})",
   "tiada syarat": "no conditions",
+  "Dimatikan automatik {at}": "Switched off automatically {at}",
 };

@@ -219,6 +219,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
     (!f.q || r.name.toLowerCase().includes(f.q.toLowerCase())));
   const pendingTotal = (data?.rules ?? []).reduce((a, r) => a + r.pending, 0);
 
+  const [rowErr, setRowErr] = useState<{ id: number; msg: string } | null>(null);
   async function toggle(r: RuleRow, on: boolean) {
     if (on && (!r.targets?.advertiser_id || !r.targets?.store_id || !r.targets?.campaign_ids?.length)) {
       toast(t("Peraturan ini belum ada sasaran. Buka peraturan dan pilih akaun iklan, kedai dan kempen dahulu."), "error");
@@ -237,10 +238,13 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
     setBusy(r.id);
     try {
       await post({ op: "toggle", id: r.id, enabled: on });
+      setRowErr(null);
       toast(on ? t("Peraturan dihidupkan") : t("Peraturan dimatikan"));
       refresh();
     } catch (e: any) {
-      toast(String(e?.message || e), "error");
+      const msg = String(e?.message || e);
+      setRowErr({ id: r.id, msg });
+      toast(msg, "error");
     } finally {
       setBusy(null);
     }
@@ -354,13 +358,18 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                       <button type="button" className="text-left font-semibold text-ink hover:text-primary hover:underline" onClick={() => nav({ edit: String(r.id) })}>{r.name}</button>
                       {r.pending > 0 && <span className="chip ml-1 bg-amber-100 text-amber-900">{t("{n} menunggu", { n: r.pending })}</span>}
                       {r.note && <p className="mt-0.5 text-xs text-amber-800">{t(r.note)}</p>}
-                      {!r.enabled && r.auto_off_reason && (
-                        <p className="mt-0.5 text-xs font-semibold text-red-700">
-                          {r.auto_off_reason === "disconnect"
-                            ? t("Dimatikan automatik {at} — TikTok diputuskan. Sambung semula, kemudian hidupkan semula.", { at: fmtDmHm(r.auto_off_at) })
-                            : t("Dimatikan automatik {at} — akses TikTok terputus. Sambung semula, kemudian hidupkan semula.", { at: fmtDmHm(r.auto_off_at) })}
-                        </p>
-                      )}
+                      {!r.enabled && r.auto_off_reason && (() => {
+                        const full = r.auto_off_reason === "disconnect"
+                          ? t("Dimatikan automatik {at} — TikTok diputuskan. Sambung semula, kemudian hidupkan semula.", { at: fmtDmHm(r.auto_off_at) })
+                          : t("Dimatikan automatik {at} — akses TikTok terputus. Sambung semula, kemudian hidupkan semula.", { at: fmtDmHm(r.auto_off_at) });
+                        return (
+                          <span className="chip mt-1 inline-flex whitespace-nowrap bg-red-100 text-red-800" title={full}>
+                            <span aria-hidden="true">{t("Dimatikan automatik {at}", { at: fmtDmHm(r.auto_off_at) })}</span>
+                            <span className="sr-only">{full}</span>
+                          </span>
+                        );
+                      })()}
+                      {rowErr?.id === r.id && <p className="mt-1 text-xs font-semibold text-danger" role="alert">{rowErr.msg}</p>}
                     </td>
                     <td className="px-3 py-3">{TYPE_LABEL[r.rule_type]}</td>
                     <td className="px-3 py-3">{t(SCOPE_LABEL[r.scope])}</td>

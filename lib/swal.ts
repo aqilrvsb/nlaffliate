@@ -81,7 +81,7 @@ export function toast(title: string, variant: "success" | "error" = "success") {
   Swal.fire({
     toast: true,
     position: "top-end",
-    timer: 2600,
+    timer: variant === "error" ? 7000 : 2600,
     timerProgressBar: true,
     showConfirmButton: false,
     icon: variant,

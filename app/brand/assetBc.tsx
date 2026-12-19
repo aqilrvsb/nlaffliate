@@ -1,0 +1,622 @@
+"use client";
+
+/**
+ * Aset → Pengurusan Pixel (key asset-pixel) and Aset → Ikatan Akaun Iklan (key asset-binding), AdRate "Pixel Mgmt" and
+ * "Ad Account Binding" (lib/adsBc.ts). Both start from a Business Center; the choice is kept for the session so the two
+ * pages share it. Writes go a few pairs at a time from the browser and each pair shows its own result (no rollback).
+ */
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Building2, CheckCircle2, Link2, Loader2, Plug, RotateCcw, Search, Unlink, UserPlus, XCircle } from "lucide-react";
+import { useT, useText } from "@/lib/lang";
+import type { Gate } from "@/lib/adsWrite";
+import type { Bc, BcAccount, BcMember, BcPixel, PairResult } from "@/lib/adsBc";
+import { confirmDialog, toast } from "@/lib/swal";
+import { ErrorBox, Loading, useJson } from "./kit";
+import { ModeBanner } from "./tabsAds";
+import { Modal } from "./adsCreatePage";
+
+const API = "/api/brand/ads/bc";
+const BC_KEY = "nl.iklan.bc";
+type Meta = { demo: boolean; gate: Gate; bcs: Bc[]; limits: { pairs: number; pixelAccounts: number; chunk: number }; roles: string[] };
+
+async function post(body: unknown): Promise<{ results: PairResult[] }> {
+  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+  return j;
+}
+const q = (o: Record<string, string>) => `${API}?${new URLSearchParams(o).toString()}`;
+const has = (hay: string, needle: string) => !needle.trim() || hay.toLowerCase().includes(needle.trim().toLowerCase());
+
+function useRoleLabel() {
+  const t = useT();
+  return (r: string | null) =>
+    !r ? "—" : r === "ADMIN" ? t("Admin") : r === "OPERATOR" ? t("Operator") : r === "ANALYST" ? t("Penganalisis") : r === "STANDARD" ? t("Standard") : r;
+}
+
+/* ── Business Center picker (shared) ─────────────────────────────── */
+
+function useBc(meta: Meta | null) {
+  const [bcId, setBcId] = useState("");
+  useEffect(() => {
+    if (!meta?.bcs.length) return;
+    const saved = typeof window !== "undefined" ? sessionStorage.getItem(BC_KEY) : null;
+    setBcId((cur) => cur || (meta.bcs.some((b) => b.bc_id === saved) ? saved! : meta.bcs[0].bc_id));
+  }, [meta]);
+  const pick = (id: string) => { setBcId(id); try { sessionStorage.setItem(BC_KEY, id); } catch {} };
+  return { bcId, pick, bc: meta?.bcs.find((b) => b.bc_id === bcId) ?? null };
+}
+
+function BcShell({ goTab, children }: { goTab: (k: string) => void; children: (meta: Meta, bc: Bc, admin: boolean) => ReactNode }) {
+  const t = useT();
+  const tx = useText();
+  const role = useRoleLabel();
+  const res = useJson<Meta>(API);
+  const meta = res.data;
+  const { bcId, pick, bc } = useBc(meta);
+  const [find, setFind] = useState("");
+  if (res.loading && !meta) return <Loading />;
+  if (res.error && !meta) return <ErrorBox text={res.error} retry={res.reload} />;
+  if (!meta) return null;
+  const shown = meta.bcs.filter((b) => has(`${b.name} ${b.bc_id}`, find));
+  const admin = bc?.role === "ADMIN";
+  return (
+    <div className="space-y-4">
+      <ModeBanner mode={meta.gate.mode} demo={meta.demo} />
+      {!meta.bcs.length ? (
+        <div className="glass flex flex-col items-center gap-2 rounded-2xl px-4 py-10 text-center">
+          <Building2 className="h-8 w-8 text-muted-fg" aria-hidden="true" />
+          <p className="text-sm font-semibold text-ink">{t("Tiada Business Center untuk akaun TikTok ini")}</p>
+          <p className="max-w-md text-xs text-muted-fg">{t("Akaun TikTok yang disambung perlu menjadi ahli Business Center. Sambung semula dengan akaun yang mengurus BC anda.")}</p>
+          <button type="button" className="btn-ghost mt-1" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}</button>
+        </div>
+      ) : (
+        <>
+          <div className="glass flex flex-wrap items-end gap-3 rounded-2xl p-3">
+            <label className="min-w-0 flex-1 basis-60">
+              <span className="mb-1 block text-xs font-semibold text-muted-fg">{t("Business Center")}</span>
+              <select className="input min-h-[40px] w-full !py-1.5 text-sm" value={bcId} onChange={(e) => pick(e.target.value)}>
+                {shown.map((b) => <option key={b.bc_id} value={b.bc_id}>{b.name || b.bc_id} ({b.bc_id})</option>)}
+                {!shown.length && <option value={bcId} disabled>{t("Tiada BC sepadan")}</option>}
+              </select>
+            </label>
+            {meta.bcs.length > 5 && (
+              <label className="relative min-w-0 flex-1 basis-48">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
+                <input className="input min-h-[40px] w-full !py-1.5 !pl-9 text-sm" value={find} onChange={(e) => setFind(e.target.value)}
+                  placeholder={t("Cari nama atau ID BC")} aria-label={t("Cari nama atau ID BC")} />
+              </label>
+            )}
+            {bc && (
+              <span className={`chip ${admin ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>
+                {t("Peranan anda: {r}", { r: role(bc.role) })}
+              </span>
+            )}
+          </div>
+          {!meta.gate.allowed && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <span className="min-w-0 flex-1">{meta.gate.reason ? tx(meta.gate.reason) : t("Dikunci")}</span>
+              <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => goTab("sambungan")}><Plug className="h-3.5 w-3.5" aria-hidden="true" />{t("Buka Sambungan")}</button>
+            </div>
+          )}
+          {bc && !admin && (
+            <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="note">
+              {t("Hanya Admin Business Center ini boleh membuat perubahan — anda boleh melihat sahaja.")}
+            </p>
+          )}
+          {bc && children(meta, bc, admin)}
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── Pick-then-run modal (shared) ────────────────────────────────── */
+
+type Item = { id: string; name: string; sub?: string; locked?: string; disabled?: string };
+type Job = { advertiser_id: string; user_id?: string | null };
+
+function StatusChip({ r }: { r: PairResult }) {
+  const t = useT();
+  const ok = r.status === "success" || r.status === "dry_run";
+  return (
+    <>
+      <span className={`chip inline-flex items-center gap-1 ${r.status === "success" ? "bg-emerald-100 text-emerald-800" : r.status === "dry_run" ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-800"}`}>
+        {ok ? <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> : <XCircle className="h-3 w-3" aria-hidden="true" />}
+        {r.status === "success" ? t("Berjaya") : r.status === "dry_run" ? t("Mod ujian") : r.status === "blocked" ? t("Disekat") : t("Gagal")}
+      </span>
+      {r.error && <p className="mt-1 max-w-[280px] text-red-700">{r.error}</p>}
+    </>
+  );
+}
+
+function PickRunModal(p: {
+  title: string; sub?: ReactNode; pickLabel: string; items: Item[] | null; error?: string; retry?: () => void;
+  /** Most items one run may pick (pairs cap ÷ the other side). */
+  max: number; meta: Meta; admin: boolean;
+  jobs: (ids: string[]) => Job[];
+  send: (part: Job[]) => Promise<{ results: PairResult[] }>;
+  ask: (ids: string[]) => { title: string; text: string; confirmText: string };
+  runLabel: string; runIcon: ReactNode; danger?: boolean;
+  preview: { path: string; body: unknown };
+  nameOf: (r: PairResult) => { a: string; b?: string };
+  onDone: () => void; onClose: () => void;
+}) {
+  const t = useT();
+  const tx = useText();
+  const [sel, setSel] = useState<string[]>([]);
+  const [find, setFind] = useState("");
+  const [rows, setRows] = useState<PairResult[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [err, setErr] = useState("");
+  const shown = (p.items ?? []).filter((x) => has(`${x.name} ${x.id} ${x.sub ?? ""}`, find));
+  const key = (r: { advertiser_id: string; user_id?: string | null }) => `${r.advertiser_id}|${r.user_id ?? ""}`;
+  const can = sel.length > 0 && p.admin && p.meta.gate.allowed && !busy;
+  const failed = (rows ?? []).filter((r) => r.status === "failed" || r.status === "blocked");
+
+  async function run(jobs: Job[]) {
+    setBusy(true); setErr(""); setDone(0); setTotal(jobs.length);
+    const out = new Map<string, PairResult>();
+    for (const r of rows ?? []) out.set(key(r), r);
+    let n = 0;
+    try {
+      for (let s = 0; s < jobs.length; s += p.meta.limits.chunk) {
+        const part = jobs.slice(s, s + p.meta.limits.chunk);
+        const res = await p.send(part);
+        for (const r of res.results) out.set(key(r), r);
+        n += part.length;
+        setDone(n);
+        setRows([...out.values()]);
+      }
+      const all = [...out.values()];
+      const ok = all.filter((r) => r.status === "success" || r.status === "dry_run").length;
+      toast(t("{a} daripada {b} berjaya", { a: ok, b: all.length }), ok === all.length ? "success" : "error");
+      p.onDone();
+    } catch (e: any) {
+      setErr(tx(String(e?.message || e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function start() {
+    const a = p.ask(sel);
+    const live = p.meta.gate.mode === "live" && !p.meta.gate.demo;
+    const ok = await confirmDialog({
+      title: a.title,
+      text: `${a.text} ${live ? t("Perubahan ditulis terus ke Business Center TikTok; setiap pasangan berjaya atau gagal sendiri.") : t("Mod ujian — tiada perubahan dihantar ke TikTok.")}`,
+      confirmText: a.confirmText, cancelText: t("Batal"),
+    });
+    if (!ok) return;
+    setRows(null);
+    await run(p.jobs(sel));
+  }
+
+  return (
+    <Modal title={p.title} sub={p.sub} onClose={() => !busy && p.onClose()} wide footer={
+      <>
+        {busy && <span className="mr-auto text-xs tabular-nums text-muted-fg" role="status">{t("{a} / {b} diproses", { a: done, b: total })}</span>}
+        {!busy && failed.length > 0 && (
+          <button type="button" className="btn-ghost" onClick={() => void run(failed.map((r) => ({ advertiser_id: r.advertiser_id, ...(r.user_id ? { user_id: r.user_id } : {}) })))}>
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />{t("Cuba semula yang gagal ({n})", { n: failed.length })}
+          </button>
+        )}
+        <button type="button" className="btn-ghost" disabled={busy} onClick={p.onClose}>{t("Tutup")}</button>
+        <button type="button" className={`btn ${p.danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={!can} onClick={() => void start()}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : p.runIcon}{p.runLabel}
+        </button>
+      </>
+    }>
+      <div className="space-y-3">
+        <div>
+          <p className="mb-1 text-sm font-semibold text-ink">{p.pickLabel} <span className="font-normal text-muted-fg">({sel.length} / {p.max})</span></p>
+          <label className="relative mb-2 block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
+            <input className="input min-h-[40px] w-full !py-1.5 !pl-9 text-sm" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t("Cari")} aria-label={t("Cari")} />
+          </label>
+          {p.items === null && !p.error ? <Loading /> : p.error ? <ErrorBox text={p.error} retry={p.retry ?? (() => {})} /> : (
+            <ul className="max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line">
+              {shown.map((x) => {
+                const on = sel.includes(x.id);
+                const off = !!x.locked || !!x.disabled || (!on && sel.length >= p.max);
+                return (
+                  <li key={x.id}>
+                    <label className={`flex items-center gap-2 px-3 py-2 text-xs ${off && !on ? "opacity-60" : "cursor-pointer hover:bg-slate-50"}`}>
+                      <input type="checkbox" checked={on || !!x.locked} disabled={off}
+                        onChange={() => setSel((s) => (s.includes(x.id) ? s.filter((y) => y !== x.id) : [...s, x.id]))} />
+                      <span className="min-w-0 flex-1">
+                        <span className="pv block truncate font-semibold text-ink">{x.name || x.id}</span>
+                        {x.sub && <span className="pv block truncate text-muted-fg">{x.sub}</span>}
+                      </span>
+                      {x.locked && <span className="chip bg-emerald-100 text-emerald-800">{x.locked}</span>}
+                      {x.disabled && <span className="chip bg-slate-100 text-slate-700">{x.disabled}</span>}
+                    </label>
+                  </li>
+                );
+              })}
+              {!shown.length && <li className="px-3 py-3 text-center text-xs text-muted-fg">{t("Tiada padanan.")}</li>}
+            </ul>
+          )}
+        </div>
+        <details className="rounded-xl border border-line bg-slate-50 px-3 py-2 text-xs">
+          <summary className="cursor-pointer font-semibold text-ink">{t("Permintaan tepat ke TikTok")} <span className="font-normal text-muted-fg">· {t("Permintaan: {n}", { n: Math.max(1, p.jobs(sel).length) })}</span></summary>
+          <p className="mt-2 font-mono text-[11px] text-ink">POST {p.preview.path}</p>
+          <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-white p-2 font-mono text-[11px] text-ink">{JSON.stringify(p.preview.body, null, 2)}</pre>
+        </details>
+        {err && <p className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">{err}</p>}
+        {rows && rows.length > 0 && (
+          <div className="relative overflow-x-auto rounded-xl border border-line">
+            <table className="w-full min-w-[520px] text-left text-xs">
+              <tbody className="divide-y divide-line">
+                {rows.map((r) => {
+                  const n = p.nameOf(r);
+                  return (
+                    <tr key={key(r)} className="align-top">
+                      <td className="px-3 py-2"><span className="pv font-semibold text-ink">{n.a}</span>{n.b && <span className="pv block text-muted-fg">{n.b}</span>}</td>
+                      <td className="px-3 py-2"><StatusChip r={r} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* ── Pengurusan Pixel ─────────────────────────────────────────────── */
+
+export function AssetPixelTab({ goTab }: { goTab: (k: string) => void }) {
+  return <BcShell goTab={goTab}>{(meta, bc, admin) => <PixelList key={bc.bc_id} meta={meta} bc={bc} admin={admin} />}</BcShell>;
+}
+
+function PixelList({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) {
+  const t = useT();
+  const res = useJson<{ pixels: BcPixel[] }>(q({ view: "pixels", bc_id: bc.bc_id }));
+  const [open, setOpen] = useState<BcPixel | null>(null);
+  const list = res.data?.pixels ?? [];
+  if (res.loading && !res.data) return <Loading />;
+  if (res.error) return <ErrorBox text={res.error} retry={res.reload} />;
+  return (
+    <div className="space-y-2">
+      {!list.length ? (
+        <div className="glass flex flex-col items-center gap-2 rounded-2xl px-4 py-10 text-center">
+          <Building2 className="h-8 w-8 text-muted-fg" aria-hidden="true" />
+          <p className="text-sm font-semibold text-ink">{t("Tiada Pixel dalam BC ini")}</p>
+        </div>
+      ) : (
+        <div className="relative overflow-x-auto rounded-2xl border border-line bg-white">
+          <table className="w-full min-w-[680px] text-left text-sm">
+            <thead className="bg-slate-50 text-xs text-muted-fg">
+              <tr><th className="px-3 py-2">{t("Nama")}</th><th className="px-3 py-2">{t("Kod Pixel")}</th><th className="px-3 py-2">{t("ID Pixel")}</th><th className="px-3 py-2">{t("Pemilikan")}</th><th className="px-3 py-2"><span className="sr-only">{t("Tindakan")}</span></th></tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {list.map((p) => (
+                <tr key={p.pixel_id}>
+                  <td className="pv px-3 py-2.5 font-semibold text-ink">{p.name || "—"}</td>
+                  <td className="px-3 py-2.5 font-mono text-xs">{p.code ?? "—"}</td>
+                  <td className="px-3 py-2.5 text-xs tabular-nums text-muted-fg">{p.pixel_id}</td>
+                  <td className="px-3 py-2.5 text-xs">
+                    {p.ownership ? <span className={`chip ${p.ownership === "owned" ? "bg-sky-100 text-sky-800" : "bg-violet-100 text-violet-800"}`}>{p.ownership === "owned" ? t("Milik BC ini") : t("Dikongsi")}</span> : "—"}
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    {p.code && (
+                      <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setOpen(p)}>
+                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{admin ? t("Ikat Akaun Iklan") : t("Lihat akaun dipaut")}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="text-xs text-muted-fg">{t("Pixel dipaut kepada akaun iklan melalui Kod Pixel. Memaut tidak menjejaskan iklan yang sedang berjalan. Pixel baharu dicipta di TikTok Events Manager.")}</p>
+      {open && <PixelBind meta={meta} bc={bc} admin={admin} pixel={open} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+function PixelBind({ meta, bc, admin, pixel, onClose }: { meta: Meta; bc: Bc; admin: boolean; pixel: BcPixel; onClose: () => void }) {
+  const t = useT();
+  const accs = useJson<{ accounts: BcAccount[] }>(q({ view: "accounts", bc_id: bc.bc_id }));
+  const links = useJson<{ advertiser_ids: string[] }>(q({ view: "pixel_links", bc_id: bc.bc_id, code: pixel.code ?? "" }));
+  const linked = new Set(links.data?.advertiser_ids ?? []);
+  const items: Item[] | null = accs.data && links.data
+    ? accs.data.accounts.map((a) => ({ id: a.advertiser_id, name: a.name, sub: a.advertiser_id, locked: linked.has(a.advertiser_id) ? t("Sudah dipaut") : undefined }))
+    : null;
+  const name = (adv: string) => accs.data?.accounts.find((a) => a.advertiser_id === adv)?.name || adv;
+  return (
+    <PickRunModal
+      title={t("Ikat Akaun Iklan — {p}", { p: pixel.name || pixel.code || "" })}
+      sub={<span className="font-mono">{pixel.code}</span>}
+      pickLabel={t("Akaun iklan dalam BC ini")} items={items} error={accs.error || links.error} retry={() => { accs.reload(); links.reload(); }}
+      max={meta.limits.pixelAccounts} meta={meta} admin={admin}
+      jobs={(ids) => ids.map((advertiser_id) => ({ advertiser_id }))}
+      send={(part) => post({ op: "pixel_link", bc_id: bc.bc_id, pixel_code: pixel.code, advertiser_ids: part.map((x) => x.advertiser_id) })}
+      ask={(ids) => ({
+        title: t("Pautkan Pixel kepada {n} akaun iklan?", { n: ids.length }),
+        text: t("{n} permintaan ke TikTok (satu bagi setiap akaun iklan).", { n: ids.length }),
+        confirmText: t("Ikat Akaun Iklan"),
+      })}
+      runLabel={t("Ikat Akaun Iklan")} runIcon={<Link2 className="h-4 w-4" aria-hidden="true" />}
+      preview={{ path: "/bc/pixel/link/update/", body: { bc_id: bc.bc_id, pixel_code: pixel.code, advertiser_ids: ["<akaun iklan>"], relation_status: "LINK" } }}
+      nameOf={(r) => ({ a: name(r.advertiser_id), b: r.advertiser_id })}
+      onDone={links.reload} onClose={onClose}
+    />
+  );
+}
+
+/* ── Ikatan Akaun Iklan ───────────────────────────────────────────── */
+
+export function AssetBindingTab({ goTab }: { goTab: (k: string) => void }) {
+  return <BcShell goTab={goTab}>{(meta, bc, admin) => <Binding key={bc.bc_id} meta={meta} bc={bc} admin={admin} />}</BcShell>;
+}
+
+type Dialog =
+  | { kind: "bind_accounts"; advs: string[] }      // accounts chosen → pick members
+  | { kind: "unbind_account"; adv: string }         // one account → pick members to remove
+  | { kind: "bind_member"; user: BcMember }         // one member → pick accounts
+  | { kind: "unbind_member"; user: BcMember };      // one member → pick accounts to remove
+
+function Binding({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) {
+  const t = useT();
+  const role = useRoleLabel();
+  const [tab, setTab] = useState<"account" | "user">("account");
+  const [bindRole, setBindRole] = useState("ADMIN");
+  const [find, setFind] = useState("");
+  const [sel, setSel] = useState<string[]>([]);
+  const [dlg, setDlg] = useState<Dialog | null>(null);
+  const accs = useJson<{ accounts: BcAccount[] }>(q({ view: "accounts", bc_id: bc.bc_id }));
+  // Only a BC Admin may list members (TikTok refuses others), so a Standard user never asks.
+  const mems = useJson<{ members: BcMember[] }>(admin ? q({ view: "members", bc_id: bc.bc_id }) : null);
+  const accounts = accs.data?.accounts ?? [];
+  const members = mems.data?.members ?? [];
+  const accName = (adv: string) => accounts.find((a) => a.advertiser_id === adv)?.name || adv;
+  const memName = (u: string) => { const m = members.find((x) => x.user_id === u); return m?.name || m?.email || u; };
+  const shownAccs = accounts.filter((a) => has(`${a.name} ${a.advertiser_id}`, find));
+  const shownMems = members.filter((m) => has(`${m.name} ${m.email ?? ""}`, find));
+  const memStatus = (s: string | null) => s === "BOUND" ? t("Aktif") : s === "PENDING" ? t("Menunggu") : s === "REJECTED" ? t("Ditolak") : s ?? "—";
+  const canWrite = admin && meta.gate.allowed;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="tablist" className="flex flex-1 gap-1 border-b border-line">
+          {([["account", "Ikut Akaun"], ["user", "Ikut Pengguna"]] as const).map(([k, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setFind(""); }}
+              className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${tab === k ? "border-primary text-primary" : "border-transparent text-muted-fg hover:text-ink"}`}>
+              {t(label)}
+            </button>
+          ))}
+        </div>
+        <label className="flex items-center gap-2 text-xs font-semibold text-muted-fg">
+          {t("Peranan untuk ikatan")}
+          <select className="input min-h-[36px] !py-1 text-sm" value={bindRole} onChange={(e) => setBindRole(e.target.value)}>
+            {meta.roles.map((r) => <option key={r} value={r}>{role(r)}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-0 flex-1 basis-56">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
+          <input className="input min-h-[40px] w-full !py-1.5 !pl-9 text-sm" value={find} onChange={(e) => setFind(e.target.value)}
+            placeholder={tab === "account" ? t("Cari nama atau ID akaun iklan") : t("Cari nama atau e-mel")}
+            aria-label={tab === "account" ? t("Cari nama atau ID akaun iklan") : t("Cari nama atau e-mel")} />
+        </label>
+        {tab === "account" && (
+          <button type="button" className="btn" disabled={!sel.length || !canWrite} onClick={() => setDlg({ kind: "bind_accounts", advs: sel })}>
+            <UserPlus className="h-4 w-4" aria-hidden="true" />{t("Ikat akaun dipilih ({n})", { n: sel.length })}
+          </button>
+        )}
+      </div>
+      <p className="text-xs text-muted-fg">{t("Satu peranan bagi setiap ikatan. Untuk menukar peranan, nyahikat dahulu kemudian ikat semula. Hanya ahli berstatus Aktif boleh diberi akaun iklan.")}</p>
+
+      {tab === "account" ? (
+        accs.loading && !accs.data ? <Loading /> : accs.error ? <ErrorBox text={accs.error} retry={accs.reload} /> : (
+          <div className="relative overflow-x-auto rounded-2xl border border-line bg-white">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs text-muted-fg">
+                <tr>
+                  <th className="w-10 px-3 py-2">
+                    <input type="checkbox" aria-label={t("Pilih semua")} disabled={!canWrite || !shownAccs.length}
+                      checked={!!shownAccs.length && shownAccs.every((a) => sel.includes(a.advertiser_id))}
+                      onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...shownAccs.map((a) => a.advertiser_id)])] : sel.filter((x) => !shownAccs.some((a) => a.advertiser_id === x)))} />
+                  </th>
+                  <th className="px-3 py-2">{t("ID Akaun")}</th><th className="px-3 py-2">{t("Nama Akaun")}</th><th className="px-3 py-2">{t("Peranan")}</th>
+                  <th className="px-3 py-2"><span className="sr-only">{t("Tindakan")}</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {shownAccs.map((a) => (
+                  <tr key={a.advertiser_id}>
+                    <td className="px-3 py-2.5">
+                      <input type="checkbox" disabled={!canWrite} aria-label={a.name || a.advertiser_id} checked={sel.includes(a.advertiser_id)}
+                        onChange={() => setSel((s) => (s.includes(a.advertiser_id) ? s.filter((x) => x !== a.advertiser_id) : [...s, a.advertiser_id]))} />
+                    </td>
+                    <td className="px-3 py-2.5 text-xs tabular-nums text-muted-fg">{a.advertiser_id}</td>
+                    <td className="pv px-3 py-2.5 font-semibold text-ink">{a.name || "—"}</td>
+                    <td className="px-3 py-2.5 text-xs">{role(a.role)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                      <button type="button" className="btn-ghost !py-1 text-xs" disabled={!canWrite} onClick={() => setDlg({ kind: "bind_accounts", advs: [a.advertiser_id] })}>
+                        <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Ikat")}
+                      </button>
+                      <button type="button" className="btn-ghost !py-1 text-xs" disabled={!canWrite} onClick={() => setDlg({ kind: "unbind_account", adv: a.advertiser_id })}>
+                        <Unlink className="h-3.5 w-3.5" aria-hidden="true" />{t("Nyahikat")}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!shownAccs.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-muted-fg">{find ? t("Tiada padanan.") : t("Tiada akaun iklan dalam BC ini.")}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : !admin ? (
+        <p className="glass rounded-2xl px-4 py-8 text-center text-sm text-muted-fg">{t("Senarai ahli hanya untuk Admin Business Center.")}</p>
+      ) : mems.loading && !mems.data ? <Loading /> : mems.error ? <ErrorBox text={mems.error} retry={mems.reload} /> : (
+        <div className="relative overflow-x-auto rounded-2xl border border-line bg-white">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="bg-slate-50 text-xs text-muted-fg">
+              <tr><th className="px-3 py-2">{t("Nama pengguna")}</th><th className="px-3 py-2">{t("E-mel")}</th><th className="px-3 py-2">{t("Peranan")}</th><th className="px-3 py-2">{t("Status")}</th><th className="px-3 py-2"><span className="sr-only">{t("Tindakan")}</span></th></tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {shownMems.map((m) => (
+                <tr key={m.user_id}>
+                  <td className="pv px-3 py-2.5 font-semibold text-ink">{m.name || "—"}</td>
+                  <td className="pv px-3 py-2.5 text-xs text-muted-fg">{m.email ?? "—"}</td>
+                  <td className="px-3 py-2.5 text-xs">{role(m.role)}</td>
+                  <td className="px-3 py-2.5 text-xs">
+                    <span className={`chip ${m.status === "BOUND" ? "bg-emerald-100 text-emerald-800" : m.status === "PENDING" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}`}>{memStatus(m.status)}</span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                    <button type="button" className="btn-ghost !py-1 text-xs" disabled={!canWrite || m.status !== "BOUND"}
+                      title={m.status !== "BOUND" ? t("Hanya ahli berstatus Aktif boleh diberi akaun iklan.") : undefined}
+                      onClick={() => setDlg({ kind: "bind_member", user: m })}>
+                      <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Ikat")}
+                    </button>
+                    <button type="button" className="btn-ghost !py-1 text-xs" disabled={!canWrite || m.status !== "BOUND"} onClick={() => setDlg({ kind: "unbind_member", user: m })}>
+                      <Unlink className="h-3.5 w-3.5" aria-hidden="true" />{t("Nyahikat")}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {!shownMems.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-muted-fg">{find ? t("Tiada padanan.") : t("Tiada ahli dalam BC ini.")}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {dlg && (
+        <BindDialog dlg={dlg} meta={meta} bc={bc} admin={admin} role={bindRole} accounts={accounts} members={members}
+          accName={accName} memName={memName}
+          onDone={() => { setSel([]); accs.reload(); if (admin) mems.reload(); }} onClose={() => setDlg(null)} />
+      )}
+    </div>
+  );
+}
+
+function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, memName, onDone, onClose }: {
+  dlg: Dialog; meta: Meta; bc: Bc; admin: boolean; role: string; accounts: BcAccount[]; members: BcMember[];
+  accName: (a: string) => string; memName: (u: string) => string; onDone: () => void; onClose: () => void;
+}) {
+  const t = useT();
+  const roleLabel = useRoleLabel();
+  const P = meta.limits.pairs;
+  // Who already has this account / which accounts this member already has (for unbind lists and "already bound" locks).
+  const one = dlg.kind === "unbind_account" ? dlg.adv : dlg.kind === "bind_accounts" && dlg.advs.length === 1 ? dlg.advs[0] : "";
+  const accMembers = useJson<{ members: BcMember[] }>(one && admin ? q({ view: "account_members", bc_id: bc.bc_id, advertiser_id: one }) : null);
+  const userId = dlg.kind === "bind_member" || dlg.kind === "unbind_member" ? dlg.user.user_id : "";
+  const memAccs = useJson<{ accounts: BcAccount[] }>(userId ? q({ view: "member_accounts", bc_id: bc.bc_id, user_id: userId }) : null);
+  const statusLabel = (s: string | null) => s === "PENDING" ? t("Menunggu") : s === "REJECTED" ? t("Ditolak") : s ?? "—";
+  const send = (op: "bind" | "unbind") => (part: Job[]) => post({ op, bc_id: bc.bc_id, pairs: part, role: op === "bind" ? role : undefined });
+  const nameOf = (r: PairResult) => ({ a: accName(r.advertiser_id), b: r.user_id ? memName(r.user_id) : undefined });
+  const common = { meta, admin, nameOf, onDone, onClose };
+
+  const items = useMemo((): Item[] | null => {
+    switch (dlg.kind) {
+      case "bind_accounts": {
+        if (one && accMembers.loading && !accMembers.data) return null;
+        const has = new Map((accMembers.data?.members ?? []).map((m) => [m.user_id, m.role]));
+        return members.map((m) => ({
+          id: m.user_id, name: m.name || m.email || m.user_id, sub: m.email ?? undefined,
+          locked: has.has(m.user_id) ? t("Sudah diikat · {r}", { r: roleLabel(has.get(m.user_id) ?? null) }) : undefined,
+          disabled: m.status !== "BOUND" ? statusLabel(m.status) : undefined,
+        }));
+      }
+      case "unbind_account":
+        return accMembers.data ? accMembers.data.members.map((m) => ({ id: m.user_id, name: m.name || m.email || m.user_id, sub: roleLabel(m.role) })) : null;
+      case "bind_member": {
+        if (!memAccs.data) return null;
+        const has = new Map(memAccs.data.accounts.map((a) => [a.advertiser_id, a.role]));
+        return accounts.map((a) => ({
+          id: a.advertiser_id, name: a.name || a.advertiser_id, sub: a.advertiser_id,
+          locked: has.has(a.advertiser_id) ? t("Sudah diikat · {r}", { r: roleLabel(has.get(a.advertiser_id) ?? null) }) : undefined,
+        }));
+      }
+      case "unbind_member":
+        return memAccs.data ? memAccs.data.accounts.map((a) => ({ id: a.advertiser_id, name: a.name || a.advertiser_id, sub: `${a.advertiser_id} · ${roleLabel(a.role)}` })) : null;
+    }
+  }, [dlg, one, accMembers.data, accMembers.loading, memAccs.data, members, accounts]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const bindPreview = (adv: string, user: string) => ({ path: "/bc/asset/assign/", body: { bc_id: bc.bc_id, user_id: user, asset_type: "ADVERTISER", asset_id: adv, advertiser_role: role } });
+  const unbindPreview = (adv: string, user: string) => ({ path: "/bc/asset/unassign/", body: { bc_id: bc.bc_id, user_id: user, asset_type: "ADVERTISER", asset_id: adv } });
+
+  if (dlg.kind === "bind_accounts") {
+    const n = dlg.advs.length;
+    return (
+      <PickRunModal {...common}
+        title={n === 1 ? t("Ikat ahli kepada {a}", { a: accName(dlg.advs[0]) }) : t("Ikat ahli kepada {n} akaun iklan", { n })}
+        sub={t("Peranan: {r}", { r: roleLabel(role) })}
+        pickLabel={t("Ahli Business Center")} items={items} error={accMembers.error} retry={accMembers.reload}
+        max={Math.max(1, Math.floor(P / n))}
+        jobs={(ids) => dlg.advs.flatMap((advertiser_id) => ids.map((user_id) => ({ advertiser_id, user_id })))}
+        send={send("bind")}
+        ask={(ids) => ({
+          title: t("Ikat {m} ahli kepada {a} akaun iklan sebagai {r}?", { m: ids.length, a: n, r: roleLabel(role) }),
+          text: t("{n} pasangan (akaun × ahli), satu permintaan setiap pasangan.", { n: ids.length * n }),
+          confirmText: t("Ikat"),
+        })}
+        runLabel={t("Ikat")} runIcon={<UserPlus className="h-4 w-4" aria-hidden="true" />}
+        preview={bindPreview(dlg.advs[0], "<ahli>")}
+      />
+    );
+  }
+  if (dlg.kind === "unbind_account") {
+    return (
+      <PickRunModal {...common}
+        title={t("Nyahikat ahli daripada {a}", { a: accName(dlg.adv) })} sub={dlg.adv}
+        pickLabel={t("Ahli yang ada akses")} items={admin ? items : []} error={accMembers.error} retry={accMembers.reload}
+        max={P}
+        jobs={(ids) => ids.map((user_id) => ({ advertiser_id: dlg.adv, user_id }))}
+        send={send("unbind")}
+        ask={(ids) => ({
+          title: t("Nyahikat {n} ahli daripada akaun iklan ini?", { n: ids.length }),
+          text: t("Ahli ini tidak lagi boleh mengakses akaun iklan ini."),
+          confirmText: t("Nyahikat"),
+        })}
+        runLabel={t("Nyahikat")} runIcon={<Unlink className="h-4 w-4" aria-hidden="true" />} danger
+        preview={unbindPreview(dlg.adv, "<ahli>")}
+      />
+    );
+  }
+  const u = dlg.user;
+  if (dlg.kind === "bind_member") {
+    return (
+      <PickRunModal {...common}
+        title={t("Ikat akaun iklan kepada {u}", { u: u.name || u.email || u.user_id })} sub={t("Peranan: {r}", { r: roleLabel(role) })}
+        pickLabel={t("Akaun iklan dalam BC ini")} items={items} error={memAccs.error} retry={memAccs.reload}
+        max={P}
+        jobs={(ids) => ids.map((advertiser_id) => ({ advertiser_id, user_id: u.user_id }))}
+        send={send("bind")}
+        ask={(ids) => ({
+          title: t("Ikat {a} akaun iklan sebagai {r}?", { a: ids.length, r: roleLabel(role) }),
+          text: t("{n} pasangan (akaun × ahli), satu permintaan setiap pasangan.", { n: ids.length }),
+          confirmText: t("Ikat"),
+        })}
+        runLabel={t("Ikat")} runIcon={<UserPlus className="h-4 w-4" aria-hidden="true" />}
+        preview={bindPreview("<akaun iklan>", u.user_id)}
+      />
+    );
+  }
+  return (
+    <PickRunModal {...common}
+      title={t("Nyahikat akaun iklan daripada {u}", { u: u.name || u.email || u.user_id })}
+      pickLabel={t("Akaun iklan yang diikat")} items={items} error={memAccs.error} retry={memAccs.reload}
+      max={P}
+      jobs={(ids) => ids.map((advertiser_id) => ({ advertiser_id, user_id: u.user_id }))}
+      send={send("unbind")}
+      ask={(ids) => ({
+        title: t("Nyahikat {n} akaun iklan daripada ahli ini?", { n: ids.length }),
+        text: t("Ahli ini tidak lagi boleh mengakses akaun iklan yang dipilih."),
+        confirmText: t("Nyahikat"),
+      })}
+      runLabel={t("Nyahikat")} runIcon={<Unlink className="h-4 w-4" aria-hidden="true" />} danger
+      preview={unbindPreview("<akaun iklan>", u.user_id)}
+    />
+  );
+}

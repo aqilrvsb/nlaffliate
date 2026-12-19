@@ -460,15 +460,16 @@ const FIELD: Record<string, string> = {
   status_after: "Status selepas dicipta", creative_mode: "Mod kreatif", videos: "Video dipilih",
   objective: "Objektif", goal: "Matlamat", audience: "Sasaran", post: "Siaran TikTok",
   ad_name: "Nama iklan", ad_text: "Teks iklan", call_to_action: "Butang tindakan (CTA)", landing_page_url: "Laman destinasi",
+  account: "Akaun iklan", advertiser: "Akaun iklan", member: "Ahli", advertiser_role: "Peranan", pixel_code: "Kod Pixel",
 };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
-const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode"]);
+const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode", "relation_status"]);
 const CREATIVE_STATUS: Record<string, string> = {
   DELIVERING: "Sedang berjalan", LEARNING: "Sedang belajar", IN_QUEUE: "Dalam giliran", NOT_DELIVERYING: "Tidak ditayang",
   NOT_ACTIVE: "Tidak aktif", AUTHORIZATION_NEEDED: "Perlu kebenaran", EXCLUDED: "Dibuang", UNAVAILABLE: "Tidak tersedia",
   REJECTED: "Ditolak", RESTORED: "Dipulihkan (menunggu TikTok)",
 };
-const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative", "product", "store", "products", "identities", "post", "ad_name", "ad_text", "landing_page_url"]);
+const NAME_KEYS = new Set(["campaign_name", "adgroup_name", "creative", "product", "store", "products", "identities", "post", "ad_name", "ad_text", "landing_page_url", "account", "advertiser", "member"]);
 /** "a, b, c +2 lagi" */
 const shortList = (xs: string[], t: TFn) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} ${t("+{n} lagi", { n: xs.length - 3 })}` : xs.join(", "));
 const dmhm = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)} ${v.slice(11, 16)}`;
@@ -485,6 +486,7 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "end_local") return v === "SCHEDULE_FROM_NOW" ? t("Berterusan") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
   if (k === "start") return v === "NOW" ? t("Serta-merta") : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(v)) ? dmhm(String(v)) : String(v);
   if (k === "type") return v === "LIVE" ? "LIVE" : "Product";
+  if (k === "advertiser_role") return v === "ADMIN" ? t("Admin") : v === "OPERATOR" ? t("Operator") : v === "ANALYST" ? t("Penganalisis") : String(v);
   if (k === "products") return v === "ALL" ? t("Semua produk") : Array.isArray(v) ? shortList(v.map(String), t) : String(v);
   if (k === "identities") return Array.isArray(v) ? (v.length ? shortList(v.map((x) => `@${x}`), t) : t("Tiada (gambar produk)")) : String(v);
   if (k === "affiliate_posts") return v ? t("Ya") : t("Tidak");

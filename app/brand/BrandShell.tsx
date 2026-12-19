@@ -44,6 +44,7 @@ import { AdsRulesTab } from "./ttRules";
 import { AdsTemplatesTab } from "./adsTemplates";
 import { AdsLabelsTab } from "./adsLabels";
 import { AssetSparkTab } from "./assetSpark";
+import { AssetBindingTab, AssetPixelTab } from "./assetBc";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { GmvRulesTab, NotifBell } from "./gmvRules";
@@ -565,6 +566,8 @@ export default function BrandShell({
           {active.key === "ads-copy" && <AdsCopyTab goTab={goTab} />}
           {active.key === "asset-videos" && <AssetVideosTab goTab={goTab} />}
           {active.key === "asset-spark" && <AssetSparkTab goTab={goTab} />}
+          {active.key === "asset-pixel" && <AssetPixelTab goTab={goTab} />}
+          {active.key === "asset-binding" && <AssetBindingTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}

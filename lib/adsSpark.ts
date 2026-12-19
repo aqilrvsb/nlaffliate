@@ -155,7 +155,7 @@ export async function applySpark(bid: number, actor: Actor, rawPairs: unknown, r
     }
     const w = await runWrite({
       bid, actor, platform: "smart_plus", advertiserId: p.adv, objectType: "spark_post", objectId: post?.item_id ?? null,
-      objectName: post?.text ? post.text.slice(0, 120) : null, action: "authorize", before: null, after: { item_id: post?.item_id ?? null },
+      objectName: post?.text ? post.text.slice(0, 120) : null, action: "authorize", before: null, after: { item_id: post?.item_id ?? null, account: accounts.get(p.adv) ?? p.adv },
       path: "/tt_video/authorize/",
       body: { advertiser_id: p.adv, auth_code: enc(p.code), ...(original ? { original_post_auth_code: enc(original) } : {}) },
     });

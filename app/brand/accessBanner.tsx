@@ -5,8 +5,10 @@
  * with the reconnect buttons. Anchor #akses (the bell link).
  */
 import { useEffect } from "react";
+import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { useT } from "@/lib/lang";
+import { fmtDmHm } from "@/lib/format";
 import { ReconnectAdsButton } from "./tabsAds";
 
 export type AccessAlert = {
@@ -14,7 +16,7 @@ export type AccessAlert = {
   subject: string; subject_name: string | null; code: number | null; rules_off: number; opened_at: string;
 };
 
-export function AccessBanner({ alerts }: { alerts: AccessAlert[] }) {
+export function AccessBanner({ alerts, rulesOff }: { alerts: AccessAlert[]; rulesOff: { gmv_max: number; ads: number } | null }) {
   const t = useT();
   useEffect(() => {
     if (!alerts.length || typeof window === "undefined" || window.location.hash !== "#akses") return;
@@ -24,10 +26,10 @@ export function AccessBanner({ alerts }: { alerts: AccessAlert[] }) {
   if (!alerts.length) return null;
   const ads = alerts.some((a) => a.source === "gmvmax");
   const shop = alerts.some((a) => a.source === "shop");
-  const rules = alerts.reduce((n, a) => n + (a.rules_off || 0), 0);
+  const gmvOff = rulesOff?.gmv_max ?? 0, adsOff = rulesOff?.ads ?? 0;
   const acct = (a: AccessAlert) => (a.subject_name && a.subject_name !== a.subject ? `${a.subject_name} (${a.subject})` : a.subject);
   const line = (a: AccessAlert) => {
-    const at = { at: a.opened_at };
+    const at = { at: fmtDmHm(a.opened_at) };
     if (a.kind === "token") return a.source === "gmvmax"
       ? t("Token iklan TikTok ditolak sejak {at} — data iklan tidak dikemas kini.", at)
       : t("Token TikTok Shop ditolak sejak {at} — data kedai tidak dikemas kini.", at);
@@ -43,10 +45,13 @@ export function AccessBanner({ alerts }: { alerts: AccessAlert[] }) {
       <ul className="mt-2 list-disc space-y-1 pl-5">
         {alerts.map((a) => <li key={a.id} className="pv">{line(a)}</li>)}
       </ul>
-      {rules > 0 && (
-        <p className="mt-2 font-semibold">{rules === 1
-          ? t("1 peraturan automatik telah dimatikan. Hidupkan semula di tab Peraturan Auto selepas sambung semula.")
-          : t("{n} peraturan automatik telah dimatikan. Hidupkan semula di tab Peraturan Auto selepas sambung semula.", { n: rules })}</p>
+      {(gmvOff > 0 || adsOff > 0) && (
+        <p className="mt-2 font-semibold">
+          {t("Peraturan automatik yang dimatikan — hidupkan semula selepas sambung semula:")}{" "}
+          {gmvOff > 0 && <Link href="/brand?tab=gmv-rules" className="underline hover:text-red-700">{t("Peraturan Auto GMV Max ({n})", { n: gmvOff })}</Link>}
+          {gmvOff > 0 && adsOff > 0 && " · "}
+          {adsOff > 0 && <Link href="/brand?tab=ads-rules" className="underline hover:text-red-700">{t("Peraturan Auto Iklan TTAM ({n})", { n: adsOff })}</Link>}
+        </p>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-3">
         {ads && <ReconnectAdsButton className="btn" />}

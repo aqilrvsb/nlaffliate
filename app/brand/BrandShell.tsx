@@ -11,7 +11,7 @@ import {
   CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, ChartNoAxesColumn,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
-import { fmtRM, fmtNum, fmtTime, fmtDate } from "@/lib/format";
+import { fmtRM, fmtNum, fmtTime, fmtDate, fmtDmHm } from "@/lib/format";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { LangToggle, useLang, useT, useText } from "@/lib/lang";
 import { PrivacyToggle } from "@/lib/privacy";
@@ -74,6 +74,7 @@ type RoomsResp = Base & {
   rooms?: Room[]; links?: LinkRow[]; prev?: Prev & { lives: number; views: number };
   shops?: { shop_id: string; shop_name: string | null }[]; rates?: { currency: string; per_myr: number }[];
   access_alerts?: AccessAlert[];
+  rules_off?: { gmv_max: number; ads: number } | null;
 };
 /** "UTC+7" for an IANA zone (the ad account's own report timezone). */
 function utcLabel(tz: string): string {
@@ -1603,7 +1604,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                     <td className="px-4 py-2.5 text-xs">
                       {l.access_lost_at && (
                         <p className="mb-1"><span className="chip bg-red-100 text-red-800" title={t("Akaun ini tiada lagi dalam senarai TikTok untuk sambungan anda — data lama dikekalkan.")}>
-                          <AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Akses hilang sejak {at}", { at: l.access_lost_at })}
+                          <AlertTriangle className="h-3 w-3" aria-hidden="true" />{t("Akses hilang sejak {at}", { at: fmtDmHm(l.access_lost_at) })}
                         </span></p>
                       )}
                       {status === "linked" ? (
@@ -1739,7 +1740,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           <XCircle className="h-4 w-4" aria-hidden="true" />{t(CB_ERRORS[cbErr] || "Sambungan gagal.")}
         </p>
       )}
-      <AccessBanner alerts={data?.access_alerts ?? []} />
+      <AccessBanner alerts={data?.access_alerts ?? []} rulesOff={data?.rules_off ?? null} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Ads account card */}

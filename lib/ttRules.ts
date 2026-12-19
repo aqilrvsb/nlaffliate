@@ -481,6 +481,7 @@ export function ttRuleSummary(r: Pick<TtRuleInput, "check_interval_min" | "trigg
     const mt = ttMatchText(b, t);
     return `${t("apabila {c}", { c: ttGroupText(b.conditions, t) })}${mt ? ` [${mt}]` : ""}, ${b.actions.map((a) => ttActionText(a, t)).join(", ")}`;
   });
+  if (!br.length) return `${head}: ${t("tiada syarat")}.`;
   const tail = r.branches.length > 1 ? ` ${t("(cabang dipadankan ikut susunan; padanan pertama dilaksana dan berhenti)")}` : "";
   return `${head}: ${br.join("; ")}.${tail}`;
 }

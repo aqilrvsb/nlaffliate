@@ -196,3 +196,9 @@ export function commissionFor(
 export function sumDurations(list: (string | null | undefined)[]): string {
   return fmtDuration(list.reduce((acc, d) => acc + durationToSeconds(d), 0));
 }
+
+/** "YYYY-MM-DD HH:MM" (already MYT) → "19/12 15:47", kept on one line. */
+export function fmtDmHm(s: string | null | undefined): string {
+  if (!s || s.length < 16) return s ?? "";
+  return `${s.slice(8, 10)}/${s.slice(5, 7)}\u00a0${s.slice(11, 16)}`;
+}

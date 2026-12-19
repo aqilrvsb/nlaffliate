@@ -8,6 +8,7 @@
  * lib/adsWrite.ts — and while ADS_WRITE_MODE is not "live" nothing reaches TikTok.
  */
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { fmtDmHm } from "@/lib/format";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Plus, Upload, Sparkles, Pencil, CopyPlus, FlaskConical, Share2, Trash2, Loader2, X, ArrowLeft, ArrowUp, ArrowDown,
@@ -356,8 +357,8 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                       {!r.enabled && r.auto_off_reason && (
                         <p className="mt-0.5 text-xs font-semibold text-red-700">
                           {r.auto_off_reason === "disconnect"
-                            ? t("Dimatikan automatik {at} — TikTok diputuskan. Sambung semula, kemudian hidupkan semula.", { at: r.auto_off_at ?? "" })
-                            : t("Dimatikan automatik {at} — akses TikTok terputus. Sambung semula, kemudian hidupkan semula.", { at: r.auto_off_at ?? "" })}
+                            ? t("Dimatikan automatik {at} — TikTok diputuskan. Sambung semula, kemudian hidupkan semula.", { at: fmtDmHm(r.auto_off_at) })
+                            : t("Dimatikan automatik {at} — akses TikTok terputus. Sambung semula, kemudian hidupkan semula.", { at: fmtDmHm(r.auto_off_at) })}
                         </p>
                       )}
                     </td>

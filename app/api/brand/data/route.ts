@@ -83,9 +83,14 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     const rates = await getRates(bid);
     const catalogue = await brandCatalogue(bid);
     const access_alerts = await import("@/lib/accessAlerts").then((m) => m.openAccessAlerts(bid)).catch(() => []);
+    // Rules still off because access was lost / TikTok was disconnected, per engine (the banner links each tab).
+    const offRows = await db
+      .prepare("SELECT engine, COUNT(*)::int AS n FROM ads_rules WHERE brand_user_id = ? AND NOT enabled AND auto_off_reason IS NOT NULL GROUP BY engine")
+      .all<{ engine: string; n: number }>(bid).catch(() => []);
+    const rules_off = { gmv_max: offRows.find((r) => r.engine === "gmv_max")?.n ?? 0, ads: offRows.find((r) => r.engine === "ads")?.n ?? 0 };
     return NextResponse.json({
       ...base,
-      catalogue, shops, rates, access_alerts,
+      catalogue, shops, rates, access_alerts, rules_off,
       links: links.map((l: any) => {
         const c = counts.find((x) => x.advertiser_id === l.advertiser_id && x.store_id === l.store_id);
         const sp = spend.find((x) => x.advertiser_id === l.advertiser_id && x.store_id === l.store_id);

@@ -538,6 +538,7 @@ export function ruleSummary(r: Pick<RuleInput, "check_interval_min" | "trigger_m
     const m = matchText(b, t);
     return `${when}${m ? ` [${m}]` : ""}, ${b.actions.map((a) => actionText(a, t)).join(", ")}`;
   });
+  if (!br.length) return `${head}: ${t("tiada syarat")}.`;
   const tail = r.branches.length > 1 ? ` ${t("(cabang dipadankan ikut susunan; padanan pertama dilaksana dan berhenti)")}` : "";
   return `${head}: ${br.join("; ")}.${tail}`;
 }

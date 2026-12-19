@@ -1891,4 +1891,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Baki habis": "Balance empty",
   "Tiada amaran": "No alert",
   "Jika akaun ini dibayar automatik dengan kad, RM0 adalah normal — tiada baki prabayar untuk dibaca.": "If this account is paid automatically by card, RM0 is normal — there's no prepaid balance to read.",
+  "Peraturan automatik yang dimatikan — hidupkan semula selepas sambung semula:": "Automatic rules switched off — switch them back on after reconnecting:",
+  "Peraturan Auto GMV Max ({n})": "GMV Max Auto Rules ({n})",
+  "Peraturan Auto Iklan TTAM ({n})": "TTAM Ads Auto Rules ({n})",
+  "tiada syarat": "no conditions",
 };

@@ -52,7 +52,7 @@ type RuleRow = TtRuleInput & {
 type Label = { id: number; name: string; advertiser_ids: string[] };
 type ListResp = { rules: RuleRow[]; accounts: Account[]; labels?: Label[]; demo: boolean; mode: Mode; write_mode: WriteMode };
 type Snap = { metric: string; label: string; op: string; threshold: number | string; actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null; cond?: TtCond };
-type DryRow = { id: string; name: string; level: TtScope; adv: string; campaign: string; status: TtStatus; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null };
+type DryRow = { id: string; name: string; level: TtScope; adv: string; campaign: string; status: TtStatus; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null; ad?: string | null };
 type DryResp = { rows: DryRow[]; error: string | null; warning: string | null; demo: boolean; tz: string | null; today: string | null; total: number };
 
 const field = "input min-h-[40px] w-full min-w-0 !py-1.5 text-sm";
@@ -625,6 +625,7 @@ function DryTable({ d }: { d: DryResp }) {
                 <td className="max-w-[240px] px-3 py-2">
                   <span className="pv block truncate font-semibold text-ink">{r.name}</span>
                   <span className="block text-xs text-muted-fg">{r.id}</span>
+                  {r.level === "material" && r.ad && <span className="pv block truncate text-xs text-muted-fg">{t("Iklan")} · {r.ad}</span>}
                   {r.level !== "campaign" && <span className="pv block truncate text-xs text-muted-fg">{r.campaign}</span>}
                 </td>
                 <td className="px-3 py-2 text-xs">{t(STATUS_LABEL[r.status])}</td>
@@ -750,6 +751,12 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
         <span className="chip bg-primary/10 text-primary">{t(TT_SCOPE_LABEL[r.scope])}</span>
       </div>
       {modeData && <ModeBanners mode={modeData.mode} write={modeData.write_mode} goTab={goTab} />}
+      {r.scope === "material" && (
+        <p className="flex items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">{t("Bahan Kreatif hanya untuk iklan Smart+ (dinaik taraf): setiap video / karusel dalam iklan dinilai sendiri. Sekurang-kurangnya satu kreatif kekal hidup dalam setiap iklan — kreatif terakhir yang hidup tidak akan dimatikan. \"Sedang dihantar\" = hanya kreatif yang hidup.")}</span>
+        </p>
+      )}
 
       <Section title={t("Maklumat asas")}>
         <div className="grid gap-3 md:grid-cols-2">
@@ -802,7 +809,9 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
         </div>
       </Section>
 
-      <Section title={t("Sasaran")} hint={t("Pilih akaun iklan secara terus atau melalui label (maksimum 10 akaun). Semua kempen Manual dan Smart+ di dalamnya disemak (kempen GMV Max tidak termasuk).")}>
+      <Section title={t("Sasaran")} hint={r.scope === "material"
+        ? t("Pilih akaun iklan secara terus atau melalui label (maksimum 10 akaun). Hanya iklan Smart+ di dalamnya disemak (kempen Manual dan GMV Max tidak termasuk).")
+        : t("Pilih akaun iklan secara terus atau melalui label (maksimum 10 akaun). Semua kempen Manual dan Smart+ di dalamnya disemak (kempen GMV Max tidak termasuk).")}>
         <AccountPicker value={r.targets.advertiser_ids} onChange={(v) => set({ targets: { ...r.targets, advertiser_ids: v } })} accounts={accounts}
           labels={tg?.labels ?? []} labelValue={r.targets.label_ids ?? []} onLabels={(v) => set({ targets: { ...r.targets, label_ids: v } })} />
       </Section>

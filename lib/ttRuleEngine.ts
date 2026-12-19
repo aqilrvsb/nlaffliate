@@ -5,7 +5,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { localParts, validTz } from "@/lib/roiProtection";
 import {
   addDays, demoMetric, dropSmartCache, getConn, hash, loadSmartDetail, nOrNull, num, pages, parseAd, parseSmartAdgroup,
-  planSmartAction, smartState, str, verifySmart, type SpAction, type SpPlan,
+  planSmartAction, smartState, str, verifySmart, type SpAction, type SpAd, type SpPlan,
 } from "@/lib/adsSmart";
 import {
   adsCampaignState, loadAdsCampaigns, planAdsAction, verifyAdsCampaign, type AdsAction, type AdsCtype,
@@ -74,12 +74,16 @@ export type TtObj = {
   status: string; secondary: string | null; delivery: TtStatus;
   budget: number | null; budget_mode: string | null; bid: number | null; bid_type: string | null;
   created_ms: number | null; objective: string;
+  /** Bahan Kreatif: the Smart+ ad the creative sits in, and the ids the creative report may key it by. */
+  ad_id?: string | null; ad_name?: string | null; match_ids?: string[];
 };
 type Vals = Record<string, number>;
 type TtCtx = {
   bid: number; demo: boolean; tz: string; today: string; token: string | null; scope: TtScope;
   metrics: string[]; campaignsByAdv: Map<string, string[]>; reports: Map<string, Promise<Map<string, Vals>>>;
   objects: TtObj[];
+  /** Bahan Kreatif: creatives switched on per Smart+ ad (before the status filter), for "keep one on". */
+  onByAd: Map<string, number>;
 };
 
 /** TikTok's delivery state → the rule's status filter. */
@@ -102,6 +106,22 @@ const utcMs = (s: unknown) => {
 const pos = (v: unknown) => { const n = nOrNull(v); return n != null && n > 0 ? n : null; };
 const chunk100 = (xs: string[]) => xs.slice(0, 100);
 
+type SpAdLike = { ad_id: string; adgroup_id: string; name: string; creatives: { material_id: string; status: string; label: string; video_id: string | null; tiktok_item_id: string | null; images?: string[] }[] };
+/** One Smart+ ad → its creatives as rule objects. A creative that is off = Dijeda; on inside an ad that is not delivering = Tidak dihantar. */
+function materialObjs(
+  ad: SpAdLike, adDelivery: TtStatus, c: { campaign_id: string; name: string; objective: string },
+  adv: string, currency: string, adgroupName: string | null, created: number | null,
+): TtObj[] {
+  return ad.creatives.filter((cr) => cr.material_id).map((cr): TtObj => ({
+    id: cr.material_id, name: cr.label, level: "material", adv, ctype: "SMART", currency, campaign_id: c.campaign_id, campaign_name: c.name,
+    adgroup_id: ad.adgroup_id, adgroup_name: adgroupName, status: cr.status, secondary: null,
+    delivery: cr.status !== "ENABLE" ? "paused" : adDelivery === "delivering" ? "delivering" : "not_delivering",
+    budget: null, budget_mode: null, bid: null, bid_type: null, created_ms: created, objective: c.objective,
+    ad_id: ad.ad_id, ad_name: ad.name,
+    match_ids: [cr.material_id, cr.video_id, cr.tiktok_item_id, ...(cr.images ?? [])].filter((x): x is string => !!x),
+  }));
+}
+
 async function loadObjects(r: TtRuleRow, ctx: TtCtx): Promise<{ objects: TtObj[]; error: string | null }> {
   // Direct accounts + the accounts bound to its labels right now. Never call the loader with an empty list
   // (that would read every account of the brand).
@@ -112,7 +132,10 @@ async function loadObjects(r: TtRuleRow, ctx: TtCtx): Promise<{ objects: TtObj[]
   if (!pay.accounts.length) return { objects: [], error: "Tiada akaun iklan sasaran yang masih disambung." };
   if (!pay.demo && !pay.scope.ok) return { objects: [], error: pay.scope.message ?? "Token TikTok ini belum ada kebenaran iklan — sila sambung semula akaun iklan TikTok." };
   const errs = pay.accounts.filter((a) => a.error).map((a) => `${a.advertiser_name}: ${a.error}`);
-  const camps = pay.campaigns.filter((c) => c.status !== "DELETE");
+  // Bahan Kreatif: Upgraded Smart+ campaigns only (TikTok's creative endpoints are /smart_plus/ only).
+  const camps = pay.campaigns.filter((c) => c.status !== "DELETE" && (r.scope !== "material" || c.ctype === "SMART"));
+  if (r.scope === "material" && !camps.length)
+    return { objects: [], error: errs.length ? errs.join(" · ").slice(0, 300) : "Tiada kempen Smart+ dalam akaun iklan sasaran — peraturan Bahan Kreatif hanya untuk iklan Smart+." };
   const cur = new Map(pay.accounts.map((a) => [a.advertiser_id, a.currency]));
   for (const a of pay.accounts) ctx.campaignsByAdv.set(a.advertiser_id, camps.filter((c) => c.advertiser_id === a.advertiser_id).map((c) => c.campaign_id));
   const cById = new Map(camps.map((c) => [`${c.advertiser_id}:${c.campaign_id}`, c]));
@@ -150,6 +173,12 @@ async function loadObjects(r: TtRuleRow, ctx: TtCtx): Promise<{ objects: TtObj[]
             delivery: c.status === "ENABLE" ? delivery(g.status, g.secondary_status) : g.status === "DISABLE" ? "paused" : "not_delivering",
             budget: g.budget, budget_mode: g.budget_mode, bid: g.info?.bid ?? null, bid_type: g.bid_type, created_ms: created, objective: c.objective,
           });
+        } else if (r.scope === "material") {
+          for (const x of d.ads as SpAd[]) {
+            const live = c.status === "ENABLE" && (d.adgroups.find((g) => g.adgroup_id === x.adgroup_id)?.status ?? "ENABLE") === "ENABLE";
+            const adDel: TtStatus = x.status === "DISABLE" ? "paused" : live && x.review !== "rejected" ? delivery(x.status, x.secondary_status) : "not_delivering";
+            out.push(...materialObjs(x, adDel, c, adv, ccy, gName.get(x.adgroup_id) ?? null, created));
+          }
         } else {
           for (const x of d.ads) {
             const live = c.status === "ENABLE" && (d.adgroups.find((g) => g.adgroup_id === x.adgroup_id)?.status ?? "ENABLE") === "ENABLE";
@@ -213,6 +242,11 @@ async function loadObjects(r: TtRuleRow, ctx: TtCtx): Promise<{ objects: TtObj[]
             const ad = parseAd(x);
             const c = campOf(ad.campaign_id);
             if (!c || ad.status === "DELETE" || !ad.ad_id) continue;
+            if (r.scope === "material") {
+              const adDel: TtStatus = ad.status === "DISABLE" ? "paused" : c.status === "ENABLE" && ad.review !== "rejected" ? delivery(ad.status, ad.secondary_status) : "not_delivering";
+              out.push(...materialObjs(ad, adDel, c, adv, ccy, x.adgroup_name ? str(x.adgroup_name) : null, utcMs(x.create_time)));
+              continue;
+            }
             out.push({
               id: ad.ad_id, name: ad.name, level: "ad", adv, ctype: "SMART", currency: ccy, campaign_id: ad.campaign_id, campaign_name: c.name,
               adgroup_id: ad.adgroup_id, adgroup_name: x.adgroup_name ? str(x.adgroup_name) : null, status: ad.status, secondary: ad.secondary_status,
@@ -236,6 +270,8 @@ function neededMetrics(r: TtRuleInput): string[] {
   const add = (k: string) => {
     const m = TT_METRIC[k];
     if (!m || !m.windowed || m.unavailable) return;
+    // The Smart+ creative report refuses conversion_rate: computed from conversion ÷ clicks.
+    if (r.scope === "material" && k === "conversion_rate") { s.add("conversion"); s.add("clicks"); return; }
     if (m.src) s.add(m.src);
     if (k === "cost_per_landing_page_view") { s.add("total_landing_page_view"); }
     if (k === "landing_page_view_rate") { s.add("total_landing_page_view"); s.add("clicks"); }
@@ -249,11 +285,45 @@ function neededMetrics(r: TtRuleInput): string[] {
 }
 
 const rangeKey = (range: DayRange | null) => (range ? `${range.from}-${range.to}` : "life");
-const LEVEL: Record<TtScope, { dl: string; key: string }> = {
+const LEVEL: Record<Exclude<TtScope, "material">, { dl: string; key: string }> = {
   campaign: { dl: "AUCTION_CAMPAIGN", key: "campaign_id" }, adgroup: { dl: "AUCTION_ADGROUP", key: "adgroup_id" }, ad: { dl: "AUCTION_AD", key: "ad_id" },
 };
 
+/** Bahan Kreatif: TikTok's Smart+ creative report, one read per account per window (ad × main creative id). */
+async function fetchMaterialReport(ctx: TtCtx, adv: string, range: DayRange | null): Promise<Map<string, Vals>> {
+  const cids = (ctx.campaignsByAdv.get(adv) ?? []).slice(0, 200);
+  const m = new Map<string, Vals>();
+  if (!cids.length) return m;
+  const dates = range ? { start_date: addDays(ctx.today, -range.from), end_date: addDays(ctx.today, -range.to) } : { query_lifetime: true };
+  const rows = await withTtContext(ctx.bid, "sync", 30_000, async () => {
+    const out: any[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const d = await ttFetch("/smart_plus/material_report/overview/", {
+        token: ctx.token!, bigIntSafe: true,
+        query: {
+          advertiser_id: adv, dimensions: ["smart_plus_ad_id", "main_material_id"], metrics: ctx.metrics,
+          filtering: { campaign_ids: cids }, ...dates, page, page_size: 100,
+        },
+      });
+      out.push(...(Array.isArray(d?.list) ? d.list : []));
+      if (Number(d?.page_info?.total_page ?? 1) <= page) break;
+    }
+    return out;
+  });
+  for (const r of rows) {
+    const dim = r?.dimensions ?? {};
+    const ad = str(dim.smart_plus_ad_id), mid = str(dim.main_material_id);
+    if (!ad || !mid) continue;
+    const x = r.metrics ?? {};
+    const v: Vals = {};
+    for (const k of ctx.metrics) v[k] = num(x[k]);
+    m.set(`${ad}|${mid}`, v);
+  }
+  return m;
+}
+
 async function fetchReport(ctx: TtCtx, adv: string, range: DayRange | null): Promise<Map<string, Vals>> {
+  if (ctx.scope === "material") return fetchMaterialReport(ctx, adv, range);
   const lv = LEVEL[ctx.scope];
   const cids = ctx.campaignsByAdv.get(adv) ?? [];
   const dates = range ? { start_date: addDays(ctx.today, -range.from), end_date: addDays(ctx.today, -range.to) } : { query_lifetime: true };
@@ -319,7 +389,13 @@ async function valsOf(ctx: TtCtx, o: TtObj, range: DayRange | null): Promise<Val
   if (ctx.demo) return demoVals(o, range, ctx.metrics);
   const key = `${o.adv}|${rangeKey(range)}`;
   if (!ctx.reports.has(key)) ctx.reports.set(key, fetchReport(ctx, o.adv, range));
-  return (await ctx.reports.get(key)!).get(o.id) ?? {};
+  const rep = await ctx.reports.get(key)!;
+  if (o.level === "material") {
+    // The report keys a creative by its main material id: the ad material id, or the video / post / image id behind it.
+    for (const id of o.match_ids ?? [o.id]) { const v = rep.get(`${o.ad_id}|${id}`); if (v) return v; }
+    return {};
+  }
+  return rep.get(o.id) ?? {};
 }
 
 const COST_PER = /^(cpa|cpc|cpm|cost_per_|real_time_cost_per|web_cost_per)/;
@@ -328,7 +404,8 @@ async function windowValue(ctx: TtCtx, o: TtObj, metric: string, range: DayRange
   if (!m) return null;
   const v = await valsOf(ctx, o, range);
   let x: number | null;
-  if (metric === "cost_per_landing_page_view") { const l = v.total_landing_page_view ?? 0; x = l > 0 ? (v.spend ?? 0) / l : null; }
+  if (o.level === "material" && metric === "conversion_rate") { const c = v.clicks ?? 0; x = c > 0 ? ((v.conversion ?? 0) / c) * 100 : null; }
+  else if (metric === "cost_per_landing_page_view") { const l = v.total_landing_page_view ?? 0; x = l > 0 ? (v.spend ?? 0) / l : null; }
   else if (metric === "landing_page_view_rate") { const c = v.clicks ?? 0; x = c > 0 ? ((v.total_landing_page_view ?? 0) / c) * 100 : null; }
   else x = m.src && v[m.src] !== undefined ? v[m.src] : 0;
   // TikTok reports a cost-per figure of 0 when nothing was counted: that is "no data", not a cost of 0.
@@ -340,10 +417,12 @@ async function attrValue(ctx: TtCtx, o: TtObj, metric: string): Promise<number |
   switch (metric) {
     case "campaign_name": return o.campaign_name;
     case "adgroup_name": return o.adgroup_name;
-    case "ad_name": return o.level === "ad" ? o.name : null;
+    case "ad_name": return o.level === "ad" ? o.name : o.level === "material" ? o.ad_name ?? null : null;
     case "campaign_id": return o.campaign_id;
     case "adgroup_id": return o.adgroup_id;
-    case "ad_id": return o.level === "ad" ? o.id : null;
+    case "ad_id": return o.level === "ad" ? o.id : o.level === "material" ? o.ad_id ?? null : null;
+    case "material_name": return o.level === "material" ? o.name : null;
+    case "material_id": return o.level === "material" ? o.id : null;
     case "after_time_hour": return o.created_ms ? (Date.now() - o.created_ms) / 3_600_000 : null;
     case "budget_amount": return o.budget;
     case "budget_usage_rate":
@@ -433,11 +512,13 @@ async function prepare(r: TtRuleRow): Promise<Prepared | { error: string }> {
   const tz = validTz(r.timezone || "Asia/Kuala_Lumpur");
   const ctx: TtCtx = {
     bid: r.brand_user_id, demo: false, tz, today: localParts(new Date(), tz).day, token: null, scope: r.scope,
-    metrics: neededMetrics(r), campaignsByAdv: new Map(), reports: new Map(), objects: [],
+    metrics: neededMetrics(r), campaignsByAdv: new Map(), reports: new Map(), objects: [], onByAd: new Map(),
   };
   if (!r.targets.advertiser_ids.length && !r.targets.label_ids?.length) return { error: "Pilih sekurang-kurangnya satu akaun iklan sasaran." };
   const lo = await loadObjects(r, ctx);
   if (!lo.objects.length && lo.error) return { error: lo.error };
+  if (r.scope === "material")
+    for (const o of lo.objects) if (o.ad_id && o.status === "ENABLE") ctx.onByAd.set(o.ad_id, (ctx.onByAd.get(o.ad_id) ?? 0) + 1);
   const filt = new Set(r.status_filter);
   const objects = lo.objects.filter((o) => !filt.size || filt.has(o.delivery)).slice(0, 2000);
   ctx.objects = objects;
@@ -510,21 +591,39 @@ async function select(ctx: TtCtx, b: TtBranch, list: Assigned[]): Promise<Assign
 export type TtDryRow = {
   id: string; name: string; level: TtScope; adv: string; campaign: string; status: TtStatus;
   branch: number | null; would: boolean; snaps: TtSnap[][]; note: string | null;
+  /** Bahan Kreatif: the Smart+ ad the creative sits in. */
+  ad?: string | null;
 };
+
+export const KEEP_ONE_ON = "Sekurang-kurangnya satu kreatif mesti kekal hidup dalam iklan ini.";
 
 /** Condition Dry Run: actual vs threshold per object, which branch matched and whether it would act. Never writes. */
 export async function ttDryRun(r: TtRuleRow): Promise<{ rows: TtDryRow[]; error: string | null; warning: string | null; demo: boolean; tz: string | null; today: string | null; total: number }> {
   const p = await prepare(r);
   if ("error" in p) return { rows: [], error: p.error, warning: null, demo: false, tz: null, today: null, total: 0 };
   const chosen = new Set<string>();
-  for (let i = 0; i < r.branches.length; i++) for (const a of await select(p.ctx, r.branches[i], p.perBranch[i])) chosen.add(a.obj.id);
+  // Bahan Kreatif: a "turn off" that would leave its Smart+ ad with no creative on is skipped (same as a real run).
+  const kept = new Set<string>();
+  const on = new Map(p.ctx.onByAd);
+  for (let i = 0; i < r.branches.length; i++) {
+    const offs = r.scope === "material" && r.branches[i].actions.some((a) => a.code === "DISABLE");
+    for (const a of await select(p.ctx, r.branches[i], p.perBranch[i])) {
+      chosen.add(a.obj.id);
+      if (!offs || a.obj.status !== "ENABLE" || !a.obj.ad_id) continue;
+      const n = on.get(a.obj.ad_id) ?? 0;
+      if (n <= 1) kept.add(a.obj.id); else on.set(a.obj.ad_id, n - 1);
+    }
+  }
   const rows: TtDryRow[] = p.objects.map((o) => {
     const a = p.assigned.find((x) => x.obj.id === o.id);
     const close = a && isClose(r.branches[a.branch]);
+    const keep = kept.has(o.id);
     return {
       id: o.id, name: o.name, level: o.level, adv: o.adv, campaign: o.campaign_name, status: o.delivery,
-      branch: a ? a.branch : null, would: chosen.has(o.id), snaps: p.snapsByObj.get(o.id) ?? [],
-      note: a && !chosen.has(o.id) ? (close ? a.snaps[0]?.note ?? null : "Dipadankan tetapi tidak dipilih oleh mod padanan (Any / Top N).") : null,
+      branch: a ? a.branch : null, would: chosen.has(o.id) && !keep, snaps: p.snapsByObj.get(o.id) ?? [],
+      note: keep ? KEEP_ONE_ON
+        : a && !chosen.has(o.id) ? (close ? a.snaps[0]?.note ?? null : "Dipadankan tetapi tidak dipilih oleh mod padanan (Any / Top N).") : null,
+      ad: o.level === "material" ? o.ad_name ?? null : undefined,
     };
   });
   rows.sort((x, y) => Number(y.would) - Number(x.would) || (x.branch ?? 99) - (y.branch ?? 99));
@@ -533,9 +632,12 @@ export async function ttDryRun(r: TtRuleRow): Promise<{ rows: TtDryRow[]; error:
 
 /* ── Writes: one rule action → the existing planners (lib/adsCampaigns · lib/adsManual · lib/adsSmart) ── */
 
-type CallAction = "status" | "budget" | "bid" | "delete";
+type CallAction = "status" | "budget" | "bid" | "delete" | "creative_status";
 type Call = { action: CallAction; value: Record<string, unknown> };
-type Target = { adv: string; id: string; level: TtScope; ctype: AdsCtype };
+/** The object a write goes to. A creative is written through its Smart+ ad (level "ad", value.material_id). */
+type Target = { adv: string; id: string; level: Exclude<TtScope, "material">; ctype: AdsCtype };
+const targetOfObj = (o: TtObj): Target =>
+  o.level === "material" ? { adv: o.adv, id: o.ad_id ?? "", level: "ad", ctype: "SMART" } : { adv: o.adv, id: o.id, level: o.level, ctype: o.ctype };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 function applyChange(code: string, cur: number, v: number): number {
@@ -548,6 +650,12 @@ function applyChange(code: string, cur: number, v: number): number {
 /** Rule action → planner call. A skip = nothing to do (logged as Skipped with the reason). */
 function toCall(o: TtObj, a: TtAction): Call | { skip: string } {
   const code = a.code;
+  if (o.level === "material") {
+    if (!o.ad_id) return { skip: "Iklan Smart+ bagi bahan kreatif ini tidak dijumpai." };
+    if (code === "ENABLE") return o.status === "ENABLE" ? { skip: "Bahan kreatif ini sudah hidup." } : { action: "creative_status", value: { material_id: o.id, operation_status: "ENABLE" } };
+    if (code === "DISABLE") return o.status !== "ENABLE" ? { skip: "Bahan kreatif ini sudah dimatikan." } : { action: "creative_status", value: { material_id: o.id, operation_status: "DISABLE" } };
+    return { skip: "Tindakan ini tidak disokong untuk bahan kreatif." };
+  }
   const lvl = TT_SCOPE_LABEL[o.level];
   if (code === "ENABLE") return o.status === "ENABLE" ? { skip: `${lvl} ini sudah aktif.` } : { action: "status", value: { operation_status: "ENABLE" } };
   if (code === "DISABLE" || code === "custom_close_other_ads") return o.status !== "ENABLE" ? { skip: `${lvl} ini sudah dijeda.` } : { action: "status", value: { operation_status: "DISABLE" } };
@@ -597,6 +705,7 @@ async function planCall(bid: number, t: Target, call: Call): Promise<SpPlan> {
 }
 
 const verifyOf = (t: Target, call: Call, plan: SpPlan) => (token: string) => {
+  if (call.action === "creative_status") return verifySmart(token, t.adv, "ad", t.id, "creative_status");
   const a = call.action === "budget" ? "budget" : "status";
   if (t.level === "campaign") return verifyAdsCampaign(token, t.adv, t.ctype, t.id, a as AdsAction);
   if (t.ctype === "MANUAL") return verifyManual(token, t.adv, t.level as ManualLevel, t.id, plan.expect);
@@ -615,7 +724,7 @@ async function write(bid: number, actor: Actor, t: Target, call: Call, plan: SpP
 }
 
 /** Planner errors that mean "nothing to do" (logged as Skipped, not Failed). */
-const ALREADY_RX = /sudah aktif|sudah dijeda|sudah dipadam|sama seperti sekarang|Tiada perubahan|ditetapkan di peringkat|tiada bajet sendiri|Bajet tiada di peringkat|bida automatik|tiada bida|Bida hanya/i;
+const ALREADY_RX = /sudah aktif|sudah dijeda|sudah dipadam|sudah hidup|sudah dimatikan|mesti kekal hidup|sama seperti sekarang|Tiada perubahan|ditetapkan di peringkat|tiada bajet sendiri|Bajet tiada di peringkat|bida automatik|tiada bida|Bida hanya/i;
 
 /* ── Executions log ─────────────────────────────────────────────── */
 
@@ -757,7 +866,7 @@ export async function runTtRule(rule: TtRuleRow, acted: Map<string, number> = ne
     matched += pick.length;
     for (const a of pick) {
       const o = a.obj;
-      const t: Target = { adv: o.adv, id: o.id, level: o.level, ctype: o.ctype };
+      const t: Target = targetOfObj(o);
       const objSkip = await conflict(rule, o, acted);
       for (const act of branch.actions) {
         const base = { rule, runId, ctx, o, branch: bi, action: act, snaps: a.snaps };
@@ -773,6 +882,12 @@ export async function runTtRule(rule: TtRuleRow, acted: Map<string, number> = ne
         if (done.has(dupKey)) { await logExec({ ...base, result: "skipped", reason: "Sasaran ini sudah ditindak dalam semakan ini." }); continue; }
         const call = toCall(o, act);
         if ("skip" in call) { await logExec({ ...base, result: "skipped", reason: call.skip }); continue; }
+        // Bahan Kreatif: never turn off the last creative that is on in a Smart+ ad (proposals in this check count too).
+        const creative = call.action === "creative_status" && o.ad_id ? o.ad_id : null;
+        if (creative && call.value.operation_status === "DISABLE" && (ctx.onByAd.get(creative) ?? 0) <= 1) {
+          await logExec({ ...base, result: "skipped", reason: KEEP_ONE_ON });
+          continue;
+        }
         let plan: SpPlan;
         try {
           plan = await planCall(bid, t, call);
@@ -795,10 +910,11 @@ export async function runTtRule(rule: TtRuleRow, acted: Map<string, number> = ne
               mode: w.mode, auditId: w.auditId, error: ok ? null : w.message,
             });
             if (!ok) continue;
-            if (call.action === "status") o.status = String(call.value.operation_status);
+            if (call.action === "status" || call.action === "creative_status") o.status = String(call.value.operation_status);
             if (call.action === "budget") o.budget = Number(call.value.budget);
             if (call.action === "bid") o.bid = Number(call.value.bid);
           }
+          if (creative) ctx.onByAd.set(creative, (ctx.onByAd.get(creative) ?? 0) + (call.value.operation_status === "DISABLE" ? -1 : 1));
           done.add(dupKey); acted.set(o.id, rule.id); actions++;
         } catch (e: any) {
           await logExec({ ...base, result: "failed", error: String(e?.message || e), value: call.value });
@@ -862,12 +978,14 @@ export async function runDueTtRules(budgetMs: number): Promise<{ id: number; sta
 type PendRow = {
   id: number; rule_id: number | null; advertiser_id: string; campaign_id: string | null; object_id: string; object_name: string | null;
   action_code: string; proposal_id: number | null; p_action: string | null; p_value: any; p_status: string | null;
+  /** The proposal's own object (a creative's proposal targets its Smart+ ad; the execution row keeps the creative). */
+  p_object_id: string | null;
 };
 async function pending(bid: number, ids: number[]): Promise<PendRow[]> {
   return db
     .prepare(
       `SELECT e.id, e.rule_id, e.advertiser_id, e.campaign_id, e.object_id, e.object_name, e.action_code, e.proposal_id,
-              p.action AS p_action, p.value AS p_value, p.status AS p_status
+              p.action AS p_action, p.value AS p_value, p.status AS p_status, p.object_id AS p_object_id
          FROM ads_rule_executions e LEFT JOIN ads_proposals p ON p.id = e.proposal_id
         WHERE e.brand_user_id = ? AND e.engine = 'ads' AND e.id = ANY(?::bigint[]) AND e.result = 'pending_approval'`
     )
@@ -875,10 +993,10 @@ async function pending(bid: number, ids: number[]): Promise<PendRow[]> {
 }
 function targetOf(e: PendRow): { t: Target; call: Call } {
   const v = obj<any>(e.p_value) ?? {};
-  const level = (["campaign", "adgroup", "ad"].includes(v.level) ? v.level : "campaign") as TtScope;
+  const level = (["campaign", "adgroup", "ad"].includes(v.level) ? v.level : "campaign") as Target["level"];
   const ctype: AdsCtype = v.ctype === "MANUAL" ? "MANUAL" : "SMART";
   const { level: _l, ctype: _c, ...value } = v;
-  return { t: { adv: e.advertiser_id, id: e.object_id, level, ctype }, call: { action: e.p_action as CallAction, value } };
+  return { t: { adv: e.advertiser_id, id: e.p_object_id || e.object_id, level, ctype }, call: { action: e.p_action as CallAction, value } };
 }
 
 export type TtApprovalPreview = {

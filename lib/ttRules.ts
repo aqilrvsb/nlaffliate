@@ -6,6 +6,7 @@
  *        → branches[] in order; an object belongs to the FIRST branch whose conditions match.
  * Standard Ads engine (spec §2.2): scopes Campaign / Ad Group / Ad, the TikTok report metric groups, toggle /
  * budget / bid / "close other ads on first sale" / notify actions, the 6 templates of §2.4.
+ * Bahan Kreatif (WP-10): creatives inside Upgraded Smart+ ads — creative report metrics, turn off / on, notify.
  *
  * Metric names are TikTok's BASIC auction report names, checked against TikTok on 17 Dec 2026 (admin probe
  * set=metrics: 78 accepted at campaign, ad group and ad level). Metrics TikTok refused, or that this report does not
@@ -21,8 +22,11 @@ import {
 export { COMPARES, ID_OPS, NUM_OPS, OP_SYM, RuleError, STR_OPS, TIMEZONES };
 export type { CompareKey, DayRange, MatchMode, Op, TriggerMode };
 
-export type TtScope = "campaign" | "adgroup" | "ad";
-export const TT_SCOPES: TtScope[] = ["campaign", "adgroup", "ad"];
+/** "material" = a creative inside an Upgraded Smart+ ad (Bahan Kreatif; Smart+ only). */
+export type TtScope = "campaign" | "adgroup" | "ad" | "material";
+export const TT_SCOPES: TtScope[] = ["campaign", "adgroup", "ad", "material"];
+/** The three auction levels every metric / action defaults to (Bahan Kreatif has its own list below). */
+const STD: TtScope[] = ["campaign", "adgroup", "ad"];
 export type TtStatus = "delivering" | "paused" | "not_delivering";
 export type TtWindow = "today" | "yesterday" | "last_2day" | "last_3day" | "last_7day" | "last_14day" | "lifetime" | "custom";
 
@@ -62,13 +66,13 @@ export type TtRuleInput = {
 
 /* ── Scenarios / scopes ─────────────────────────────────────────── */
 
-export const TT_SCENARIOS: { scope: TtScope | "material"; label: string; text: string; soon?: boolean }[] = [
+export const TT_SCENARIOS: { scope: TtScope; label: string; text: string; soon?: boolean }[] = [
   { scope: "campaign", label: "Kempen", text: "Ubah bajet, jeda atau hidupkan kempen ikut prestasi." },
   { scope: "adgroup", label: "Ad Group", text: "Henti rugi, kawal CPA dan besarkan ad group yang menang." },
   { scope: "ad", label: "Iklan / Kreatif", text: "Jeda kreatif yang lemah atau tutup iklan lain selepas jualan pertama." },
-  { scope: "material", label: "Bahan Kreatif", text: "Bahan kreatif Smart+ yang dinaik taraf.", soon: true },
+  { scope: "material", label: "Bahan Kreatif", text: "Matikan atau hidupkan semula video / karusel dalam iklan Smart+ ikut prestasi setiap satu." },
 ];
-export const TT_SCOPE_LABEL: Record<TtScope, string> = { campaign: "Kempen", adgroup: "Ad Group", ad: "Iklan" };
+export const TT_SCOPE_LABEL: Record<TtScope, string> = { campaign: "Kempen", adgroup: "Ad Group", ad: "Iklan", material: "Bahan Kreatif" };
 export const TT_STATUSES: { key: TtStatus; label: string }[] = [
   { key: "delivering", label: "Sedang dihantar" },
   { key: "paused", label: "Dijeda" },
@@ -249,18 +253,32 @@ export const TT_METRICS: TtMetric[] = [
   { key: "campaign_id", label: "ID kempen", kind: "id", group: "id", windowed: false },
   { key: "adgroup_id", label: "ID ad group", kind: "id", group: "id", scopes: GA, windowed: false },
   { key: "ad_id", label: "ID iklan", kind: "id", group: "id", scopes: ["ad"], windowed: false },
+  { key: "material_name", label: "Nama bahan kreatif", kind: "name", group: "name", scopes: ["material"], windowed: false, tip: "Nama fail video / bahan seperti dalam iklan Smart+." },
+  { key: "material_id", label: "ID bahan kreatif", kind: "id", group: "id", scopes: ["material"], windowed: false, tip: "ID bahan dalam iklan (ad material ID) seperti di Kreatif iklan Smart+." },
   { key: "after_time_hour", label: "Jam sejak dilancarkan", kind: "hours", group: "age", windowed: false, tip: "Jumlah jam sejak iklan dicipta (create_time di TikTok)." },
 ];
 export const TT_METRIC = Object.fromEntries(TT_METRICS.map((x) => [x.key, x])) as Record<string, TtMetric>;
-export const ttMetricsFor = (scope: TtScope) => TT_METRICS.filter((x) => !x.scopes || x.scopes.includes(scope));
+/**
+ * Bahan Kreatif reads TikTok's Smart+ creative report (/smart_plus/material_report/overview/). Metric names it accepted
+ * on 19 Dec 2026 (admin probe level=material); "Kadar penukaran" is computed (penukaran ÷ klik), the report refuses it.
+ */
+export const MATERIAL_METRICS = new Set([
+  "spend", "impressions", "clicks", "ctr", "cpc", "cpm", "conversion", "cpa", "cost_per_conversion", "conversion_rate",
+  "complete_payment", "complete_payment_roas", "onsite_shopping", "onsite_shopping_roas", "total_onsite_shopping_value",
+  "video_play_actions", "video_watched_2s", "video_watched_6s", "video_views_p100",
+  "campaign_name", "adgroup_name", "ad_name", "material_name", "campaign_id", "adgroup_id", "ad_id", "material_id",
+]);
+export const ttMetricsFor = (scope: TtScope) =>
+  scope === "material" ? TT_METRICS.filter((x) => MATERIAL_METRICS.has(x.key)) : TT_METRICS.filter((x) => (x.scopes ?? STD).includes(scope));
 
 /* ── Actions ────────────────────────────────────────────────────── */
 
 export type TtActionDef = { code: string; label: string; group: string; scopes: TtScope[]; param?: "amount" | "percent" | "value" };
 const ALL: TtScope[] = ["campaign", "adgroup", "ad"];
+const ALL_M: TtScope[] = [...ALL, "material"];
 export const TT_ACTIONS: TtActionDef[] = [
-  { code: "ENABLE", label: "Hidupkan", group: "Togol", scopes: ALL },
-  { code: "DISABLE", label: "Jeda", group: "Togol", scopes: ALL },
+  { code: "ENABLE", label: "Hidupkan", group: "Togol", scopes: ALL_M },
+  { code: "DISABLE", label: "Jeda", group: "Togol", scopes: ALL_M },
   { code: "DELETE", label: "Padam", group: "Togol", scopes: ALL },
   { code: "budget:inc:$", label: "Bajet + jumlah tetap", group: "Bajet", scopes: CG, param: "amount" },
   { code: "budget:inc:%", label: "Bajet + peratus", group: "Bajet", scopes: CG, param: "percent" },
@@ -273,7 +291,7 @@ export const TT_ACTIONS: TtActionDef[] = [
   { code: "bid:dec:%", label: "Bida − peratus", group: "Bida (ikut acara bil)", scopes: ["adgroup"], param: "percent" },
   { code: "bid:new:", label: "Tetapkan bida", group: "Bida (ikut acara bil)", scopes: ["adgroup"], param: "value" },
   { code: "custom_close_other_ads", label: "Tutup iklan lain pada jualan pertama", group: "Khas", scopes: ["ad"] },
-  { code: "notify:webhook", label: "Hantar notifikasi kumpulan", group: "Notifikasi", scopes: ALL },
+  { code: "notify:webhook", label: "Hantar notifikasi kumpulan", group: "Notifikasi", scopes: ALL_M },
 ];
 export const TT_ACTION = Object.fromEntries(TT_ACTIONS.map((a) => [a.code, a])) as Record<string, TtActionDef>;
 export const ttActionsFor = (scope: TtScope) => TT_ACTIONS.filter((a) => a.scopes.includes(scope));
@@ -565,12 +583,23 @@ export const TT_TEMPLATES: TtTemplate[] = [
     rule: { scope: "ad", trigger_mode: "stop_once_daily", check_interval_min: 60, status_filter: DND,
       branches: [one(AND(c("impressions", "greater", 1000), c("ctr", "less", 0.5)), [{ code: "DISABLE" }])] },
   },
+  {
+    key: "material_spend_no_conversion", label: "Matikan bahan kreatif belanja tinggi tanpa penukaran", scope: "material",
+    rule: { scope: "material", trigger_mode: "stop_once_daily", check_interval_min: 60, status_filter: ["delivering"],
+      branches: [one(AND(c("spend", "greater", 30, "last_7day"), c("conversion", "equal", 0, "last_7day")), [{ code: "DISABLE" }])] },
+  },
+  {
+    key: "material_low_ctr", label: "Matikan bahan kreatif CTR rendah", scope: "material",
+    rule: { scope: "material", trigger_mode: "stop_once_daily", check_interval_min: 60, status_filter: ["delivering"],
+      branches: [one(AND(c("impressions", "greater", 3000), c("ctr", "less", 0.5)), [{ code: "DISABLE" }])] },
+  },
 ];
 
 export function blankTtRule(scope: TtScope): TtRuleInput {
   return {
     name: "", scope, trigger_mode: "repeat", check_interval_min: 30, effective_start: null, effective_end: null,
-    timezone: "Asia/Kuala_Lumpur", status_filter: [], targets: { advertiser_ids: [] },
+    // Bahan Kreatif starts on "only creatives that are on" (AdRate default).
+    timezone: "Asia/Kuala_Lumpur", status_filter: scope === "material" ? ["delivering"] : [], targets: { advertiser_ids: [] },
     branches: [one(AND(c("spend", "greater", 0, "today")), [{ code: "DISABLE" }])], template: null,
   };
 }

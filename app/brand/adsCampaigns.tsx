@@ -10,8 +10,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowUp, Check, ChevronDown, ExternalLink, Info, Layers, Loader2, Lock, Pause, Pencil, Play, RefreshCw, Search,
-  Plus, SlidersHorizontal, X,
+  ArrowDown, ArrowUp, Check, ChevronDown, Copy, ExternalLink, Info, Layers, Loader2, Lock, Pause, Pencil, Play, RefreshCw, Search,
+  Plus, SlidersHorizontal, Tag, X,
 } from "lucide-react";
 import { fmtRM } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
@@ -25,6 +25,10 @@ import { TtamLink } from "./smartCreatives";
 import { ProposalsPanel, useAdsRole } from "./adsAccessUi";
 import { JobDrawer, acctLabel } from "./iklan";
 import { TtamCreateDialog } from "./adsTtamCreateUi";
+import { LabelQuickPick, useAdsLabels, type AdsLabelLite } from "./adsLabelPick";
+import { BindDialog } from "./adsLabels";
+import { COPY_PREFILL_KEY } from "./adsCopy";
+import { toast } from "@/lib/swal";
 
 type ScopeResp = {
   bid: number;
@@ -36,6 +40,8 @@ type SortKey = "name" | "budget" | "created";
 type BulkKind = "enable" | "pause" | "budget";
 
 const MAX_ACC = 10;
+/** Salin Pantas copies up to 20 campaigns of one account at once (COPY_LIMITS.campaigns in lib/adsCopy.ts). */
+const COPY_MAX = 20;
 const keyOf = (c: { advertiser_id: string; campaign_id: string }) => `${c.advertiser_id}:${c.campaign_id}`;
 const scopeKey = (bid: number) => `nl.iklan.scope.${bid}`;
 const isDemoAdv = (adv: string) => adv.startsWith("DEMO-");
@@ -58,8 +64,8 @@ function TypeChip({ c }: { c: AdsCampaign }) {
 
 /* ── Ad Account multi-select (search, checkboxes, All (n), max 10) ── */
 
-function AccountMulti({ accounts, sel, onChange }: {
-  accounts: ScopeResp["accounts"]; sel: string[]; onChange: (s: string[]) => void;
+function AccountMulti({ accounts, sel, onChange, labels }: {
+  accounts: ScopeResp["accounts"]; sel: string[]; onChange: (s: string[]) => void; labels: AdsLabelLite[];
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -91,6 +97,7 @@ function AccountMulti({ accounts, sel, onChange }: {
         <div className="absolute left-0 top-full z-30 mt-1 w-full min-w-[18rem] max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white p-2 shadow-lg">
           <input className="input mb-2 w-full !py-1.5 text-sm" placeholder={t("Cari nama atau ID akaun")} value={q}
             onChange={(e) => setQ(e.target.value)} aria-label={t("Cari nama atau ID akaun")} autoFocus />
+          <LabelQuickPick className="mb-2 border-b border-line px-1 pb-2" labels={labels} available={accounts.map((a) => a.id)} sel={sel} max={MAX_ACC} onChange={onChange} />
           <label className="flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border-b border-line px-2 py-1.5 text-sm font-semibold">
             <input type="checkbox" className="h-4 w-4 accent-primary" checked={allOn}
               onChange={() => onChange(allOn ? sel.filter((s) => !list.some((a) => a.id === s)) : list.slice(0, MAX_ACC).map((a) => a.id))} />
@@ -236,6 +243,9 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   const [job, setJob] = useState<number | null>(null);
   const [histKey, setHistKey] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [binding, setBinding] = useState(false);
+  const labelsRes = useAdsLabels();
+  const labels = labelsRes.data?.labels ?? [];
 
   // Prefill: the only authorization; the accounts remembered for this brand (still picked in Sambungan).
   useEffect(() => {
@@ -313,6 +323,26 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   };
   const act = (c: AdsCampaign, x: Pick<Target, "action"> & Partial<Target>) =>
     setModal({ adv: c.advertiser_id, level: "campaign", id: c.campaign_id, name: c.name, currency: c.currency, ctype: c.ctype, ...x });
+  const labelsOf = (adv: string) => labels.filter((l) => l.advertiser_ids.includes(adv));
+  const pickedAdvs = [...new Set(picked.map((c) => c.advertiser_id))];
+  /** Salin: open Salin Iklan with this account and these campaigns ticked (one source account, up to COPY_MAX). */
+  const copyFrom = (cs: AdsCampaign[]) => {
+    const advs = [...new Set(cs.map((c) => c.advertiser_id))];
+    if (advs.length !== 1) {
+      toast(t("Salin Iklan menyalin dari satu akaun iklan sekali gus — pilih kempen dari satu akaun sahaja."), "error");
+      return;
+    }
+    if (cs.length > COPY_MAX) {
+      toast(t("Maksimum {n} kempen setiap salinan — kurangkan pilihan.", { n: COPY_MAX }), "error");
+      return;
+    }
+    try { sessionStorage.setItem(COPY_PREFILL_KEY, JSON.stringify({ adv: advs[0], ids: cs.map((c) => c.campaign_id) })); } catch { /* private mode */ }
+    goTab("ads-copy");
+  };
+  const bindLabels = () => {
+    if (!labels.length) { toast(t("Belum ada label — cipta label di Iklan TTAM → Label dahulu."), "error"); return; }
+    setBinding(true);
+  };
 
   return (
     <div className="space-y-4">
@@ -335,7 +365,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                 </option>
               ))}
             </select>
-            <AccountMulti accounts={scope.accounts} sel={advSel} onChange={setAdvSel} />
+            <AccountMulti accounts={scope.accounts} sel={advSel} onChange={setAdvSel} labels={labels} />
             <button type="button" className="btn-ghost min-h-[40px]" disabled={!searched || loading}
               onClick={() => { setFresh(true); refresh(); }}>
               <RefreshCw className={`h-4 w-4 ${loading && searched ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
@@ -422,6 +452,14 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
               <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={lockTip} onClick={() => setBulk("enable")}><Play className="h-3.5 w-3.5" aria-hidden="true" />{t("Hidupkan")}</button>
               <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={lockTip} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Jeda")}</button>
               <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={lockTip} onClick={() => setBulk("budget")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}</button>
+              <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => copyFrom(picked)}
+                title={pickedAdvs.length > 1 ? t("Pilih kempen dari satu akaun sahaja untuk disalin") : t("Buka Salin Iklan dengan kempen ini")}>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin")}
+              </button>
+              <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={bindLabels}
+                title={t("Ikat label pada {n} akaun iklan kempen dipilih", { n: pickedAdvs.length })}>
+                <Tag className="h-3.5 w-3.5" aria-hidden="true" />{t("Ikat Label")}
+              </button>
               <button type="button" className="btn-ghost ml-auto !px-3 !py-1.5 text-xs" onClick={() => setSel(new Set())}><X className="h-3.5 w-3.5" aria-hidden="true" />{t("Kosongkan pilihan")}</button>
             </div>
           )}
@@ -474,6 +512,13 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                         <td className="max-w-[14rem] px-3 py-3 text-xs">
                           <span className="pv block break-words text-ink">{a?.advertiser_name ?? c.advertiser_id}</span>
                           <span className="block font-mono text-muted-fg">{c.advertiser_id}</span>
+                          {labelsOf(c.advertiser_id).length > 0 && (
+                            <span className="mt-1 flex flex-wrap gap-1">
+                              {labelsOf(c.advertiser_id).map((l) => (
+                                <span key={l.id} className="chip bg-violet-50 text-violet-900"><Tag className="h-3 w-3" aria-hidden="true" />{l.name}</span>
+                              ))}
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-3"><TypeChip c={c} /></td>
                         <td className="px-3 py-3" title={lockTip}>
@@ -496,6 +541,11 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                               onClick={() => act(c, { action: "rename", current: { name: c.name } })}>
                               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
                             </button>
+                            {brandOnly && (
+                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => copyFrom([c])} title={t("Buka Salin Iklan dengan kempen ini")}>
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin")}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -534,6 +584,10 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
           onJob={(id) => { setCreating(false); setJob(id); }} />
       )}
       {job != null && <JobDrawer id={job} autoRun onClose={() => { setJob(null); refresh(); }} onOpen={setJob} />}
+      {binding && (
+        <BindDialog labels={labels} advs={pickedAdvs} onClose={() => setBinding(false)}
+          onDone={() => { setBinding(false); labelsRes.reload(); }} />
+      )}
     </div>
   );
 }

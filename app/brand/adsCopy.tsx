@@ -18,8 +18,12 @@ import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAcces
 import { JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
 import { Card, Field } from "./adsCreatePage";
 import { ReqGroup, Stepper, type Req } from "./adsBatchCreate";
+import { LabelQuickPick, useAdsLabels } from "./adsLabelPick";
+import { toast } from "@/lib/swal";
 
 const API = "/api/brand/ads/copy";
+/** Set by Iklan TTAM → Kempen ("Salin"): { adv, ids } — the source account and the campaigns to tick. */
+export const COPY_PREFILL_KEY = "nl.iklan.copyfrom";
 type Mode = "quick" | "custom" | "adgroup";
 type Ctype = "MANUAL" | "SMART";
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
@@ -116,6 +120,8 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const [done, setDone] = useState<Done | null>(null);
   const [jobOpen, setJobOpen] = useState<number | null>(null);
   const [idMap, setIdMap] = useState<IdMap>({});
+  const [pre, setPre] = useState<{ adv: string; ids: string[] } | null>(null);
+  const labelsRes = useAdsLabels();
 
   const data = scope.data;
   const srcAcc = data?.accounts.find((a) => a.id === src);
@@ -126,15 +132,37 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const groupRes = useJson<{ adgroups: Group[] }>(mode === "adgroup" && one && src
     ? `${API}?part=adgroups&advertiser_id=${encodeURIComponent(src)}&campaign_id=${encodeURIComponent(one.campaign_id)}&ctype=${one.ctype}&n=${n}` : null);
 
-  // Prefill: the only authorization; the remembered (or only) ad account.
+  // Prefill: the only authorization; the account and campaigns sent from Kempen ("Salin"), else the remembered
+  // (or only) ad account.
   useEffect(() => {
     if (!data) return;
     if (data.auths.length === 1) setAuth(data.auths[0].id);
+    let from: { adv?: unknown; ids?: unknown } | null = null;
+    try { from = JSON.parse(sessionStorage.getItem(COPY_PREFILL_KEY) || "null"); sessionStorage.removeItem(COPY_PREFILL_KEY); } catch { /* private mode */ }
+    const fromAdv = typeof from?.adv === "string" ? from.adv : "";
+    if (fromAdv && Array.isArray(from?.ids) && data.accounts.some((x) => x.id === fromAdv)) {
+      setMode("quick");
+      setSrc(fromAdv);
+      setPre({ adv: fromAdv, ids: from!.ids.map(String) as string[] });
+      return;
+    }
     let saved: { adv?: string } = {};
     try { saved = JSON.parse(localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {}; } catch { /* private mode */ }
     const a = data.accounts.find((x) => x.id === saved.adv) ?? (data.accounts.length === 1 ? data.accounts[0] : undefined);
     if (a) setSrc(a.id);
   }, [data]);
+
+  // Campaigns sent from Kempen: tick them once this account's list has loaded (ones it can't copy stay unticked).
+  useEffect(() => {
+    if (!pre || pre.adv !== src || !camps.data) return;
+    const have = new Set(camps.data.campaigns.map((c) => c.campaign_id));
+    const ids = pre.ids.filter((id) => have.has(id)).slice(0, L.campaigns);
+    setPicked(ids);
+    setPre(null);
+    if (ids.length < pre.ids.length) {
+      toast(t("{n} daripada {m} kempen dipilih tidak boleh disalin di sini dan tidak ditanda.", { n: pre.ids.length - ids.length, m: pre.ids.length }), "error");
+    }
+  }, [pre, src, camps.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A new source account: start the picks over (the source itself is the first target).
   useEffect(() => {
@@ -492,7 +520,10 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
           <Field label={t("Akaun Iklan Sumber")} req>
             <select className="input" value={src} onChange={(e) => {
               setSrc(e.target.value);
-              try { localStorage.setItem(`nl.iklan.scope.${data.bid}`, JSON.stringify({ adv: e.target.value })); } catch { /* private mode */ }
+              try {
+                const prev = JSON.parse(localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {};
+                localStorage.setItem(`nl.iklan.scope.${data.bid}`, JSON.stringify({ ...prev, adv: e.target.value }));
+              } catch { /* private mode */ }
             }}>
               {!src && <option value="">{t("Pilih akaun iklan")}</option>}
               {data.accounts.map((a) => <option key={a.id} value={a.id}>{acctLabel(a)}</option>)}
@@ -592,6 +623,8 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
           right={mode === "quick" ? (
             <span className="flex items-center gap-2 text-xs text-muted-fg">{t("Salinan setiap kempen")}<Stepper value={copies} onChange={setCopies} min={1} max={L.copies} /></span>
           ) : undefined}>
+          <LabelQuickPick labels={labelsRes.data?.labels ?? []} available={sameCur.map((a) => a.id)} sel={targets} max={L.targets}
+            onChange={(next) => { setTargets(next); setCopiesBy((c) => Object.fromEntries(next.map((a) => [a, c[a] ?? 1]))); }} />
           <ul className="divide-y divide-line rounded-xl border border-line">
             {sameCur.map((a) => {
               const on = targets.includes(a.id);

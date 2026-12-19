@@ -325,8 +325,8 @@ function AccountsDialog({ label, accounts, onClose, onDone }: { label: Label; ac
   );
 }
 
-/** Ikat Label: add one or more labels to the selected accounts (existing labels stay). */
-function BindDialog({ labels, advs, onClose, onDone }: { labels: Label[]; advs: string[]; onClose: () => void; onDone: () => void }) {
+/** Ikat Label: add one or more labels to the selected accounts (existing labels stay). Also opened from Kempen. */
+export function BindDialog({ labels, advs, onClose, onDone }: { labels: { id: number; name: string }[]; advs: string[]; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const tx = useText();
   const [sel, setSel] = useState<Set<number>>(new Set());

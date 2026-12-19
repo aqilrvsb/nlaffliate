@@ -221,6 +221,51 @@ export async function GET(req: Request) {
     return NextResponse.json({ advertiser_id: adv, campaigns: cids.length, kind, first, ms1, second, ms2, stamps, rows });
   }
 
+  // ?set=gmvm&level=campaign|creative&m=a,b: are these /gmv_max/report/get/ metrics accepted with the sync's own
+  // dimensions (campaign_id × day, or campaign × SPU × post × day) for the account's top Product campaign, last 3 days?
+  // Per metric: ok / TikTok message, and how many rows carry a non-null value. Never the values. READ only.
+  if (url.searchParams.get("set") === "gmvm") {
+    if (!store) return NextResponse.json({ error: "No shop-matched ad account." }, { status: 404 });
+    const ms = [...new Set((url.searchParams.get("m") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9_]{2,60}$/.test(x)))].slice(0, 30);
+    const creative = url.searchParams.get("level") === "creative";
+    const to = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const from = new Date(Date.now() + 8 * 3_600_000 - 3 * 86_400_000).toISOString().slice(0, 10);
+    const pc = await db
+      .prepare(
+        `SELECT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo AND promotion_type = 'PRODUCT'
+           AND stat_date >= ?::date GROUP BY campaign_id ORDER BY SUM(cost) DESC NULLS LAST LIMIT 1`
+      )
+      .get<{ campaign_id: string }>(bid, adv, from);
+    if (!pc) return NextResponse.json({ error: "No recent Product campaign." }, { status: 404 });
+    const spus = creative ? (await db
+      .prepare(`SELECT item_group_id FROM tiktok_gmv_creative_daily WHERE brand_user_id = ? AND campaign_id = ? AND NOT demo AND stat_date >= ?::date
+                  GROUP BY 1 ORDER BY SUM(cost) DESC NULLS LAST LIMIT 5`)
+      .all<{ item_group_id: string }>(bid, pc.campaign_id, from)).map((r) => r.item_group_id) : [];
+    const q = creative
+      ? { dimensions: ["campaign_id", "item_group_id", "item_id", "stat_time_day"], filtering: { campaign_ids: [pc.campaign_id], item_group_ids: spus } }
+      : { dimensions: ["campaign_id", "stat_time_day"], filtering: { campaign_ids: [pc.campaign_id], gmv_max_promotion_types: ["PRODUCT"] } };
+    const tryM = async (list: string[]) => {
+      try {
+        const r = await ttFetchMeta("/gmv_max/report/get/", {
+          token, bigIntSafe: true, timeoutMs: 20_000,
+          query: { advertiser_id: adv, store_ids: [store], start_date: from, end_date: to, metrics: ["cost", ...list], page: 1, page_size: 200, ...q },
+        });
+        const rows: any[] = Array.isArray(r.data?.list) ? r.data.list : [];
+        return { rows: rows.length, present: Object.fromEntries(list.map((m) => [m, rows.filter((x) => x?.metrics?.[m] != null && x.metrics[m] !== "" && x.metrics[m] !== "-").length])) };
+      } catch (e: any) {
+        return { error: String(e?.message || e).slice(0, 200), code: e instanceof TikTokError ? e.code : null };
+      }
+    };
+    const res = await withTtContext(bid, "ui", 55_000, async () => {
+      const all = await tryM(ms);
+      if (!("error" in all)) return { all };
+      const one: Record<string, unknown> = {};
+      for (const m of ms) one[m] = await tryM([m]);
+      return { all, one };
+    });
+    return NextResponse.json({ advertiser_id: adv, level: creative ? "creative" : "campaign", spus: spus.length, from, to, ...res });
+  }
+
   if (url.searchParams.get("set") === "gmvhour") {
     if (!store) return NextResponse.json({ error: "No shop-matched ad account." }, { status: 404 });
     const dayQ = url.searchParams.get("day") ?? "";

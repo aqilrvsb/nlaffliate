@@ -14,6 +14,7 @@ import {
   loadManualDetail, manualState, parseManualAd, parseManualAdgroup, planManualAction, verifyManual, type ManualAction, type ManualLevel,
 } from "@/lib/adsManual";
 import { notify, postWebhook, rulesMode, type RunResult } from "@/lib/adsRuleEngine";
+import { resolveTtTargets } from "@/lib/adsLabels";
 import {
   COMPARES, TT_METRIC, TT_SCOPE_LABEL, isTtGroup, ttCondText, ttCondsOf, ttRange, ttRuleSummary,
   type DayRange, type TtAction, type TtBranch, type TtCond, type TtGroup, type TtRuleInput, type TtScope, type TtStatus,
@@ -51,7 +52,10 @@ export function toTtRule(r: any): TtRuleRow {
   const t = obj<any>(r.targets) ?? {};
   return {
     ...r, id: Number(r.id), brand_user_id: Number(r.brand_user_id), created_by: r.created_by == null ? null : Number(r.created_by),
-    targets: { advertiser_ids: Array.isArray(t.advertiser_ids) ? t.advertiser_ids.map(String) : [] },
+    targets: {
+      advertiser_ids: Array.isArray(t.advertiser_ids) ? t.advertiser_ids.map(String) : [],
+      label_ids: Array.isArray(t.label_ids) ? t.label_ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0) : [],
+    },
     branches: obj(r.branches) ?? [], status_filter: obj(r.status_filter) ?? [],
     check_interval_min: Number(r.check_interval_min), priority: Number(r.priority ?? 0),
   };
@@ -98,7 +102,11 @@ const pos = (v: unknown) => { const n = nOrNull(v); return n != null && n > 0 ? 
 const chunk100 = (xs: string[]) => xs.slice(0, 100);
 
 async function loadObjects(r: TtRuleRow, ctx: TtCtx): Promise<{ objects: TtObj[]; error: string | null }> {
-  const pay = await loadAdsCampaigns(r.brand_user_id, r.targets.advertiser_ids);
+  // Direct accounts + the accounts bound to its labels right now. Never call the loader with an empty list
+  // (that would read every account of the brand).
+  const { ids } = await resolveTtTargets(r.brand_user_id, r.targets);
+  if (!ids.length) return { objects: [], error: "Label sasaran belum ada akaun iklan — ikat akaun iklan pada label di tab Label." };
+  const pay = await loadAdsCampaigns(r.brand_user_id, ids);
   ctx.demo = pay.demo;
   if (!pay.accounts.length) return { objects: [], error: "Tiada akaun iklan sasaran yang masih disambung." };
   if (!pay.demo && !pay.scope.ok) return { objects: [], error: pay.scope.message ?? "Token TikTok ini belum ada kebenaran iklan — sila sambung semula akaun iklan TikTok." };
@@ -426,7 +434,7 @@ async function prepare(r: TtRuleRow): Promise<Prepared | { error: string }> {
     bid: r.brand_user_id, demo: false, tz, today: localParts(new Date(), tz).day, token: null, scope: r.scope,
     metrics: neededMetrics(r), campaignsByAdv: new Map(), reports: new Map(), objects: [],
   };
-  if (!r.targets.advertiser_ids.length) return { error: "Pilih sekurang-kurangnya satu akaun iklan sasaran." };
+  if (!r.targets.advertiser_ids.length && !r.targets.label_ids?.length) return { error: "Pilih sekurang-kurangnya satu akaun iklan sasaran." };
   const lo = await loadObjects(r, ctx);
   if (!lo.objects.length && lo.error) return { error: lo.error };
   const filt = new Set(r.status_filter);

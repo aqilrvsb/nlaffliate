@@ -42,6 +42,7 @@ import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
 import { AdsLogTab } from "./adsLog";
 import { AdsRulesTab } from "./ttRules";
 import { AdsTemplatesTab } from "./adsTemplates";
+import { AdsLabelsTab } from "./adsLabels";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { GmvRulesTab, NotifBell } from "./gmvRules";
@@ -201,6 +202,7 @@ const PAGE_DESC: Record<string, string> = {
   "gmv-reports": "Laporan harian ikut kedai, tapis berbilang kedai dan terokai kempen",
   "run-smart": "Senarai kempen merentas akaun iklan dengan kawalan status dan bajet secara pukal",
   "ads-templates": "Simpan konfigurasi sebagai templat semasa cipta iklan untuk guna semula dengan cepat",
+  "ads-labels": "Kumpul akaun iklan dengan label; Peraturan Auto boleh menyasarkan label",
   "asset-videos": "Urus aset video pasukan, muat naik dan guna semasa cipta iklan",
   "asset-copy": "Salin identiti tersuai dan video antara akaun iklan",
   "asset-binding": "Tetapkan akaun iklan kepada pengguna dalam Business Center",
@@ -556,6 +558,7 @@ export default function BrandShell({
           {active.key === "ads-batch" && <AdsCreateTab key="ads-batch" goTab={goTab} batch />}
           {active.key === "ads-rules" && <AdsRulesTab goTab={goTab} />}
           {active.key === "ads-templates" && <AdsTemplatesTab goTab={goTab} />}
+          {active.key === "ads-labels" && <AdsLabelsTab goTab={goTab} />}
           {active.key === "ads-log" && <AdsLogTab goTab={goTab} />}
           {active.key === "ads-copy" && <AdsCopyTab goTab={goTab} />}
           {active.key === "asset-videos" && <AssetVideosTab goTab={goTab} />}

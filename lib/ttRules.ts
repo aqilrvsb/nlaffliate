@@ -41,7 +41,10 @@ export const isTtGroup = (x: TtCond | TtGroup): x is TtGroup => !!x && Array.isA
 export type TtAction = { code: string; value?: number | null };
 export type TtTopN = { count: number; metric: string; window: TtWindow; custom?: DayRange | null; order: "desc" | "asc" };
 export type TtBranch = { conditions: TtGroup; actions: TtAction[]; match: MatchMode; top_n?: TtTopN | null };
-export type TtTargets = { advertiser_ids: string[] };
+/** Accounts picked directly and/or through labels (Label tab); labels are resolved to accounts at run time. */
+export type TtTargets = { advertiser_ids: string[]; label_ids?: number[] };
+export const ttHasTargets = (t?: { advertiser_ids?: string[]; label_ids?: number[] } | null): boolean =>
+  !!t && ((t.advertiser_ids?.length ?? 0) > 0 || (t.label_ids?.length ?? 0) > 0);
 
 export type TtRuleInput = {
   name: string;
@@ -393,6 +396,8 @@ export function cleanTtRule(raw: any): TtRuleInput {
   const advs = [...new Set((Array.isArray(raw?.targets?.advertiser_ids) ? raw.targets.advertiser_ids : []).map(String))] as string[];
   if (advs.some((a) => !ADV.test(a))) bad("Akaun iklan sasaran tidak sah.");
   if (advs.length > MAX_TT_ACCOUNTS) bad("Maksimum 10 akaun iklan bagi setiap peraturan.");
+  const labelIds = [...new Set<number>((Array.isArray(raw?.targets?.label_ids) ? raw.targets.label_ids : []).map(Number))]
+    .filter((n) => Number.isInteger(n) && n > 0).slice(0, 20);
 
   const rawBranches: any[] = Array.isArray(raw?.branches) ? raw.branches : [];
   if (!rawBranches.length) bad("Tambah sekurang-kurangnya satu cabang.");
@@ -422,7 +427,7 @@ export function cleanTtRule(raw: any): TtRuleInput {
   });
   return {
     name, scope, trigger_mode, check_interval_min, effective_start: es, effective_end: ee, timezone, status_filter,
-    targets: { advertiser_ids: advs }, branches, template: typeof raw?.template === "string" ? raw.template.slice(0, 60) : null,
+    targets: { advertiser_ids: advs, label_ids: labelIds }, branches, template: typeof raw?.template === "string" ? raw.template.slice(0, 60) : null,
   };
 }
 
@@ -491,7 +496,7 @@ export function ttStatusWarning(r: Pick<TtRuleInput, "status_filter" | "branches
 /* ── Score (rule-based, 0–100; AdRate's "AI Score" slot) ──────── */
 
 export function ttRuleScore(
-  r: Pick<TtRuleInput, "branches" | "trigger_mode" | "check_interval_min" | "status_filter"> & { targets?: { advertiser_ids?: string[] } | null }
+  r: Pick<TtRuleInput, "branches" | "trigger_mode" | "check_interval_min" | "status_filter"> & { targets?: { advertiser_ids?: string[]; label_ids?: number[] } | null }
 ): { score: number; reasons: string[] } {
   const reasons: string[] = [];
   let score = 100;
@@ -515,7 +520,7 @@ export function ttRuleScore(
   if (noCap) { score -= 20; reasons.push("Kenaikan tanpa syarat had (contoh: Jumlah bajet < X) — tiada siling."); }
   if (fast) { score -= 15; reasons.push("Nisbah hari ini disemak kurang dari setiap 30 minit — angka awal hari masih tidak stabil."); }
   if (del) { score -= 10; reasons.push("Padam tidak boleh dibuat asal — pertimbangkan Jeda dahulu."); }
-  if (r.targets && !r.targets.advertiser_ids?.length) { score -= 40; reasons.unshift("Tiada akaun iklan sasaran — peraturan ini tidak akan berjalan."); }
+  if (r.targets && !ttHasTargets(r.targets)) { score -= 40; reasons.unshift("Tiada akaun iklan sasaran — peraturan ini tidak akan berjalan."); }
   if (!reasons.length) reasons.push("Tetapan peraturan kemas.");
   return { score: Math.max(0, score), reasons };
 }

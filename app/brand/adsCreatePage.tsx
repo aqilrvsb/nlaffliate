@@ -838,7 +838,9 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   useEffect(() => {
     if (!useTpl || redo || !ctx || ctxRes.loading || !v || v.advertiser_id !== adv) return;
     loadTemplate(useTpl);
-    toast(t("Templat \"{n}\" diisi — semak setiap langkah sebelum cipta.", { n: useTpl.name }));
+    toast(useTpl.kind === "full"
+      ? t("Templat \"{n}\" diisi — pilih semula video, kemudian semak setiap langkah sebelum cipta.", { n: useTpl.name })
+      : t("Templat \"{n}\" diisi — semak setiap langkah sebelum cipta.", { n: useTpl.name }));
     setUseTpl(null);
   }, [useTpl, redo, ctx, ctxRes.loading, adv, v]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1015,7 +1017,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   }
   function loadTemplate(x: Tpl) {
     if (!ctx) return;
-    const p = x.payload ?? {};
+    const { _names: _n, ...p } = x.payload ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
     if (x.kind === "targeting") {
       const tg: Record<string, unknown> = {};
       for (const k of TARGETING_KEYS) if (k in p) tg[k] = p[k];
@@ -1028,15 +1030,20 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     setV(rebase(merged, adv, { ...ctx, rid: merged.rid }, t));
     setIssues([]); setPv(null); setStep(1);
   }
+  const tplNames = () => v ? {
+    locations: v.adgroup.locations.map((id) => regions?.rows.find((r) => r.id === id)?.name ?? "").filter(Boolean),
+    languages: v.adgroup.languages.map((c) => langs?.find((l) => l.code === c)?.name ?? "").filter(Boolean),
+  } : {};
   const targetingPayload = () => {
     const out: Record<string, unknown> = {};
     if (v) for (const k of TARGETING_KEYS) out[k] = v.adgroup[k];
+    out._names = tplNames();
     return out;
   };
   const fullPayload = () => {
     if (!v) return {};
     const { rid: _r, advertiser_id: _a, ...rest } = v; // eslint-disable-line @typescript-eslint/no-unused-vars
-    return rest;
+    return { ...rest, _names: tplNames() };
   };
 
   const changeAdType = (a: AdType) => {
@@ -1129,7 +1136,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       </div>
       {stepper}
       {ctx?.gate && <ModeBanner mode={ctx.gate.mode} demo={ctx.gate.demo} />}
-      {useTpl && (
+      {useTpl && data && !adv && (
         <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900" role="status">
           <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="flex-1">{t("Templat \"{n}\" akan diisi sebaik anda pilih akaun iklan.", { n: useTpl.name })}</span>

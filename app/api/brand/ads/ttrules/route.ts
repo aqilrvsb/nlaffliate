@@ -7,7 +7,8 @@ import { adsWriteModeFor, type Actor } from "@/lib/adsWrite";
 import { getConn, smartAccounts } from "@/lib/adsSmart";
 import { localParts } from "@/lib/roiProtection";
 import { rulesMode, webhookInfo } from "@/lib/adsRuleEngine";
-import { RuleError, cleanTtRule, ttImportCode, ttSmartGenerate, TT_LOG_ACTIONS, type TtRuleInput } from "@/lib/ttRules";
+import { RuleError, cleanTtRule, ttHasTargets, ttImportCode, ttSmartGenerate, TT_LOG_ACTIONS, type TtRuleInput } from "@/lib/ttRules";
+import { listLabels, ownLabelIds, resolveTtTargets } from "@/lib/adsLabels";
 import {
   TT_RULE_COLS, loadTtRule, toTtRule, ttApprove, ttDryRun, ttPreviewApprovals, ttReject, type TtRuleRow,
 } from "@/lib/ttRuleEngine";
@@ -47,8 +48,10 @@ async function accounts(bid: number) {
   return { demo: !!conn.demo, list: await smartAccounts(bid, !!conn.demo) };
 }
 
-/** Target accounts must be the brand's own. */
+/** Target accounts and labels must be the brand's own. */
 async function checkTargets(bid: number, r: TtRuleInput): Promise<string | null> {
+  const labels = r.targets.label_ids ?? [];
+  if (labels.length && (await ownLabelIds(bid, labels)).length !== labels.length) return "Label tidak dijumpai.";
   if (!r.targets.advertiser_ids.length) return null;
   const acc = await accounts(bid);
   if (!acc) return "Sambung akaun iklan TikTok dahulu di tab Sambungan.";
@@ -56,6 +59,7 @@ async function checkTargets(bid: number, r: TtRuleInput): Promise<string | null>
   if (r.targets.advertiser_ids.some((a) => !mine.has(a))) return "Akaun iklan ini bukan milik brand ini.";
   return null;
 }
+const labelsLite = async (bid: number) => (await listLabels(bid)).map((l) => ({ id: l.id, name: l.name, advertiser_ids: l.advertiser_ids }));
 
 async function insertRule(bid: number, r: TtRuleInput, me: { id: number; name: string }, note: string | null = null): Promise<number> {
   const row = await db
@@ -90,7 +94,7 @@ export async function GET(req: Request) {
 
   if (view === "targets") {
     const acc = await accounts(bid);
-    return ok({ demo: acc?.demo ?? false, accounts: acc?.list ?? [], connected: !!acc });
+    return ok({ demo: acc?.demo ?? false, accounts: acc?.list ?? [], connected: !!acc, labels: await labelsLite(bid) });
   }
 
   if (view === "execs") {
@@ -178,7 +182,7 @@ export async function GET(req: Request) {
   const acc = await accounts(bid);
   return ok({
     rules: rows.map((r) => ({ ...toTtRule(r), exec7: Number(r.exec7), pending: Number(r.pending) })),
-    accounts: acc?.list ?? [], demo: acc?.demo ?? false,
+    accounts: acc?.list ?? [], demo: acc?.demo ?? false, labels: await labelsLite(bid),
     mode: await rulesMode(bid), write_mode: adsWriteModeFor(bid), webhook: await webhookInfo(bid),
   });
 }
@@ -201,7 +205,7 @@ export async function POST(req: Request) {
       if (b?.id) {
         const cur = await loadTtRule(bid, Number(b.id));
         if (!cur) return fail("Peraturan tidak dijumpai.", 404);
-        const noTargets = !r.targets.advertiser_ids.length;
+        const noTargets = !ttHasTargets(r.targets);
         await db
           .prepare(
             `UPDATE ads_rules SET scope = ?, name = ?, trigger_mode = ?, check_interval_min = ?, effective_start = ?, effective_end = ?,
@@ -220,11 +224,13 @@ export async function POST(req: Request) {
       const r = await loadTtRule(bid, Number(b?.id));
       if (!r) return fail("Peraturan tidak dijumpai.", 404);
       const on = !!b?.enabled;
-      if (on && !r.targets.advertiser_ids.length)
+      if (on && !ttHasTargets(r.targets))
         return fail("Tiada akaun iklan sasaran — peraturan tidak akan berjalan. Edit peraturan dan pilih akaun iklan dahulu.");
       if (on) {
         const bad = await checkTargets(bid, r);
         if (bad) return fail(bad);
+        if (!(await resolveTtTargets(bid, r.targets)).ids.length)
+          return fail("Label sasaran belum ada akaun iklan — ikat akaun iklan pada label di tab Label.");
       }
       await db.prepare(`UPDATE ads_rules SET enabled = ?, next_run_at = CASE WHEN ? THEN now() ELSE NULL END, runner_until = NULL, updated_at = now() WHERE id = ? AND brand_user_id = ? AND engine = 'ads'`)
         .run(on, on, r.id, bid);

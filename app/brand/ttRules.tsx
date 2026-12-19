@@ -11,7 +11,7 @@ import { useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { useSearchParams } from "next/navigation";
 import {
   Plus, Upload, Sparkles, Pencil, CopyPlus, FlaskConical, Share2, Trash2, Loader2, X, ArrowLeft, ArrowUp, ArrowDown,
-  AlertTriangle, ShieldCheck, Bell, Check, Ban, Zap, Info, Inbox, Search, ChevronLeft, ChevronRight, Copy as CopyIcon, RefreshCw,
+  AlertTriangle, ShieldCheck, Bell, Check, Ban, Zap, Info, Inbox, Search, ChevronLeft, ChevronRight, Copy as CopyIcon, RefreshCw, Tag,
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import { DemoOn, Loading, ErrorBox, useJson, useEscClose } from "./kit";
@@ -23,7 +23,7 @@ import { confirmDialog, toast } from "@/lib/swal";
 import {
   COMPARES, ID_OPS, NUM_OPS, STR_OPS, TIMEZONES, TT_ACTION, TT_GROUPS, TT_LOG_ACTIONS, TT_METRIC, TT_SCENARIOS, TT_SCOPE_LABEL,
   TT_STATUSES, TT_TEMPLATES, TT_UNAVAILABLE_TIP, TT_WINDOWS, MAX_TT_ACCOUNTS,
-  blankTtRule, fromTtTemplate, isTtGroup, ttActionText, ttActionsFor, ttCondText, ttCondsOf, ttExportCode, ttMetricsFor, ttRuleScore,
+  blankTtRule, fromTtTemplate, isTtGroup, ttActionText, ttActionsFor, ttCondText, ttCondsOf, ttExportCode, ttHasTargets, ttMetricsFor, ttRuleScore,
   ttRuleSummary, ttStatusWarning,
   type TtAction, type TtBranch, type TtCond, type TtGroup, type TtMetric, type TtRuleInput, type TtScope, type TtStatus,
 } from "@/lib/ttRules";
@@ -44,7 +44,8 @@ type RuleRow = TtRuleInput & {
   id: number; enabled: boolean; created_name: string | null; created_at: string; last_triggered_at: string | null; note: string | null;
   exec7: number; pending: number;
 };
-type ListResp = { rules: RuleRow[]; accounts: Account[]; demo: boolean; mode: Mode; write_mode: WriteMode };
+type Label = { id: number; name: string; advertiser_ids: string[] };
+type ListResp = { rules: RuleRow[]; accounts: Account[]; labels?: Label[]; demo: boolean; mode: Mode; write_mode: WriteMode };
 type Snap = { metric: string; label: string; op: string; threshold: number | string; actual: number | string | null; a?: number | null; b?: number | null; ok: boolean; note?: string | null; cond?: TtCond };
 type DryRow = { id: string; name: string; level: TtScope; adv: string; campaign: string; status: TtStatus; branch: number | null; would: boolean; snaps: Snap[][]; note: string | null };
 type DryResp = { rows: DryRow[]; error: string | null; warning: string | null; demo: boolean; tz: string | null; today: string | null; total: number };
@@ -114,10 +115,11 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
     (!f.q || r.name.toLowerCase().includes(f.q.toLowerCase())));
   const pendingTotal = all.reduce((a, r) => a + r.pending, 0);
   const accName = new Map((data?.accounts ?? []).map((a) => [a.advertiser_id, a.advertiser_name]));
+  const labelName = new Map((data?.labels ?? []).map((l) => [l.id, l.name]));
   const sel = (data?.rules ?? []).filter((r) => picked.has(r.id));
 
   async function toggle(r: RuleRow, on: boolean) {
-    if (on && !r.targets?.advertiser_ids?.length) {
+    if (on && !ttHasTargets(r.targets)) {
       toast(t("Peraturan ini belum ada akaun iklan sasaran. Buka peraturan dan pilih akaun iklan dahulu."), "error");
       return;
     }
@@ -160,7 +162,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
       try {
         if (kind === "delete") { await post({ op: "delete", id: r.id }); setGone((g) => new Set(g).add(r.id)); }
         else if (r.enabled !== (kind === "on")) {
-          if (kind === "on" && !r.targets?.advertiser_ids?.length) { bad++; continue; }
+          if (kind === "on" && !ttHasTargets(r.targets)) { bad++; continue; }
           await post({ op: "toggle", id: r.id, enabled: kind === "on" });
         }
         okN++;
@@ -285,6 +287,8 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
               {rows.map((r) => {
                 const sc = ttRuleScore(r);
                 const advs = r.targets?.advertiser_ids ?? [];
+                const lbls = (r.targets?.label_ids ?? []).map((id) => labelName.get(id)).filter((n): n is string => !!n);
+                const noT = !advs.length && !lbls.length;
                 return (
                   <tr key={r.id} className="align-top">
                     <td className="px-3 py-3">
@@ -293,10 +297,10 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                     </td>
                     <td className="px-3 py-3">
                       {busy === r.id ? <Loader2 className="h-5 w-5 animate-spin text-muted-fg" aria-hidden="true" />
-                        : <span className={!advs.length && !r.enabled ? "inline-flex opacity-50" : "inline-flex"} title={!advs.length && !r.enabled ? t("Pilih akaun iklan dahulu") : undefined}>
+                        : <span className={noT && !r.enabled ? "inline-flex opacity-50" : "inline-flex"} title={noT && !r.enabled ? t("Pilih akaun iklan dahulu") : undefined}>
                             <Switch on={r.enabled} onChange={(v) => void toggle(r, v)} label={t("Hidupkan peraturan")} />
                           </span>}
-                      {!advs.length && !r.enabled && busy !== r.id && (
+                      {noT && !r.enabled && busy !== r.id && (
                         <button type="button" className="mt-1 block whitespace-nowrap text-[11px] font-semibold text-primary hover:underline" onClick={() => nav({ edit: String(r.id) })}>
                           {t("Pilih akaun")}
                         </button>
@@ -310,8 +314,16 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                     </td>
                     <td className="px-3 py-3">{t(TT_SCOPE_LABEL[r.scope])}</td>
                     <td className="max-w-[180px] px-3 py-3 text-xs">
-                      {!advs.length ? <span className="chip bg-red-100 text-red-800">{t("Tiada sasaran")}</span>
-                        : <span title={advs.map((a) => accName.get(a) ?? a).join("\n")}>{advs.length === 1 ? <span className="pv">{accName.get(advs[0]) ?? advs[0]}</span> : t("{n} akaun iklan", { n: advs.length })}</span>}
+                      {noT ? <span className="chip bg-red-100 text-red-800">{t("Tiada sasaran")}</span> : (
+                        <span className="flex flex-wrap items-center gap-1">
+                          {advs.length > 0 && (
+                            <span title={advs.map((a) => accName.get(a) ?? a).join("\n")}>{advs.length === 1 ? <span className="pv">{accName.get(advs[0]) ?? advs[0]}</span> : t("{n} akaun iklan", { n: advs.length })}</span>
+                          )}
+                          {lbls.map((n) => (
+                            <span key={n} className="chip inline-flex items-center gap-1 whitespace-nowrap bg-violet-100 text-violet-900"><Tag className="h-3 w-3" aria-hidden="true" />{n}</span>
+                          ))}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-xs">{intervalText(r.check_interval_min, t)}</td>
                     <td className="px-3 py-3">
@@ -402,15 +414,45 @@ function ExportDialog({ rule, onClose }: { rule: RuleRow; onClose: () => void })
 
 /* ── Accounts picker ────────────────────────────────────────────── */
 
-function AccountPicker({ value, onChange, accounts }: { value: string[]; onChange: (v: string[]) => void; accounts: Account[] | null }) {
+function AccountPicker({ value, onChange, accounts, labels, labelValue = [], onLabels }: {
+  value: string[]; onChange: (v: string[]) => void; accounts: Account[] | null;
+  labels?: Label[]; labelValue?: number[]; onLabels?: (v: number[]) => void;
+}) {
   const t = useT();
   const [q, setQ] = useState("");
   if (!accounts) return <Loading />;
   if (!accounts.length) return <p className="text-sm text-muted-fg">{t("Sambung akaun iklan TikTok dahulu di tab Sambungan.")}</p>;
   const list = accounts.filter((a) => !q || `${a.advertiser_name} ${a.advertiser_id}`.toLowerCase().includes(q.toLowerCase()));
   const pick = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id].slice(0, MAX_TT_ACCOUNTS));
+  // Accounts reached through the picked labels (read again when the rule runs).
+  const viaLabel = new Set((labels ?? []).filter((l) => labelValue.includes(l.id)).flatMap((l) => l.advertiser_ids));
+  const union = new Set([...value, ...viaLabel]);
   return (
     <div className="space-y-2">
+      {onLabels && labels && labels.length > 0 && (
+        <div>
+          <p className="mb-1 text-xs font-semibold text-muted-fg">{t("Melalui label")}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {labels.map((l) => {
+              const on = labelValue.includes(l.id);
+              return (
+                <button key={l.id} type="button" aria-pressed={on} onClick={() => onLabels(on ? labelValue.filter((x) => x !== l.id) : [...labelValue, l.id])}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${on ? "border-violet-400 bg-violet-100 text-violet-900" : "border-line bg-white text-ink hover:bg-slate-50"}`}>
+                  {on ? <Check className="h-3 w-3" aria-hidden="true" /> : <Tag className="h-3 w-3" aria-hidden="true" />}{l.name}
+                  <span className="tabular-nums text-muted-fg">{l.advertiser_ids.length}</span>
+                </button>
+              );
+            })}
+          </div>
+          {labelValue.length > 0 && (
+            <p className={`mt-1 text-xs ${union.size > MAX_TT_ACCOUNTS ? "font-semibold text-amber-800" : "text-muted-fg"}`}>
+              {union.size > MAX_TT_ACCOUNTS
+                ? t("{n} akaun melalui pilihan ini — hanya {m} pertama disemak setiap kali.", { n: union.size, m: MAX_TT_ACCOUNTS })
+                : t("{n} akaun akan disemak ({m} melalui label). Akaun yang diikat pada label kemudian turut disemak.", { n: union.size, m: [...viaLabel].filter((a) => !value.includes(a)).length })}
+            </p>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[180px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
@@ -430,6 +472,9 @@ function AccountPicker({ value, onChange, accounts }: { value: string[]; onChang
                   <span className="pv block truncate font-semibold text-ink">{a.advertiser_name}</span>
                   <span className="block text-xs text-muted-fg">{a.advertiser_id} · {a.currency}</span>
                 </span>
+                {!on && viaLabel.has(a.advertiser_id) && (
+                  <span className="chip inline-flex shrink-0 items-center gap-1 bg-violet-100 text-violet-900"><Tag className="h-3 w-3" aria-hidden="true" />{t("melalui label")}</span>
+                )}
               </label>
             </li>
           );
@@ -439,9 +484,9 @@ function AccountPicker({ value, onChange, accounts }: { value: string[]; onChang
     </div>
   );
 }
-function useAccounts() {
-  const { data } = useJson<{ accounts: Account[] }>(`${API}?view=targets`);
-  return data ? data.accounts : null;
+function useTargets() {
+  const { data } = useJson<{ accounts: Account[]; labels?: Label[] }>(`${API}?view=targets`);
+  return data;
 }
 
 /* ── Smart Generate ─────────────────────────────────────────────── */
@@ -592,7 +637,8 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
   const isNew = edit === "new";
   const { data: loaded, loading, error, reload } = useJson<{ rule: RuleRow }>(isNew ? null : `${API}?view=rule&id=${encodeURIComponent(edit)}`);
   const { data: modeData } = useJson<{ mode: Mode; write_mode: WriteMode }>("/api/brand/ads/rules?view=mode");
-  const accounts = useAccounts();
+  const tg = useTargets();
+  const accounts = tg ? tg.accounts : null;
   const [r, setR] = useState<TtRuleInput | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -604,7 +650,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
       const x = loaded.rule;
       setR({
         name: x.name, scope: x.scope, trigger_mode: x.trigger_mode, check_interval_min: x.check_interval_min, effective_start: x.effective_start,
-        effective_end: x.effective_end, timezone: x.timezone, status_filter: x.status_filter ?? [], targets: { advertiser_ids: x.targets?.advertiser_ids ?? [] },
+        effective_end: x.effective_end, timezone: x.timezone, status_filter: x.status_filter ?? [], targets: { advertiser_ids: x.targets?.advertiser_ids ?? [], label_ids: x.targets?.label_ids ?? [] },
         branches: x.branches, template: x.template ?? null,
       });
     }
@@ -619,7 +665,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
   const warnIdx = ttStatusWarning(r);
 
   async function save() {
-    if (!r?.targets.advertiser_ids.length) {
+    if (!ttHasTargets(r?.targets)) {
       const ok = await confirmDialog({
         title: t("Tiada sasaran"), text: t("Peraturan ini belum ada akaun iklan sasaran — ia tidak akan berjalan. Simpan juga?"),
         confirmText: t("Simpan juga"), cancelText: t("Batal"),
@@ -709,8 +755,9 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
         </div>
       </Section>
 
-      <Section title={t("Sasaran")} hint={t("Pilih sehingga 10 akaun iklan. Semua kempen Manual dan Smart+ di dalamnya disemak (kempen GMV Max tidak termasuk).")}>
-        <AccountPicker value={r.targets.advertiser_ids} onChange={(v) => set({ targets: { advertiser_ids: v } })} accounts={accounts} />
+      <Section title={t("Sasaran")} hint={t("Pilih akaun iklan secara terus atau melalui label (maksimum 10 akaun). Semua kempen Manual dan Smart+ di dalamnya disemak (kempen GMV Max tidak termasuk).")}>
+        <AccountPicker value={r.targets.advertiser_ids} onChange={(v) => set({ targets: { ...r.targets, advertiser_ids: v } })} accounts={accounts}
+          labels={tg?.labels ?? []} labelValue={r.targets.label_ids ?? []} onLabels={(v) => set({ targets: { ...r.targets, label_ids: v } })} />
       </Section>
 
       <Section title={t("Syarat & tindakan")} hint={t("Cabang disemak ikut susunan. Setiap sasaran ikut cabang pertama yang syaratnya dipenuhi.")}>
@@ -738,10 +785,10 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
       </Section>
 
       <Section title={t("Pratonton pelaksanaan")} hint={t("Uji syarat ke atas data terkini sebelum menyimpan. Hanya membaca — tiada tindakan dibuat.")}>
-        <button type="button" className="btn-ghost" disabled={dryBusy || !r.targets.advertiser_ids.length} onClick={() => void runDry()}>
+        <button type="button" className="btn-ghost" disabled={dryBusy || !ttHasTargets(r.targets)} onClick={() => void runDry()}>
           {dryBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <FlaskConical className="h-4 w-4" aria-hidden="true" />}{t("Uji syarat sekarang")}
         </button>
-        {!r.targets.advertiser_ids.length && <p className="mt-1 text-xs text-muted-fg">{t("Pilih akaun iklan dahulu.")}</p>}
+        {!ttHasTargets(r.targets) && <p className="mt-1 text-xs text-muted-fg">{t("Pilih akaun iklan dahulu.")}</p>}
         {dry && <div className="mt-3"><DryTable d={dry} /></div>}
       </Section>
 

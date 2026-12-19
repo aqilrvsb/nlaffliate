@@ -24,6 +24,10 @@ async function post<T = any>(body: unknown): Promise<T> {
 }
 
 /** One line that says what a template holds, so two templates can be told apart without opening them. */
+/** Names for regions saved before templates stored their names (Malaysia, the usual target). */
+const REGION_NAMES: Record<string, string> = { "1733045": "Malaysia" };
+const short = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} +${xs.length - 3}` : xs.join(", "));
+
 function summary(x: Tpl, t: ReturnType<typeof useT>): string {
   const p = x.payload ?? {};
   const g = x.kind === "targeting" ? p : p.adgroup ?? {};
@@ -33,8 +37,13 @@ function summary(x: Tpl, t: ReturnType<typeof useT>): string {
     if (o) parts.push(t(o.label));
     parts.push(p.ad_type === "SMART_PLUS" ? "Smart+" : t("Manual"));
   }
-  const locs = Array.isArray(g.locations) ? g.locations.length : 0;
-  if (locs) parts.push(t("{n} lokasi", { n: locs }));
+  const nm = (x.payload?._names ?? {}) as { locations?: string[]; languages?: string[] };
+  const locIds: string[] = Array.isArray(g.locations) ? g.locations : [];
+  const locNames = locIds.map((id, i) => nm.locations?.[i] || REGION_NAMES[id] || "").filter(Boolean);
+  if (locNames.length === locIds.length && locNames.length) parts.push(short(locNames));
+  else if (locIds.length) parts.push(t("Wilayah: {n}", { n: locIds.length }));
+  const langCodes: string[] = Array.isArray(g.languages) ? g.languages : [];
+  if (langCodes.length) parts.push(nm.languages?.length === langCodes.length ? short(nm.languages) : t("Bahasa: {n}", { n: langCodes.length }));
   const gender = GENDERS.find((x2) => x2.key === g.gender);
   if (gender && gender.key !== "GENDER_UNLIMITED") parts.push(t(gender.label));
   const ages = (Array.isArray(g.ages) ? g.ages : []).map((a: string) => AGE_GROUPS.find((x2) => x2.key === a)?.label).filter(Boolean);

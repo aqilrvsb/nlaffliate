@@ -1362,7 +1362,17 @@ export async function planCopy(bid: number, adv: string, cid: string, newName: s
     product_mode, spus, identity_ids, affiliate_posts, request_id: newRequestId(),
     ...(items.length ? { creative_mode: "MANUAL", items } : {}),
   };
-  const plan = await planCreate(bid, create, { copyOf: cid });
+  let plan;
+  try {
+    plan = await planCreate(bid, create, { copyOf: cid });
+  } catch (e) {
+    if (!items.length) throw e;
+    // The hand-picked posts cannot be re-used as they are: copy with automatic video selection (as before WP-16).
+    delete create.creative_mode;
+    delete create.items;
+    notCopied.push("Video pilihan manual (salinan guna pemilihan video automatik)");
+    plan = await planCreate(bid, create, { copyOf: cid });
+  }
   return {
     source: { campaign_id: cid, name: s.name, status: s.status, roas_bid: s.roas_bid ?? null }, create, after: plan.after,
     warnings: plan.warnings, notCopied, request: { path: plan.path, body: plan.body },

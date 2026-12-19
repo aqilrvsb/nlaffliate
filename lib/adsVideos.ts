@@ -81,6 +81,8 @@ export type VideoRow = {
   status: "ready" | "archived"; compliance: "unknown" | "compliant" | "non_compliant"; compliance_note: string | null;
   labels: string[]; created_by_name: string | null; created_at: string;
   url: string | null; poster: string | null; pushed: { advertiser_id: string; advertiser_name: string | null; at: string }[];
+  /** What TikTok's Smart Fix would repair (low resolution / unsupported size) — such a video is uploaded by link to every account. */
+  fix_flaws: string[];
 };
 export type PushStatus = "pending" | "uploading" | "fixing" | "success" | "failed" | "dry_run" | "blocked";
 export type PushRow = {
@@ -137,6 +139,7 @@ export async function listVideos(bid: number): Promise<{
   const urls = await signMany(rows.flatMap((r) => [r.path, r.poster_path]));
   const videos: VideoRow[] = rows.map(({ path, poster_path, ...r }) => ({
     ...r, size_bytes: Number(r.size_bytes), url: urls.get(path) ?? null, poster: poster_path ? urls.get(poster_path) ?? null : null,
+    fix_flaws: fixableFlaws(r.width, r.height),
   }));
   const accounts = (await smartAccounts(bid, demo)).map((a) => ({ advertiser_id: a.advertiser_id, advertiser_name: a.advertiser_name }));
   return { videos, usage: await videoUsage(bid), limits: VIDEO_LIMITS, push_max: PUSH_MAX_PAIRS, accounts, gate: await writeGate(bid, "smart_plus"), demo };
@@ -414,20 +417,20 @@ export async function runPushItem(
     .prepare("SELECT id::int AS id, name, path, status, width, height, duration_s::float AS duration_s FROM ads_videos WHERE id = ? AND brand_user_id = ?")
     .get<{ id: number; name: string; path: string; status: string; width: number | null; height: number | null; duration_s: number | null }>(p.video, bid);
   let push = await db
-    .prepare("SELECT id::int AS id, status FROM ads_video_pushes WHERE job_id = ? AND video_id = ? AND advertiser_id = ? ORDER BY id DESC LIMIT 1")
-    .get<{ id: number; status: PushStatus }>(job.id, p.video, adv);
+    .prepare("SELECT id::int AS id, status, advertiser_name FROM ads_video_pushes WHERE job_id = ? AND video_id = ? AND advertiser_id = ? ORDER BY id DESC LIMIT 1")
+    .get<{ id: number; status: PushStatus; advertiser_name: string | null }>(job.id, p.video, adv);
   if (!push) {
     const acc = (await smartAccounts(bid, demo)).find((a) => a.advertiser_id === adv)?.advertiser_name ?? null;
     const g = await writeGate(bid, "smart_plus");
     push = await db
       .prepare(
         `INSERT INTO ads_video_pushes (brand_user_id, video_id, video_name, advertiser_id, advertiser_name, mode, status, smart_fix, job_id, created_by, created_by_name)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id::int AS id, status`
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id::int AS id, status, advertiser_name`
       )
-      .get<{ id: number; status: PushStatus }>(bid, p.video, v?.name ?? `#${p.video}`, adv, acc, g.mode === "live" && !g.demo ? "live" : "dry_run", smartFix, job.id, actor.id, actor.name);
+      .get<{ id: number; status: PushStatus; advertiser_name: string | null }>(bid, p.video, v?.name ?? `#${p.video}`, adv, acc, g.mode === "live" && !g.demo ? "live" : "dry_run", smartFix, job.id, actor.id, actor.name);
   }
   const pushId = push!.id;
-  const after0 = { asset: v?.name ?? `#${p.video}`, smart_fix: smartFix };
+  const after0 = { asset: v?.name ?? `#${p.video}`, to_advertiser: push!.advertiser_name ?? adv, smart_fix: smartFix };
   // Re-run after a lost lease: this pair already went through.
   if (push!.status === "success" || push!.status === "fixing" || push!.status === "dry_run")
     return { ok: true, result: { status: push!.status, reused: true }, error: null, auditId: null, action: "upload", before: {}, after: after0 };

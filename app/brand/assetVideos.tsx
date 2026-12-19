@@ -342,8 +342,8 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
                         : <div className="flex h-56 items-center justify-center text-xs text-white/70">{t("Pratonton tidak tersedia")}</div>}
                       {v.status === "ready" && (
                         <label className="absolute left-2 top-2 flex cursor-pointer items-center gap-1 rounded-lg bg-white/90 px-2 py-1 text-xs font-semibold text-ink shadow">
-                          <input type="checkbox" checked={on} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(v.id)) n.delete(v.id); else n.add(v.id); return n; })} />
-                          {t("Pilih")}
+                          <input type="checkbox" checked={on} aria-label={t("Pilih {name}", { name: v.name })} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(v.id)) n.delete(v.id); else n.add(v.id); return n; })} />
+                          <span aria-hidden="true">{t("Pilih")}</span>
                         </label>
                       )}
                     </div>
@@ -366,7 +366,7 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
                       )}
                       <div className="mt-auto flex flex-wrap items-center gap-1 pt-1">
                         <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={v.status !== "ready"} onClick={() => setPush([v.id])}>
-                          <Send className="h-3.5 w-3.5" aria-hidden="true" />{t("Tolak")}
+                          <Send className="h-3.5 w-3.5" aria-hidden="true" />{t("Tolak video")}
                         </button>
                         <button type="button" className="btn-ghost !p-1.5" onClick={() => setEdit(v)} aria-label={t("Edit")} title={t("Nama & label")}>
                           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -569,16 +569,19 @@ function PushModal({ data, videos, goTab, onClose, onStarted }: {
           <li>• {t("TikTok memuat turun video dari pautan sementara (15 minit). TikTok mengesyorkan fail 10 MB ke bawah untuk muat naik melalui pautan.")}</li>
         </ul>
         <details className="rounded-xl border border-line bg-slate-50 px-3 py-2 text-xs">
-          <summary className="cursor-pointer font-semibold text-ink">{t("Permintaan tepat ke TikTok")} <span className="font-normal text-muted-fg">· {t("{n} permintaan", { n: Math.max(videos.length, pairs) })}</span></summary>
+          <summary className="cursor-pointer font-semibold text-ink">{t("Permintaan tepat ke TikTok")} <span className="font-normal text-muted-fg">· {t("{n} permintaan", { n: pairs })}</span></summary>
           {videos.slice(0, 3).flatMap((v) => sample.map((a, i) => {
             const adv = a?.advertiser_id ?? "ADVERTISER_ID";
             const name = `${v.name.replace(/\.[a-z0-9]{2,5}$/i, "").slice(0, 90)}_<cap masa>.${exts(v)}`;
-            const body = i === 0
+            // A video Smart Fix will repair has no reusable ID yet: every account gets its own upload by link.
+            const byUrl = i === 0 || (fix && v.fix_flaws.length > 0);
+            const body = byUrl
               ? { advertiser_id: adv, upload_type: "UPLOAD_BY_URL", video_url: "https://<storan>/storage/v1/object/sign/ad-videos/<fail>?token=***", file_name: name,
                   ...(fix ? { flaw_detect: true, auto_fix_enabled: true, auto_bind_enabled: true } : {}) }
               : { advertiser_id: adv, upload_type: "UPLOAD_BY_VIDEO_ID", video_id: t("<ID video daripada akaun pertama>"), file_name: name };
             return (
               <div key={`${adv}-${v.id}-${i}`} className="mt-2">
+                {i === 0 && fix && v.fix_flaws.length > 0 && <p className="mb-1 text-[11px] text-violet-800">{t("{name}: perlu dibaiki — dimuat naik melalui pautan ke setiap akaun.", { name: v.name })}</p>}
                 <p className="font-mono text-[11px] text-ink">POST /file/video/ad/upload/ <span className="font-sans text-muted-fg">· {a?.advertiser_name ?? ""}</span></p>
                 <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-white p-2 font-mono text-[11px] text-ink">{JSON.stringify(body, null, 2)}</pre>
               </div>
@@ -639,7 +642,7 @@ function PushLog({ onJob }: { onJob: (id: number) => void }) {
       <div className="glass overflow-x-auto rounded-2xl">
         <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="border-b border-line text-xs text-muted-fg">
-            <tr><th className={th}>{t("Masa")}</th><th className={th}>{t("Video")}</th><th className={th}>{t("Akaun iklan")}</th><th className={th}>{t("Status")}</th><th className={th}>{t("Cara")}</th><th className={th}>{t("ID video TikTok")}</th><th className={th}>{t("Oleh")}</th></tr>
+            <tr><th className={th}>{t("Masa")}</th><th className={th}>{t("Nama video")}</th><th className={th}>{t("Akaun iklan")}</th><th className={th}>{t("Status")}</th><th className={th}>{t("Cara")}</th><th className={th}>{t("ID video TikTok")}</th><th className={th}>{t("Oleh")}</th></tr>
           </thead>
           <tbody className="divide-y divide-line">
             {rows.map((r) => {

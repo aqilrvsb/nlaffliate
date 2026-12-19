@@ -396,7 +396,7 @@ export type Job = {
   created_at: string; finished_at: string | null;
   first_object_id: string | null; first_object_name: string | null; first_advertiser_id: string | null;
   first_result: { campaign_id?: string; campaign_name?: string } | null;
-  config?: { advertiser_id?: string; store_id?: string | null; new_name?: string; new_campaign_id?: string | null; source_name?: string; protect_until?: string; not_copied?: string[]; batch?: boolean; plans?: number; ads_copy?: boolean; material_copy?: boolean } | null;
+  config?: { advertiser_id?: string; store_id?: string | null; new_name?: string; new_campaign_id?: string | null; source_name?: string; protect_until?: string; not_copied?: string[]; batch?: boolean; plans?: number; ads_copy?: boolean; material_copy?: boolean; video_push?: boolean } | null;
 };
 export type JobDetail = { job: Job & { undone_by?: number | null }; items: Item[] };
 
@@ -455,7 +455,7 @@ const JOB_KIND: Record<Job["kind"], string> = {
 };
 /** Batch Create is a "create" task with many plans. */
 export const jobKind = (j: Pick<Job, "kind" | "config">) => (j.kind === "create" && j.config?.batch ? "Batch Cipta" : j.kind === "copy" && j.config?.ads_copy ? "Salin Iklan"
-  : j.kind === "copy" && j.config?.material_copy ? "Salin Bahan" : JOB_KIND[j.kind] ?? j.kind);
+  : j.kind === "copy" && j.config?.material_copy ? "Salin Bahan" : j.kind === "copy" && j.config?.video_push ? "Tolak Video" : JOB_KIND[j.kind] ?? j.kind);
 
 export function Chip({ m, s }: { m: Record<string, [string, string]>; s: string }) {
   const t = useT();

@@ -1037,7 +1037,7 @@ export async function createVideoPushJob(bid: number, actor: Actor, plan: PushPl
     for (const a of plan.accounts)
       items.push({
         advertiser_id: a.advertiser_id, object_type: "asset", object_id: null, object_name: v.name, action: "upload",
-        payload: { kind: "video_push", video: v.id }, before: {}, after: { asset: v.name, smart_fix: plan.smart_fix },
+        payload: { kind: "video_push", video: v.id }, before: {}, after: { asset: v.name, to_advertiser: a.advertiser_name ?? a.advertiser_id, smart_fix: plan.smart_fix },
       });
   const title = plan.videos.length === 1 ? `Tolak video · ${plan.videos[0].name}` : `Tolak video · ${plan.videos.length} video`;
   const id = await createJob(bid, actor, {

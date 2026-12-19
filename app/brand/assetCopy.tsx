@@ -209,7 +209,7 @@ function CreatePanel({ meta, goTab, onStarted }: { meta: Meta; goTab: (k: string
 
       <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-fg">
         <li>{t("Semua video dalam akaun sumber disalin — tiada pilihan setiap video. Imej tidak disokong.")}</li>
-        <li>{t("Video dimuat naik semula ke setiap akaun sasaran ikut pautan; video yang sudah disalin sebelum ini dilangkau.")}</li>
+        <li>{t("Video dikongsi ke setiap akaun sasaran melalui ID video (tanpa muat naik semula); jika tidak boleh, ia dimuat naik melalui pautan. Video yang sudah disalin sebelum ini dilangkau.")}</li>
         <li>{t("Tugasan berjalan satu item pada satu masa; item yang gagal menunjukkan sebabnya dan boleh dicuba semula.")}</li>
         <li>{t("Spesifikasi video TikTok terpakai (maksimum 500 MB).")}</li>
       </ul>

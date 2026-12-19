@@ -77,7 +77,11 @@ async function customIdentities(bid: number, tok: string, adv: string): Promise<
 export async function materialSource(bid: number, adv: string, content: MatContent = { identity: true, video: true }): Promise<MatSource> {
   const { demo, tok } = await conn(bid);
   if (!(await smartAccounts(bid, demo)).some((a) => a.advertiser_id === adv)) throw new Error("Akaun iklan ini bukan milik brand ini.");
-  if (demo) return DEMO_SOURCE(adv);
+  if (demo) {
+    // Same content filter as live: an unticked kind is neither shown nor copied.
+    const d = DEMO_SOURCE(adv);
+    return { videos: content.video ? d.videos : [], identities: content.identity ? d.identities : [], more: content.video ? d.more : false };
+  }
   const out: MatSource = { videos: [], identities: [], more: false };
   if (content.video) {
     for (let page = 1; page <= MATERIAL_LIMITS.videoPages; page++) {

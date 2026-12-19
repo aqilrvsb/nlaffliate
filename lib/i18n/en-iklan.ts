@@ -2126,4 +2126,10 @@ export const EN_IKLAN: Record<string, string> = {
   "Sedang dibaiki": "Fixing",
   "Resolusi rendah": "Low resolution",
   "Saiz / nisbah tidak disokong": "Unsupported size / ratio",
+  "Tolak video": "Push",
+  "Log Tolak": "Push Log",
+  "Ke akaun iklan": "To ad account",
+  "Pilih {name}": "Select {name}",
+  "{name}: perlu dibaiki — dimuat naik melalui pautan ke setiap akaun.": "{name}: needs fixing — uploaded by link to each account.",
+  "Video dikongsi ke setiap akaun sasaran melalui ID video (tanpa muat naik semula); jika tidak boleh, ia dimuat naik melalui pautan. Video yang sudah disalin sebelum ini dilangkau.": "Videos are shared to each target account by video ID (no re-upload); if that isn't possible, they are uploaded by link. Videos copied before are skipped.",
 };

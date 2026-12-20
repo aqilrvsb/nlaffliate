@@ -8,7 +8,7 @@
  * Read only: the report comes from the stored GMV Max daily rows (/api/brand/ads/gmv/report, money in RM);
  * report subscriptions (/api/brand/ads/gmv/report/subs) only choose which ad accounts count here.
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, Inbox, Loader2, Plug, RefreshCw, Settings2, X } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
@@ -285,6 +285,11 @@ function ReportChart({ rows, series, units }: { rows: (Sum & { d: string })[]; s
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(700);
   const [hi, setHi] = useState<number | null>(null);
+  // Measure before the first paint, so a phone never sees the 700px default (page scrolling sideways).
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el) setW(Math.max(260, Math.floor(el.getBoundingClientRect().width)));
+  }, []);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -327,7 +332,7 @@ function ReportChart({ rows, series, units }: { rows: (Sum & { d: string })[]; s
   const h = hi != null ? rows[hi] : null;
   const dashed = (u: Unit) => (two && u === units[1] ? "5 4" : undefined);
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative w-full min-w-0 [contain:inline-size]">
       <svg width={w} height={H} role="img" className="block" onMouseMove={move} onClick={move} onMouseLeave={() => setHi(null)}
         aria-label={t("Trend harian: {m}", { m: ms.map((m) => t(m.label)).join(", ") })}>
         <text x={pad.l - 6} y={10} textAnchor="end" className="fill-slate-500 text-[10px] font-semibold">{unitLabel(units[0], t)}</text>

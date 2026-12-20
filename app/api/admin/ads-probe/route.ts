@@ -384,19 +384,25 @@ export async function GET(req: Request) {
     const known = new Set((await db
       .prepare(`SELECT DISTINCT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND NOT demo AND stat_date = ?::date AND promotion_type = 'LIVE'`)
       .all<{ campaign_id: string }>(bid, day)).map((r) => String(r.campaign_id)));
-    const res = await withTtContext(bid, "ui", 55_000, async () => {
+    const only = /^\d{6,25}$/.test(url.searchParams.get("adv") ?? "") ? url.searchParams.get("adv")! : null;
+    const step = { at: "start" };
+    const res = await withTtContext(bid, "ui", 50_000, async () => {
       const t0 = Date.now();
-      const auth = (await listAdvertisers(token)).list;
+      step.at = "advertisers";
+      const auth = (await listAdvertisers(token)).list.filter((a) => !only || a.advertiser_id === only);
       const accounts: unknown[] = [];
       const identities: unknown[] = [];
       const seenStore = new Set<string>();
       for (const a of auth) {
-        if (Date.now() - t0 > 45_000) { accounts.push({ id: a.advertiser_id, skipped: "time" }); continue; }
+        if (Date.now() - t0 > 38_000) { accounts.push({ id: a.advertiser_id, skipped: "time" }); continue; }
+        step.at = "stores " + a.advertiser_id;
         let stores: Awaited<ReturnType<typeof listGmvMaxStores>> = [];
         try { stores = await listGmvMaxStores(token, a.advertiser_id); }
         catch (e: any) { accounts.push({ id: a.advertiser_id, name: a.advertiser_name, stores_error: String(e?.message || e).slice(0, 100) }); continue; }
         for (const s of stores) {
           const row: Record<string, unknown> = { id: a.advertiser_id, name: a.advertiser_name, store: s.store_id, gmv_max: s.is_gmv_max_available };
+          if (Date.now() - t0 > 38_000) { accounts.push({ ...row, skipped: "time" }); continue; }
+          step.at = "report " + a.advertiser_id + " " + s.store_id;
           try {
             const list = await reportAll(token, {
               advertiser_id: a.advertiser_id, store_ids: [s.store_id], start_date: day, end_date: day,
@@ -431,7 +437,7 @@ export async function GET(req: Request) {
         }
       }
       return { day, kw: kwRaw, db_campaigns: known.size, authorized: auth.length, accounts, identities, ms: Date.now() - t0 };
-    });
+    }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300), at: step.at }));
     return NextResponse.json(res);
   }
 

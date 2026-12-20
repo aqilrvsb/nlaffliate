@@ -26,6 +26,12 @@ export const maxDuration = 60;
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const back = (q: string) => NextResponse.redirect(new URL(`/brand?tab=sambungan&${q}`, url.origin));
+  // Ad accounts in the shop's Business Center left unticked on TikTok's consent page → said at once
+  // on Sambungan (count + up to 8 names), so the brand can reconnect and tick them.
+  const untickedQ = (r: { unticked?: { id: string; name: string | null }[] } | null) =>
+    r?.unticked?.length
+      ? `&unticked=${r.unticked.length}&ut=${encodeURIComponent(r.unticked.slice(0, 8).map((a) => (a.name || a.id).replace(/\|/g, "/")).join("|"))}`
+      : "";
 
   const code = url.searchParams.get("auth_code") || url.searchParams.get("code");
   const bid = await verifyState(url.searchParams.get("state"));
@@ -71,13 +77,13 @@ export async function GET(req: Request) {
       .run(encryptToken(token), scope, bid);
     // New permissions → the ads-control gate asks TikTok again on the next visit.
     await db.prepare("DELETE FROM ads_scope_checks WHERE brand_user_id = ?").run(bid);
-    await relinkAdAccounts(bid, token, advIds).catch(() => null);
+    const rr = await relinkAdAccounts(bid, token, advIds).catch(() => null);
     // Back after a "Putuskan" that kept the data: re-pull from the day before it (the 90-day
     // history stays) — the daily + week passes and this short history walk close the gap.
     if (prev.gap_from) await restartHistory(bid, undefined, prev.gap_from).catch(() => null);
     await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "reconnect", object_type: "connection", object_name: "TikTok Ads",
       after: { ad_accounts: advIds.length, ...(prev.gap_from ? { resumed_from: prev.gap_from } : {}) } });
-    return back("reconnected=1");
+    return back(`reconnected=1${untickedQ(rr)}`);
   }
 
   // A real connection replaces any DEMO data outright.
@@ -106,5 +112,5 @@ export async function GET(req: Request) {
   await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "connect", object_type: "connection", object_name: "TikTok Ads",
     after: { ad_accounts: advIds.length } });
   if (r && r.linked > 0) await syncBrand(bid).catch(() => null);
-  return back("connected=1");
+  return back(`connected=1${untickedQ(r)}`);
 }

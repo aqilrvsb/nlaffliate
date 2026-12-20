@@ -24,6 +24,11 @@ export type AccountsResult = {
   advertisers: number; stores: number; linked: number; shops: number;
   newlyLinked: { advertiser_id: string; store_id: string }[]; unlinked: { advertiser_id: string; store_id: string }[];
   info: string; error: string | null;
+  /**
+   * Ad accounts in the Business Center(s) holding the brand's shop that this token cannot read —
+   * i.e. left unticked on TikTok's consent page. Only known when the token may read the BC.
+   */
+  unticked: { id: string; name: string | null }[];
 };
 
 const why = (e: any) => {
@@ -170,6 +175,7 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
 
   let linked = 0;
   const newlyLinked: { advertiser_id: string; store_id: string }[] = [];
+  let unticked: { id: string; name: string | null }[] = [];
   const unlinked: { advertiser_id: string; store_id: string }[] = [];
   for (const p of pairs) {
     const m = meta.get(p.adv);
@@ -227,6 +233,7 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
       // baseline, so accounts left unticked on purpose never raise a banner. Open ones stay open until granted.
       const shopBcs = new Set(pairs.filter((p) => p.store && shops.has(p.store) && p.bc).map((p) => p.bc as string));
       const inScope = extra.refused.filter((a) => !shopBcs.size || shopBcs.has(a.bc));
+      unticked = inScope.map((a) => ({ id: a.id, name: a.name }));
       const prev = (await db.prepare("SELECT bc_seen FROM tiktok_ads_connections WHERE brand_user_id = ?")
         .get<{ bc_seen: string[] | null }>(bid))?.bc_seen ?? null;
       const open = new Set((await db
@@ -247,7 +254,7 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
         WHERE brand_user_id = ?`
     )
     .run(info.slice(0, 300), error, bid);
-  return { advertisers: advertisers.length, stores, linked, shops: shops.size, newlyLinked, unlinked, info, error };
+  return { advertisers: advertisers.length, stores, linked, shops: shops.size, newlyLinked, unlinked, info, error, unticked };
 }
 
 /**

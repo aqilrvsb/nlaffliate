@@ -27,7 +27,7 @@ import {
   CreatorsTab,
 } from "./tabsInsight";
 import { AffiliateReportTab } from "./tabsAffReport";
-import { AdsBalanceChips, ReconnectAdsButton } from "./tabsAds";
+import { AdsBalanceChips, ReconnectAdsButton, tickAllFirst } from "./tabsAds";
 import { BillingLinks, NoAdAccountGuide } from "./billingLinks";
 import { GmvCampaignsTab } from "./gmvCampaigns";
 import { GmvReportsTab } from "./gmvReports";
@@ -1652,6 +1652,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   const pending = !configured && !data?.demo_allowed;
 
   async function connect() {
+    if (!(await tickAllFirst(t))) return;
     setBusy("connect");
     try {
       const res = await fetch("/api/tiktok-ads/connect", { method: "POST" });
@@ -1762,6 +1763,25 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />{t("Akaun iklan TikTok disambung. Akaun iklan kedai anda dipadankan automatik — lihat senarai di bawah.")}
         </p>
       )}
+      {Number(params.get("unticked")) > 0 && (() => {
+        const n = Number(params.get("unticked"));
+        const names = (params.get("ut") || "").split("|").filter(Boolean);
+        return (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
+            <p className="flex items-start gap-2 font-extrabold">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {t("{n} akaun iklan dalam Business Center kedai anda tidak ditanda semasa sambung", { n })}
+            </p>
+            {names.length > 0 && (
+              <p className="mt-1 text-xs"><span className="pv font-semibold">{names.join(", ")}</span>{n > names.length ? ` +${n - names.length}` : ""}</p>
+            )}
+            <p className="mt-1 text-xs">
+              {t("Belanja iklan akaun ini tidak dapat dibaca dan tidak masuk laporan. Tekan Sambung semula dan tanda SEMUA akaun iklan — abaikan jika memang sengaja tidak ditanda.")}
+            </p>
+            <ReconnectAdsButton className="btn mt-2 !py-2" />
+          </div>
+        );
+      })()}
       {cbErr && (
         <p className="flex items-center gap-2 rounded-xl bg-danger/10 px-4 py-2 text-sm text-danger">
           <XCircle className="h-4 w-4" aria-hidden="true" />{t(CB_ERRORS[cbErr] || "Sambungan gagal.")}

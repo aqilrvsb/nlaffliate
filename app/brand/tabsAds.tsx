@@ -18,7 +18,7 @@ import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson, useEscClose } from
 import { Help } from "./help";
 import { advise, fmtMyt, isLearning, lowSpend, noLive7, safeRoi, type Advice } from "./beginner";
 import type { DiagFix, DiagKey, DiagResult, DiagRow } from "@/lib/adsDiagnose";
-import { alertDialog } from "@/lib/swal";
+import { alertDialog, confirmDialog } from "@/lib/swal";
 import { CampaignDetail, roasTone, type SessionPick } from "./gmvDetail";
 import { CreateWizard } from "./gmvCreate";
 import { AccessNote, ProposalsPanel, ProposedNote, commitText, useAdsRole, useGateText, type AccessInfo } from "./adsAccessUi";
@@ -146,11 +146,24 @@ export function ReconnectAdsButton({ className = "btn" }: { className?: string }
   return role === "marketer" ? null : <ReconnectAdsButtonInner className={className} />;
 }
 
+/**
+ * Before TikTok's consent page (TikTok's own page — we cannot tick for the brand): tick EVERY ad
+ * account and permission. Unticked accounts are checked on return and named on Sambungan.
+ */
+export async function tickAllFirst(t: (k: string) => string): Promise<boolean> {
+  return confirmDialog({
+    title: t("Sebelum ke TikTok: tanda SEMUA akaun iklan"),
+    text: t("Di halaman kebenaran TikTok, tanda SEMUA akaun iklan dalam senarai dan semua kebenaran yang diminta. Akaun iklan yang tidak ditanda tidak dapat dibaca, jadi belanja iklannya tidak masuk laporan. Selepas kembali ke sini, sistem semak sendiri dan beritahu jika masih ada akaun dalam Business Center kedai anda yang tertinggal."),
+    confirmText: t("Teruskan ke TikTok"),
+  });
+}
+
 function ReconnectAdsButtonInner({ className }: { className: string }) {
   const t = useT();
   const tx = useText();
   const [busy, setBusy] = useState(false);
   async function go() {
+    if (!(await tickAllFirst(t))) return;
     setBusy(true);
     try {
       const res = await fetch("/api/tiktok-ads/connect", { method: "POST" });

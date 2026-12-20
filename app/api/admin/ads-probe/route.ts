@@ -473,6 +473,50 @@ export async function GET(req: Request) {
     return NextResponse.json(res);
   }
 
+  // ?set=roomfind&adv=<id>&store=<id>&from=&to=&rooms=a,b: every LIVE campaign of the account with activity in the
+  // window (report, as the sync reads it), then each one's room report (room_id dimension) — which campaign reports
+  // the given room ids, and every room each campaign served in the window. READ only.
+  if (url.searchParams.get("set") === "roomfind") {
+    const d10 = (k: string, dflt: string) => (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get(k) ?? "") ? url.searchParams.get(k)! : dflt);
+    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const from = d10("from", today), to = d10("to", today);
+    const a = url.searchParams.get("adv") ?? "", st = url.searchParams.get("store") ?? "";
+    if (!/^\d{6,25}$/.test(a) || !/^\d{6,25}$/.test(st)) return NextResponse.json({ error: "adv and store required" }, { status: 400 });
+    const want = new Set((url.searchParams.get("rooms") ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{6,25}$/.test(x)));
+    const res = await withTtContext(bid, "ui", 50_000, async () => {
+      const t0 = Date.now();
+      const camps = (await reportAll(token, {
+        advertiser_id: a, store_ids: [st], start_date: from, end_date: to, dimensions: ["campaign_id"],
+        metrics: ["campaign_name", "tt_account_name", "operation_status", "cost", "gross_revenue", "live_views"],
+        filtering: { gmv_max_promotion_types: ["LIVE"] },
+      })).filter((r: any) => Number(r.metrics?.cost) || Number(r.metrics?.gross_revenue) || Number(r.metrics?.live_views));
+      const found: unknown[] = [];
+      const campaigns: unknown[] = [];
+      for (const c of camps) {
+        const cid = String(c.dimensions?.campaign_id ?? "");
+        const m = c.metrics ?? {};
+        const row: Record<string, unknown> = { campaign_id: cid, name: m.campaign_name ?? null, account: m.tt_account_name ?? null,
+          status: m.operation_status ?? null, cost: Number(m.cost) || 0, gross: Number(m.gross_revenue) || 0 };
+        if (Date.now() - t0 > 42_000) { campaigns.push({ ...row, skipped: "time" }); continue; }
+        try {
+          const rooms = (await reportAll(token, {
+            advertiser_id: a, store_ids: [st], start_date: from, end_date: to, dimensions: ["room_id"],
+            metrics: ["live_name", "live_status", "live_launched_time", "cost", "gross_revenue", "live_views"],
+            filtering: { campaign_ids: [cid] },
+          })).filter((r: any) => Number(r.metrics?.cost) || Number(r.metrics?.gross_revenue) || Number(r.metrics?.live_views))
+            .map((r: any) => ({ room_id: String(r.dimensions?.room_id ?? ""), launched_utc: r.metrics?.live_launched_time ?? null,
+              status: r.metrics?.live_status ?? null, cost: Number(r.metrics?.cost) || 0, gross: Number(r.metrics?.gross_revenue) || 0,
+              views: Number(r.metrics?.live_views) || 0 }));
+          row.rooms = rooms;
+          for (const r of rooms) if (want.has(r.room_id)) found.push({ ...r, campaign_id: cid, campaign: m.campaign_name ?? null, account: m.tt_account_name ?? null });
+        } catch (e: any) { row.rooms_error = String(e?.message || e).slice(0, 120); }
+        campaigns.push(row);
+      }
+      return { adv: a, store: st, from, to, wanted: [...want], found, active_campaigns: camps.length, campaigns, ms: Date.now() - t0 };
+    }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
+    return NextResponse.json(res);
+  }
+
   // ?set=gmvm&level=campaign|creative&m=a,b: are these /gmv_max/report/get/ metrics accepted with the sync's own
   // dimensions (campaign_id × day, or campaign × SPU × post × day) for the account's top Product campaign, last 3 days?
   // Per metric: ok / TikTok message, and how many rows carry a non-null value. Never the values. READ only.

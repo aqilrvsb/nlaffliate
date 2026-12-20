@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { getSetting } from "@/lib/settings";
-import { TikTokError, decryptToken, ttFetchMeta } from "@/lib/tiktokAds";
+import { TikTokError, decryptToken, listAdvertisers, listGmvMaxStores, ttFetchMeta } from "@/lib/tiktokAds";
+import { bcAccounts, bcList } from "@/lib/adsBc";
 import { withTtContext } from "@/lib/ttLimit";
 import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
 import { createContext, listStores, productPage } from "@/lib/adsCreate";
@@ -72,6 +73,71 @@ export async function GET(req: Request) {
       return null;
     }
   };
+
+  // ?set=advscan[&since=YYYY-MM-DD&kw=regex]: which ad accounts the token can see vs the Business Centers' ad accounts,
+  // each authorized account's GMV Max shops, and its LIVE GMV Max campaigns created since <since> or named <kw>
+  // (+ the identity on each hit) — to find a campaign that runs outside the linked accounts. READ only; names/ids only.
+  if (url.searchParams.get("set") === "advscan") {
+    const since = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("since") ?? "") ? url.searchParams.get("since")! : "2026-12-18";
+    const kwRaw = (url.searchParams.get("kw") ?? "inspir|sihat").slice(0, 60);
+    const kw = new RegExp(kwRaw.replace(/[^a-z0-9|_ ]/gi, ""), "i");
+    const res = await withTtContext(bid, "ui", 55_000, async () => {
+      const t0 = Date.now();
+      const auth = (await listAdvertisers(token)).list;
+      const ids = new Set(auth.map((a) => a.advertiser_id));
+      const bcs: unknown[] = [];
+      try {
+        for (const b of (await bcList(bid)).bcs) {
+          const accs = await bcAccounts(bid, b.bc_id).catch((e) => { bcs.push({ bc_id: b.bc_id, name: b.name, error: String(e?.message || e).slice(0, 120) }); return null; });
+          if (accs) bcs.push({ bc_id: b.bc_id, name: b.name, role: b.role, accounts: accs.length,
+            not_authorized: accs.filter((x) => !ids.has(x.advertiser_id)).map((x) => ({ id: x.advertiser_id, name: x.name, status: x.status, role: x.role })) });
+        }
+      } catch (e: any) { bcs.push({ error: String(e?.message || e).slice(0, 160) }); }
+      const accounts: unknown[] = [];
+      for (const a of auth) {
+        if (Date.now() - t0 > 48_000) { accounts.push({ id: a.advertiser_id, skipped: "time" }); continue; }
+        const row: Record<string, unknown> = { id: a.advertiser_id, name: a.advertiser_name };
+        try {
+          row.stores = (await listGmvMaxStores(token, a.advertiser_id)).map((s) => `${s.store_id}${s.is_gmv_max_available ? "" : " (no gmv max)"}`);
+        } catch (e: any) { row.stores_error = String(e?.message || e).slice(0, 100); }
+        try {
+          let page = 1, total = 0, enabled = 0;
+          const hits: any[] = [];
+          for (;;) {
+            const r = await ttFetchMeta("/gmv_max/campaign/get/", { token, bigIntSafe: true, timeoutMs: 15_000,
+              query: { advertiser_id: a.advertiser_id, filtering: { gmv_max_promotion_types: ["LIVE_GMV_MAX"] }, page, page_size: 100 } });
+            const list: any[] = Array.isArray(r.data?.list) ? r.data.list : [];
+            total += list.length;
+            for (const c of list) {
+              if (String(c?.operation_status) === "ENABLE") enabled++;
+              if (String(c?.create_time ?? "") >= since || kw.test(String(c?.campaign_name ?? ""))) hits.push(c);
+            }
+            if (!list.length || page >= Number(r.data?.page_info?.total_page ?? 1) || page >= 5) break;
+            page++;
+          }
+          row.live_campaigns = total; row.enabled = enabled;
+          row.hits = [];
+          for (const c of hits.slice(0, 8)) {
+            const h: Record<string, unknown> = { campaign_id: String(c.campaign_id), name: c.campaign_name ?? null, status: c.operation_status ?? null,
+              secondary: c.secondary_status ?? null, created: c.create_time ?? null };
+            try {
+              const i = await ttFetchMeta("/campaign/gmv_max/info/", { token, bigIntSafe: true, timeoutMs: 15_000, query: { advertiser_id: a.advertiser_id, campaign_id: String(c.campaign_id) } });
+              const d: any = i.data ?? {};
+              h.store_id = d.store_id ?? null; h.budget = d.budget ?? null; h.roas_bid = d.roas_bid ?? null;
+              h.identities = (Array.isArray(d.identity_list) ? d.identity_list : []).map((x: any) => ({
+                type: x?.identity_type ?? null, id: x?.identity_id ?? null,
+                name: x?.display_name ?? x?.user_name ?? x?.identity_name ?? x?.username ?? null }));
+            } catch (e: any) { h.info_error = String(e?.message || e).slice(0, 100); }
+            (row.hits as unknown[]).push(h);
+          }
+          if (hits.length > 8) row.more_hits = hits.length - 8;
+        } catch (e: any) { row.campaigns_error = String(e?.message || e).slice(0, 120); }
+        accounts.push(row);
+      }
+      return { since, kw: kwRaw, authorized: auth.length, bcs, accounts, ms: Date.now() - t0 };
+    });
+    return NextResponse.json(res);
+  }
 
   // ?set=prodpage[&kw=word]: WP-18 paged / searched /store/product/get/ — counts only (page sizes, totals, whether
   // every keyword hit contains the word, exact-SPU lookup), plus how many campaigns TikTok lists that reports lack. READ only.

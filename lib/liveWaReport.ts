@@ -85,7 +85,12 @@ const viewsFmt = (n: number) => {
   if (v < 1000) return String(v);
   return `${(v / 1000).toFixed(2).replace(/\.?0+$/, "")}K`;
 };
-const roasFmt = (gross: number, spend: number) => (spend > 0 && gross > 0 ? (gross / spend).toFixed(2) : "0");
+/**
+ * No spend = no ROAS: "—" when the LIVE still sold (a "0" read as "the ads lost money"), as the dashboard's WhatsApp
+ * copy shows it; "0" when nothing moved at all (the owner's template).
+ */
+const roasFmt = (gross: number, spend: number, gmv: number) =>
+  spend > 0 ? (gross > 0 ? (gross / spend).toFixed(2) : "0") : gmv > 0 ? "—" : "0";
 /** The gateway turns "[BUTTON:" / "[LINK:" into WhatsApp buttons — never let data produce them. */
 const safe = (s: string) => s.replace(/\[(?=\s*(BUTTON|LINK)\s*:)/gi, "(");
 
@@ -113,7 +118,7 @@ export function reportText(slotMs: number, items: Item[], final = false): string
       `Views : ${viewsFmt(i.views)}`,
       `Spend: ${spendFmt(i.spend)}`,
       `GMV: ${money(i.gmv)}`,
-      `ROAS: ${roasFmt(i.gross, i.spend)}`,
+      `ROAS: ${roasFmt(i.gross, i.spend, i.gmv)}`,
     ].join("\n")
   );
   return safe([title, ...blocks].join("\n\n"));

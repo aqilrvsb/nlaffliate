@@ -22,7 +22,8 @@ type Cfg = {
   next: { at: string; final: boolean } | null; product: string | null; log: Log[];
 };
 type Device = { instance: string | null; name: string | null; number: string | null; status: string | null; connected: boolean | null };
-type Data = { config: Cfg | null; suggestions?: string[]; device?: Device; ads_paused?: string | null };
+type Gate = { ok: boolean; ads: null | "paused" | "missing"; ads_at: string | null; shop: null | "missing" | "reauth" | "no_shop" };
+type Data = { config: Cfg | null; suggestions?: string[]; device?: Device; gate?: Gate };
 
 async function post(body: Record<string, unknown>) {
   const r = await fetch("/api/brand/live-wa", {
@@ -242,13 +243,31 @@ export default function LiveWaCard() {
       <p className="mb-4 text-xs text-muted-fg">
         Bila ON, dalam setiap sesi jadual di bawah, report akaun yang sedang LIVE dihantar ke group WhatsApp setiap 30 minit,
         dan <b className="text-ink">REPORT TAMAT LIVE</b> di hujung sesi. Di luar jadual tiada report.
-        {on && cfg.next && !data.ads_paused && <> Report seterusnya: <b className="text-ink">{cfg.next.final ? "TAMAT " : ""}{hmLabel(cfg.next.at.slice(11))}</b>.</>}
+        {" "}Syarat: <b className="text-ink">TikTok Ads (GMV Max)</b> dan <b className="text-ink">TikTok Shop (Seller Center)</b> mesti kedua-duanya bersambung.
+        {on && cfg.next && data.gate?.ok !== false && <> Report seterusnya: <b className="text-ink">{cfg.next.final ? "TAMAT " : ""}{hmLabel(cfg.next.at.slice(11))}</b>.</>}
       </p>
-      {data.ads_paused && (
-        <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          <b>Report dijeda</b> — TikTok Ads diputuskan pada {data.ads_paused}. Tiada report dihantar sehingga anda tekan
-          {" "}<b>Sambung semula</b> di tab Sambungan; selepas itu report berjalan semula ikut jadual (tetapan di bawah kekal).
-        </p>
+      {data.gate && !data.gate.ok && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <p>
+            <b>Report dijeda</b> — report automatik dan test hanya dihantar bila TikTok Ads (GMV Max) dan
+            TikTok Shop (Seller Center) kedua-duanya bersambung. Belum bersambung:
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {data.gate.ads && (
+              <li>
+                <b>TikTok Ads (GMV Max)</b> — {data.gate.ads === "paused" ? <>diputuskan{data.gate.ads_at ? <> pada {data.gate.ads_at}</> : null}</> : "belum disambung"}
+              </li>
+            )}
+            {data.gate.shop && (
+              <li>
+                <b>TikTok Shop (Seller Center)</b> — {data.gate.shop === "reauth" ? "perlu sambung semula" : data.gate.shop === "no_shop" ? "belum pilih kedai" : "belum disambung"}
+              </li>
+            )}
+          </ul>
+          <p className="mt-1">
+            Sambung di tab <b>Sambungan</b>; selepas itu report berjalan semula sendiri ikut jadual (tetapan di bawah kekal).
+          </p>
+        </div>
       )}
 
       {/* Device — like the PeningBot device card (no QR: paste the instance id) */}
@@ -434,7 +453,8 @@ export default function LiveWaCard() {
           {spin("preview") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
           Preview sekarang
         </button>
-        <button className="btn-ghost" onClick={doTest} disabled={!!busy || noDevice || !cfg.groups.length || !cfg.accounts.length}>
+        <button className="btn-ghost" onClick={doTest} disabled={!!busy || noDevice || !cfg.groups.length || !cfg.accounts.length || data.gate?.ok === false}
+          title={data.gate?.ok === false ? "Sambung TikTok Ads (GMV Max) dan TikTok Shop (Seller Center) dahulu" : undefined}>
           {spin("test") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
           Hantar test ke group
         </button>

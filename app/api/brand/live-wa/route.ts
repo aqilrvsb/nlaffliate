@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { accKey } from "@/lib/affiliateLabels";
 import { encryptToken } from "@/lib/tiktokAds";
-import { cfgDevice, cleanSchedule, deviceStatus, findGroups, nextSlot, previewNow, sendToGroup, windowSlots, type WaGroup, type WaWindow } from "@/lib/liveWaReport";
+import { cfgDevice, cleanSchedule, deviceStatus, findGroups, gateText, nextSlot, previewNow, reportGate, sendToGroup, windowSlots, type WaGroup, type WaWindow } from "@/lib/liveWaReport";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -94,13 +94,8 @@ export async function GET() {
     )
     .all<{ u: string; n: number }>(ctx.brandUserId);
   const groupName = new Map(cfg.groups.map((g) => [g.jid, g.name]));
-  // Paused while TikTok Ads is disconnected with its data kept (runLiveWaReports skips it).
-  const paused = await db
-    .prepare(
-      `SELECT to_char(disconnected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at FROM tiktok_ads_connections
-        WHERE brand_user_id = ? AND NOT demo AND access_token_enc IS NULL AND disconnected_at IS NOT NULL`
-    )
-    .get<{ at: string }>(ctx.brandUserId);
+  // Paused unless BOTH TikTok Ads (GMV Max) and TikTok Shop (Seller Center) are connected (runLiveWaReports skips it).
+  const gate = await reportGate(ctx.brandUserId);
   const { device_enc, id, ...pub } = cfg;
   return NextResponse.json({
     config: {
@@ -114,7 +109,7 @@ export async function GET() {
     },
     suggestions: seen.map((s) => s.u).filter((u) => ACC_RE.test(u) && !cfg.accounts.includes(u)),
     device: await deviceCard(cfg),
-    ads_paused: paused?.at ?? null,
+    gate,
   });
 }
 
@@ -238,6 +233,8 @@ export async function POST(req: Request) {
       if (!device) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
       if (!cfg.groups.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu group WhatsApp." }, { status: 400 });
       if (!cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
+      const gate = await reportGate(ctx.brandUserId);
+      if (!gate.ok) return NextResponse.json({ error: gateText(gate) }, { status: 400 });
       const p = await previewNow(data);
       const text = `(TEST) ${p.lives ? p.text : `${p.text}\n\nTiada LIVE untuk akaun dalam senarai (hari ini / semalam).`}`;
       const all = await Promise.all(cfg.groups.map((g) => sendToGroup(device, g.jid, text).then((r) => ({ g, r }))));

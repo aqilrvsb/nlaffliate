@@ -401,6 +401,55 @@ async function deliver(cfg: WaReportCfg, slot: string, text: string, lives: numb
 
 export type RunResult = { id: number; action: string; detail?: string };
 
+/** The report (automatic + test) is only sent when BOTH TikTok Ads (GMV Max) and TikTok Shop
+ *  (Seller Center) are connected: without GMV Max every Spend reads RM0 ("Spend X Jalan"), without
+ *  Seller Center there is no LIVE / GMV to report. `b` = the SQL expression of the brand user id. */
+const ADS_OK_SQL = (b: string) =>
+  `EXISTS (SELECT 1 FROM tiktok_ads_connections a WHERE a.brand_user_id = ${b} AND (a.demo OR a.access_token_enc IS NOT NULL))`;
+const SHOP_OK_SQL = (b: string) =>
+  `EXISTS (SELECT 1 FROM tiktok_shop_connections s WHERE s.brand_user_id = ${b}
+      AND (s.demo OR (s.access_token_enc IS NOT NULL AND s.revoked_at IS NULL AND s.reauth_reason IS NULL
+                      AND (s.refresh_expires_at IS NULL OR s.refresh_expires_at > now())
+                      AND EXISTS (SELECT 1 FROM tiktok_shop_shops sh WHERE sh.brand_user_id = s.brand_user_id AND sh.selected))))`;
+
+export type ReportGate = {
+  ok: boolean;
+  /** null = connected; "paused" = Putuskan (data kept, at = when); "missing" = never connected / purged. */
+  ads: null | "paused" | "missing";
+  ads_at: string | null;
+  /** null = connected; "missing" = not connected; "reauth" = needs Sambung semula; "no_shop" = no shop picked. */
+  shop: null | "missing" | "reauth" | "no_shop";
+};
+
+/** Same rule as runLiveWaReports' WHERE, plus the reason for the Profile card. */
+export async function reportGate(bid: number): Promise<ReportGate> {
+  const r = await db
+    .prepare(
+      `SELECT ${ADS_OK_SQL("u.id")} AS ads_ok, ${SHOP_OK_SQL("u.id")} AS shop_ok,
+              to_char(a.disconnected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS ads_at,
+              (s.brand_user_id IS NOT NULL) AS shop_row,
+              (s.access_token_enc IS NOT NULL AND s.revoked_at IS NULL AND s.reauth_reason IS NULL
+                 AND (s.refresh_expires_at IS NULL OR s.refresh_expires_at > now())) AS shop_tok
+         FROM users u
+         LEFT JOIN tiktok_ads_connections a ON a.brand_user_id = u.id
+         LEFT JOIN tiktok_shop_connections s ON s.brand_user_id = u.id
+        WHERE u.id = ?`
+    )
+    .get<{ ads_ok: boolean; shop_ok: boolean; ads_at: string | null; shop_row: boolean; shop_tok: boolean | null }>(bid);
+  const ads = r?.ads_ok ? null : r?.ads_at ? "paused" : "missing";
+  const shop = r?.shop_ok ? null : !r?.shop_row ? "missing" : r.shop_tok ? "no_shop" : "reauth";
+  return { ok: !ads && !shop, ads, ads_at: ads === "paused" ? r?.ads_at ?? null : null, shop };
+}
+
+/** One line for an API error / log: what is still missing. */
+export function gateText(g: ReportGate): string {
+  const miss = [
+    g.ads ? `TikTok Ads (GMV Max) ${g.ads === "paused" ? `diputuskan${g.ads_at ? ` pada ${g.ads_at}` : ""}` : "belum disambung"}` : "",
+    g.shop ? `TikTok Shop (Seller Center) ${g.shop === "reauth" ? "perlu sambung semula" : g.shop === "no_shop" ? "belum pilih kedai" : "belum disambung"}` : "",
+  ].filter(Boolean);
+  return `Report hanya dihantar bila TikTok Ads (GMV Max) dan TikTok Shop (Seller Center) kedua-duanya bersambung. Sekarang: ${miss.join("; ")}. Sambung di tab Sambungan.`;
+}
+
 export async function runLiveWaReports(): Promise<RunResult[]> {
   const cfgs = await db
     .prepare(
@@ -408,10 +457,10 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
               to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
          FROM wa_live_reports r
         WHERE r.mode <> 'off'
-          -- TikTok Ads "Putuskan" (data kept) pauses the report; "Sambung semula" resumes it.
-          AND NOT EXISTS (SELECT 1 FROM tiktok_ads_connections c
-                           WHERE c.brand_user_id = r.brand_user_id AND NOT c.demo
-                             AND c.access_token_enc IS NULL AND c.disconnected_at IS NOT NULL)
+          -- Sent only while BOTH TikTok Ads (GMV Max) and TikTok Shop (Seller Center) are connected
+          -- (reportGate). A "Putuskan" pauses it; "Sambung semula" resumes it on schedule.
+          AND ${ADS_OK_SQL("r.brand_user_id")}
+          AND ${SHOP_OK_SQL("r.brand_user_id")}
         ORDER BY r.id`
     )
     .all<WaReportCfg>();

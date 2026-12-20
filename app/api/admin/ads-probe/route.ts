@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { getSetting } from "@/lib/settings";
-import { TikTokError, decryptToken, getGmvMaxIdentities, listAdvertisers, listGmvMaxStores, reportAll, ttFetchMeta } from "@/lib/tiktokAds";
+import { TikTokError, decryptToken, getGmvMaxIdentities, integratedAll, listAdvertisers, listGmvMaxStores, reportAll, ttFetchMeta } from "@/lib/tiktokAds";
 import { bcAccounts, bcList } from "@/lib/adsBc";
 import { withTtContext } from "@/lib/ttLimit";
 import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
@@ -438,6 +438,38 @@ export async function GET(req: Request) {
       }
       return { day, kw: kwRaw, db_campaigns: known.size, authorized: auth.length, accounts, identities, ms: Date.now() - t0 };
     }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300), at: step.at }));
+    return NextResponse.json(res);
+  }
+
+  // ?set=ttamtoday[&day=YYYY-MM-DD&adv=<id>]: the AUCTION (non-GMV-Max: LIVE Shopping Ads, Smart+, manual) campaigns
+  // that spent that day in every authorized ad account — BASIC /report/integrated/get/ at campaign level. READ only.
+  if (url.searchParams.get("set") === "ttamtoday") {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("day") ?? "") ? url.searchParams.get("day")!
+      : new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const only = /^\d{6,25}$/.test(url.searchParams.get("adv") ?? "") ? url.searchParams.get("adv")! : null;
+    const res = await withTtContext(bid, "ui", 50_000, async () => {
+      const t0 = Date.now();
+      const auth = (await listAdvertisers(token)).list.filter((a) => !only || a.advertiser_id === only);
+      const accounts: unknown[] = [];
+      for (const a of auth) {
+        if (Date.now() - t0 > 40_000) { accounts.push({ id: a.advertiser_id, skipped: "time" }); continue; }
+        const row: Record<string, unknown> = { id: a.advertiser_id, name: a.advertiser_name };
+        try {
+          const list = await integratedAll(token, {
+            advertiser_id: a.advertiser_id, report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_CAMPAIGN",
+            dimensions: ["campaign_id"], metrics: ["campaign_name", "objective_type", "spend", "total_onsite_shopping_value", "onsite_shopping"],
+            start_date: day, end_date: day,
+          });
+          const spent = list.map((r: any) => ({ campaign_id: String(r.dimensions?.campaign_id ?? ""), name: r.metrics?.campaign_name ?? null,
+            objective: r.metrics?.objective_type ?? null, spend: Number(r.metrics?.spend) || 0,
+            shop_value: Number(r.metrics?.total_onsite_shopping_value) || 0, purchases: Number(r.metrics?.onsite_shopping) || 0 }))
+            .filter((x) => x.spend > 0 || x.shop_value > 0).sort((x, y) => y.spend - x.spend);
+          Object.assign(row, { campaigns: list.length, spent: spent.slice(0, 15), spend: Math.round(spent.reduce((s, x) => s + x.spend, 0) * 100) / 100 });
+        } catch (e: any) { row.error = String(e?.message || e).slice(0, 140); }
+        accounts.push(row);
+      }
+      return { day, authorized: auth.length, accounts, ms: Date.now() - t0 };
+    }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
     return NextResponse.json(res);
   }
 

@@ -19,6 +19,8 @@ export type Connection = {
   accounts_checked_at?: string | null; accounts_info?: string | null; accounts_error?: string | null;
   /** New TikTok permissions available → "Sambung semula" (retry = still refused after reconnecting). */
   upgrade?: { needed: boolean; retry: boolean } | null;
+  /** "Putuskan" that kept the data — sync + WhatsApp report paused until "Sambung semula". */
+  disconnected_at?: string | null;
 };
 export type Base = {
   configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;

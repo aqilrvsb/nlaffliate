@@ -22,7 +22,7 @@ type Cfg = {
   next: { at: string; final: boolean } | null; product: string | null; log: Log[];
 };
 type Device = { instance: string | null; name: string | null; number: string | null; status: string | null; connected: boolean | null };
-type Data = { config: Cfg | null; suggestions?: string[]; device?: Device };
+type Data = { config: Cfg | null; suggestions?: string[]; device?: Device; ads_paused?: string | null };
 
 async function post(body: Record<string, unknown>) {
   const r = await fetch("/api/brand/live-wa", {
@@ -242,8 +242,14 @@ export default function LiveWaCard() {
       <p className="mb-4 text-xs text-muted-fg">
         Bila ON, dalam setiap sesi jadual di bawah, report akaun yang sedang LIVE dihantar ke group WhatsApp setiap 30 minit,
         dan <b className="text-ink">REPORT TAMAT LIVE</b> di hujung sesi. Di luar jadual tiada report.
-        {on && cfg.next && <> Report seterusnya: <b className="text-ink">{cfg.next.final ? "TAMAT " : ""}{hmLabel(cfg.next.at.slice(11))}</b>.</>}
+        {on && cfg.next && !data.ads_paused && <> Report seterusnya: <b className="text-ink">{cfg.next.final ? "TAMAT " : ""}{hmLabel(cfg.next.at.slice(11))}</b>.</>}
       </p>
+      {data.ads_paused && (
+        <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <b>Report dijeda</b> — TikTok Ads diputuskan pada {data.ads_paused}. Tiada report dihantar sehingga anda tekan
+          {" "}<b>Sambung semula</b> di tab Sambungan; selepas itu report berjalan semula ikut jadual (tetapan di bawah kekal).
+        </p>
+      )}
 
       {/* Device — like the PeningBot device card (no QR: paste the instance id) */}
       <div className="mb-5 rounded-2xl border border-line bg-white p-4">

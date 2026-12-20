@@ -61,7 +61,9 @@ export async function pullLiveNow(bid: number, budgetMs = 22_000, opts: { force?
   }
   const before = await fingerprint(bid);
   const t0 = Date.now();
-  const ads = await db.prepare("SELECT 1 AS x FROM tiktok_ads_connections WHERE brand_user_id = ?").get(bid);
+  const ads = await db
+    .prepare("SELECT 1 AS x FROM tiktok_ads_connections WHERE brand_user_id = ? AND (demo OR access_token_enc IS NOT NULL)")
+    .get(bid);
   if (ads) await syncBrand(bid, Math.max(6_000, budgetMs - 8_000), "live", { force: opts.force }).catch(() => null);
   const shop = await db
     .prepare("SELECT 1 AS x FROM tiktok_shop_connections WHERE brand_user_id = ? AND revoked_at IS NULL")

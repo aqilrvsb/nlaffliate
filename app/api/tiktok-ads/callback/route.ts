@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { encryptToken, exchangeAuthCode, tiktokConfigured, verifyState } from "@/lib/tiktokAds";
-import { purgeBrandData, relinkAdAccounts, syncBrand } from "@/lib/tiktokSync";
+import { purgeBrandData, relinkAdAccounts, restartHistory, syncBrand } from "@/lib/tiktokSync";
 import { auditWho, logAppEvent } from "@/lib/adsAudit";
 
 export const runtime = "nodejs";
@@ -48,8 +48,11 @@ export async function GET(req: Request) {
   }
 
   const prev = await db
-    .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
-    .get<{ demo: boolean }>(bid);
+    .prepare(
+      `SELECT demo, to_char((disconnected_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1, 'YYYY-MM-DD') AS gap_from
+         FROM tiktok_ads_connections WHERE brand_user_id = ?`
+    )
+    .get<{ demo: boolean; gap_from: string | null }>(bid);
   if (prev && !prev.demo) {
     // Same ad accounts? A different TikTok for Business login with no access to the linked accounts
     // would leave a token that reads nothing — keep the old one and say so.
@@ -57,18 +60,23 @@ export async function GET(req: Request) {
       .prepare("SELECT DISTINCT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? AND (selected OR ttam_linked)")
       .all<{ advertiser_id: string }>(bid)).map((r) => String(r.advertiser_id));
     const granted = new Set(advIds.map(String));
-    if (linked.length && granted.size && !linked.some((a) => granted.has(a))) return back("err=other_account");
+    if (linked.length && granted.size && !linked.some((a) => granted.has(a)))
+      return back(prev.gap_from ? "err=other_account_paused" : "err=other_account");
     await db
       .prepare(
-        `UPDATE tiktok_ads_connections SET access_token_enc = ?, scope = ?, connected_at = now(), last_error = NULL
+        `UPDATE tiktok_ads_connections SET access_token_enc = ?, scope = ?, connected_at = now(), last_error = NULL,
+                disconnected_at = NULL, sync_lock_until = NULL
           WHERE brand_user_id = ?`
       )
       .run(encryptToken(token), scope, bid);
     // New permissions → the ads-control gate asks TikTok again on the next visit.
     await db.prepare("DELETE FROM ads_scope_checks WHERE brand_user_id = ?").run(bid);
     await relinkAdAccounts(bid, token, advIds).catch(() => null);
+    // Back after a "Putuskan" that kept the data: re-pull from the day before it (the 90-day
+    // history stays) — the daily + week passes and this short history walk close the gap.
+    if (prev.gap_from) await restartHistory(bid, undefined, prev.gap_from).catch(() => null);
     await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "reconnect", object_type: "connection", object_name: "TikTok Ads",
-      after: { ad_accounts: advIds.length } });
+      after: { ad_accounts: advIds.length, ...(prev.gap_from ? { resumed_from: prev.gap_from } : {}) } });
     return back("reconnected=1");
   }
 

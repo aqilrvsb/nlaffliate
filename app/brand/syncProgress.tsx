@@ -218,7 +218,7 @@ export function SyncBanner({ goTab }: { goTab: (k: string) => void }) {
 
 type FreshSrc = {
   source: "gmvmax" | "shop"; full_ok: string | null; live_ok: string | null;
-  full_fails: number; live_fails: number; last_kind: string | null; reauth: boolean;
+  full_fails: number; live_fails: number; last_kind: string | null; reauth: boolean; paused?: boolean;
 };
 const SRC_NAME: Record<FreshSrc["source"], string> = { gmvmax: "GMV Max", shop: "Seller Center" };
 /** ISO → "2026-12-17 01:12" Malaysia time. */
@@ -248,6 +248,10 @@ export function FreshnessTag({ live, goTab }: { live: boolean; goTab: (k: string
     return () => { alive = false; clearInterval(poll); clearInterval(tick); };
   }, [live]);
   if (!d?.sources?.length) return null;
+  // A source the brand disconnected on purpose (data kept) is frozen, not late: it is left out of
+  // the colour and said once, in amber.
+  const paused = d.sources.filter((s) => s.paused);
+  const active = d.sources.filter((s) => !s.paused);
 
   const lastOk = (s: FreshSrc) => {
     const a = s.full_ok ? Date.parse(s.full_ok) : NaN;
@@ -256,13 +260,13 @@ export function FreshnessTag({ live, goTab }: { live: boolean; goTab: (k: string
     return Number.isFinite(m) ? m : null;
   };
   const fails = (s: FreshSrc) => (live ? Math.max(s.live_fails, s.full_fails) : s.full_fails);
-  const oldest = Math.min(...d.sources.map((s) => lastOk(s) ?? -Infinity));
+  const oldest = Math.min(...(active.length ? active : d.sources).map((s) => lastOk(s) ?? -Infinity));
   const mins = Number.isFinite(oldest) ? Math.max(0, (now - oldest) / 60_000) : Infinity;
   const [green, amber] = live ? [3, 10] : [30, 120];
-  const reauth = d.sources.some((s) => s.reauth);
-  const failing = d.sources.filter((s) => fails(s) >= (d.fails_red || 3));
-  const red = reauth || failing.length > 0 || mins > amber;
-  const level = red ? "red" : mins <= green ? "green" : "amber";
+  const reauth = active.some((s) => s.reauth);
+  const failing = active.filter((s) => fails(s) >= (d.fails_red || 3));
+  const red = active.length > 0 && (reauth || failing.length > 0 || mins > amber);
+  const level = red ? "red" : mins <= green && active.length ? "green" : "amber";
   const cls = level === "red" ? "bg-danger/10 text-danger" : level === "amber" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-700";
   const dot = level === "red" ? "bg-danger" : level === "amber" ? "bg-amber-500" : "bg-emerald-500";
 
@@ -277,13 +281,17 @@ export function FreshnessTag({ live, goTab }: { live: boolean; goTab: (k: string
     : failing.some((s) => s.last_kind === "rate") ? t("Tertangguh — TikTok hadkan permintaan, cuba semula 10 minit")
     : t("Tertangguh — sistem akan cuba semula secara automatik");
   const lines = d.sources.flatMap((s) => {
-    const out = [`${SRC_NAME[s.source]}: ${s.full_ok ? `${mytStamp(s.full_ok)} MYT` : "—"}`];
-    if (live) out.push(`${SRC_NAME[s.source]} · LIVE: ${s.live_ok ? `${mytStamp(s.live_ok)} MYT` : "—"}`);
+    const out = [`${SRC_NAME[s.source]}: ${s.full_ok ? `${mytStamp(s.full_ok)} MYT` : "—"}${s.paused ? ` (${t("diputuskan")})` : ""}`];
+    if (live && !s.paused) out.push(`${SRC_NAME[s.source]} · LIVE: ${s.live_ok ? `${mytStamp(s.live_ok)} MYT` : "—"}`);
     return out;
   });
 
   return (
     <span className="relative flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+      {paused.length > 0 && (
+        <button type="button" className="min-w-0 cursor-pointer text-left text-xs font-semibold text-amber-700 underline-offset-2 hover:underline"
+          onClick={() => goTab("sambungan")}>{t("TikTok Ads diputuskan — data iklan dibekukan, sambung semula di Sambungan")}</button>
+      )}
       {reason && (
         reauth || tokenFail ? (
           <button type="button" className="min-w-0 cursor-pointer text-left text-xs font-semibold text-danger underline-offset-2 hover:underline"

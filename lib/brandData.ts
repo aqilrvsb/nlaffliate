@@ -27,6 +27,8 @@ export type BrandConn = {
    * read (retry = refused although reconnected after the approval). Real connections only.
    */
   upgrade: { needed: boolean; retry: boolean } | null;
+  /** "Putuskan" that kept the data (MYT, no token): sync + WhatsApp report paused until reconnect. */
+  disconnected_at: string | null;
 };
 
 const CONN_SQL = `
@@ -36,6 +38,8 @@ const CONN_SQL = `
          last_sync_ok, last_error, history_status,
          to_char(accounts_checked_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') AS accounts_checked_at,
          accounts_info, accounts_error,
+         CASE WHEN NOT demo AND access_token_enc IS NULL
+              THEN to_char(disconnected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS') END AS disconnected_at,
          to_char(COALESCE(history_cursor,
            (SELECT MIN(stat_date) FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id)),
            'YYYY-MM-DD') AS data_from,
@@ -94,9 +98,10 @@ export async function loadBrandBase(bid: number, range?: { from: string; to: str
           links_ttam: Number(conn.links_ttam ?? 0),
           accounts_checked_at: conn.accounts_checked_at, accounts_info: serverText(conn.accounts_info),
           accounts_error: serverText(conn.accounts_error),
-          upgrade: conn.demo
+          upgrade: conn.demo || conn.disconnected_at
             ? null
             : { needed: !!conn.before_approval || !!conn.scope_refused, retry: !conn.before_approval && !!conn.scope_refused },
+          disconnected_at: conn.disconnected_at ?? null,
         }
       : null,
   };

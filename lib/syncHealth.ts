@@ -170,7 +170,8 @@ export async function evaluateAlerts(scope: "full" | "live", onAir: number[] = [
         .prepare(
           `SELECT 'gmvmax' AS source, c.brand_user_id AS bid,
                   CASE WHEN c.access_token_enc IS NULL THEN 'Tiada token GMV Max — perlu sambung semula' END AS token_issue,
-                  COALESCE(h.last_ok_at, c.connected_at)::text AS last_ok
+                  COALESCE(h.last_ok_at, c.connected_at)::text AS last_ok,
+                  (c.access_token_enc IS NULL AND c.disconnected_at IS NOT NULL) AS paused
              FROM tiktok_ads_connections c
              LEFT JOIN sync_health h ON h.brand_user_id = c.brand_user_id AND h.source = 'gmvmax' AND h.job = 'full'
             WHERE NOT c.demo
@@ -180,14 +181,21 @@ export async function evaluateAlerts(scope: "full" | "live", onAir: number[] = [
                        WHEN c.access_token_enc IS NULL THEN 'Tiada token TikTok Shop'
                        WHEN c.refresh_expires_at IS NOT NULL AND c.refresh_expires_at < now() THEN 'Token TikTok Shop tamat'
                        WHEN c.reauth_reason IS NOT NULL THEN 'Perlu sambung semula TikTok Shop' END,
-                  COALESCE(h.last_ok_at, c.connected_at)::text
+                  COALESCE(h.last_ok_at, c.connected_at)::text,
+                  false
              FROM tiktok_shop_connections c
              LEFT JOIN sync_health h ON h.brand_user_id = c.brand_user_id AND h.source = 'shop' AND h.job = 'full'
             WHERE NOT c.demo`
         )
-        .all<{ source: HealthSource; bid: number; token_issue: string | null; last_ok: string | null }>();
+        .all<{ source: HealthSource; bid: number; token_issue: string | null; last_ok: string | null; paused: boolean }>();
       for (const c of conns) {
         const bid = Number(c.bid);
+        // "Putuskan" that kept the data: paused on purpose — no token / stale alarm until it reconnects.
+        if (c.paused) {
+          await closeAlert(bid, c.source, "full", "token");
+          await closeAlert(bid, c.source, "full", "stale");
+          continue;
+        }
         if (c.token_issue) {
           await openAlert(bid, c.source, "full", "token", c.token_issue);
           // WP-02: a revoked / expired / missing token is a brand incident too (announced once).

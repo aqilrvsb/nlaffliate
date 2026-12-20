@@ -38,7 +38,7 @@ const store: Store = (g._brandCache ??= { values: new Map(), stamps: new Map(), 
  */
 export function dataStampSql(ref: string): string {
   return `concat_ws('|',
-    COALESCE((SELECT MAX(GREATEST(last_sync_at, last_deep_sync_at, last_week_sync_at, connected_at, accounts_checked_at, sync_lock_until))
+    COALESCE((SELECT MAX(GREATEST(last_sync_at, last_deep_sync_at, last_week_sync_at, connected_at, accounts_checked_at, sync_lock_until, disconnected_at))
        FROM tiktok_ads_connections WHERE brand_user_id = ${ref})::text, '-'),
     COALESCE((SELECT COUNT(*) || '#' || COUNT(*) FILTER (WHERE selected) FROM tiktok_ads_links WHERE brand_user_id = ${ref}), '-'),
     COALESCE((SELECT MAX(GREATEST(last_sync_at, last_recent_sync_at, connected_at, revoked_at, sync_lock_until, last_token_refresh_at))

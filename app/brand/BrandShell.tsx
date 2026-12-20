@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
-  TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug,
+  TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug, Trash2,
   Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
   Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
   CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, ChartNoAxesColumn,
@@ -1555,6 +1555,7 @@ const CB_ERRORS: Record<string, string> = {
   config: "Integrasi TikTok belum dikonfigurasi di server.",
   token: "TikTok menolak kod kebenaran. Sila cuba sambung semula.",
   other_account: "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang sedang disambung, jadi token lama dikekalkan. Sambung semula guna akaun yang sama (akses Admin/Operator), atau Putuskan dahulu jika mahu tukar akaun.",
+  other_account_paused: "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang disambung sebelum ini, jadi sambungan masih diputuskan (data disimpan). Sambung semula guna akaun yang sama (akses Admin/Operator), atau tekan \"Padam semua data\" dahulu jika mahu tukar kepada akaun lain.",
 };
 
 function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b: boolean) => void }) {
@@ -1565,6 +1566,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   useEffect(() => { if (data) onDemo(!!data.connection?.demo); }, [data, onDemo]);
   const [busy, setBusy] = useState<string | null>(null);
   const conn = data?.connection ?? null;
+  // Disconnected with the data kept: frozen card, "Sambung semula" / "Padam semua data" only.
+  const off = !!conn && !conn.demo && !!conn.disconnected_at;
   const links = data?.links ?? [];
   const shops = data?.shops ?? [];
   const rates = data?.rates ?? [];
@@ -1663,29 +1666,51 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       setBusy(null);
     }
   }
-  async function disconnect() {
-    const ok = await confirmDialog({
-      title: t("Putuskan sambungan TikTok?"),
-      text: t("Token akan dibatalkan dan SEMUA data TikTok yang disimpan untuk brand ini akan dipadam. Peraturan automatik yang hidup akan dimatikan. Tindakan ini tidak boleh dibatalkan."),
-      confirmText: t("Putuskan & padam"),
-      danger: true,
-    });
+  // purge = also DELETE the stored data (always so for DEMO). Otherwise the data stays and only
+  // the token goes: sync, the WhatsApp LIVE report and rules pause until "Sambung semula".
+  async function disconnect(purge = false) {
+    const wipe = purge || !!conn?.demo;
+    const ok = await confirmDialog(
+      purge && !conn?.demo
+        ? {
+            title: t("Padam semua data TikTok Ads?"),
+            text: t("SEMUA data TikTok Ads yang disimpan untuk brand ini (sejarah 90 hari, bilik LIVE, akaun iklan dipadankan) akan dipadam. Tindakan ini tidak boleh dibatalkan."),
+            confirmText: t("Padam semua data"),
+            danger: true,
+          }
+        : wipe
+          ? {
+              title: t("Putuskan sambungan TikTok?"),
+              text: t("Token akan dibatalkan dan SEMUA data TikTok yang disimpan untuk brand ini akan dipadam. Peraturan automatik yang hidup akan dimatikan. Tindakan ini tidak boleh dibatalkan."),
+              confirmText: t("Putuskan & padam"),
+              danger: true,
+            }
+          : {
+              title: t("Putuskan sambungan TikTok Ads?"),
+              text: t("Token dibatalkan dan kemas kini data iklan dihentikan. Data 90 hari, laporan dan tetapan DISIMPAN. Report LIVE WhatsApp dijeda dan peraturan automatik yang hidup dimatikan. Tekan Sambung semula (akaun TikTok for Business yang sama) untuk teruskan — data yang tertinggal ditarik semula secara automatik."),
+              confirmText: t("Putuskan (simpan data)"),
+              danger: true,
+            }
+    );
     if (!ok) return;
     setBusy("disconnect");
     try {
-      const res = await fetch("/api/tiktok-ads/disconnect", { method: "POST" });
+      const res = await fetch("/api/tiktok-ads/disconnect", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ purge }),
+      });
       if (!res.ok) throw new Error(t("Gagal memutuskan sambungan."));
       const d = await res.json().catch(() => ({}));
-      onDemo(false);
+      if (!d?.data_kept) onDemo(false);
+      const done = d?.data_kept ? t("Sambungan diputuskan — data disimpan") : t("Sambungan diputuskan, data dipadam");
       if (Number(d?.rules_off) > 0)
         await alertDialog({
-          title: t("Sambungan diputuskan, data dipadam"),
+          title: done,
           text: Number(d.rules_off) === 1
             ? t("1 peraturan automatik telah dimatikan kerana tiada sambungan TikTok. Selepas sambung semula, hidupkan semula di tab Peraturan Auto.")
             : t("{n} peraturan automatik telah dimatikan kerana tiada sambungan TikTok. Selepas sambung semula, hidupkan semula di tab Peraturan Auto.", { n: Number(d.rules_off) }),
           variant: "info",
         });
-      else toast(t("Sambungan diputuskan, data dipadam"));
+      else toast(done);
       await reload();
     } catch (e: any) {
       await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
@@ -1794,16 +1819,33 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 {conn.demo
                   ? <span className="chip bg-amber-100 text-amber-800"><FlaskConical className="h-3 w-3" aria-hidden="true" />{t("DEMO")}</span>
-                  : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Bersambung")}</span>}
-                {conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">{t("Kemas kini ada ralat")}</span>}
+                  : off
+                    ? <span className="chip bg-line text-ink"><Unplug className="h-3 w-3" aria-hidden="true" />{t("Diputuskan")}</span>
+                    : <span className="chip bg-emerald-100 text-emerald-800"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />{t("Bersambung")}</span>}
+                {!off && conn.last_sync_ok === false && <span className="chip bg-danger/10 text-danger">{t("Kemas kini ada ralat")}</span>}
               </div>
               <dl className="mb-4 grid grid-cols-2 gap-2 text-sm">
                 <div><dt className="text-xs text-muted-fg">{t("Disambung")}</dt><dd className="font-semibold">{conn.connected_at ? `${fmtDate(conn.connected_at.slice(0, 10))} ${hm(conn.connected_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">{t("Dikemas kini pada")}</dt><dd className="font-semibold">{conn.last_sync_at ? `${fmtDate(conn.last_sync_at.slice(0, 10))} ${hm(conn.last_sync_at)}` : "—"}</dd></div>
                 <div><dt className="text-xs text-muted-fg">{t("Data bermula")}</dt><dd className="font-semibold">{data?.data_from ? fmtDate(data.data_from) : "—"}</dd></div>
               </dl>
+              {off && conn.disconnected_at && (
+                <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                  <p className="flex items-start gap-2 font-extrabold">
+                    <Unplug className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    {t("Diputuskan pada {d} {h} — data iklan disimpan", { d: fmtDate(conn.disconnected_at.slice(0, 10)), h: hm(conn.disconnected_at) })}
+                  </p>
+                  <p className="mt-1 text-xs">
+                    {t("Kemas kini data iklan, Report LIVE WhatsApp dan peraturan automatik dijeda. Tab lain masih papar data sehingga tarikh ini.")}
+                  </p>
+                  <p className="mt-1 text-xs">
+                    {t("Tekan Sambung semula dengan akaun TikTok for Business yang sama — data dari tarikh ini hingga hari ini ditarik semula secara automatik, dan Report LIVE WhatsApp berjalan semula ikut jadual.")}
+                  </p>
+                  <ReconnectAdsButton className="btn mt-2 !py-2" />
+                </div>
+              )}
               {/* Remounts (re-reads its lock reason) when the linked accounts change. */}
-              <AdsControlBlock key={`ctl-${conn.links_selected ?? 0}-${conn.links_ttam ?? 0}`} />
+              {!off && <AdsControlBlock key={`ctl-${conn.links_selected ?? 0}-${conn.links_ttam ?? 0}`} />}
               {!conn.demo && conn.upgrade?.needed && configured && (
                 <div id="ads-upgrade" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
                   <p className="flex items-start gap-2 font-extrabold">
@@ -1823,8 +1865,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                   <ReconnectAdsButton className="btn mt-2 !py-2" />
                 </div>
               )}
-              {!conn.demo && <SyncBars sources={["ads", "creatives"]} />}
-              {conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{tx(conn.last_error)}</p>}
+              {!conn.demo && !off && <SyncBars sources={["ads", "creatives"]} />}
+              {!off && conn.last_error && <p className="mb-3 break-words rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{tx(conn.last_error)}</p>}
               {!conn.demo && links.length === 0 && (conn.accounts_error ? (
                 <div className="mb-3 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
                   <p className="font-semibold">{t("TikTok menolak permintaan senarai akaun iklan")}</p>
@@ -1861,22 +1903,30 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
-                <button className="btn !py-2" onClick={syncNow} disabled={!!busy}>
-                  <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{t("Refresh")}
-                </button>
+                {!off && (
+                  <button className="btn !py-2" onClick={syncNow} disabled={!!busy}>
+                    <RefreshCw className={`h-4 w-4 ${busy === "sync" ? "animate-spin" : ""}`} aria-hidden="true" />{t("Refresh")}
+                  </button>
+                )}
                 {configured && conn.demo && (
                   <button className="btn-ghost !py-2" onClick={connect} disabled={!!busy}>
                     <Link2 className="h-4 w-4" aria-hidden="true" />{t("Sambung akaun sebenar")}
                   </button>
                 )}
-                {!conn.demo && (
+                {!conn.demo && !off && (
                   <button className="btn-ghost !py-2" onClick={recheckAccounts} disabled={!!busy}>
                     <RefreshCw className={`h-4 w-4 ${busy === "accounts" ? "animate-spin" : ""}`} aria-hidden="true" />{t("Semak semula akaun iklan")}
                   </button>
                 )}
-                <button className="btn-ghost !py-2 text-danger" onClick={disconnect} disabled={!!busy}>
-                  <Unplug className="h-4 w-4" aria-hidden="true" />{t("Putuskan")}
-                </button>
+                {off ? (
+                  <button className="btn-ghost !py-2 text-danger" onClick={() => disconnect(true)} disabled={!!busy}>
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />{t("Padam semua data")}
+                  </button>
+                ) : (
+                  <button className="btn-ghost !py-2 text-danger" onClick={() => disconnect()} disabled={!!busy}>
+                    <Unplug className="h-4 w-4" aria-hidden="true" />{t("Putuskan")}
+                  </button>
+                )}
               </div>
               <p className="mt-2 text-xs text-muted-fg">
                 {t("Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
@@ -1976,7 +2026,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             <li>{t("Token disulitkan (AES-256-GCM) sebelum disimpan.")}</li>
             <li>{t("Tiada data peribadi pembeli disimpan.")}</li>
             <li>{t("TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.")}</li>
-            <li>{t('"Putuskan" membatalkan token & memadam semua data TikTok brand ini.')}</li>
+            <li>{t('"Putuskan" membatalkan token dan menjeda kemas kini — data disimpan sehingga anda sambung semula atau tekan "Padam semua data".')}</li>
           </ul>
         </div>
       </div>

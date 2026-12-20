@@ -21,6 +21,8 @@ export type FreshSource = {
   last_kind: string | null;
   /** The connection must be reconnected (revoked / expired / refused token). */
   reauth: boolean;
+  /** "Putuskan" that kept the data: paused on purpose until "Sambung semula" (not an alarm). */
+  paused: boolean;
 };
 
 /**
@@ -40,7 +42,8 @@ export async function GET() {
                 COALESCE(f.last_ok_at, CASE WHEN c.last_sync_ok OR c.demo THEN c.last_sync_at END) AS full_ok,
                 l.last_ok_at AS live_ok, COALESCE(f.consec_fails, 0) AS full_fails, COALESCE(l.consec_fails, 0) AS live_fails,
                 CASE WHEN COALESCE(l.last_fail_at, '-infinity') > COALESCE(f.last_fail_at, '-infinity') THEN l.last_kind ELSE f.last_kind END AS last_kind,
-                (NOT c.demo AND c.access_token_enc IS NULL) AS reauth
+                (NOT c.demo AND c.access_token_enc IS NULL AND c.disconnected_at IS NULL) AS reauth,
+                (NOT c.demo AND c.access_token_enc IS NULL AND c.disconnected_at IS NOT NULL) AS paused
            FROM tiktok_ads_connections c
            LEFT JOIN sync_health f ON f.brand_user_id = c.brand_user_id AND f.source = 'gmvmax' AND f.job = 'full'
            LEFT JOIN sync_health l ON l.brand_user_id = c.brand_user_id AND l.source = 'gmvmax' AND l.job = 'live'
@@ -51,7 +54,8 @@ export async function GET() {
                 l.last_ok_at, COALESCE(f.consec_fails, 0), COALESCE(l.consec_fails, 0),
                 CASE WHEN COALESCE(l.last_fail_at, '-infinity') > COALESCE(f.last_fail_at, '-infinity') THEN l.last_kind ELSE f.last_kind END,
                 (NOT c.demo AND (c.revoked_at IS NOT NULL OR c.access_token_enc IS NULL
-                  OR (c.refresh_expires_at IS NOT NULL AND c.refresh_expires_at < now()) OR c.reauth_reason IS NOT NULL))
+                  OR (c.refresh_expires_at IS NOT NULL AND c.refresh_expires_at < now()) OR c.reauth_reason IS NOT NULL)),
+                false
            FROM tiktok_shop_connections c
            LEFT JOIN sync_health f ON f.brand_user_id = c.brand_user_id AND f.source = 'shop' AND f.job = 'full'
            LEFT JOIN sync_health l ON l.brand_user_id = c.brand_user_id AND l.source = 'shop' AND l.job = 'live'
@@ -59,13 +63,13 @@ export async function GET() {
       )
       .all<{
         source: FreshSource["source"]; demo: boolean; full_ok: string | Date | null; live_ok: string | Date | null;
-        full_fails: number; live_fails: number; last_kind: string | null; reauth: boolean;
+        full_fails: number; live_fails: number; last_kind: string | null; reauth: boolean; paused: boolean;
       }>(bid, bid);
     const iso = (v: string | Date | null) => (v == null ? null : new Date(v).toISOString());
     const sources: FreshSource[] = rows.map((r) => ({
       source: r.source, full_ok: iso(r.full_ok), live_ok: iso(r.live_ok),
       full_fails: Number(r.full_fails) || 0, live_fails: Number(r.live_fails) || 0,
-      last_kind: r.last_kind, reauth: !!r.reauth,
+      last_kind: r.last_kind, reauth: !!r.reauth, paused: !!r.paused,
     }));
     return NextResponse.json({ sources, fails_red: FAILS_TO_ALERT }, { headers: { "Cache-Control": "no-store" } });
   } catch {

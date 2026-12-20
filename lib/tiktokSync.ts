@@ -1320,16 +1320,21 @@ export async function applyRate(bid: number, currency: string, perMyr: number | 
 }
 
 /** Pull the 90-day history again — for the given (newly linked) pairs only, or every pair. */
-export async function restartHistory(brandUserId: number, pairs?: { advertiser_id: string; store_id: string }[]) {
+export async function restartHistory(
+  brandUserId: number, pairs?: { advertiser_id: string; store_id: string }[], fromDate?: string
+) {
+  // fromDate (YYYY-MM-DD): walk back only to that day (never past the 90-day window) — the gap
+  // left by a "Putuskan" that kept the data; without it, the full 90 days again.
+  const floor = `((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - ${HISTORY_DAYS})`;
   await db
     .prepare(
       `UPDATE tiktok_ads_connections
           SET history_status = 'pending', history_cursor = NULL,
-              history_from = ((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - ${HISTORY_DAYS}),
+              history_from = ${fromDate ? `GREATEST(?::date, ${floor})` : floor},
               last_deep_sync_at = NULL, last_week_sync_at = NULL
         WHERE brand_user_id = ? AND NOT demo`
     )
-    .run(brandUserId);
+    .run(...(fromDate ? [fromDate, brandUserId] : [brandUserId]));
   const reset = `UPDATE tiktok_ads_links SET history_cursor = NULL, history_done = false, history_chunk = ${CHUNK_DAYS}, history_fails = 0
                    WHERE brand_user_id = ?`;
   if (!pairs) await db.prepare(reset).run(brandUserId);

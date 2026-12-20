@@ -94,6 +94,13 @@ export async function GET() {
     )
     .all<{ u: string; n: number }>(ctx.brandUserId);
   const groupName = new Map(cfg.groups.map((g) => [g.jid, g.name]));
+  // Paused while TikTok Ads is disconnected with its data kept (runLiveWaReports skips it).
+  const paused = await db
+    .prepare(
+      `SELECT to_char(disconnected_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at FROM tiktok_ads_connections
+        WHERE brand_user_id = ? AND NOT demo AND access_token_enc IS NULL AND disconnected_at IS NOT NULL`
+    )
+    .get<{ at: string }>(ctx.brandUserId);
   const { device_enc, id, ...pub } = cfg;
   return NextResponse.json({
     config: {
@@ -107,6 +114,7 @@ export async function GET() {
     },
     suggestions: seen.map((s) => s.u).filter((u) => ACC_RE.test(u) && !cfg.accounts.includes(u)),
     device: await deviceCard(cfg),
+    ads_paused: paused?.at ?? null,
   });
 }
 

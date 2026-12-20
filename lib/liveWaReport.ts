@@ -406,7 +406,13 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
     .prepare(
       `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, device_enc,
               to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
-         FROM wa_live_reports WHERE mode <> 'off' ORDER BY id`
+         FROM wa_live_reports r
+        WHERE r.mode <> 'off'
+          -- TikTok Ads "Putuskan" (data kept) pauses the report; "Sambung semula" resumes it.
+          AND NOT EXISTS (SELECT 1 FROM tiktok_ads_connections c
+                           WHERE c.brand_user_id = r.brand_user_id AND NOT c.demo
+                             AND c.access_token_enc IS NULL AND c.disconnected_at IS NOT NULL)
+        ORDER BY r.id`
     )
     .all<WaReportCfg>();
   const out: RunResult[] = [];

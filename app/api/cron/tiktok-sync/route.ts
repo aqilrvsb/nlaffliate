@@ -175,7 +175,8 @@ async function dueFull(): Promise<FullJob[]> {
                 (sync_lock_until IS NOT NULL AND sync_lock_until > now()) AS locked,
                 EXTRACT(EPOCH FROM now() - last_sync_at)::int AS wait_s
            FROM tiktok_ads_connections
-          WHERE last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes'
+          WHERE (demo OR access_token_enc IS NOT NULL)
+            AND (last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes')
          UNION ALL
          SELECT 'shop', brand_user_id, demo, last_sync_at,
                 (sync_lock_until IS NOT NULL AND sync_lock_until > now()),

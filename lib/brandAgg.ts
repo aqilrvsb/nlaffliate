@@ -22,6 +22,14 @@ import { adsReady, joinShopLives, type JoinedLive } from "@/lib/shopJoin";
 const ALL_FROM = "2000-01-01";
 const ALL_TO = "2999-12-31";
 const CHUNK = 400;
+/**
+ * At most one rebuild attempt per brand per AGG_GAP_S (brand_agg_tries). A rebuild reads the brand's
+ * WHOLE history; during LIVE hours the data stamp moves with every 2-minute pull and every sync, so a
+ * rebuild after each of them was mostly thrown away ("moved") yet was the biggest DB cost of all —
+ * on 20-12-2026 it saturated the pooler (reads 10–60 s, WhatsApp report slots at risk). Readers
+ * compute from the source tables while the pre-aggregate is stale, so a later rebuild only costs speed.
+ */
+const AGG_GAP_S = 600;
 
 export type AggResult = { built: boolean; reason?: string; ms: number; lives?: number; changed?: number };
 
@@ -186,6 +194,17 @@ export async function refreshBrandAgg(bid: number, opts: { force?: boolean } = {
   const ready = await adsReady(bid);
   // "!stamp" = built for this data but not representable (duplicate LIVE id): don't redo it every run.
   if (!opts.force && (head.st === head.a || head.st === `!${head.a}`) && head.sr === ready) return done(false, "fresh");
+  if (!opts.force) {
+    const claim = await db
+      .prepare(
+        `INSERT INTO brand_agg_tries (brand_user_id, tried_at) VALUES (?, now())
+         ON CONFLICT (brand_user_id) DO UPDATE SET tried_at = now()
+          WHERE brand_agg_tries.tried_at < now() - make_interval(secs => ?)
+         RETURNING 1 AS ok`
+      )
+      .get<{ ok: number }>(bid, AGG_GAP_S);
+    if (!claim) return done(false, "throttled");
+  }
 
   // The LIVE join, computed by the very function the reads use.
   const rows = await joinShopLives(bid, ALL_FROM, ALL_TO, ready);
@@ -260,6 +279,8 @@ export async function staleAggBrands(): Promise<number[]> {
          LEFT JOIN brand_agg_state g ON g.brand_user_id = b.id
         CROSS JOIN LATERAL (SELECT ${dataStampSql("b.id")} AS a) s
         WHERE g.stamp IS DISTINCT FROM s.a AND g.stamp IS DISTINCT FROM '!' || s.a
+          AND NOT EXISTS (SELECT 1 FROM brand_agg_tries t
+                           WHERE t.brand_user_id = b.id AND t.tried_at >= now() - make_interval(secs => ${AGG_GAP_S}))
         ORDER BY g.built_at NULLS FIRST, b.id`
     )
     .all<{ id: number }>();

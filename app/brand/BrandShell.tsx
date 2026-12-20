@@ -1817,6 +1817,9 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                       ? t("Semasa sambung semula, tanda SEMUA kebenaran yang diminta dan guna akaun TikTok for Business yang ada akses Admin/Operator pada akaun iklan ini.")
                       : t("Data, laporan dan sejarah 90 hari dikekalkan — hanya token ditukar. Ambil masa ~1 minit.")}
                   </p>
+                  {!conn.upgrade.retry && (
+                    <p className="mt-1 text-xs">{t("Selepas sambung semula, akaun iklan baru dalam Business Center anda dikesan setiap jam — dan dimasukkan sendiri jika TikTok membenarkan.")}</p>
+                  )}
                   <ReconnectAdsButton className="btn mt-2 !py-2" />
                 </div>
               )}

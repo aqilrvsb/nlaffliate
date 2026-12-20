@@ -2185,4 +2185,9 @@ export const EN_IKLAN: Record<string, string> = {
   "Pixel ini layak untuk Nilai (ROAS) — pilih dalam Matlamat Pengoptimuman untuk mengoptimumkan nilai pembelian.": "This Pixel qualifies for Value (ROAS) — choose it under Optimization Goal to optimize for purchase value.",
   "Matlamat ditukar semula ke Penukaran — Nilai (ROAS) tidak tersedia untuk pilihan ini.": "Goal switched back to Conversion — Value (ROAS) isn't available for this choice.",
   "Ikut bajet kempen (CBO)": "Uses the campaign budget (CBO)",
+  "Akaun iklan baru belum dibenarkan: {a}": "New ad account not authorised yet: {a}",
+  "Akaun ini ada dalam Business Center anda tetapi belum dibenarkan untuk NL Affiliate, jadi belanja iklannya belum masuk laporan. Tekan Sambung semula dan tanda SEMUA akaun iklan — selepas itu akaun ini dipadankan dan datanya ditarik sendiri.": "This account is in your Business Center but is not authorised for NL Affiliate yet, so its ad spend is not in the reports. Tap Reconnect and tick ALL ad accounts — the account is then matched and its data pulled automatically.",
+  "Akaun iklan baru {a} dalam Business Center belum dibenarkan (dikesan {at}) — belanja iklannya belum masuk laporan.": "New ad account {a} in your Business Center is not authorised yet (detected {at}) — its ad spend is not in the reports yet.",
+  "Akaun iklan baru perlu dibenarkan": "New ad account needs authorising",
+  "Selepas sambung semula, akaun iklan baru dalam Business Center anda dikesan setiap jam — dan dimasukkan sendiri jika TikTok membenarkan.": "After reconnecting, new ad accounts in your Business Center are detected every hour — and added automatically when TikTok allows it.",
 };

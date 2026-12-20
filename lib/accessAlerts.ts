@@ -10,12 +10,15 @@ import { notify, postWebhook } from "@/lib/adsRuleEngine";
  *             rules off (they can't act without a token) and says so.
  *  - scope:   TikTok refused a permission (40001 / 40002, Shop 105003 / 105004). subject = the ad account when known.
  *  - account: an ad account we had dropped out of TikTok's authorised list (subject = advertiser id).
+ *  - unauthorized: an ad account in the brand's Business Center that this connection may not read — usually
+ *             one created / added to the BC after the brand connected (subject = advertiser id). Only the
+ *             owner can grant it (Sambung semula, tick every ad account); found by lib/adsAccounts.ts bcExtras.
  * A new incident posts ONE bell item + ONE webhook line with a "Sambung semula" link; repeats only refresh the row.
  * An incident that closed and reopens within COOLDOWN_H is not announced again (flapping guard).
  * Nothing here calls TikTok, and nothing goes to WhatsApp.
  */
 export type AccessSource = "gmvmax" | "shop";
-export type AccessKind = "token" | "scope" | "account";
+export type AccessKind = "token" | "scope" | "account" | "unauthorized";
 
 export const TOKEN_CODES = new Set([40102, 40104, 40105, 105001, 105002, 105005]);
 export const SCOPE_CODES = new Set([40001, 40002, 105003, 105004]);
@@ -62,6 +65,10 @@ function message(source: AccessSource, kind: AccessKind, name: string | null, ru
       : { title: "TikTok menolak kebenaran akaun iklan",
           body: "Semak akses dalam Business Center, atau sambung semula dan benarkan semua kebenaran.",
           hook: "TikTok menolak kebenaran akaun iklan." };
+  if (kind === "unauthorized")
+    return { title: "Akaun iklan baru belum dibenarkan: {a}",
+      body: "Akaun ini ada dalam Business Center anda tetapi belum dibenarkan untuk NL Affiliate, jadi belanja iklannya belum masuk laporan. Tekan Sambung semula dan tanda SEMUA akaun iklan — selepas itu akaun ini dipadankan dan datanya ditarik sendiri.",
+      hook: `Akaun iklan baru belum dibenarkan: ${name ?? "—"}.` };
   return { title: "Akses akaun iklan hilang: {a}",
     body: "Akaun ini tiada lagi dalam senarai TikTok untuk sambungan anda — mungkin dibuang dari Business Center atau kebenaran ditarik. Data lama dikekalkan; sambung semula atau minta akses semula.",
     hook: `Akses akaun iklan hilang: ${name ?? "—"}.` };
@@ -160,6 +167,26 @@ export async function accountsLost(bid: number, accounts: { id: string; name: st
     /* best-effort */
   }
   return fresh.length;
+}
+
+/**
+ * Business Center ad accounts this connection may not read (lib/adsAccounts.ts bcExtras): open + announce each
+ * once; after a COMPLETE scan, close the ones no longer refused (now authorised, or gone from the BC). Best-effort.
+ */
+export async function unauthorizedAccounts(bid: number, refused: { id: string; name: string | null }[], complete: boolean): Promise<void> {
+  for (const a of refused.slice(0, 20)) await accessLost(bid, "gmvmax", "unauthorized", { subject: a.id, name: a.name });
+  if (!complete) return;
+  try {
+    await db
+      .prepare(
+        `UPDATE brand_access_alerts SET resolved_at = now()
+          WHERE resolved_at IS NULL AND brand_user_id = ? AND source = 'gmvmax' AND kind = 'unauthorized'
+            AND NOT (subject = ANY(?::text[]))`
+      )
+      .run(bid, refused.map((a) => a.id));
+  } catch {
+    /* best-effort */
+  }
 }
 
 /** Close open incidents (a sync that worked, a reconnect, an account that came back). Best-effort. */

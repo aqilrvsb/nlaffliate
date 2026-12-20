@@ -12,7 +12,7 @@ import { fmtDmHm } from "@/lib/format";
 import { ReconnectAdsButton } from "./tabsAds";
 
 export type AccessAlert = {
-  id: number; source: "gmvmax" | "shop"; kind: "token" | "scope" | "account";
+  id: number; source: "gmvmax" | "shop"; kind: "token" | "scope" | "account" | "unauthorized";
   subject: string; subject_name: string | null; code: number | null; rules_off: number; opened_at: string;
 };
 
@@ -37,11 +37,13 @@ export function AccessBanner({ alerts, rulesOff }: { alerts: AccessAlert[]; rule
       ? t("TikTok Shop menolak kebenaran sejak {at}.", at)
       : a.subject ? t("TikTok menolak kebenaran untuk akaun {a} sejak {at}.", { ...at, a: acct(a) })
         : t("TikTok menolak kebenaran akaun iklan sejak {at}.", at);
+    if (a.kind === "unauthorized")
+      return t("Akaun iklan baru {a} dalam Business Center belum dibenarkan (dikesan {at}) — belanja iklannya belum masuk laporan.", { ...at, a: acct(a) });
     return t("Akaun {a} tiada lagi dalam senarai TikTok sejak {at} — data lama dikekalkan.", { ...at, a: acct(a) });
   };
   return (
     <div id="akses" role="alert" className="scroll-mt-20 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
-      <p className="flex items-center gap-2 font-bold"><AlertTriangle className="h-4 w-4" aria-hidden="true" />{t("Akses TikTok terputus")}</p>
+      <p className="flex items-center gap-2 font-bold"><AlertTriangle className="h-4 w-4" aria-hidden="true" />{alerts.every((a) => a.kind === "unauthorized") ? t("Akaun iklan baru perlu dibenarkan") : t("Akses TikTok terputus")}</p>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         {alerts.map((a) => <li key={a.id} className="pv">{line(a)}</li>)}
       </ul>

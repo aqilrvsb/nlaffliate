@@ -1,5 +1,5 @@
 import db from "@/lib/db";
-import { TikTokError, getAdvertiserInfo, listAdvertisers, listGmvMaxStores } from "@/lib/tiktokAds";
+import { TikTokError, getAdvertiserInfo, listAdvertisers, listGmvMaxStores, ttFetch } from "@/lib/tiktokAds";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 
 /**
@@ -33,6 +33,76 @@ const why = (e: any) => {
   return m;
 };
 
+/** Every page of a BC list read (page_size 50, at most 10 pages). */
+async function bcPages(token: string, path: string, query: Record<string, unknown>): Promise<any[]> {
+  const out: any[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const d = await ttFetch(path, { token, bigIntSafe: true, timeoutMs: 15_000, query: { ...query, page, page_size: 50 } });
+    const list = Array.isArray(d?.list) ? d.list : [];
+    out.push(...list);
+    const total = Number(d?.page_info?.total_page ?? 0);
+    if (!list.length || list.length < 50 || (total && page >= total)) break;
+  }
+  return out;
+}
+const refusedErr = (e: unknown) =>
+  e instanceof TikTokError && ([40001, 40002].includes(e.code) || /permission|not grant|authori[sz]/i.test(e.message));
+const BC_EXTRA_MAX = 20;
+
+/**
+ * "Automatik masuk akaun baru": ad accounts in the brand's Business Centers that TikTok's authorised list
+ * (advertiser/get) leaves out — typically one created or added to the BC after the brand connected
+ * (QASTCADE, 20-12-2026: a host's GMV Max LIVE ran in such an account, so its spend never reached the report).
+ * Each one is tried with a single read (/gmv_max/store/list/): if TikTok answers, this token can use it and it
+ * is linked like any other — no reconnect. If TikTok refuses, only the owner can grant it → an "unauthorized"
+ * alert (bell + Sambungan banner + Sambung semula). Needs the BC read scope (connections from 17-12-2026 on);
+ * without it nothing changes (scanned = false). complete = every BC's account list was read, so alerts for
+ * accounts no longer refused may be closed.
+ */
+export async function bcExtras(token: string, known: Set<string>): Promise<{
+  scanned: boolean; complete: boolean; usable: { advertiser_id: string; advertiser_name: string }[];
+  refused: { id: string; name: string | null; bc: string }[];
+}> {
+  let bcs: any[];
+  try {
+    bcs = await bcPages(token, "/bc/get/", {});
+  } catch {
+    return { scanned: false, complete: false, usable: [], refused: [] };
+  }
+  const usable: { advertiser_id: string; advertiser_name: string }[] = [];
+  const refused: { id: string; name: string | null; bc: string }[] = [];
+  const seen = new Set<string>();
+  let complete = true;
+  for (const b of bcs.slice(0, 5)) {
+    const bcId = String(b?.bc_info?.bc_id ?? b?.bc_id ?? "");
+    if (!/^\d{5,25}$/.test(bcId)) continue;
+    let assets: any[];
+    try {
+      assets = await bcPages(token, "/bc/asset/get/", { bc_id: bcId, asset_type: "ADVERTISER" });
+    } catch {
+      complete = false;
+      continue;
+    }
+    for (const x of assets) {
+      const id = String(x?.asset_id ?? x?.advertiser_id ?? "");
+      if (!/^\d{5,25}$/.test(id) || known.has(id) || seen.has(id)) continue;
+      if (seen.size >= BC_EXTRA_MAX) { complete = false; break; }
+      seen.add(id);
+      const name = String(x?.asset_name ?? x?.advertiser_name ?? "").trim() || null;
+      const status = String(x?.advertiser_status ?? x?.status ?? "").toUpperCase();
+      try {
+        await listGmvMaxStores(token, id);
+        usable.push({ advertiser_id: id, advertiser_name: name ?? id });
+      } catch (e) {
+        if (!refusedErr(e)) { complete = false; continue; } // rate limit / network: proves nothing
+        // A closed / disabled account in the BC is not worth an alert.
+        if (!status || status.includes("ENABLE")) refused.push({ id, name, bc: bcId });
+      }
+    }
+  }
+  return { scanned: true, complete, usable, refused };
+}
+
 export async function refreshAdAccounts(bid: number, token: string, fallbackIds: string[] = []): Promise<AccountsResult> {
   const errors: string[] = [];
   let advertisers: { advertiser_id: string; advertiser_name: string }[] = [];
@@ -49,8 +119,14 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
     advertisers = fallbackIds.map((id) => ({ advertiser_id: id, advertiser_name: id }));
     info = `advertiser/get gagal; ${fallbackIds.length} ID akaun dari token`;
   }
+  // Business Center accounts missing from that list: linked when readable, else alerted (bcExtras).
+  const extra = listed ? await bcExtras(token, new Set(advertisers.map((a) => a.advertiser_id))).catch(() => null) : null;
+  if (extra?.usable.length) {
+    advertisers = [...advertisers, ...extra.usable];
+    info += ` · +${extra.usable.length} dari Business Center`;
+  }
 
-  const pairs: { adv: string; advName: string; store: string; storeName: string | null; ok: boolean }[] = [];
+  const pairs: { adv: string; advName: string; store: string; storeName: string | null; ok: boolean; bc: string | null }[] = [];
   for (const a of advertisers.slice(0, 30)) {
     let stores: Awaited<ReturnType<typeof listGmvMaxStores>> = [];
     try {
@@ -59,9 +135,10 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
       errors.push(`Senarai kedai GMV Max (${a.advertiser_name}): ${why(e)}`);
     }
     if (stores.length === 0)
-      pairs.push({ adv: a.advertiser_id, advName: a.advertiser_name, store: "", storeName: null, ok: false });
+      pairs.push({ adv: a.advertiser_id, advName: a.advertiser_name, store: "", storeName: null, ok: false, bc: null });
     for (const s of stores)
-      pairs.push({ adv: a.advertiser_id, advName: a.advertiser_name, store: s.store_id, storeName: s.store_name, ok: s.is_gmv_max_available });
+      pairs.push({ adv: a.advertiser_id, advName: a.advertiser_name, store: s.store_id, storeName: s.store_name, ok: s.is_gmv_max_available,
+        bc: s.store_authorized_bc_id });
   }
   const stores = pairs.filter((p) => p.store).length;
 
@@ -144,6 +221,23 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
     await accessRestored(bid, "gmvmax", ["account"], ids);
     const uniq = new Map(lost.map((l) => [l.advertiser_id, { id: l.advertiser_id, name: l.advertiser_name }]));
     if (uniq.size) await accountsLost(bid, [...uniq.values()]);
+    if (extra?.scanned) {
+      // Alert only for the Business Center(s) that hold the brand's own shop (an agency BC also holds other
+      // clients' accounts), and only for accounts that APPEAR after the first scan — the first one is the
+      // baseline, so accounts left unticked on purpose never raise a banner. Open ones stay open until granted.
+      const shopBcs = new Set(pairs.filter((p) => p.store && shops.has(p.store) && p.bc).map((p) => p.bc as string));
+      const inScope = extra.refused.filter((a) => !shopBcs.size || shopBcs.has(a.bc));
+      const prev = (await db.prepare("SELECT bc_seen FROM tiktok_ads_connections WHERE brand_user_id = ?")
+        .get<{ bc_seen: string[] | null }>(bid))?.bc_seen ?? null;
+      const open = new Set((await db
+        .prepare("SELECT subject FROM brand_access_alerts WHERE brand_user_id = ? AND source = 'gmvmax' AND kind = 'unauthorized' AND resolved_at IS NULL")
+        .all<{ subject: string }>(bid)).map((r) => r.subject));
+      const alert = prev ? inScope.filter((a) => !prev.includes(a.id) || open.has(a.id)) : [];
+      const { unauthorizedAccounts } = await import("@/lib/accessAlerts");
+      await unauthorizedAccounts(bid, alert, extra.complete);
+      const seenIds = [...new Set([...(prev ?? []), ...ids, ...extra.refused.map((a) => a.id)])].slice(-1000);
+      await db.prepare("UPDATE tiktok_ads_connections SET bc_seen = ?::text[] WHERE brand_user_id = ?").run(seenIds, bid);
+    }
   }
 
   const error = errors.length ? [...new Set(errors)].join(" · ").slice(0, 500) : null;

@@ -8,6 +8,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
 import { createContext, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
+import { bcExtras } from "@/lib/adsAccounts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -513,6 +514,18 @@ export async function GET(req: Request) {
         campaigns.push(row);
       }
       return { adv: a, store: st, from, to, wanted: [...want], found, active_campaigns: camps.length, campaigns, ms: Date.now() - t0 };
+    }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
+    return NextResponse.json(res);
+  }
+
+  // ?set=bcextras: the hourly relink's Business Center discovery (lib/adsAccounts.ts bcExtras) without its writes —
+  // which BC ad accounts outside TikTok's authorised list this token can read (would be linked) or is refused. READ only.
+  if (url.searchParams.get("set") === "bcextras") {
+    const res = await withTtContext(bid, "ui", 50_000, async () => {
+      const t0 = Date.now();
+      const auth = (await listAdvertisers(token)).list;
+      const r = await bcExtras(token, new Set(auth.map((a) => a.advertiser_id)));
+      return { authorized: auth.length, ...r, ms: Date.now() - t0 };
     }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
     return NextResponse.json(res);
   }

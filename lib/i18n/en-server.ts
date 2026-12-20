@@ -395,6 +395,7 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^1 kedai GMV Max$/, "1 GMV Max shop"],
   [/^(\d+) kedai GMV Max$/, "$1 GMV Max shops"],
   [/^(\d+) dipadankan dengan kedai anda$/, "$1 matched to your shop"],
+  [/^\+(\d+) dari Business Center$/, "+$1 from Business Center"],
   [/^Zon waktu \/ mata wang akaun iklan: (.*) \(kod (-?\d+)/, "Ad account time zone / currency: $1 (code $2"],
   [/^Zon waktu \/ mata wang akaun iklan: /, "Ad account time zone / currency: "],
   // "Beg Kuning" post snapshot (tiktok_gmv_post_daily.error): one refused identity batch

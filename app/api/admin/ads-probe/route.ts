@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { getSetting } from "@/lib/settings";
-import { TikTokError, decryptToken, listAdvertisers, listGmvMaxStores, ttFetchMeta } from "@/lib/tiktokAds";
+import { TikTokError, decryptToken, getGmvMaxIdentities, listAdvertisers, listGmvMaxStores, reportAll, ttFetchMeta } from "@/lib/tiktokAds";
 import { bcAccounts, bcList } from "@/lib/adsBc";
 import { withTtContext } from "@/lib/ttLimit";
 import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
@@ -371,6 +371,68 @@ export async function GET(req: Request) {
         )
         .all(bid, adv, cids, day);
     return NextResponse.json({ advertiser_id: adv, campaigns: cids.length, kind, first, ms1, second, ms2, stamps, rows });
+  }
+
+  // ?set=gmvtoday[&day=YYYY-MM-DD&kw=regex]: for EVERY authorized ad account × each of its GMV Max shops, the LIVE
+  // /gmv_max/report/get/ campaigns of that day (the same read the sync makes) — which ones our DB does not hold, and
+  // which match <kw> by campaign or account name; plus the shops' GMV Max identities matching <kw>. READ only.
+  if (url.searchParams.get("set") === "gmvtoday") {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("day") ?? "") ? url.searchParams.get("day")!
+      : new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const kwRaw = (url.searchParams.get("kw") ?? "inspir|sihat").slice(0, 60);
+    const kw = new RegExp(kwRaw.replace(/[^a-z0-9|_ ]/gi, ""), "i");
+    const known = new Set((await db
+      .prepare(`SELECT DISTINCT campaign_id FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND NOT demo AND stat_date = ?::date AND promotion_type = 'LIVE'`)
+      .all<{ campaign_id: string }>(bid, day)).map((r) => String(r.campaign_id)));
+    const res = await withTtContext(bid, "ui", 55_000, async () => {
+      const t0 = Date.now();
+      const auth = (await listAdvertisers(token)).list;
+      const accounts: unknown[] = [];
+      const identities: unknown[] = [];
+      const seenStore = new Set<string>();
+      for (const a of auth) {
+        if (Date.now() - t0 > 45_000) { accounts.push({ id: a.advertiser_id, skipped: "time" }); continue; }
+        let stores: Awaited<ReturnType<typeof listGmvMaxStores>> = [];
+        try { stores = await listGmvMaxStores(token, a.advertiser_id); }
+        catch (e: any) { accounts.push({ id: a.advertiser_id, name: a.advertiser_name, stores_error: String(e?.message || e).slice(0, 100) }); continue; }
+        for (const s of stores) {
+          const row: Record<string, unknown> = { id: a.advertiser_id, name: a.advertiser_name, store: s.store_id, gmv_max: s.is_gmv_max_available };
+          try {
+            const list = await reportAll(token, {
+              advertiser_id: a.advertiser_id, store_ids: [s.store_id], start_date: day, end_date: day,
+              dimensions: ["campaign_id", "stat_time_day"],
+              metrics: ["campaign_name", "tt_account_name", "operation_status", "cost", "gross_revenue", "live_views"],
+              filtering: { gmv_max_promotion_types: ["LIVE"] },
+            });
+            let cost = 0, active = 0;
+            const missing: unknown[] = [], hits: unknown[] = [];
+            for (const r of list) {
+              const m = r.metrics ?? {};
+              const cid = String(r.dimensions?.campaign_id ?? "");
+              const c = Number(m.cost) || 0, g = Number(m.gross_revenue) || 0, v = Number(m.live_views) || 0;
+              cost += c;
+              if (c || g || v) active++;
+              const brief = { campaign_id: cid, name: m.campaign_name ?? null, account: m.tt_account_name ?? null, status: m.operation_status ?? null, cost: c, gross: g, views: v };
+              if (kw.test(String(m.campaign_name ?? "")) || kw.test(String(m.tt_account_name ?? ""))) hits.push(brief);
+              if (!known.has(cid) && (c || g || v)) missing.push(brief);
+            }
+            Object.assign(row, { campaigns: list.length, active, cost: Math.round(cost * 100) / 100, hits, missing_active: missing.slice(0, 10) });
+          } catch (e: any) { row.report_error = String(e?.message || e).slice(0, 120); }
+          accounts.push(row);
+          if (!seenStore.has(s.store_id) && s.is_gmv_max_available) {
+            seenStore.add(s.store_id);
+            try {
+              const ids = await getGmvMaxIdentities(token, a.advertiser_id, s.store_id, s.store_authorized_bc_id);
+              identities.push({ store: s.store_id, via: a.advertiser_id, total: ids.length,
+                hits: ids.filter((i) => kw.test(String(i.user_name ?? "")) || kw.test(String(i.display_name ?? "")))
+                  .map((i) => ({ type: i.identity_type, id: i.identity_id, user: i.user_name ?? null, name: i.display_name ?? null, gmv_max: i.product_gmv_max_available ?? null })) });
+            } catch (e: any) { identities.push({ store: s.store_id, via: a.advertiser_id, error: String(e?.message || e).slice(0, 120) }); }
+          }
+        }
+      }
+      return { day, kw: kwRaw, db_campaigns: known.size, authorized: auth.length, accounts, identities, ms: Date.now() - t0 };
+    });
+    return NextResponse.json(res);
   }
 
   // ?set=gmvm&level=campaign|creative&m=a,b: are these /gmv_max/report/get/ metrics accepted with the sync's own

@@ -355,5 +355,11 @@ export const EN_SHELL: Record<string, string> = {
   "Kebenaran baharu TikTok tersedia — sambung semula untuk aktifkan kawalan iklan (bajet, on/off, Smart+, baki)": "New TikTok permissions are available — reconnect to switch on ads control (budget, on/off, Smart+, balance)",
   "Semasa sambung semula, tanda SEMUA kebenaran yang diminta dan guna akaun TikTok for Business yang ada akses Admin/Operator pada akaun iklan ini.": "When reconnecting, tick ALL requested permissions and use the TikTok for Business account that has Admin/Operator access to this ad account.",
   "Data, laporan dan sejarah 90 hari dikekalkan — hanya token ditukar. Ambil masa ~1 minit.": "Your data, reports and 90-day history are kept — only the token is replaced. Takes about 1 minute.",
+  "{n}% digunakan": "{n}% used",
+  "sasaran": "target",
+  "Perubahan ROI hari ini": "ROI changes today",
+  "Kawalan iklan dikunci — buka untuk lihat sebabnya.": "Ads control is locked — open to see why.",
+  "Kawal iklan": "Control ads",
+  "Kempen ini tiada dalam akaun iklan yang dipautkan pada kedai brand.": "This campaign isn't in an ad account linked to the brand's shop.",
   "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang sedang disambung, jadi token lama dikekalkan. Sambung semula guna akaun yang sama (akses Admin/Operator), atau Putuskan dahulu jika mahu tukar akaun.": "This TikTok for Business account has no access to the ad accounts currently connected, so the old token was kept. Reconnect with the same account (Admin/Operator access), or Disconnect first if you want to switch accounts.",
 };

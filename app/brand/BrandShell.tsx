@@ -9,7 +9,7 @@ import {
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug, Trash2,
   Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
   Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
-  CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, ChartNoAxesColumn,
+  CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, ChartNoAxesColumn, Lock, SlidersHorizontal,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate, fmtDmHm } from "@/lib/format";
@@ -55,6 +55,7 @@ const DataQualityTab = lazy(() => import("./tabsInsight").then((m) => m.DataQual
 const CreatorsTab = lazy(() => import("./tabsInsight").then((m) => m.CreatorsTab));
 const AffiliateReportTab = lazy(() => import("./tabsAffReport").then((m) => m.AffiliateReportTab));
 const GmvCampaignsTab = lazy(() => import("./gmvCampaigns").then((m) => m.GmvCampaignsTab));
+const GmvCampaignControl = lazy(() => import("./gmvCampaigns").then((m) => m.GmvCampaignControl));
 const GmvReportsTab = lazy(() => import("./gmvReports").then((m) => m.GmvReportsTab));
 const GmvCreateTab = lazy(() => import("./gmvCreatePage").then((m) => m.GmvCreateTab));
 const GmvBatchTab = lazy(() => import("./gmvBatchPage").then((m) => m.GmvBatchTab));
@@ -708,7 +709,9 @@ function useTick(ms: number) {
 function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
   const t = useT();
   const today = todayMY();
-  const ads = useJson<RoomsResp & { pulled_at?: string | null; pacing?: Pacing[] }>("/api/brand/data?view=live");
+  const ads = useJson<RoomsResp & { pulled_at?: string | null; pacing?: Pacing[]; ads_gate?: { allowed: boolean; mode: string; demo: boolean } | null }>("/api/brand/data?view=live");
+  /** "Kawal iklan" on a card: the GMV Max campaign dialog for that LIVE's campaign. */
+  const [ctl, setCtl] = useState<{ adv: string; cid: string } | null>(null);
   const shopRes = useShop<LivesResp>("lives", today, today);
   const acts = useJson<Base & { rows: Action[] }>(`/api/brand/stats?view=actions&from=${today}&to=${today}`);
   const reloadAds = ads.reload, reloadShop = shopRes.reload, reloadActs = acts.reload;
@@ -911,9 +914,14 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       ) : (
         <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
           {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} acts={cardActs(c)}
-            pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)} />)}
+            pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)}
+            ctl={withAds && c.room?.campaign_id && !c.leaving ? {
+              p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed,
+              onOpen: () => setCtl({ adv: c.room!.advertiser_id, cid: c.room!.campaign_id }),
+            } : undefined} />)}
         </div>
       )}
+      {ctl && <GmvCampaignControl adv={ctl.adv} campaignId={ctl.cid} onClose={() => { setCtl(null); void reloadAds(); }} />}
 
       <div className="space-y-1">
         {withAds && <Note>{t("Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
@@ -944,8 +952,10 @@ function Flash({ value, children }: { value: number | null | undefined; children
 const AD_IDLE_MS = 10 * 60_000;
 
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
+function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
   c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
+  /** A LIVE with a GMV Max campaign: budget / ROI summary + "Kawal iklan" (opens the campaign dialog). */
+  ctl?: { p: Pacing | undefined; locked: boolean; onOpen: () => void };
 }) {
   const t = useT();
   const [tip, setTip] = useState<string | null>(null);
@@ -1057,6 +1067,31 @@ function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
       </dl>
       {withAds && r && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
+      {ctl && r && (() => {
+        const p = ctl.p;
+        const used = p?.budget && p.budget > 0 ? Math.round((p.spend_today / p.budget) * 100) : null;
+        const maxDel = p?.bid_type === "NO_BID";
+        const roiLow = !!p?.target && p.target > 0 && r.cost > 0 && r.roi < p.target;
+        return (
+          <div className="mt-2 space-y-0.5 rounded-lg border border-line bg-white/70 p-1.5 text-xs">
+            <p className="flex justify-between gap-1"><span className="text-muted-fg">{t("Bajet harian")}</span>
+              <span className="truncate font-semibold tabular-nums">{p?.budget != null ? fmtRM(p.budget) : "—"}
+                {used != null && <span className={used >= 80 ? " text-red-700" : " text-muted-fg"}> · {t("{n}% digunakan", { n: used })}</span>}</span></p>
+            <p className="flex justify-between gap-1"><span className="text-muted-fg">ROI</span>
+              <span className={`truncate font-semibold tabular-nums ${roiLow ? "text-red-700" : ""}`}>
+                {fmtRoas(r.roi)} / {maxDel ? t("Max Delivery") : p?.target ? `${t("sasaran")} ${fmtRoas(p.target)}` : "—"}</span></p>
+            {!maxDel && p?.roi_changes_today != null && (
+              <p className="flex justify-between gap-1"><span className="text-muted-fg">{t("Perubahan ROI hari ini")}</span>
+                <span className={`font-semibold tabular-nums ${p.roi_changes_today >= 2 ? "text-red-700" : ""}`}>{p.roi_changes_today}/2</span></p>
+            )}
+            <button type="button" onClick={ctl.onOpen} title={ctl.locked ? t("Kawalan iklan dikunci — buka untuk lihat sebabnya.") : undefined}
+              className="btn-ghost mt-1 w-full justify-center !py-1 text-xs">
+              {ctl.locked ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />}
+              {t("Kawal iklan")}
+            </button>
+          </div>
+        );
+      })()}
       <div className="mt-auto flex items-center justify-between gap-1 pt-1">
         <p className="text-xs lg:text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>
         {c.username && !c.demo && (

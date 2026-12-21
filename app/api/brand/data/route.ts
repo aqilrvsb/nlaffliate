@@ -8,7 +8,7 @@ import { serverLang, serverT } from "@/lib/i18nServer";
 import { aggUsable, brandCached, memoBrand } from "@/lib/brandCache";
 import { liveTargets, pairRooms, pairSpend } from "@/lib/brandAgg";
 import type { TFn } from "@/lib/i18n";
-import { livePacing } from "@/lib/livePacing";
+import { liveAdsGate, livePacing } from "@/lib/livePacing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -122,7 +122,9 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       .get<{ at: string | null }>(bid, bid, bid);
     // M8 pacing chips (budget / RM0 / ROI / asset / Max Delivery end): synced data; never blocks the wall.
     const pacing = await livePacing(bid).catch(() => []);
-    extra = { pulled_at: p?.at ?? null, pacing };
+    // "Kawal iklan" on a card with a campaign: the GMV Max write gate (locked = the button says so).
+    const ads_gate = pacing.some((x) => x.on_air) ? await liveAdsGate(bid) : null;
+    extra = { pulled_at: p?.at ?? null, pacing, ads_gate };
   } else if (view === "report") {
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");

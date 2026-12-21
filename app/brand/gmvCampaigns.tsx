@@ -17,7 +17,7 @@ import { fmtRM, fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload } from "@/lib/adsControl";
-import { Beginner, ErrorBox, Loading, Note, useJson, useEscClose } from "./kit";
+import { Beginner, ErrorBox, Loading, Note, addDays, useJson, useEscClose } from "./kit";
 import {
   AccountHeader, ActionModal, BeforeAfter, CampaignRow, ChangelogNote, GateCard, withoutNoAccount, HistorySection, MarginCtx, ModeBanner, NextSteps, SelfChangeBanner,
   StatusChip, TypeChip, money, useChangelogSync, type Action, type CreativePick, type Prefill,
@@ -679,6 +679,58 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
 }
 
 /* ── Campaign drawer ────────────────────────────────────────────── */
+
+/**
+ * LIVE Sekarang → "Kawal iklan": one campaign's drawer and actions outside Kempen GMV Max — the same dialogs,
+ * the same write gate and access rules. Paints from ?quick=1 (no TikTok call) while the full load runs.
+ */
+export function GmvCampaignControl({ adv, campaignId, onClose }: { adv: string; campaignId: string; onClose: () => void }) {
+  const t = useT();
+  const role = useAdsRole();
+  const full = useJson<GmvPayload>("/api/brand/ads/gmv");
+  const quick = useJson<GmvPayload>(full.data ? null : "/api/brand/ads/gmv?quick=1");
+  const data = full.data ?? quick.data;
+  const [modal, setModal] = useState<Modal | null>(null);
+  const [copy, setCopy] = useState<GmvCampaign | null>(null);
+  const [job, setJob] = useState<number | null>(null);
+  const [histKey, setHistKey] = useState(0);
+  const refresh = () => { full.reload(); setHistKey((k) => k + 1); };
+  useEscClose(onClose, false, !data || !data.campaigns.some((x) => x.campaign_id === campaignId && x.advertiser_id === adv)); // the drawer has its own once loaded
+  const c = data?.campaigns.find((x) => x.campaign_id === campaignId && x.advertiser_id === adv) ?? null;
+  if (!data || !c) {
+    const err = full.error && !quick.data ? full.error : null;
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" onClick={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={t("Kawal iklan")} className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          {!data && !err ? <Loading /> : err ? <ErrorBox text={err} retry={full.reload} />
+            : <p className="text-sm text-ink">{full.loading ? t("Membaca kempen dari TikTok…") : t("Kempen ini tiada dalam akaun iklan yang dipautkan pada kedai brand.")}</p>}
+          <div className="mt-3 flex justify-end"><button type="button" className="btn-ghost" onClick={onClose}>{t("Tutup")}</button></div>
+        </div>
+      </div>
+    );
+  }
+  const account = data.accounts.find((a) => a.advertiser_id === adv && (!c.store_id || a.store_id === c.store_id))
+    ?? data.accounts.find((a) => a.advertiser_id === adv);
+  const scope: IklanScope = {
+    adv, store: c.store_id || null, from: addDays(data.today, -6), to: data.today,
+    account: { id: adv, name: account?.advertiser_name ?? null, currency: account?.currency ?? c.currency, timezone: "Asia/Kuala_Lumpur", stores: [] },
+  };
+  return (
+    <MarginCtx.Provider value={data.margin ?? null}>
+      <CampaignDrawer c={c} account={account} can={data.gate.allowed} scope={scope} reloadKey={histKey} brandOnly={role !== "marketer"}
+        onClose={onClose} onAction={(x, a, prefill) => setModal({ c: x, a, prefill })}
+        onCreative={(x, item) => setModal({ c: x, a: "creative", creative: item })}
+        onSession={(x, p) => setModal({ c: x, a: p.op === "create" ? "session_create" : p.op === "update" ? "session_update" : "session_delete", session: p })}
+        onCopy={(x) => setCopy(x)} />
+      {copy && <CopyDialog c={copy} onClose={() => setCopy(null)} onJob={(id) => { setCopy(null); setJob(id); }} />}
+      {modal && (
+        <ActionModal c={modal.c} action={modal.a} creative={modal.creative} session={modal.session} prefill={modal.prefill}
+          onClose={() => setModal(null)} onDone={refresh} />
+      )}
+      {job != null && <JobDrawer id={job} autoRun onClose={() => { setJob(null); refresh(); }} onOpen={setJob} />}
+    </MarginCtx.Provider>
+  );
+}
 
 function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose, onAction, onCreative, onSession, onCopy }: {
   c: GmvCampaign; account: GmvAccount | undefined; can: boolean; scope: IklanScope; reloadKey: number; brandOnly: boolean;

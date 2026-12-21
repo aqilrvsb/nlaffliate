@@ -1,6 +1,8 @@
 import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
+import { protectionDays } from "@/lib/roiProtection";
+import { writeGate } from "@/lib/adsWrite";
 
 /**
  * M8 — LIVE pacing data for the LIVE Sekarang wall (notify only, never acts).
@@ -25,7 +27,17 @@ export type Pacing = {
   /** Max Delivery only: true = no end time, false = has one, null = not known (not read / not readable). */
   no_end: boolean | null;
   demo: boolean;
+  /** LIVE on air now (the card's "Kawal iklan" block). */
+  on_air?: boolean;
+  /** ROI target changes today (our audit + TikTok's change log; TikTok allows 2 a day). On-air campaigns only. */
+  roi_changes_today?: number;
 };
+
+/** LIVE Sekarang "Kawal iklan": may this brand change GMV Max campaigns now (database only, no TikTok call)? */
+export async function liveAdsGate(bid: number): Promise<{ allowed: boolean; mode: string; demo: boolean } | null> {
+  const g = await writeGate(bid, "gmv_max").catch(() => null);
+  return g ? { allowed: g.allowed, mode: g.mode, demo: g.demo } : null;
+}
 
 const SCHED_TTL_MIN = 10;
 
@@ -56,7 +68,12 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
     )
     .all<Omit<Pacing, "no_end"> & { on_air: boolean }>(bid, bid, bid);
 
-  const out: Pacing[] = rows.map(({ on_air: _, ...p }) => ({ ...p, no_end: null }));
+  const out: Pacing[] = rows.map((p) => ({ ...p, no_end: null }));
+  // "Perubahan ROI hari ini: n/2" on the cards — only when something is on air (the wall polls every minute).
+  if (rows.some((p) => p.on_air)) {
+    const prot = await protectionDays(bid, null).catch(() => null);
+    if (prot) for (const p of out) if (p.on_air) p.roi_changes_today = prot.days.get(p.campaign_id)?.counts.changes ?? 0;
+  }
   const md = rows.filter((p) => p.on_air && p.bid_type === "NO_BID" && !p.demo);
   if (md.length) {
     const ends = await maxDeliveryEnds(bid, md);

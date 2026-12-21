@@ -898,7 +898,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       <div className="space-y-1">
         {withAds && <Note>{t("Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
         {withAds && <Note>{t("Cip amaran pada kad hanya memberitahu (tiada perubahan dibuat): bajet lebih 80%, RM0 iklan 20+ min, ROI bawah 90% sasaran, iklan tak sampai LIVE, Max Delivery tanpa masa tamat. Tekan cip untuk sebab.")}</Note>}
-        <Note>{t("Halaman ini bertanya TikTok setiap 60 saat semasa dibuka (sekali seminit setiap brand); semasa ada LIVE, data juga ditarik setiap 2 minit di latar.")}</Note>
+        <Note>{t("Halaman ini dimuat semula setiap 60 saat; TikTok ditanya paling kerap sekali setiap 100 saat bagi setiap brand. Semasa ada LIVE, data juga ditarik setiap 2 minit di latar.")}</Note>
         <Note>{t("LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.")}</Note>
       </div>
     </div>
@@ -1022,7 +1022,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
       })()}
       <p className="mt-2 text-xl font-extrabold tabular-nums text-ink"><Flash value={c.gmv}>{fmtRM(c.gmv)}</Flash></p>
       <p className="text-xs text-muted-fg tabular-nums">
-        {t("Mula")} {fmtTime(c.started.slice(11, 16))} · <span className="font-semibold text-ink" title={t("Tempoh setakat ini")}>{clock(secs)}</span>
+        {t("Mula")} {fmtTime(c.started.slice(11, 16))}
       </p>
       <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
         <div className="col-span-2 min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{t("Tempoh")}</dt>

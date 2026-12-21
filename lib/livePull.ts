@@ -5,11 +5,11 @@ import { syncShop } from "@/lib/tiktokShopSync";
 /**
  * LIVE Sekarang: pull today's LIVEs from TikTok for ONE brand right now —
  * GMV Max LIVE campaigns + rooms (spend / GMV / status) and the Seller Center
- * LIVE list — at most once a minute per brand (server-side, so several open
+ * LIVE list — at most once per 100 s per brand (server-side, so several open
  * tabs or the 60 s auto-refresh never multiply TikTok calls). Both syncs keep
  * their own DB lock, so a pull never runs alongside the cron for the same data.
  */
-export const LIVE_PULL_COOLDOWN_S = 60;
+export const LIVE_PULL_COOLDOWN_S = 100;
 
 /** Today's LIVE numbers, to tell the viewer whether the pull changed anything. */
 async function fingerprint(bid: number): Promise<string> {

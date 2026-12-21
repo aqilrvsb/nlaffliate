@@ -361,19 +361,180 @@ async function pullRooms(
  * per room per minute, for rooms on air or ended in the last 30 min, after each room pull (every
  * 2 min while on air, else with the 10-min sync). Kept 2 days (pruneRuleData).
  */
-async function snapRooms(bid: number, adv: string, cid: string) {
+async function snapRooms(bid: number, adv: string, cid: string | null) {
   await db
     .prepare(
       `INSERT INTO tiktok_live_room_snaps (brand_user_id, advertiser_id, campaign_id, room_id, captured_at, cost, orders, gross_revenue, live_views, demo)
        SELECT brand_user_id, advertiser_id, campaign_id, room_id, date_trunc('minute', now() AT TIME ZONE 'Asia/Kuala_Lumpur'),
               COALESCE(cost, 0), COALESCE(orders, 0), COALESCE(gross_revenue, 0), COALESCE(live_views, 0), demo
          FROM tiktok_live_rooms
-        WHERE brand_user_id = ? AND advertiser_id = ? AND campaign_id = ? AND NOT demo AND room_id IS NOT NULL
+        WHERE brand_user_id = ? AND advertiser_id = ? AND (?::text IS NULL OR campaign_id = ?) AND NOT demo AND room_id IS NOT NULL
           AND (live_status = 'ONGOING' OR ended_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '30 minutes')
        ON CONFLICT (brand_user_id, advertiser_id, campaign_id, room_id, captured_at)
        DO UPDATE SET cost = EXCLUDED.cost, orders = EXCLUDED.orders, gross_revenue = EXCLUDED.gross_revenue, live_views = EXCLUDED.live_views`
     )
-    .run(bid, adv, cid);
+    .run(bid, adv, cid, cid);
+}
+
+/* ── Rooms of many campaigns in one report ──
+ * One /gmv_max/report/get/ per ad account (≤ 100 campaigns a call): dimensions [campaign_id, room_id]
+ * give every room's spend / GMV / orders / views — QASTCADE 21-12-2026: 25 campaigns in 2 calls
+ * instead of 25, same 72 rooms, same GMV. TikTok refuses the room attributes in that shape
+ * (live_status, live_name, launched time, duration), so a campaign is still read alone (pullRooms)
+ * only when it has a room we have not stored yet, or an on-air room to close: its Seller Center
+ * LIVE has ended, or (no Seller Center LIVE to go by) its attributes are over ATTR_STALE_MIN old.
+ * At most ATTR_PER_PASS such reads per account a pass, new rooms first. */
+const ATTR_PER_PASS = 4;
+const ATTR_STALE_MIN = 10;
+/** On-air room whose Seller Center LIVE is still open: attributes re-read every 30 min at most. */
+const ATTR_SHOP_MIN = 30;
+type CampInfo = { name: string | null; acc: string | null };
+async function pullRoomsMulti(c: SyncCtx, l: Link, camps: [string, CampInfo][], from: string, to: string): Promise<boolean> {
+  if (!camps.length) return true;
+  const info = new Map(camps);
+  const cids = [...info.keys()];
+  const today = ymd(nowMYT());
+  await loadRoomSort();
+  const list: any[] = [];
+  for (let i = 0; i < cids.length; i += 100) {
+    if (c.limited || left(c) < 3000) return false;
+    const query = {
+      advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: from, end_date: to,
+      dimensions: ["campaign_id", "room_id"], metrics: ["cost", "gross_revenue", "orders", "roi", "live_views"],
+      filtering: { campaign_ids: cids.slice(i, i + 100) },
+    };
+    if (roomSort === "on") {
+      try {
+        // Sorted by cost (high → low): once a page ends on an all-zero row, the next pages hold no spend.
+        list.push(...(await reportAll(c.token, { ...query, sort_field: "cost", sort_type: "DESC" }, (page) =>
+          page.length > 0 && isZeroRoom(page[page.length - 1]))));
+        continue;
+      } catch (e) {
+        if (!(e instanceof TikTokError) || !/sort/i.test(e.message)) throw e;
+      }
+    }
+    list.push(...(await reportAll(c.token, query)));
+  }
+  const nz = list.filter((r) => r.dimensions?.room_id && info.has(String(r.dimensions?.campaign_id ?? "")) && !isZeroRoom(r));
+  const ids = [...new Set(nz.map((r) => String(r.dimensions.room_id)))];
+  const known = ids.length
+    ? await db
+        .prepare(
+          `SELECT campaign_id, room_id, launched_at::text AS launched_at, ended_at::text AS ended_at FROM tiktok_live_rooms
+            WHERE brand_user_id = ? AND advertiser_id = ? AND NOT demo
+              AND campaign_id = ANY(string_to_array(?, ',')) AND room_id = ANY(string_to_array(?, ','))`
+        )
+        .all<{ campaign_id: string; room_id: string; launched_at: string | null; ended_at: string | null }>(c.bid, l.advertiser_id, cids.join(","), ids.join(","))
+    : [];
+  const km = new Map(known.map((k) => [`${k.campaign_id}|${k.room_id}`, k]));
+  const need = new Map<string, number>(); // campaign → why (0 new room, 1 LIVE ended, 2 stale)
+  const upd: Row[] = [];
+  for (const r of nz) {
+    const cid = String(r.dimensions.campaign_id), rid = String(r.dimensions.room_id);
+    const k = km.get(`${cid}|${rid}`);
+    if (!k) { need.set(cid, 0); continue; }
+    const m = r.metrics ?? {};
+    // Same rule as pullRooms: only a window holding the whole LIVE may replace stored figures.
+    const d0 = k.launched_at ? k.launched_at.slice(0, 10) : null;
+    const whole = !!d0 && d0 >= from && d0 <= to && (k.ended_at ? k.ended_at.slice(0, 10) <= to : to >= today);
+    upd.push({ campaign_id: cid, room_id: rid, cost: num(m.cost), gross_revenue: num(m.gross_revenue), roi: num(m.roi),
+      orders: Math.round(num(m.orders)), live_views: num(m.live_views), whole });
+  }
+  if (upd.length) {
+    const rows = toHome(upd, MONEY.tiktok_live_rooms, c.fx.get(l.advertiser_id));
+    const v = (n: string) => n === "roi" ? `CASE WHEN x.whole OR x.cost > r.cost THEN x.roi ELSE r.roi END`
+      : `CASE WHEN x.whole THEN x.${n} ELSE GREATEST(r.${n}, x.${n}) END`;
+    const cols = ["cost", "gross_revenue", "roi", "orders", "live_views"];
+    await db
+      .prepare(
+        `UPDATE tiktok_live_rooms r SET ${cols.map((n) => `${n} = ${v(n)}`).join(", ")}, currency = x.currency, raw = x.raw, synced_at = now()
+           FROM jsonb_to_recordset((?::text)::jsonb) AS x(campaign_id text, room_id text, cost numeric, gross_revenue numeric, roi numeric,
+                orders int, live_views numeric, whole boolean, currency text, raw jsonb)
+          WHERE r.brand_user_id = ? AND r.advertiser_id = ? AND NOT r.demo AND r.campaign_id = x.campaign_id AND r.room_id = x.room_id
+            AND (r.live_status = 'ONGOING' OR r.ended_at IS NULL
+                 OR (r.cost, r.gross_revenue, r.orders, r.live_views) IS DISTINCT FROM (${["cost", "gross_revenue", "orders", "live_views"].map(v).join(", ")}))`
+      )
+      .run(JSON.stringify(rows), c.bid, l.advertiser_id);
+    c.rooms += upd.length;
+  }
+  // On-air rooms of these campaigns: close the ones whose Seller Center LIVE ended; refresh stale ones.
+  const open = await db
+    .prepare(
+      `SELECT r.campaign_id,
+              bool_or(EXISTS (SELECT 1 FROM tiktok_shop_lives s
+                               WHERE s.brand_user_id = r.brand_user_id AND NOT s.demo AND s.stat_date >= ?::date - 1
+                                 AND lower(ltrim(s.creator_username, '@')) = lower(ltrim(r.tt_account_name, '@'))
+                                 AND s.started_at >= r.launched_at - interval '30 minutes')) AS shop_seen,
+              bool_or(EXISTS (SELECT 1 FROM tiktok_shop_lives s
+                               WHERE s.brand_user_id = r.brand_user_id AND NOT s.demo AND s.stat_date >= ?::date - 1 AND s.ended_at IS NULL
+                                 AND lower(ltrim(s.creator_username, '@')) = lower(ltrim(r.tt_account_name, '@'))
+                                 AND s.started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')) AS shop_on_air,
+              EXTRACT(EPOCH FROM now() - MAX(a.at))::int AS attr_age_s
+         FROM tiktok_live_rooms r
+         LEFT JOIN tiktok_room_attrs_at a ON a.brand_user_id = r.brand_user_id AND a.advertiser_id = r.advertiser_id AND a.campaign_id = r.campaign_id
+        WHERE r.brand_user_id = ? AND r.advertiser_id = ? AND NOT r.demo AND r.live_status = 'ONGOING'
+          AND r.launched_at >= ?::date - 1 AND r.campaign_id = ANY(string_to_array(?, ','))
+        GROUP BY r.campaign_id`
+    )
+    .all<{ campaign_id: string; shop_seen: boolean; shop_on_air: boolean; attr_age_s: number | null }>(from, from, c.bid, l.advertiser_id, from, cids.join(","))
+    .catch(() => [] as { campaign_id: string; shop_seen: boolean; shop_on_air: boolean; attr_age_s: number | null }[]);
+  for (const o of open) {
+    const cid = String(o.campaign_id);
+    if (need.has(cid)) continue;
+    const age = o.attr_age_s == null ? Infinity : Number(o.attr_age_s);
+    if (o.shop_seen && !o.shop_on_air) need.set(cid, 1);
+    else if (age > (o.shop_seen ? ATTR_SHOP_MIN : ATTR_STALE_MIN) * 60) need.set(cid, 2);
+  }
+  const order = [...need].sort((a, b) => a[1] - b[1]).slice(0, ATTR_PER_PASS);
+  for (const [cid] of order) {
+    if (c.limited || left(c) < 3000) break;
+    const ok = await step(c, "Room LIVE", () => pullRooms(c, l, cid, info.get(cid)!, from, to, true).then(() => true));
+    if (ok)
+      await db
+        .prepare(
+          `INSERT INTO tiktok_room_attrs_at (brand_user_id, advertiser_id, campaign_id, at) VALUES (?, ?, ?, now())
+           ON CONFLICT (brand_user_id, advertiser_id, campaign_id) DO UPDATE SET at = now()`
+        )
+        .run(c.bid, l.advertiser_id, cid)
+        .catch(() => null);
+  }
+  await snapRooms(c.bid, l.advertiser_id, null).catch(() => null);
+  if (to >= today && !c.limited)
+    await db
+      .prepare("UPDATE tiktok_ads_links SET rooms_at = now() WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?")
+      .run(c.bid, l.advertiser_id, l.store_id)
+      .catch(() => null);
+  return !c.limited;
+}
+
+/** The LIVE campaigns the 2-minute pass reads for one ad account: active today, with a room on air,
+ *  or promoting a TikTok account whose Seller Center LIVE is on air (DB only, no TikTok call). */
+async function liveCamps(bid: number, l: Link, today: string): Promise<[string, CampInfo][]> {
+  const rows = await db
+    .prepare(
+      // Three index reads (~2 ms for QASTCADE; one query with correlated INs read 80k buffers).
+      `WITH oa AS (
+         SELECT DISTINCT lower(ltrim(creator_username, '@')) AS acc FROM tiktok_shop_lives
+          WHERE brand_user_id = ? AND NOT demo AND ended_at IS NULL AND stat_date >= ?::date - 1
+            AND started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours'),
+       cand AS (
+         SELECT campaign_id, campaign_name, tt_account_name, stat_date FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND NOT demo AND promotion_type = 'LIVE'
+            AND stat_date >= ?::date AND (cost > 0 OR live_views > 0 OR orders > 0 OR gross_revenue > 0)
+         UNION ALL
+         SELECT campaign_id, campaign_name, tt_account_name, launched_at::date FROM tiktok_live_rooms
+          WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND NOT demo
+            AND live_status = 'ONGOING' AND launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours'
+         UNION ALL
+         SELECT campaign_id, campaign_name, tt_account_name, stat_date FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND NOT demo AND promotion_type = 'LIVE'
+            AND tt_account_name IS NOT NULL AND lower(ltrim(tt_account_name, '@')) IN (SELECT acc FROM oa)
+            AND stat_date >= ?::date - 90)
+       SELECT DISTINCT ON (campaign_id) campaign_id, campaign_name, tt_account_name FROM cand ORDER BY campaign_id, stat_date DESC`
+    )
+    .all<{ campaign_id: string; campaign_name: string | null; tt_account_name: string | null }>(
+      bid, today, bid, l.advertiser_id, l.store_id, today, bid, l.advertiser_id, l.store_id, bid, l.advertiser_id, l.store_id, today);
+  return rows.map((r) => [String(r.campaign_id), { name: r.campaign_name, acc: r.tt_account_name }]);
 }
 
 /** Auto Rules data kept short: Product hours 3 days, room snapshots 2 days, refresh stamps 3 days. */
@@ -383,14 +544,18 @@ async function pruneRuleData(bid: number) {
   await db.prepare(`DELETE FROM tiktok_rule_fresh WHERE brand_user_id = ? AND COALESCE(fetched_at, failed_at, claim_until, now() - interval '4 days') < now() - interval '3 days'`).run(bid);
 }
 
-/** LIVE campaign level per hour (stat_time_hour allows a 1-day range only). */
-async function pullHourly(c: SyncCtx, l: Link, day: string) {
-  const list = await reportAll(c.token, {
-    advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: day, end_date: day,
-    dimensions: ["campaign_id", "stat_time_hour"],
-    metrics: ["cost", "gross_revenue", "orders", "live_views"],
-    filtering: { gmv_max_promotion_types: ["LIVE"] },
-  });
+/** LIVE campaign level per hour (stat_time_hour allows a 1-day range only), for the campaigns active
+ *  that day only: unfiltered, TikTok answers every LIVE campaign the account ever had × 24 h (3–5
+ *  pages for a big account, SOMEBYMI 21-12-2026), almost all zeros. */
+async function pullHourly(c: SyncCtx, l: Link, day: string, cids: string[]) {
+  const list: any[] = [];
+  for (let i = 0; i < cids.length; i += 100)
+    list.push(...(await reportAll(c.token, {
+      advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: day, end_date: day,
+      dimensions: ["campaign_id", "stat_time_hour"],
+      metrics: ["cost", "gross_revenue", "orders", "live_views"],
+      filtering: { gmv_max_promotion_types: ["LIVE"], campaign_ids: cids.slice(i, i + 100) },
+    })));
   const rows: Row[] = [];
   // stat_time_hour is in the ad account's own timezone (e.g. Asia/Jakarta = UTC+7) → Malaysia time.
   const shift = (8 - (c.tz.get(l.advertiser_id) ?? 8)) * 3600_000;
@@ -690,34 +855,26 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
         });
       }
       const camps = [...info].filter(([, v]) => v.active);
-      // Fast lanes: on air first, then the campaign whose rooms were refreshed longest ago. In TikTok's
-      // fixed order a tight budget (2-minute on-air pass, slow DB) kept refreshing the same first few
-      // campaigns and starved the rest — their Spend / ROAS in the WA report went ~15 min stale
-      // (QASTCADE 21-12-2026: hajarr495 ROAS 0 with RM71.13 already sold).
-      if (o.earlyStop && camps.length > 1) {
-        const seen = await db
-          .prepare(
-            `SELECT campaign_id, bool_or(live_status = 'ONGOING') AS on_air, EXTRACT(EPOCH FROM MAX(synced_at))::float8 AS at
-               FROM tiktok_live_rooms
-              WHERE brand_user_id = ? AND advertiser_id = ? AND launched_at >= ?::date
-              GROUP BY campaign_id`
-          )
-          .all<{ campaign_id: string; on_air: boolean; at: number | null }>(c.bid, l.advertiser_id, from)
-          .catch(() => [] as { campaign_id: string; on_air: boolean; at: number | null }[]);
-        const m = new Map(seen.map((s) => [String(s.campaign_id), s]));
-        // No room yet today = a LIVE just starting: treated as on air, never refreshed.
-        const pri = (cid: string) => { const s = m.get(cid); return s && !s.on_air ? 1 : 0; };
-        const at = (cid: string) => Number(m.get(cid)?.at ?? 0);
-        camps.sort(([a], [b]) => pri(a) - pri(b) || at(a) - at(b));
-      }
-      for (const [cid, v] of camps) {
-        if (c.limited || left(c) < 4000) return false;
-        await step(c, "Room LIVE", () => pullRooms(c, l, cid, v, from, to, o.earlyStop));
+      if (o.earlyStop) {
+        // Regular pass: every active campaign's rooms in one report per account (pullRoomsMulti).
+        if (camps.length) {
+          if (c.limited || left(c) < 4000) return false;
+          await step(c, "Room LIVE", () => pullRoomsMulti(c, l, camps.map(([id, v]) => [id, { name: v.name, acc: v.acc }]), from, to));
+        }
+      } else {
+        // Night re-pull / history: every room page of every active campaign, one campaign at a time.
+        for (const [cid, v] of camps) {
+          if (c.limited || left(c) < 4000) return false;
+          await step(c, "Room LIVE", () => pullRooms(c, l, cid, v, from, to, false));
+        }
       }
     }
     for (const d of o.hourlyDays) {
+      const cids = [...new Set(live.filter((r) => r.stat_date === d &&
+        (num(r.cost) > 0 || num(r.live_views) > 0 || num(r.orders) > 0 || num(r.gross_revenue) > 0)).map((r) => String(r.campaign_id)))];
+      if (!cids.length) continue;
       if (c.limited || left(c) < 4000) return false;
-      await step(c, "LIVE ikut jam", () => pullHourly(c, l, d));
+      await step(c, "LIVE ikut jam", () => pullHourly(c, l, d, cids));
     }
     if (o.deep) {
       const activeCamps = [...new Set(prod.filter((r) => num(r.cost) > 0 || num(r.gross_revenue) > 0).map((r) => String(r.campaign_id)))];
@@ -747,6 +904,8 @@ type SyncState = {
   history_cursor: string | null; history_from: string | null; deep_due: boolean; week_due: boolean;
   /** Real connection with no ad account found yet: re-list them (hourly). */
   accounts_due: boolean;
+  /** The 90-day backfill may run now: 00:00–07:00 MYT, or a connection / re-pull of the last 24 h. */
+  history_now: boolean;
 };
 
 /**
@@ -956,14 +1115,20 @@ async function syncReal(
   const act = await linkActivity(bid, today).catch(() => null);
   const actOf = (l: Link) => act?.get(`${l.advertiser_id}|${l.store_id}`);
   const hot = (l: Link) => { const x = actOf(l); return !x || x.spend1 || x.ongoing || x.shop_live; };
+  const onAir = (l: Link) => { const x = actOf(l); return !x || x.ongoing || x.shop_live; };
   const fast = (l: Link) => { const x = actOf(l); return !x || x.spend7 || x.ongoing || x.shop_live || x.poll_due; };
 
-  // "live" (LIVE Sekarang refresh / 2-minute on-air pass): today's LIVE campaigns, rooms + hours only,
-  // for the accounts in the live lane (all of them when the brand pressed Refresh).
+  // "live" (LIVE Sekarang refresh / 2-minute on-air pass): ONE room report per ad account with a LIVE
+  // on air (every account when the brand pressed Refresh), for the LIVE campaigns of that account
+  // that are active today or promote the on-air TikTok account (liveCamps, from the DB). Campaign
+  // totals and LIVE hours come with the full sync (every 10 min while on air).
   if (mode === "live") {
-    const ls = opts.force ? links : links.filter(hot);
-    if (ls.length)
-      await pullWindow(c, ls, today, today, { rooms: true, hourlyDays: [today], deep: false, backfill: false, liveOnly: true, earlyStop: true });
+    const ls = opts.force ? links.filter(hot) : links.filter(onAir);
+    for (const l of ls) {
+      if (c.limited || left(c) < 4000) break;
+      const camps = await liveCamps(bid, l, today).catch(() => [] as [string, CampInfo][]);
+      if (camps.length) await step(c, "Room LIVE", () => pullRoomsMulti(c, l, camps, today, today));
+    }
     return c;
   }
   if (mode === "repair") {
@@ -979,7 +1144,7 @@ async function syncReal(
     if (links.length) await syncAvatars(c, links).catch(() => null);
     if (links.length) await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
     if (ttam.some((a) => !a.history_done)) await pullTtamOnly(c, ttam.filter((a) => !a.history_done), today, { recent: () => false, week: false });
-    if (st.history_status !== "done") await pullHistory(c, links, st, today, set);
+    if (st.history_status !== "done" && st.history_now) await pullHistory(c, links, st, today, set);
     // First-sync progress samples (Sambungan bars' measured ETA) — never fails the run.
     await recordSyncSample(c.bid, st.history_status !== "done" ? ["creatives", "ads"] : ["creatives"]).catch(() => null);
     return c;
@@ -991,7 +1156,15 @@ async function syncReal(
   //    (+ deep pass once an hour).
   const hourlyDays = now.getUTCHours() < 3 ? [yest, today] : [today];
   const ls = opts.force ? links : links.filter(fast);
+  const fp = () => db
+    .prepare(`SELECT concat_ws('|', COUNT(*), SUM(cost), SUM(gross_revenue), SUM(orders)) AS f FROM tiktok_gmv_campaign_daily
+               WHERE brand_user_id = ? AND NOT demo AND stat_date >= ?::date`)
+    .get<{ f: string }>(bid, yest).then((r) => r?.f ?? "").catch(() => null);
+  const fp0 = await fp();
   const ok = await pullWindow(c, ls, yest, today, { rooms: true, hourlyDays, deep: st.deep_due, backfill: false, earlyStop: true });
+  const fp1 = await fp();
+  // Totals moved (or first run): the dispatcher keeps this brand on the 15-min cadence for 30 min.
+  if (fp0 !== null && fp1 !== null && fp0 !== fp1) await set("last_change_at = now()").catch(() => null);
   if (!c.limited) await markPolled(bid, ls);
   if (ttam.length)
     await pullTtamOnly(c, ttam, today, { recent: (a) => !!opts.force || st.deep_due || a.spend7, week: st.week_due });
@@ -1001,7 +1174,7 @@ async function syncReal(
   }
   // 2) History: walk back 90 days per linked ad account (each keeps its own cursor), before the
   //    posts snapshot so a busy run still moves it forward.
-  if (st.history_status !== "done" && left(c) > 12000) await pullHistory(c, links, st, today, set);
+  if (st.history_status !== "done" && st.history_now && left(c) > 12000) await pullHistory(c, links, st, today, set);
 
   // 3) Once a day: re-pull day-7..day-1 so late attribution / net cost settle (ending at day-1,
   //    not day-2, so a LIVE that crossed midnight into yesterday is inside one window whole).
@@ -1230,7 +1403,9 @@ export async function syncBrand(
           (last_week_sync_at IS NULL
             OR ((last_week_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date < (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
                 AND (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 OR last_week_sync_at < now() - interval '30 hours'))) AS week_due,
-          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due`
+          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due,
+          (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7
+            OR connected_at > now() - interval '24 hours' OR history_requested_at > now() - interval '24 hours') AS history_now`
     )
     .get<SyncState>(brandUserId);
   if (!st) return { ok: true, rooms: 0, skipped: true };
@@ -1363,7 +1538,7 @@ export async function restartHistory(
   await db
     .prepare(
       `UPDATE tiktok_ads_connections
-          SET history_status = 'pending', history_cursor = NULL,
+          SET history_status = 'pending', history_cursor = NULL, history_requested_at = now(),
               history_from = ${fromDate ? `GREATEST(?::date, ${floor})` : floor},
               last_deep_sync_at = NULL, last_week_sync_at = NULL
         WHERE brand_user_id = ? AND NOT demo`
@@ -1981,13 +2156,15 @@ export async function freshenLiveRooms(bid: number, targets: RoomTarget[], budge
   const token = decryptToken(conn.access_token_enc);
   const links = await db
     .prepare(
-      `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
+      `SELECT advertiser_id, advertiser_name, store_id, currency, timezone,
+              (rooms_at IS NOT NULL AND rooms_at > now() - interval '2 minutes') AS fresh
+         FROM tiktok_ads_links
         WHERE brand_user_id = ? AND selected AND store_id <> ''`
     )
-    .all<Link>(bid);
+    .all<Link & { fresh: boolean }>(bid);
   const rates = await rateMap(bid);
   const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], codes: [], rooms: 0, limited: false, fx: new Map(), tz: new Map() };
-  const byPair = new Map<string, Link>();
+  const byPair = new Map<string, Link & { fresh: boolean }>();
   for (const l of links) {
     c.tz.set(l.advertiser_id, tzOffsetHours(l.timezone));
     if (l.currency && l.currency !== HOME_CURRENCY && rates.has(l.currency))
@@ -1997,14 +2174,21 @@ export async function freshenLiveRooms(bid: number, targets: RoomTarget[], budge
   }
   const today = ymd(nowMYT());
   let pulled = 0;
+  // One room report per ad account (pullRoomsMulti); an account the 2-minute pass read under 2 min
+  // ago is used as stored.
+  const byLink = new Map<string, [string, CampInfo][]>();
+  for (const t of targets) {
+    const k = `${t.advertiser_id}|${t.store_id}`;
+    if (!byPair.has(k)) continue;
+    byLink.set(k, [...(byLink.get(k) ?? []), [t.campaign_id, { name: t.campaign_name, acc: t.tt_account_name }]]);
+  }
   await withTtContext(bid, "live", budgetMs, async () => {
-    for (const t of targets) {
-      const l = byPair.get(`${t.advertiser_id}|${t.store_id}`);
-      if (!l) continue;
+    for (const [k, camps] of byLink) {
+      const l = byPair.get(k)!;
+      if (l.fresh) { pulled += camps.length; continue; }
       if (c.limited || left(c) < 2500) break;
-      const ok = await step(c, "Room LIVE", () =>
-        pullRooms(c, l, t.campaign_id, { name: t.campaign_name, acc: t.tt_account_name }, today, today, true).then(() => true));
-      if (ok) pulled++;
+      const ok = await step(c, "Room LIVE", () => pullRoomsMulti(c, l, camps, today, today));
+      if (ok) pulled += camps.length;
     }
   });
   return { pulled, errors: c.errors };

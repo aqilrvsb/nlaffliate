@@ -149,11 +149,34 @@ async function lowerFuse(grp: string) {
   if (grp !== "ads:report") return;
   const cur = await readOverrides(true);
   const o = cur[grp];
-  if (o && Date.now() - Date.parse(o.at) < 10 * 60_000) return;
+  if (o && o.why !== "recover" && Date.now() - Date.parse(o.at) < 10 * 60_000) return;
   const g = await groupConfig(grp);
   const next = { ...cur, [grp]: { perMin: Math.max(100, Math.floor(g.perMin * 0.9)), perSec: Math.max(2, Math.floor(g.perSec * 0.9)),
     at: new Date().toISOString(), why: "40100" } };
   await setSetting("tt_fuse", JSON.stringify(next)).catch(() => null);
+  overrides = next;
+}
+/**
+ * Dispatcher, every run: a lowered report fuse climbs back 10% after each 10 minutes without a
+ * TikTok refusal (a refusal lowers it again and restarts the clock), up to the rate tier's fuse.
+ */
+export async function recoverFuse() {
+  const grp = "ads:report";
+  const cur = await readOverrides(true);
+  const o = cur[grp];
+  if (!o || Date.now() - Date.parse(o.at) < 10 * 60_000) return;
+  const base = baseGroup(grp);
+  const refused = await db
+    .prepare("SELECT COALESCE(SUM(limited), 0)::int AS n FROM tiktok_api_calls WHERE api = 'ads' AND endpoint = '/gmv_max/report/get/' AND minute >= ?::timestamptz")
+    .get<{ n: number }>(o.at)
+    .catch(() => null);
+  if (!refused || Number(refused.n) > 0) return;
+  const perMin = Math.min(base.perMin, Math.ceil(o.perMin * 1.1));
+  const perSec = Math.min(base.perSec, Math.ceil(o.perSec * 1.1));
+  const next = { ...cur };
+  if (perMin >= base.perMin && perSec >= base.perSec) delete next[grp];
+  else next[grp] = { perMin, perSec, at: new Date().toISOString(), why: "recover" };
+  await setSetting("tt_fuse", JSON.stringify(next));
   overrides = next;
 }
 export async function resetFuse(grp: string) {
@@ -212,6 +235,20 @@ async function acquire(grp: string, g: Group, ctx: TtCtx): Promise<void> {
   }
 }
 
+/** One TikTok call in flight per ad account / shop in this process (callers queue in order). */
+const flights = new Map<string, Promise<void>>();
+async function inFlight(key: string): Promise<() => void> {
+  const prev = flights.get(key) ?? Promise.resolve();
+  let done!: () => void;
+  const mine = new Promise<void>((r) => (done = r));
+  const chain = prev.then(() => mine);
+  flights.set(key, chain);
+  await prev;
+  return () => {
+    done();
+    if (flights.get(key) === chain) flights.delete(key);
+  };
+}
 async function pace(key: string, gap: number) {
   const now = Date.now();
   const at = Math.max(now, next.get(key) ?? 0);
@@ -429,15 +466,18 @@ export async function ttLimited<T>(
     if (await overDailyQuota(api, TIER[currentCtx().lane], grp)) throw new RateLimited();
     if (grp) await acquire(grp, await groupConfig(grp), currentCtx());
     await pace(`${api}:app`, APP_GAP);
+    const release = scope ? await inFlight(`${api}:${scope}`) : null;
     if (scope) await pace(`${api}:${scope}`, SCOPE_GAP);
     let r: Awaited<ReturnType<typeof call>>;
     try {
       r = await call();
     } catch (e) {
+      release?.();
       tallyCall(api, endpoint, false, kind);
       await maybeFlush();
       throw e;
     }
+    release?.();
     tallyCall(api, endpoint, r.limited, kind);
     await maybeFlush();
     if (!r.limited) return r.value;

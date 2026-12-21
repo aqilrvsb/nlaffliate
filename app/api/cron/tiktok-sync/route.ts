@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { flushApiCalls, pruneRateTables } from "@/lib/ttLimit";
+import { flushApiCalls, pruneRateTables, recoverFuse } from "@/lib/ttLimit";
 import { getSetting } from "@/lib/settings";
 import { repairDue, syncBrand } from "@/lib/tiktokSync";
 import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
@@ -166,6 +166,14 @@ async function logRun(bid: number, source: string, worker: number, waitS: number
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Spread brands inside the minute: a brand's first TikTok call waits until t0 + (its hash % spread),
+ *  so every cron tick no longer bursts at second :00 (refusals clustered there, 19–21 Dec). */
+async function startOffset(bid: number, t0: number, spreadMs: number) {
+  const h = ((bid * 2654435761) >>> 0) % spreadMs;
+  const wait = t0 + h - Date.now();
+  if (wait > 0) await sleep(wait);
+}
+
 /** Due full-sync jobs, oldest first: GMV Max connections and TikTok Shop connections in one queue. */
 async function dueFull(): Promise<FullJob[]> {
   const rows = await db
@@ -174,9 +182,24 @@ async function dueFull(): Promise<FullJob[]> {
          SELECT 'ads' AS src, brand_user_id AS bid, demo, last_sync_at,
                 (sync_lock_until IS NOT NULL AND sync_lock_until > now()) AS locked,
                 EXTRACT(EPOCH FROM now() - last_sync_at)::int AS wait_s
-           FROM tiktok_ads_connections
+           FROM tiktok_ads_connections c
           WHERE (demo OR access_token_enc IS NOT NULL)
-            AND (last_sync_at IS NULL OR last_sync_at < now() - interval '8 minutes')
+            -- Adaptive cadence (GMV Max report quota): 10 min while a LIVE is on air (the 2-minute
+            -- pass keeps its rooms fresh), 15 min while the totals still move, else 30 min by day and
+            -- 60 min at night (00:00–07:00 MYT). Demo brands (no TikTok call) keep 8 min.
+            AND (last_sync_at IS NULL OR last_sync_at < now() - CASE
+                  WHEN demo THEN interval '8 minutes'
+                  WHEN EXISTS (SELECT 1 FROM tiktok_live_rooms r
+                                WHERE r.brand_user_id = c.brand_user_id AND NOT r.demo AND r.live_status = 'ONGOING'
+                                  AND r.launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')
+                    OR EXISTS (SELECT 1 FROM tiktok_shop_lives s
+                                WHERE s.brand_user_id = c.brand_user_id AND NOT s.demo AND s.ended_at IS NULL
+                                  AND s.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
+                                  AND s.started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')
+                    THEN interval '10 minutes'
+                  WHEN c.last_change_at > now() - interval '30 minutes' THEN interval '15 minutes'
+                  WHEN EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 THEN interval '60 minutes'
+                  ELSE interval '30 minutes' END)
          UNION ALL
          SELECT 'shop', brand_user_id, demo, last_sync_at,
                 (sync_lock_until IS NOT NULL AND sync_lock_until > now()),
@@ -236,6 +259,7 @@ async function workFull(worker: number, t0: number, assigned: FullJob[]): Promis
       continue;
     }
     const job = due.get(jobKey(pending.splice(idx, 1)[0]))!;
+    if (job.src === "ads") await startOffset(job.bid, t0, 20_000);
     const s = Date.now();
     const r: { ok: boolean; skipped?: boolean; error?: string; rooms?: number } = job.src === "ads"
       ? await syncBrand(job.bid, Math.min(44_000, left - 3_000)).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
@@ -258,6 +282,8 @@ async function workLive(worker: number, t0: number): Promise<JobResult[]> {
   // Each worker starts at its own offset; pullLiveNow's per-brand claim makes the others skip it.
   const order = [...list.slice(worker), ...list.slice(0, worker)];
   for (const bid of order) {
+    if (BUDGET_MS - (Date.now() - t0) < 14_000) break;
+    await startOffset(bid, t0, 15_000);
     if (BUDGET_MS - (Date.now() - t0) < 14_000) break;
     const s = Date.now();
     const r = await pullLiveNow(bid, 20_000).catch(() => null);
@@ -412,7 +438,7 @@ async function handle(req: Request) {
   // Sync health: stale / token alerts (admin → Semakan Data → Kesihatan Sync).
   if (!isWorker && kind === "full") await evaluateAlerts("full");
   // TikTok API limits: owner alert + daily usage summary (admin → Penggunaan API).
-  if (!isWorker && kind === "full") { await flushApiCalls(); await evaluateApiLimits(); await rollupUsage().catch(() => null); }
+  if (!isWorker && kind === "full") { await flushApiCalls(); await evaluateApiLimits(); await rollupUsage().catch(() => null); await recoverFuse().catch(() => null); }
   if (!isWorker && kind === "live") await evaluateAlerts("live", await brandsOnAir().catch(() => []));
   const others = await Promise.all(spawned);
   await flushApiCalls();

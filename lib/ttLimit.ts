@@ -144,13 +144,22 @@ export async function setRateTier(t: RateTier) {
 export async function fuseOverrides() {
   return readOverrides(true);
 }
-/** TikTok refused a fused report call: lower that fuse by 10% (at most every 10 min, never under 100/min). */
+/**
+ * TikTok refused a fused report call: lower that fuse by 10% (at most every 10 min, never under
+ * 100/min). Only when the app is busy: a refusal while we send under half the fuse is TikTok
+ * limiting one ad account ("Request too frequent."), so only that account is cooled, not every brand.
+ */
 async function lowerFuse(grp: string) {
   if (grp !== "ads:report") return;
   const cur = await readOverrides(true);
   const o = cur[grp];
   if (o && o.why !== "recover" && Date.now() - Date.parse(o.at) < 10 * 60_000) return;
   const g = await groupConfig(grp);
+  const busy = await db
+    .prepare("SELECT COUNT(*)::int AS n FROM tt_rate_tickets WHERE grp = ? AND granted_at IS NOT NULL AND granted_at > now() - interval '60 seconds'")
+    .get<{ n: number }>(grp)
+    .catch(() => null);
+  if (busy && Number(busy.n) < g.perMin * 0.5) return;
   const next = { ...cur, [grp]: { perMin: Math.max(100, Math.floor(g.perMin * 0.9)), perSec: Math.max(2, Math.floor(g.perSec * 0.9)),
     at: new Date().toISOString(), why: "40100" } };
   await setSetting("tt_fuse", JSON.stringify(next)).catch(() => null);
@@ -435,12 +444,12 @@ const RATE_CODES = new Set([40100, 36009004]);
 /** What TikTok said when it refused (kept 30 days in tiktok_api_refusals, to tell an app, endpoint
  *  or advertiser limit apart). The message is TikTok's text: no token, no buyer data. */
 export type RefusalInfo = { status: number; code: number | null; message: string; requestId: string | null };
-function noteRefusal(api: TtApi, endpoint: string, scope: string | null, info?: RefusalInfo) {
+function noteRefusal(api: TtApi, endpoint: string, scope: string | null, info?: RefusalInfo, kind: string | null = null) {
   const { bid, lane } = currentCtx();
   db.prepare(
-    `INSERT INTO tiktok_api_refusals (api, endpoint, scope, brand_user_id, lane, status, code, message, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO tiktok_api_refusals (api, endpoint, scope, brand_user_id, lane, status, code, message, request_id, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-    .run(api, endpoint, scope, bid, lane, info?.status ?? null, info?.code ?? null, (info?.message ?? "").slice(0, 300), info?.requestId ?? null)
+    .run(api, endpoint, scope, bid, lane, info?.status ?? null, info?.code ?? null, (info?.message ?? "").slice(0, 300), info?.requestId ?? null, kind)
     .catch(() => null);
 }
 const RATE_RX = /too many requests|rate.?limit|frequen|qps|request limit/i;
@@ -482,7 +491,7 @@ export async function ttLimited<T>(
     await maybeFlush();
     if (!r.limited) return r.value;
     await countHit(api);
-    noteRefusal(api, endpoint, scope, r.info);
+    noteRefusal(api, endpoint, scope, r.info, kind);
     if (grp) await lowerFuse(grp);
     if (attempt >= MAX_RETRIES) {
       await cool(api, scope, r.retryAfter ?? DEFAULT_COOL_S);

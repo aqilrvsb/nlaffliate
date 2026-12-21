@@ -643,7 +643,7 @@ async function pullProducts(c: SyncCtx, l: Link, cid: string, from: string, to: 
  * refuses the shape, every campaign is read alone, as before.
  */
 const PROD_ALONE_PER_PASS = 4;
-async function pullProductsMulti(c: SyncCtx, l: Link, cids: string[], from: string, to: string): Promise<Row[]> {
+async function pullProductsMulti(c: SyncCtx, l: Link, cids: string[], from: string, to: string, keepUnnamed = false): Promise<Row[]> {
   const list: any[] = [];
   try {
     for (let i = 0; i < cids.length; i += 100) {
@@ -684,10 +684,12 @@ async function pullProductsMulti(c: SyncCtx, l: Link, cids: string[], from: stri
     const cid = String(d.campaign_id ?? ""), gid = String(d.item_group_id ?? ""), date = day10(d.stat_time_day);
     if (!cid || !gid || !date) continue;
     const k = names.get(gid);
-    if (!k) { alone.add(cid); continue; }
+    // A one-off window (keepUnnamed) is not read again: keep the row without a name (the latest named
+    // row of the product names it everywhere; the reads alone below name the first few).
+    if (!k) { alone.add(cid); if (!keepUnnamed) continue; }
     rows.push({
       advertiser_id: l.advertiser_id, store_id: l.store_id, campaign_id: cid, item_group_id: gid, stat_date: date,
-      product_name: k.product_name, product_image_url: k.product_image_url, product_status: k.product_status,
+      product_name: k?.product_name ?? null, product_image_url: k?.product_image_url ?? null, product_status: k?.product_status ?? null,
       cost: num(m.cost), orders: Math.round(num(m.orders)), gross_revenue: num(m.gross_revenue), roi: num(m.roi),
     });
   }
@@ -960,6 +962,9 @@ type PullOpts = {
   rooms: boolean; hourlyDays: string[]; deep: boolean; backfill: boolean; liveOnly?: boolean;
   /** Room report: stop paging after the rooms with spend (see pullRooms). Fast lanes only. */
   earlyStop?: boolean;
+  /** Products of many campaigns per call (pullProductsMulti) in a one-off window (day-7 re-pull, history),
+   *  keeping rows of products not named yet. The regular pass (earlyStop) always reads them that way. */
+  prodMulti?: boolean;
 };
 
 /** Pull one date window for every ticked pair. Returns false if time ran out or a call was refused for rate. */
@@ -1006,10 +1011,11 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
     if (o.deep) {
       const activeCamps = [...new Set(prod.filter((r) => num(r.cost) > 0 || num(r.gross_revenue) > 0).map((r) => String(r.campaign_id)))];
       const gids = new Set<string>();
-      if (o.earlyStop && activeCamps.length) {
-        // Regular pass: every active campaign's products in one report per account.
+      if ((o.earlyStop || o.prodMulti) && activeCamps.length) {
+        // Every active campaign's products in one report per account (the day-7 re-pull and history too:
+        // read one campaign at a time, HARIKA's 56 campaigns never fitted a run and the re-pull retried all day).
         if (c.limited || left(c) < 4000) return false;
-        const rows = (await step(c, "Produk", () => pullProductsMulti(c, l, activeCamps, from, to))) ?? [];
+        const rows = (await step(c, "Produk", () => pullProductsMulti(c, l, activeCamps, from, to, !o.earlyStop))) ?? [];
         for (const r of rows) if (num(r.cost) > 0 || num(r.gross_revenue) > 0) gids.add(String(r.item_group_id));
       } else for (const cid of activeCamps) {
         if (c.limited || left(c) < 4000) return false;
@@ -1300,9 +1306,13 @@ async function syncReal(
   if (!c.limited) await markPolled(bid, ls);
   if (ttam.length)
     await pullTtamOnly(c, ttam, today, { recent: (a) => !!opts.force || st.deep_due || a.spend7, week: st.week_due });
-  if (st.deep_due && ok) {
-    await syncCreativeAttrs(c);
-    await set("last_deep_sync_at = now()");
+  if (st.deep_due) {
+    if (ok) {
+      await syncCreativeAttrs(c);
+      await set("last_deep_sync_at = now()");
+    }
+    // Leak guard: a pass that never finishes would be due again on every run (see deep_due's back-off).
+    await recordSync(bid, "gmvmax", "deep", { ok, error: ok ? null : "Pas produk & kreatif tidak siap (masa tamat atau dihadkan TikTok)" });
   }
   // 2) History: walk back 90 days per linked ad account (each keeps its own cursor), before the
   //    posts snapshot so a busy run still moves it forward.
@@ -1312,8 +1322,9 @@ async function syncReal(
   //    not day-2, so a LIVE that crossed midnight into yesterday is inside one window whole).
   if (st.week_due && left(c) > 15000) {
     // Every ticked account, idle ones too (their daily check); every room page.
-    const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -1), { rooms: true, hourlyDays: [], deep: true, backfill: false });
+    const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -1), { rooms: true, hourlyDays: [], deep: true, backfill: false, prodMulti: true });
     if (ok2) await set("last_week_sync_at = now()");
+    await recordSync(bid, "gmvmax", "week", { ok: ok2, error: ok2 ? null : "Tarik semula 7 hari tidak siap (masa tamat atau dihadkan TikTok)" });
   }
   if (links.length && left(c) > 15000) await syncAvatars(c, links).catch(() => null);
   if (links.length && left(c) > 15000) await syncPosts(c, links, today);
@@ -1425,7 +1436,7 @@ async function pullHistory(
     const start = addDays(end, -(chunk - 1)) < target ? target : addDays(end, -(chunk - 1));
     const hourly: string[] = [];
     for (let d = end; d >= start; d = addDays(d, -1)) if (d >= hourFloor) hourly.push(d);
-    const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true });
+    const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true, prodMulti: true });
     // Refused for rate (TikTok, or no turn in the shared budget): keep this chunk as it is and stop;
     // it is pulled again next run. (Before, the cursor moved on and the chunk stayed incomplete.)
     if (c.limited) break;
@@ -1529,13 +1540,18 @@ export async function syncBrand(
           -- freshen their own data (lib/adsRuleData).
           (last_deep_sync_at IS NULL OR last_deep_sync_at < now() - CASE
              WHEN EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') >= 8 THEN interval '150 minutes'
-             ELSE interval '180 minutes' END) AS deep_due,
+             ELSE interval '180 minutes' END)
+            -- Back-off after a pass that did not finish: 30 min, 3 h after 3 in a row (Kesihatan Sync alerts).
+            AND NOT EXISTS (SELECT 1 FROM sync_health h WHERE h.brand_user_id = tiktok_ads_connections.brand_user_id AND h.source = 'gmvmax' AND h.job = 'deep'
+              AND h.consec_fails > 0 AND h.last_run_at > now() - CASE WHEN h.consec_fails >= 3 THEN interval '3 hours' ELSE interval '30 minutes' END) AS deep_due,
           -- Day-7..day-1 re-pull: once a night, 00:00–07:00 MYT, so it never lands on the morning LIVE
           -- start / WhatsApp slots (it used to run every 20 h and drift into 08:00). A brand that missed
           -- the night (or a new one) still gets it after 30 h.
           (last_week_sync_at IS NULL
             OR ((last_week_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date < (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
-                AND (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 OR last_week_sync_at < now() - interval '30 hours'))) AS week_due,
+                AND (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 OR last_week_sync_at < now() - interval '30 hours')))
+            AND NOT EXISTS (SELECT 1 FROM sync_health h WHERE h.brand_user_id = tiktok_ads_connections.brand_user_id AND h.source = 'gmvmax' AND h.job = 'week'
+              AND h.consec_fails > 0 AND h.last_run_at > now() - CASE WHEN h.consec_fails >= 3 THEN interval '3 hours' ELSE interval '30 minutes' END) AS week_due,
           (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due,
           (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7
             OR connected_at > now() - interval '24 hours' OR history_requested_at > now() - interval '24 hours') AS history_now`

@@ -381,7 +381,9 @@ async function syncShopReal(
 
   // 2) Last few days (T+1 settles), every ~3 h.
   if (st.recent_due && left(c) > 15000) {
-    if (await pullShopWindow(c, addDays(today, -RECENT_DAYS), today, 2)) await set("last_recent_sync_at = now()");
+    const ok = await pullShopWindow(c, addDays(today, -RECENT_DAYS), today, 2);
+    if (ok) await set("last_recent_sync_at = now()");
+    await recordSync(c.bid, "shop", "recent", { ok, error: ok ? null : "Hari-hari terkini tidak siap (masa tamat atau dihadkan TikTok)" });
   }
 
   // 3) First connection: 90 days back, one 7-day chunk per run.
@@ -446,7 +448,9 @@ export async function syncShop(
           to_char(history_from, 'YYYY-MM-DD') AS history_from,
           (access_expires_at IS NULL OR access_expires_at < now() + interval '2 days') AS access_soon,
           (refresh_expires_at IS NOT NULL AND refresh_expires_at < now()) AS refresh_dead,
-          (last_recent_sync_at IS NULL OR last_recent_sync_at < now() - interval '3 hours') AS recent_due,
+          ((last_recent_sync_at IS NULL OR last_recent_sync_at < now() - interval '3 hours')
+            AND NOT EXISTS (SELECT 1 FROM sync_health h WHERE h.brand_user_id = tiktok_shop_connections.brand_user_id AND h.source = 'shop' AND h.job = 'recent'
+              AND h.consec_fails > 0 AND h.last_run_at > now() - CASE WHEN h.consec_fails >= 3 THEN interval '3 hours' ELSE interval '30 minutes' END)) AS recent_due,
           (last_recent_sync_at IS NULL OR last_recent_sync_at < now() - interval '30 minutes') AS demo_due`
     )
     .get<ShopState>(bid);

@@ -15,7 +15,8 @@ import db from "@/lib/db";
  * A successful run closes that job's fails + stale alerts (and the source's token alert).
  */
 export type HealthSource = "gmvmax" | "shop";
-export type HealthJob = "full" | "live" | "history" | "repair" | "recon";
+/** week / deep / recent: passes inside a full run that are due again until they finish (leak guard). */
+export type HealthJob = "full" | "live" | "history" | "repair" | "recon" | "week" | "deep" | "recent";
 export type FailKind = "token" | "scope" | "rate" | "other";
 
 export const FAILS_TO_ALERT = 3;

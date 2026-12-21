@@ -30,6 +30,7 @@ import { BalanceAlerts } from "./balanceAlerts";
 import { AccessBanner, type AccessAlert } from "./accessBanner";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
+import { StartHere } from "./startHere";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
 import type { Pacing } from "@/lib/livePacing";
@@ -543,6 +544,7 @@ export default function BrandShell({
             </div>
           )}
 
+          {!mk && <StartHere goTab={goTab} here={active.key} />}
           {active.key !== "sambungan" && !mk && <SyncBanner goTab={goTab} />}
           {active.dated && <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />} />}
           {active.key === "live" && (

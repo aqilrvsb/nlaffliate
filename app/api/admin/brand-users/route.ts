@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
+import { onboardingStatus } from "@/lib/onboarding";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -39,8 +40,13 @@ export async function GET() {
   const catalogue = await db
     .prepare("SELECT id, name FROM brands WHERE marketer_id IS NULL ORDER BY name")
     .all();
+  // Onboarding status line (same steps as the brand's "Mula di sini" checklist).
+  const ob = await onboardingStatus().catch(() => null);
 
-  return NextResponse.json({ brands, catalogue });
+  return NextResponse.json({
+    brands: (brands as { id: number }[]).map((b) => ({ ...b, onboarding: ob?.get(Number(b.id)) ?? null })),
+    catalogue,
+  });
 }
 
 /** Replace a brand login's catalogue brands. Body: { id, catalogue_ids: number[] } */

@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import Modal from "@/components/Modal";
 import { alertDialog, confirmDialog } from "@/lib/swal";
+import type { Onboarding, StepKey } from "@/lib/onboarding";
 
 type Cat = { id: number; name: string };
 
@@ -16,7 +17,38 @@ type BrandUser = {
   catalogue: Cat[];
   tt_connected: boolean; tt_demo: boolean | null; tt_last_sync: string | null;
   tt_ok: boolean | null; tt_error: string | null; tt_accounts: number; tt_rooms: number;
+  onboarding: Onboarding | null;
 };
+const STEP: Record<StepKey, string> = { shop: "Seller Center", ads: "TikTok Ads", gmv: "GMV Max", wa: "Report WA", data: "Data pertama" };
+
+/** One brand's onboarding steps as chips (✓ done, ! needs attention, – not yet), the back-fill beside them. */
+const noteOf = (s: Onboarding["steps"][number]) =>
+  s.note ? s.note.replace(/\{(\w+)\}/g, (_, k: string) => String(s.vars?.[k] ?? "")) : s.detail ?? "";
+
+function OnboardingLine({ o }: { o: Onboarding | null }) {
+  if (!o) return <span className="text-xs text-muted-fg">—</span>;
+  const bf = (label: string, b: Onboarding["backfill"]["ads"]) =>
+    b.status === "none" || b.status === "done" ? null
+      : `${label}: ${b.queued ? `dalam giliran #${b.queued}` : b.status === "running" ? "sedang ditarik" : "menunggu"}`;
+  const hist = [bf("GMV Max", o.backfill.ads), bf("Seller Center", o.backfill.shop)].filter(Boolean);
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap gap-1">
+        {o.steps.map((s) => (
+          <span key={s.key} title={noteOf(s)}
+            className={`chip ${s.state === "ok" ? "bg-emerald-100 text-emerald-800" : s.state === "warn" ? "bg-amber-100 text-amber-900" : "bg-muted text-muted-fg"}`}>
+            {s.state === "ok" ? "✓" : s.state === "warn" ? "!" : "–"} {STEP[s.key]}{s.optional ? " (pilihan)" : ""}
+          </span>
+        ))}
+      </div>
+      {!o.complete && (() => {
+        const n = o.steps.find((s) => s.key === o.next);
+        return n ? <p className="text-xs text-amber-900">Seterusnya: {STEP[n.key]}{noteOf(n) ? ` — ${noteOf(n)}` : ""}</p> : null;
+      })()}
+      {hist.length > 0 && <p className="text-xs text-muted-fg">Sejarah 90 hari · {hist.join(" · ")}</p>}
+    </div>
+  );
+}
 
 /**
  * Admin → List Brand. BRD-### logins (brand HQs) that connect their TikTok
@@ -33,6 +65,9 @@ export default function BrandUsersTab() {
   const [creating, setCreating] = useState(false);
   const [assignFor, setAssignFor] = useState<BrandUser | null>(null);
   const [editFor, setEditFor] = useState<BrandUser | null>(null);
+  const [onlyTodo, setOnlyTodo] = useState(false);
+  const todo = rows.filter((u) => u.onboarding && !u.onboarding.complete);
+  const shown = onlyTodo ? todo : rows;
 
   const load = useCallback(async () => {
     setError("");
@@ -111,6 +146,16 @@ export default function BrandUsersTab() {
         </button>
       </div>
 
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <button type="button" onClick={() => setOnlyTodo((v) => !v)} aria-pressed={onlyTodo}
+          className={`chip cursor-pointer ${onlyTodo ? "bg-amber-100 text-amber-900 ring-1 ring-amber-300" : "bg-muted text-ink"}`}>
+          Belum lengkap sahaja ({todo.length})
+        </button>
+        <span className="text-xs text-muted-fg">
+          Lengkap = Seller Center, TikTok Ads (semua akaun iklan ditanda), GMV Max dan data pertama (Report WA pilihan). Sama seperti senarai "Mula di sini" brand.
+        </span>
+      </div>
+
       {error && (
         <p className="mb-3 flex items-center gap-1.5 text-sm text-danger">
           <AlertCircle className="h-4 w-4" aria-hidden="true" />{error}
@@ -118,7 +163,7 @@ export default function BrandUsersTab() {
       )}
 
       <div className="glass overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[820px] text-sm">
+        <table className="w-full min-w-[1080px] text-sm">
           <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted-fg">
             <tr>
               <th className="px-4 py-3 font-semibold">No</th>
@@ -126,17 +171,18 @@ export default function BrandUsersTab() {
               <th className="px-4 py-3 font-semibold">ID Staff</th>
               <th className="px-4 py-3 font-semibold">Brand Katalog</th>
               <th className="px-4 py-3 font-semibold">TikTok</th>
+              <th className="px-4 py-3 font-semibold">Onboarding</th>
               <th className="px-4 py-3 text-right font-semibold">Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-fg">
+              <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-fg">
                 <Loader2 className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" />Loading…
               </td></tr>
-            ) : rows.length === 0 ? (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-muted-fg">Belum ada brand.</td></tr>
-            ) : rows.map((u, i) => (
+            ) : shown.length === 0 ? (
+              <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-fg">{onlyTodo ? "Semua brand sudah lengkap." : "Belum ada brand."}</td></tr>
+            ) : shown.map((u, i) => (
               <tr key={u.id} className="border-b border-line/60 last:border-0 hover:bg-primary/[0.03]">
                 <td className="px-4 py-3 text-muted-fg">{i + 1}</td>
                 <td className="px-4 py-3">
@@ -161,6 +207,9 @@ export default function BrandUsersTab() {
                 </td>
                 <td className="px-4 py-3">
                   <TikTokStatus u={u} />
+                </td>
+                <td className="px-4 py-3">
+                  <OnboardingLine o={u.onboarding} />
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-2">

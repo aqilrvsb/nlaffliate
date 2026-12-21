@@ -133,9 +133,11 @@ function byAccount(items: Item[]): Item[] {
   return [...m.values()];
 }
 
-/** Listed account with no LIVE in the window (no start, no views, no spend, no sales): a "Tidak LIVE"
- *  line — never the red SPEND X JALAN alarm, which means "LIVE on, ads not spending". */
-const notLive = (i: Item) => i.secs < 1 && i.views < 1 && i.spend < 0.005 && i.gmv < 0.005 && i.gross < 0.005;
+/** Listed account with no real LIVE in the window — none, or a blip under a minute (inspirasi_sihat7
+ *  21-12-2026: 23 s, 0 views), not on air now, no views / spend / sales: a "Tidak LIVE" line, never
+ *  the red SPEND X JALAN alarm, which means "LIVE on, ads not spending". */
+const notLive = (i: Item) =>
+  !i.onAir && i.secs < 60 && i.views < 1 && i.spend < 0.005 && i.gmv < 0.005 && i.gross < 0.005;
 
 export function reportText(slotMs: number, items: Item[], final = false): string {
   const d = new Date(slotMs);

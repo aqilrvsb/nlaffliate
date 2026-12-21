@@ -715,9 +715,10 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
 
   /**
    * Ask TikTok for this brand's LIVEs now (server-side: once a minute per brand), then
-   * re-read. Manual clicks get a toast; the 60 s auto-refresh stays quiet.
+   * re-read. Manual clicks get a toast; the 60 s auto-refresh stays quiet. On opening the tab the
+   * three reads have just run, so when the server did not pull (gate not open yet) they are not repeated.
    */
-  const refresh = useCallback(async (manual: boolean) => {
+  const refresh = useCallback(async (manual: boolean, opening = false) => {
     if (pullingRef.current) return;
     pullingRef.current = true;
     setPulling(true);
@@ -728,7 +729,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         signal: AbortSignal.timeout(28_000),
       });
       const j = await res.json().catch(() => ({}));
-      await Promise.all([reloadAds(), reloadShop(), reloadActs()]);
+      if (!(opening && res.ok && !j.pulled)) await Promise.all([reloadAds(), reloadShop(), reloadActs()]);
       if (manual) {
         if (!res.ok) toast(t("Gagal menghubungi TikTok — cuba lagi"));
         else if (!j.pulled) toast(t("Data terkini — cuba lagi dalam {n}s", { n: j.wait ?? 60 }));
@@ -756,7 +757,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       recent = Date.now() - Number(sessionStorage.getItem("nl-live-pull") || 0) < 10_000;
       sessionStorage.setItem("nl-live-pull", String(Date.now()));
     } catch {}
-    if (!recent) refreshRef.current(false);
+    if (!recent) refreshRef.current(false, true);
     const id = setInterval(() => refreshRef.current(false), 60_000);
     return () => clearInterval(id);
   }, []);

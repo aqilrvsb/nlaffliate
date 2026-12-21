@@ -204,8 +204,10 @@ export function InfoTip({ text, label }: { text: ReactNode; label: string }) {
 
 /* ── Scope cascade: Authorization → Ad Account → Store → date → Search ── */
 
-export type ScopeStore = { id: string; name: string | null; eligible: boolean };
-export type ScopeAccount = { id: string; name: string | null; currency: string; timezone: string; stores: ScopeStore[] };
+export type ScopeStore = { id: string; name: string | null; eligible: boolean; spend7?: number };
+export type ScopeAccount = { id: string; name: string | null; currency: string; timezone: string; stores: ScopeStore[]; spend7?: number };
+/** Why an auto-loading scope bar could not pick: no usable ad account, or the account has no shop. */
+export type ScopeMissing = "account" | "store";
 type ScopeResp = {
   bid: number;
   auths: { id: string; demo: boolean; connected: string | null; checked: string | null }[];
@@ -221,10 +223,14 @@ export const acctLabel = (a: { id: string; name: string | null }) => (a.name ? `
  * stores: "linked" = every shop linked to the account (campaign pages); "eligible" = only shops where
  * a new GMV Max campaign can be created (create pages); "none" = no store select (Ads pages).
  * The last account + store is remembered per brand (localStorage nl.iklan.scope.<brandUserId>).
+ * auto: pre-select and search once on open (no click) — the saved choice, else the account (and its
+ * store) with the most GMV Max spend in the last 7 days, else the first one with a shop. Only for pages
+ * whose search reads our own synced rows (no live TikTok call). onMissing tells the page what is missing
+ * when nothing can be picked.
  */
-export function ScopeBar({ stores = "linked", dates = true, busy = false, onSearch, goTab }: {
-  stores?: "linked" | "eligible" | "none"; dates?: boolean; busy?: boolean;
-  onSearch: (s: IklanScope) => void; goTab?: (k: string) => void;
+export function ScopeBar({ stores = "linked", dates = true, busy = false, auto = false, onSearch, onMissing, goTab }: {
+  stores?: "linked" | "eligible" | "none"; dates?: boolean; busy?: boolean; auto?: boolean;
+  onSearch: (s: IklanScope) => void; onMissing?: (m: ScopeMissing | null) => void; goTab?: (k: string) => void;
 }) {
   const t = useT();
   const { data, loading, error, reload } = useJson<ScopeResp>(stores === "none" ? "/api/brand/ads/scope" : "/api/brand/ads/scope?for=gmv");
@@ -233,20 +239,36 @@ export function ScopeBar({ stores = "linked", dates = true, busy = false, onSear
   const [store, setStore] = useState("");
   const [from, setFrom] = useState(() => addDays(todayMY(), -6));
   const [to, setTo] = useState(() => todayMY());
+  const autoDone = useRef(false);
 
   // Prefill: the only authorization; the remembered account + store (if still picked in Sambungan).
+  // With auto: else the busiest account/store of the last 7 days, then search once.
   useEffect(() => {
     if (!data) return;
-    if (data.auths.length === 1) setAuth(data.auths[0].id);
+    const authId = data.auths.length === 1 || (auto && data.auths.length) ? data.auths[0].id : "";
+    if (authId) setAuth(authId);
     let saved: { adv?: string; store?: string } = {};
     try { saved = JSON.parse(localStorage.getItem(scopeKey(data.bid)) || "{}") || {}; } catch { /* private mode */ }
-    const acct = data.accounts.find((a) => a.id === saved.adv) ?? (data.accounts.length === 1 ? data.accounts[0] : undefined);
+    const usable = (a: ScopeAccount) => a.stores.filter((s) => stores !== "eligible" || s.eligible);
+    const ranked = [...data.accounts].sort((a, b) =>
+      (stores === "none" ? 0 : Number(usable(b).length > 0) - Number(usable(a).length > 0)) || (b.spend7 ?? 0) - (a.spend7 ?? 0));
+    const acct = data.accounts.find((a) => a.id === saved.adv)
+      ?? (data.accounts.length === 1 ? data.accounts[0] : auto ? ranked[0] : undefined);
+    let st: ScopeStore | undefined;
     if (acct) {
       setAdv(acct.id);
-      const list = acct.stores.filter((s) => stores !== "eligible" || s.eligible);
-      const st = list.find((s) => s.id === saved.store) ?? (list.length === 1 ? list[0] : undefined);
+      const list = usable(acct);
+      st = list.find((s) => s.id === saved.store) ?? (list.length === 1 ? list[0]
+        : auto ? [...list].sort((a, b) => (b.spend7 ?? 0) - (a.spend7 ?? 0))[0] : undefined);
       setStore(st?.id ?? "");
     }
+    if (!auto || autoDone.current) return;
+    autoDone.current = true;
+    if (!acct || !authId) { onMissing?.("account"); return; }
+    if (stores !== "none" && !st) { onMissing?.("store"); return; }
+    onMissing?.(null);
+    onSearch({ adv: acct.id, store: stores === "none" ? null : st!.id, from, to, account: acct });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the scope list arrives
   }, [data, stores]);
 
   const account = data?.accounts.find((a) => a.id === adv);
@@ -347,9 +369,22 @@ export function GmvNoAccount({ goTab, compact = false }: { goTab?: (k: string) =
   );
 }
 
-/** "Select authorization, ad account, store, then click Search" — the empty state before Search. */
-export function ScopeEmpty({ stores = true }: { stores?: boolean }) {
+/** "Select authorization, ad account, store, then click Search" — the empty state before Search.
+ *  missing: an auto-loading bar found nothing to pick — say which part is missing instead. */
+export function ScopeEmpty({ stores = true, missing = null, goTab }: { stores?: boolean; missing?: ScopeMissing | null; goTab?: (k: string) => void }) {
   const t = useT();
+  if (missing) {
+    return (
+      <div className="glass flex flex-col items-center justify-center gap-3 rounded-2xl px-4 py-12 text-center">
+        <p className="max-w-md text-sm text-ink">
+          {missing === "account"
+            ? t("Tiada akaun iklan GMV Max untuk dipaparkan — tanda akaun iklan yang dipautkan pada kedai anda di tab Sambungan.")
+            : t("Akaun iklan ini belum dipautkan pada kedai TikTok Shop — pautkan kedai di TikTok Ads Manager, kemudian tekan Semak semula di tab Sambungan.")}
+        </p>
+        {goTab && <button type="button" className="btn" onClick={() => goTab("sambungan")}><Plug className="h-4 w-4" aria-hidden="true" />{t("Buka Sambungan")}</button>}
+      </div>
+    );
+  }
   return (
     <div className="glass flex flex-col items-center justify-center gap-3 rounded-2xl px-4 py-16 text-center">
       <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">

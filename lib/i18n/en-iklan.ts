@@ -48,6 +48,9 @@ export const EN_IKLAN: Record<string, string> = {
   "Hanya kedai yang layak GMV Max ditunjukkan.": "Only GMV Max eligible stores are shown.",
   "Pilih akaun iklan di tab Sambungan dahulu.": "Pick ad accounts in the Connections tab first.",
   "Pilih kebenaran, akaun iklan dan kedai, kemudian klik Cari": "Select authorization, ad account, store, then click Search",
+  "{a} · semasa Hari promosi {b} ({m}%)": "{a} · on promotion days {b} ({m}%)",
+  "Tiada akaun iklan GMV Max untuk dipaparkan — tanda akaun iklan yang dipautkan pada kedai anda di tab Sambungan.": "No GMV Max ad account to show — tick the ad account linked to your shop in the Connections tab.",
+  "Akaun iklan ini belum dipautkan pada kedai TikTok Shop — pautkan kedai di TikTok Ads Manager, kemudian tekan Semak semula di tab Sambungan.": "This ad account isn't linked to a TikTok Shop yet — link the shop in TikTok Ads Manager, then press Check again in the Connections tab.",
   "Pilih kebenaran dan akaun iklan, kemudian klik Cari": "Select authorization and ad account, then click Search",
 
   // Next-phase pages

@@ -20,6 +20,8 @@ export const dynamic = "force-dynamic";
  *              TikTok's is_gmv_max_available from /gmv_max/store/list/ at the last account check
  *              (a new GMV Max campaign can be created there). Campaign pages list every linked store;
  *              Create pages list only eligible ones.
+ *  - spend7:   per account and per store, GMV Max spend of the last 7 days from our synced rows (no TikTok call) —
+ *              the campaign page pre-selects the busiest account/store when the brand has no saved choice.
  */
 export async function GET(req: Request) {
   const t = serverT();
@@ -51,6 +53,21 @@ export async function GET(req: Request) {
         .all<{ advertiser_id: string; advertiser_name: string | null; currency: string | null; timezone: string | null; stores: unknown }>(bid, gmvOnly)
     : [];
 
+  const spendRows = conn && !conn.demo
+    ? await db
+        .prepare(
+          `SELECT advertiser_id, store_id, SUM(cost)::float AS spend
+             FROM tiktok_gmv_campaign_daily
+            WHERE brand_user_id = ? AND NOT demo AND cost > 0
+              AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 6
+            GROUP BY advertiser_id, store_id`
+        )
+        .all<{ advertiser_id: string; store_id: string | null; spend: number }>(bid)
+        .catch(() => [])
+    : [];
+  const spendOf = (adv: string, store?: string) =>
+    spendRows.filter((s) => s.advertiser_id === adv && (store === undefined || s.store_id === store)).reduce((a, s) => a + Number(s.spend || 0), 0);
+
   const accounts = rows.map((r) => {
     const raw = typeof r.stores === "string" ? JSON.parse(r.stores) : r.stores;
     // One row per store (an account can be listed twice for the same store from two checks).
@@ -61,7 +78,8 @@ export async function GET(req: Request) {
     }
     return {
       id: r.advertiser_id, name: r.advertiser_name, currency: r.currency || "MYR", timezone: r.timezone || "Asia/Kuala_Lumpur",
-      stores: [...seen.values()],
+      stores: [...seen.values()].map((s) => ({ ...s, spend7: spendOf(r.advertiser_id, s.id) })),
+      spend7: spendOf(r.advertiser_id),
     };
   });
 

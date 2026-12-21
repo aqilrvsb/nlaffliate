@@ -253,10 +253,12 @@ type TaskRow = { task_id: string | null; status: string; age: number; done_age: 
 const setTask = (bid: number, adv: string, sql: string, ...p: unknown[]) =>
   db.prepare(`UPDATE ads_tt_changelog_tasks SET ${sql} WHERE brand_user_id = ? AND advertiser_id = ?`).run(...p, bid, adv);
 
-function noteOf(code: number | null): string {
+function noteOf(code: number | null): string | null {
   if (code === 40001) return CL_NOTE.scope;
   if (code === 40100) return CL_NOTE.limited;
-  if (code === -2) return CL_NOTE.format;
+  // A change-log format we can't parse is our problem, not the brand's: no line on their page. It stays in
+  // ads_tt_changelog_tasks (error_code -2, error_message) and the server log for us.
+  if (code === -2) return null;
   return CL_NOTE.failed;
 }
 
@@ -329,7 +331,10 @@ async function syncOne(bid: number, token: string, adv: string, tz: string): Pro
     const dl = await ttFetch("/changelog/task/download/", { token, query: { advertiser_id: adv, task_id: taskId }, timeoutMs: 15_000 });
     if (String(dl?.status ?? "SUCCESS") === "PROCESSING") return { state: "pending", note: null, added: 0 };
     const rows = parseChangelog(dl?.changelog ?? dl);
-    if (rows == null) return fail(new Error("unrecognised change log format"), -2);
+    if (rows == null) {
+      console.error("ads changelog: unrecognised format", bid, adv);
+      return fail(new Error("unrecognised change log format"), -2);
+    }
     const added = await store(bid, adv, toEntries(rows, tz, await knownCampaigns(bid, adv)));
     await setTask(bid, adv, "status = 'SUCCESS', done_at = now(), entries = ?", rows.length);
     return { state: "done", note: null, added };

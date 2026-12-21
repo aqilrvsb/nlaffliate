@@ -26,7 +26,7 @@ import { MY_FEES } from "@/lib/margin";
 import type { SessionPick } from "./gmvDetail";
 import { CreateWizard } from "./gmvCreate";
 import { ProposalsPanel, useAdsRole } from "./adsAccessUi";
-import { GmvNoAccount, InfoTip, JobDrawer, ScopeBar, ScopeEmpty, type IklanScope } from "./iklan";
+import { GmvNoAccount, InfoTip, JobDrawer, ScopeBar, ScopeEmpty, type IklanScope, type ScopeMissing } from "./iklan";
 
 type Sum = { spend: number; net: number; orders: number; gmv: number };
 type RangeList = { campaigns: Record<string, Sum>; total: Sum };
@@ -39,7 +39,7 @@ type Config = {
   source: "tiktok" | "synced" | "demo"; name: string; status: string; type: "LIVE" | "PRODUCT"; currency: string;
   store_id: string | null; store_name: string | null; budget: number | null; roas_bid: number | null; bid_type: string | null;
   auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
-  promotion_days: { is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[] } | null;
+  promotion_days: { is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[]; roas_bid_multiplier?: number | null } | null;
   schedule_start: string | null; schedule_end: string | null;
   product_scope: { mode: "ALL" | "CUSTOM"; count: number | null } | null;
   affiliate_posts: boolean | null; identities: number | null; video_manual: boolean | null; protected_until: string | null;
@@ -128,6 +128,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   const role = useAdsRole();
   const { data, loading, error, reload } = useJson<GmvPayload>("/api/brand/ads/gmv");
   const [scope, setScope] = useState<IklanScope | null>(null);
+  const [missing, setMissing] = useState<ScopeMissing | null>(null);
   const [type, setType] = useState<"PRODUCT" | "LIVE">("PRODUCT");
   const [status, setStatus] = useState<"" | "ENABLE" | "DISABLE">("");
   const [q, setQ] = useState("");
@@ -216,7 +217,8 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
         </div>
 
         {data.accounts.length > 0 && (
-          <ScopeBar stores="linked" busy={range.loading && !!scope} onSearch={(s) => { setScope(s); if (scope) refresh(); }} goTab={goTab} />
+          <ScopeBar stores="linked" auto busy={range.loading && !!scope} onSearch={(s) => { setMissing(null); setScope(s); if (scope) refresh(); }}
+            onMissing={setMissing} goTab={goTab} />
         )}
 
         {/* AdRate order: tabs + scope first; setup and alerts below, each one line until opened. */}
@@ -231,7 +233,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
         {!data.accounts.length ? (
           <GmvNoAccount goTab={goTab} />
         ) : !scope ? (
-          <ScopeEmpty />
+          <ScopeEmpty missing={missing} goTab={goTab} />
         ) : (
           <>
             {account && <section className="glass rounded-2xl p-4"><AccountHeader a={account} count={list.length} /></section>}
@@ -799,7 +801,12 @@ function ConfigGrid({ d }: { d: Config }) {
     [t("Jadual kempen"), sched],
     [t("Hari promosi"), promo],
     [t("Bajet harian"), money(d.budget, d.currency)],
-    [t("Sasaran ROAS"), d.bid_type === "NO_BID" ? t("Max Delivery") : d.roas_bid == null ? "—" : String(d.roas_bid)],
+    // With Hari promosi on, TikTok bids target × multiplier on promotion days (e.g. 20 × 90% = 18) — the
+    // campaign list and reports show that effective value, so name both here.
+    [t("Sasaran ROAS"), d.bid_type === "NO_BID" ? t("Max Delivery") : d.roas_bid == null ? "—"
+      : d.promotion_days?.is_enabled && d.promotion_days.roas_bid_multiplier && d.promotion_days.roas_bid_multiplier !== 100
+        ? t("{a} · semasa Hari promosi {b} ({m}%)", { a: String(d.roas_bid), b: String(Math.round(d.roas_bid * d.promotion_days.roas_bid_multiplier / 10) / 10), m: d.promotion_days.roas_bid_multiplier })
+        : String(d.roas_bid)],
     [t("Auto bajet"), d.auto_budget ? (d.auto_budget.auto_budget_enabled ? t("Hidup") : t("Mati")) : "—"],
     ...(d.type === "PRODUCT" ? [[t("Skop produk"), scope] as [string, string], [t("Post affiliate"), yes(d.affiliate_posts)] as [string, string]] : []),
     ...(d.identities != null ? [[t("Identiti TikTok"), String(d.identities)] as [string, string]] : []),
@@ -882,7 +889,7 @@ function ProductRow({ p, open, onToggle }: { p: RangeOne["products"][number]; op
             </span>
           </span>
         </td>
-        <td className="px-2 py-2 text-xs">{p.status ? <ProductStatus s={p.status} /> : "—"}</td>
+        <td className="px-2 py-2 text-xs">{p.status ? <ProductStatus s={p.status} delivered={p.total.spend > 0 || p.total.orders > 0} /> : "—"}</td>
         <td className="px-2 py-2 text-right tabular-nums">{fmtRM(p.total.spend)}</td>
         <td className="px-2 py-2 text-right tabular-nums">{fmtNum(p.total.orders)}</td>
         <td className="px-2 py-2 text-right tabular-nums">{c == null ? "—" : fmtRM(c)}</td>
@@ -914,11 +921,13 @@ function ProductRow({ p, open, onToggle }: { p: RangeOne["products"][number]; op
   );
 }
 
-/** GMV Max product status: available = promoted by the campaign, excluded = left out of it. */
-function ProductStatus({ s }: { s: string }) {
+/** GMV Max product status: available = promoted by the campaign, excluded = left out of it. TikTok's report
+ *  also returns "excluded" for products of an all-products campaign that do get spend, so a product with
+ *  spend or orders in the range is shown as promoted whatever the flag says. */
+function ProductStatus({ s, delivered }: { s: string; delivered: boolean }) {
   const t = useT();
   const k = s.toLowerCase();
-  if (k === "available") return <span className="chip bg-emerald-100 text-emerald-800">{t("Dipromosikan")}</span>;
+  if (k === "available" || delivered) return <span className="chip bg-emerald-100 text-emerald-800">{t("Dipromosikan")}</span>;
   if (k === "excluded") return <span className="chip bg-slate-100 text-slate-700">{t("Dikecualikan")}</span>;
   return <span className="chip bg-slate-100 text-slate-700">{s}</span>;
 }

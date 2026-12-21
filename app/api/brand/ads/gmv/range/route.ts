@@ -89,7 +89,7 @@ export async function GET(req: Request) {
       `SELECT item_group_id AS spu, to_char(stat_date, 'YYYY-MM-DD') AS d, MAX(product_name) AS name, MAX(product_image_url) AS image,
               MAX(product_status) AS status, SUM(cost)::float8 AS cost, SUM(COALESCE(orders, 0))::float8 AS orders,
               SUM(gross_revenue)::float8 AS gmv
-         FROM tiktok_gmv_product_daily WHERE ${where} AND item_group_id NOT IN ('', '-1')
+         FROM tiktok_gmv_product_daily WHERE ${where} AND item_group_id NOT IN ('', '-1', '0')
         GROUP BY 1, 2 ORDER BY 1, 2`
     )
     .all<any>(...base);

@@ -102,8 +102,7 @@ export const EN_ADS: Record<string, string> = {
   "Senarai kempen dari data kemas kini terakhir — token TikTok ini belum boleh membaca kempen GMV Max secara terus.":
     "Campaign list from the last sync — this TikTok token can't read GMV Max campaigns directly yet.",
   "Tiada kempen GMV Max dalam 30 hari lalu untuk akaun ini.": "No GMV Max campaigns in the last 30 days for this account.",
-  "Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap ~10 minit.":
-    "Spend, GMV and ROAS from GMV Max campaigns (same as TikTok Ads Manager). Today's figures update every ~10 minutes.",
+  "Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap 10–30 minit (10 minit semasa ada LIVE).": "Spend, GMV and ROAS from GMV Max campaigns (same as TikTok Ads Manager). Today's figures update every 10–30 min (10 min while a LIVE is on air).",
   "Margin {m}% tidak cukup untuk tampung yuran TikTok — tiada ROI yang pulang modal (anggaran).":
     "A {m}% margin can't cover TikTok's fees — no ROI breaks even (estimate).",
   "ROI {v} bawah pulang modal ≈ {b} — setiap jualan iklan dijangka rugi (anggaran, margin {m}%).":

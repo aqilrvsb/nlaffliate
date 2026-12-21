@@ -1951,7 +1951,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 )}
               </div>
               <p className="mt-2 text-xs text-muted-fg">
-                {t("Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap ~2.5 jam (setiap jam pada waktu malam); 7 hari lepas dikemas kini sekali setiap malam. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
+                {t("Kemas kini automatik (hari ini + semalam): setiap ~10 minit semasa ada LIVE, 15–30 minit bila tiada LIVE, sejam pada waktu malam; produk, kreatif & TTAM setiap ~2.5 jam (setiap 3 jam pada waktu malam); 7 hari lepas dikemas kini sekali setiap malam. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
               </p>
             </>
           )}

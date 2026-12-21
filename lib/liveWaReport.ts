@@ -133,10 +133,14 @@ function byAccount(items: Item[]): Item[] {
   return [...m.values()];
 }
 
+/** Listed account with no LIVE in the window (no start, no views, no spend, no sales): a "Tidak LIVE"
+ *  line — never the red SPEND X JALAN alarm, which means "LIVE on, ads not spending". */
+const notLive = (i: Item) => i.secs < 1 && i.views < 1 && i.spend < 0.005 && i.gmv < 0.005 && i.gross < 0.005;
+
 export function reportText(slotMs: number, items: Item[], final = false): string {
   const d = new Date(slotMs);
   const title = `REPORT ${final ? "TAMAT " : ""}LIVE ${slotLabel(slotMs)} (${d.getUTCDate()}/${d.getUTCMonth() + 1})`;
-  const blocks = byAccount(items).map((i) =>
+  const blocks = byAccount(items).map((i) => notLive(i) ? [`Produk: ${i.product}`, `Acc : ${i.acc} — Tidak LIVE`].join("\n") :
     [
       `Produk: ${i.product}`,
       `Acc : ${i.acc}`,

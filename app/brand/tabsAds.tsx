@@ -1919,7 +1919,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
               </section>
             );
           })}
-          <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap ~10 minit.")}</Note>
+          <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap 10–30 minit (10 minit semasa ada LIVE).")}</Note>
           {margin ? (
             <Note>
               {t("Pulang modal & untung anggaran = anggaran: margin kasar {m}%{a}, yuran TikTok Shop MY (komisen ~{c}%, transaksi ~{x}%, RM{p} + SST setiap pesanan; disemak {d}). GMV Max ikut harga sebelum diskaun, jadi untung sebenar mungkin lebih rendah.", {

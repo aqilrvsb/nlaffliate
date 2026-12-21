@@ -635,6 +635,71 @@ async function pullProducts(c: SyncCtx, l: Link, cid: string, from: string, to: 
 }
 
 /**
+ * Product level per day for many campaigns at once (regular deep pass): [campaign_id, item_group_id,
+ * stat_time_day], ≤ 100 campaigns a call — HARIKA's 56 Product campaigns in 1 call instead of 56.
+ * TikTok gives no product attributes in that shape: name / image / status come from the latest
+ * stored row (the night re-pull reads every campaign alone and keeps them fresh); a product never
+ * stored has its campaign read alone (pullProducts), at most PROD_ALONE_PER_PASS a pass. If TikTok
+ * refuses the shape, every campaign is read alone, as before.
+ */
+const PROD_ALONE_PER_PASS = 4;
+async function pullProductsMulti(c: SyncCtx, l: Link, cids: string[], from: string, to: string): Promise<Row[]> {
+  const list: any[] = [];
+  try {
+    for (let i = 0; i < cids.length; i += 100) {
+      if (c.limited || left(c) < 3000) break;
+      list.push(...(await reportAll(c.token, {
+        advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: from, end_date: to,
+        dimensions: ["campaign_id", "item_group_id", "stat_time_day"],
+        metrics: ["cost", "orders", "gross_revenue", "roi"],
+        filtering: { campaign_ids: cids.slice(i, i + 100) },
+      })));
+    }
+  } catch (e) {
+    if (!(e instanceof TikTokError) || e.code !== 40002) throw e;
+    const all: Row[] = [];
+    for (const cid of cids) {
+      if (c.limited || left(c) < 4000) break;
+      all.push(...((await step(c, "Produk", () => pullProducts(c, l, cid, from, to))) ?? []));
+    }
+    return all;
+  }
+  const gids = [...new Set(list.map((r) => String(r.dimensions?.item_group_id ?? "")).filter(Boolean))];
+  const known = gids.length
+    ? await db
+        .prepare(
+          `SELECT DISTINCT ON (item_group_id) item_group_id, product_name, product_image_url, product_status
+             FROM tiktok_gmv_product_daily
+            WHERE brand_user_id = ? AND NOT demo AND product_name IS NOT NULL AND item_group_id = ANY(string_to_array(?, ','))
+            ORDER BY item_group_id, stat_date DESC`
+        )
+        .all<{ item_group_id: string; product_name: string; product_image_url: string | null; product_status: string | null }>(c.bid, gids.join(","))
+    : [];
+  const names = new Map(known.map((k) => [String(k.item_group_id), k]));
+  const rows: Row[] = [];
+  const alone = new Set<string>();
+  for (const r of list) {
+    const d = r.dimensions ?? {};
+    const m = r.metrics ?? {};
+    const cid = String(d.campaign_id ?? ""), gid = String(d.item_group_id ?? ""), date = day10(d.stat_time_day);
+    if (!cid || !gid || !date) continue;
+    const k = names.get(gid);
+    if (!k) { alone.add(cid); continue; }
+    rows.push({
+      advertiser_id: l.advertiser_id, store_id: l.store_id, campaign_id: cid, item_group_id: gid, stat_date: date,
+      product_name: k.product_name, product_image_url: k.product_image_url, product_status: k.product_status,
+      cost: num(m.cost), orders: Math.round(num(m.orders)), gross_revenue: num(m.gross_revenue), roi: num(m.roi),
+    });
+  }
+  await putFx(c, "prod", l.advertiser_id, rows);
+  for (const cid of [...alone].slice(0, PROD_ALONE_PER_PASS)) {
+    if (c.limited || left(c) < 4000) break;
+    rows.push(...((await step(c, "Produk", () => pullProducts(c, l, cid, from, to))) ?? []));
+  }
+  return rows;
+}
+
+/**
  * Creative level per day for many campaigns × products at once. Multi-ID, so
  * no attribute metrics — but item_id is a dimension, and item_id "-1" is the
  * product card (per the docs). API only returns creatives that had cost.
@@ -879,7 +944,12 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
     if (o.deep) {
       const activeCamps = [...new Set(prod.filter((r) => num(r.cost) > 0 || num(r.gross_revenue) > 0).map((r) => String(r.campaign_id)))];
       const gids = new Set<string>();
-      for (const cid of activeCamps) {
+      if (o.earlyStop && activeCamps.length) {
+        // Regular pass: every active campaign's products in one report per account.
+        if (c.limited || left(c) < 4000) return false;
+        const rows = (await step(c, "Produk", () => pullProductsMulti(c, l, activeCamps, from, to))) ?? [];
+        for (const r of rows) if (num(r.cost) > 0 || num(r.gross_revenue) > 0) gids.add(String(r.item_group_id));
+      } else for (const cid of activeCamps) {
         if (c.limited || left(c) < 4000) return false;
         const rows = (await step(c, "Produk", () => pullProducts(c, l, cid, from, to))) ?? [];
         for (const r of rows) if (num(r.cost) > 0 || num(r.gross_revenue) > 0) gids.add(String(r.item_group_id));
@@ -1393,10 +1463,11 @@ export async function syncBrand(
           to_char(history_cursor, 'YYYY-MM-DD') AS history_cursor,
           to_char(history_from, 'YYYY-MM-DD') AS history_from,
           -- Products + creatives ("deep pass"): every ~2.5 h from 08:00 to 24:00 MYT (it was the largest
-          -- DB writer at LIVE time), hourly at night. Auto Rules freshen their own data (lib/adsRuleData).
+          -- DB writer at LIVE time), every 3 h at night (GMV Max report quota; it was hourly). Auto Rules
+          -- freshen their own data (lib/adsRuleData).
           (last_deep_sync_at IS NULL OR last_deep_sync_at < now() - CASE
              WHEN EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') >= 8 THEN interval '150 minutes'
-             ELSE interval '55 minutes' END) AS deep_due,
+             ELSE interval '180 minutes' END) AS deep_due,
           -- Day-7..day-1 re-pull: once a night, 00:00–07:00 MYT, so it never lands on the morning LIVE
           -- start / WhatsApp slots (it used to run every 20 h and drift into 08:00). A brand that missed
           -- the night (or a new one) still gets it after 30 h.

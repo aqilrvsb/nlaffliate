@@ -140,7 +140,7 @@ export const EN_SHELL: Record<string, string> = {
   "Sambung akaun sebenar": "Connect real account",
   "Semak semula akaun iklan": "Recheck ad accounts",
   "Putuskan": "Disconnect",
-  "Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap ~2.5 jam (setiap jam pada waktu malam); 7 hari lepas dikemas kini sekali setiap malam. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).": "Automatic sync every ~10 min (today + yesterday); products, creatives & TTAM every ~2.5 h (hourly at night); the last 7 days are updated once a night. The first connection pulls 90 days of history (hourly data: 30 days).",
+  "Kemas kini automatik (hari ini + semalam): setiap ~10 minit semasa ada LIVE, 15–30 minit bila tiada LIVE, sejam pada waktu malam; produk, kreatif & TTAM setiap ~2.5 jam (setiap 3 jam pada waktu malam); 7 hari lepas dikemas kini sekali setiap malam. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).": "Automatic sync (today + yesterday): every ~10 min while a LIVE is on air, 15–30 min without a LIVE, hourly at night; products, creatives & TTAM every ~2.5 h (every 3 h at night); the last 7 days are updated once a night. The first connection pulls 90 days of history (hourly data: 30 days).",
 
   // Connections — ad account & shop picker
   "Akaun iklan & kedai GMV Max": "GMV Max ad accounts & shops",

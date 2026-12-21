@@ -700,27 +700,89 @@ async function pullProductsMulti(c: SyncCtx, l: Link, cids: string[], from: stri
 }
 
 /**
+ * Whether TikTok honours sort_field on the creative report. Proven once (spend falling, zeros
+ * after), it is kept in settings so every instance trusts it. A page out of order turns it off in
+ * this process; then every page is read, as before.
+ */
+let creSort: "unknown" | "on" | "off" = "unknown";
+let creSortRead = 0;
+async function loadCreSort() {
+  if (creSort !== "unknown" || Date.now() - creSortRead < 300_000) return;
+  creSortRead = Date.now();
+  if ((await getSetting("tt_cre_sort").catch(() => null)) === "on") creSort = "on";
+}
+const falling = (page: any[], k: string) => page.every((r, i) => i === 0 || num(r.metrics?.[k]) <= num(page[i - 1].metrics?.[k]));
+
+/**
+ * The creative report without the creatives that had neither spend nor sales (55–70% of the rows
+ * on big shops). Read sorted by spend (high → low) up to the first page that ends on zero spend,
+ * then sorted by orders up to zero orders, so creatives with sales and no spend still come in
+ * (every such row has orders; a few have orders but 0 GMV, and those come in too).
+ */
+async function creReport(token: string, query: Record<string, unknown>): Promise<any[]> {
+  await loadCreSort();
+  if (creSort === "off") return reportAll(token, query);
+  let stopped = false;
+  let bySpend: any[];
+  try {
+    bySpend = await reportAll(token, { ...query, sort_field: "cost", sort_type: "DESC" }, (page) => {
+      if (!page.length) return false;
+      if (!falling(page, "cost")) {
+        creSort = "off";
+        return false;
+      }
+      const tail = !num(page[page.length - 1].metrics?.cost);
+      if (tail && num(page[0].metrics?.cost) > 0 && creSort !== "on") {
+        creSort = "on";
+        setSetting("tt_cre_sort", "on").catch(() => null);
+      }
+      stopped = tail && creSort === "on";
+      return stopped;
+    });
+  } catch (e) {
+    if (!(e instanceof TikTokError) || !/sort/i.test(e.message)) throw e;
+    creSort = "off";
+    return reportAll(token, query);
+  }
+  if (!stopped) return bySpend; // every page was read
+  const bySales = (k: string) => reportAll(token, { ...query, sort_field: k, sort_type: "DESC" }, (page) =>
+    page.length > 0 && falling(page, k) && !num(page[page.length - 1].metrics?.[k]));
+  let sold: any[];
+  try {
+    sold = await bySales("orders");
+  } catch (e) {
+    if (!(e instanceof TikTokError) || !/sort/i.test(e.message)) throw e;
+    sold = await bySales("gross_revenue");
+  }
+  return [...bySpend, ...sold];
+}
+
+/**
  * Creative level per day for many campaigns × products at once. Multi-ID, so
  * no attribute metrics — but item_id is a dimension, and item_id "-1" is the
- * product card (per the docs). API only returns creatives that had cost.
+ * product card (per the docs). Creatives with no spend and no sales are skipped (creReport).
  */
 async function pullCreatives(c: SyncCtx, l: Link, cids: string[], gids: string[], from: string, to: string) {
   for (let i = 0; i < cids.length; i += 100) {
     for (let j = 0; j < gids.length; j += 100) {
       for (const [s, e] of windows(from, to, 30)) {
         if (left(c) < 4000) throw new Error("masa tamat");
-        const list = await reportAll(c.token, {
+        const list = await creReport(c.token, {
           advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: s, end_date: e,
           dimensions: ["campaign_id", "item_group_id", "item_id", "stat_time_day"],
           metrics: ["cost", "orders", "gross_revenue", "roi", "product_impressions", "product_clicks", ...CRE_RATES],
           filtering: { campaign_ids: cids.slice(i, i + 100), item_group_ids: gids.slice(j, j + 100) },
         });
         const rows: Row[] = [];
+        const seen = new Set<string>(); // the spend and GMV reads overlap
         for (const r of list) {
           const d = r.dimensions ?? {};
           const m = r.metrics ?? {};
           const date = day10(d.stat_time_day);
           if (!d.campaign_id || !d.item_group_id || d.item_id == null || !date) continue;
+          const k = `${d.campaign_id}|${d.item_group_id}|${d.item_id}|${date}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
           rows.push({
             advertiser_id: l.advertiser_id, store_id: l.store_id, campaign_id: String(d.campaign_id),
             item_group_id: String(d.item_group_id), item_id: String(d.item_id), stat_date: date,

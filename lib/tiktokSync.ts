@@ -688,8 +688,28 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
           active: cur.active || num(r.cost) > 0 || num(r.live_views) > 0 || num(r.orders) > 0,
         });
       }
-      for (const [cid, v] of info) {
-        if (!v.active) continue;
+      const camps = [...info].filter(([, v]) => v.active);
+      // Fast lanes: on air first, then the campaign whose rooms were refreshed longest ago. In TikTok's
+      // fixed order a tight budget (2-minute on-air pass, slow DB) kept refreshing the same first few
+      // campaigns and starved the rest — their Spend / ROAS in the WA report went ~15 min stale
+      // (QASTCADE 21-12-2026: hajarr495 ROAS 0 with RM71.13 already sold).
+      if (o.earlyStop && camps.length > 1) {
+        const seen = await db
+          .prepare(
+            `SELECT campaign_id, bool_or(live_status = 'ONGOING') AS on_air, EXTRACT(EPOCH FROM MAX(synced_at))::float8 AS at
+               FROM tiktok_live_rooms
+              WHERE brand_user_id = ? AND advertiser_id = ? AND launched_at >= ?::date
+              GROUP BY campaign_id`
+          )
+          .all<{ campaign_id: string; on_air: boolean; at: number | null }>(c.bid, l.advertiser_id, from)
+          .catch(() => [] as { campaign_id: string; on_air: boolean; at: number | null }[]);
+        const m = new Map(seen.map((s) => [String(s.campaign_id), s]));
+        // No room yet today = a LIVE just starting: treated as on air, never refreshed.
+        const pri = (cid: string) => { const s = m.get(cid); return s && !s.on_air ? 1 : 0; };
+        const at = (cid: string) => Number(m.get(cid)?.at ?? 0);
+        camps.sort(([a], [b]) => pri(a) - pri(b) || at(a) - at(b));
+      }
+      for (const [cid, v] of camps) {
         if (c.limited || left(c) < 4000) return false;
         await step(c, "Room LIVE", () => pullRooms(c, l, cid, v, from, to, o.earlyStop));
       }

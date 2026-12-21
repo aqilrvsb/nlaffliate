@@ -358,24 +358,65 @@ export function useEscClose(onClose: () => void, blocked = false, active = true)
   }, [active]);
 }
 
+/**
+ * Page-level response cache for useJson (stale-while-revalidate): going back to a tab shows its last
+ * data at once while a fresh read runs. Brand switch, logout and language change are full page
+ * loads, so it never carries one brand's data to another. Same URL asked twice at once → one request;
+ * an answer under JSON_FRESH_MS old (a prefetch, a quick remount) is used without asking again.
+ */
+const JSON_CACHE = new Map<string, { d: unknown; at: number }>();
+const JSON_CACHE_MAX = 40;
+const JSON_FRESH_MS = 5_000;
+function keep(url: string, d: unknown) {
+  JSON_CACHE.delete(url);
+  JSON_CACHE.set(url, { d, at: Date.now() });
+  if (JSON_CACHE.size > JSON_CACHE_MAX) JSON_CACHE.delete(JSON_CACHE.keys().next().value as string);
+}
+const IN_FLIGHT = new Map<string, Promise<{ ok: boolean; d: any }>>();
+function getJson(url: string, fresh: boolean): Promise<{ ok: boolean; d: any }> {
+  const cur = IN_FLIGHT.get(url);
+  if (cur && !fresh) return cur;
+  const p = fetch(url, { cache: "no-store" })
+    .then(async (res) => ({ ok: res.ok, d: await res.json().catch(() => ({})) }))
+    .finally(() => { if (IN_FLIGHT.get(url) === p) IN_FLIGHT.delete(url); });
+  IN_FLIGHT.set(url, p);
+  return p;
+}
+
+/** Start a read before its tab's code has loaded (the tab's useJson then joins the same request). */
+export function prefetchJson(url: string) {
+  const hit = JSON_CACHE.get(url);
+  if ((hit && Date.now() - hit.at < JSON_FRESH_MS) || IN_FLIGHT.has(url)) return;
+  void getJson(url, false).then(({ ok, d }) => { if (ok) keep(url, d); }).catch(() => null);
+}
+
 export function useJson<T>(url: string | null) {
   const t = useT();
   const tx = useText();
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cached = url ? (JSON_CACHE.get(url)?.d as T | undefined) : undefined;
+  const [data, setData] = useState<T | null>(cached ?? null);
+  const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState("");
   // Only the newest request may write state: an older, slower response must never overwrite a newer one.
   const seq = useRef(0);
-  const load = useCallback(async () => {
+  const run = useCallback(async (fresh: boolean) => {
     if (!url) return;
     const my = ++seq.current;
-    setLoading(true);
+    const hit = JSON_CACHE.get(url);
+    const stale = hit?.d as T | undefined;
+    if (stale !== undefined) setData(stale); // a new URL (filter change) shows its own last data, if any
+    if (!fresh && hit && Date.now() - hit.at < JSON_FRESH_MS) {
+      setLoading(false);
+      setError("");
+      return;
+    }
+    setLoading(stale === undefined || fresh);
     setError("");
     try {
-      const res = await fetch(url, { cache: "no-store" });
-      const d = await res.json().catch(() => ({}));
+      const { ok, d } = await getJson(url, fresh);
       if (my !== seq.current) return;
-      if (!res.ok) throw new Error((typeof d.error === "string" ? tx(d.error) : d.error) || t("Gagal memuatkan data."));
+      if (!ok) throw new Error((typeof d.error === "string" ? tx(d.error) : d.error) || t("Gagal memuatkan data."));
+      keep(url, d);
       setData(d);
     } catch (e: any) {
       if (my === seq.current) setError(e?.message || t("Gagal memuatkan data."));
@@ -383,8 +424,10 @@ export function useJson<T>(url: string | null) {
       if (my === seq.current) setLoading(false);
     }
   }, [url, t, tx]);
-  useEffect(() => { load(); }, [load]);
-  return { data, loading, error, reload: load };
+  useEffect(() => { void run(false); }, [run]);
+  // reload() = after a change or "Muat semula": always a new request, spinner shown.
+  const reload = useCallback(() => run(true), [run]);
+  return { data, loading, error, reload };
 }
 
 /* ── Status blocks ──────────────────────────────────────────────── */

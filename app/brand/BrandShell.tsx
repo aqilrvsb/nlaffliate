@@ -20,7 +20,7 @@ import type { TFn } from "@/lib/i18n";
 import {
   type AdsLink, type Base, type BrandPrefsCtx, type Col, type Prev, AdsHint, Beginner, adsLink, DataTable, DateBar, ErrorBox, Frame, Kpi, Loading, Note, NotConnected,
   BrandName, DemoOn, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
-  useJson, useRange, useWindow, winLabel, type TimeWin,
+  useJson, useRange, useWindow, winLabel, type TimeWin, prefetchJson,
 } from "./kit";
 import type { Room, Action } from "./tabsInsight";
 import { AdsBalanceChips, AdsRoleCtx, BADGE, NotifBell, ReconnectAdsButton, tickAllFirst } from "./shellBits";
@@ -72,6 +72,11 @@ const AssetBindingTab = lazy(() => import("./assetBc").then((m) => m.AssetBindin
 const AssetPixelTab = lazy(() => import("./assetBc").then((m) => m.AssetPixelTab));
 const AssetCopyTab = lazy(() => import("./assetCopy").then((m) => m.AssetCopyTab));
 const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
+
+/** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
+const TAB_PREFETCH: Record<string, string[]> = {
+  "run-gmv": ["/api/brand/ads/gmv"],
+};
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -301,6 +306,7 @@ export default function BrandShell({
   // TTAM is hidden for a brand with no TTAM spend in the last 90 days (see page.tsx).
   const shown = (tab: TabDef) => (mk ? MARKETER_TABS.has(tab.key) : ttam || tab.key !== "ttam");
   const active = ALL_TABS.filter(shown).find((tab) => tab.key === key) ?? (mk ? ALL_TABS.find((tab) => tab.key === "run-gmv")! : ALL_TABS[0]);
+  if (typeof window !== "undefined") for (const u of TAB_PREFETCH[active.key] ?? []) prefetchJson(u);
   const [navOpen, setNavOpen] = useState(false);
   const [demo, setDemo] = useState<boolean>(initialDemo);
   // "Brand" column of the marketer tables: the catalogue brand(s), else the login's own name.

@@ -18,6 +18,7 @@ import { useT, useText } from "@/lib/lang";
 import { DemoOn, Loading, ErrorBox, useJson, useEscClose } from "./kit";
 import { Section, Switch, Choice } from "./gmvCreatePage";
 import { BeforeAfter } from "./tabsAds";
+import { NotifBell, myt } from "./shellBits";
 import { DateRangeButton, InfoTip } from "./iklan";
 import { confirmDialog, toast } from "@/lib/swal";
 import { GMV_RULE_ACTIONS, GMV_RULE_SCOPES, RULE_RESULTS } from "@/lib/gmvRuleActions";
@@ -85,16 +86,6 @@ async function post<T = any>(body: unknown): Promise<T> {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
   return j as T;
-}
-/** "2026-12-17 14:05:09.123+00" → "17/12 22:05" (MYT). */
-export function myt(ts: string | null | undefined): string {
-  if (!ts) return "—";
-  // Postgres timestamptz text: "2026-12-17 14:05:09.123456+00" → ISO the browser can parse.
-  const d = new Date(ts.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1").replace(/([+-]\d{2})$/, "$1:00"));
-  if (Number.isNaN(d.getTime())) return ts;
-  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d);
-  const g = (k: string) => p.find((x) => x.type === k)?.value ?? "";
-  return `${g("day")}/${g("month")} ${g("hour")}:${g("minute")}`;
 }
 export const fmtNum = (v: unknown) => {
   if (v == null || v === "") return "—";
@@ -1846,65 +1837,4 @@ export function RulesModeRow() {
   );
 }
 
-/* ── Bell ───────────────────────────────────────────────────────── */
-
-type Notif = { id: number; kind: string; title: string; body: string | null; link: string | null; created_at: string; read: boolean };
-
-export function NotifBell() {
-  const t = useT();
-  const router = useRouter();
-  const [d, setD] = useState<{ unread: number; items: Notif[] } | null>(null);
-  const [open, setOpen] = useState(false);
-  const [hidden, setHidden] = useState(false);
-  const load = useCallback(async () => {
-    try {
-      const r = await fetch("/api/brand/notifications", { cache: "no-store" });
-      if (r.status === 403) { setHidden(true); return; }
-      if (r.ok) setD(await r.json());
-    } catch { /* offline: keep the last list */ }
-  }, []);
-  useEffect(() => {
-    void load();
-    const id = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 120_000);
-    return () => clearInterval(id);
-  }, [load]);
-  if (hidden) return null;
-  async function markRead(ids?: number[]) {
-    await fetch("/api/brand/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "read", ids }) }).catch(() => null);
-    void load();
-  }
-  const n = d?.unread ?? 0;
-  return (
-    <div className="relative">
-      <button type="button" onClick={() => setOpen((x) => !x)} aria-label={t("Notifikasi")} aria-expanded={open}
-        className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-line bg-white/70 text-muted-fg hover:text-ink">
-        <Bell className="h-4 w-4" aria-hidden="true" />
-        {n > 0 && <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-[18px] text-white">{n > 99 ? "99+" : n}</span>}
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
-          <div className="absolute right-0 z-50 mt-2 w-[min(92vw,360px)] overflow-hidden rounded-2xl border border-line bg-white shadow-2xl max-sm:fixed max-sm:inset-x-2 max-sm:top-14 max-sm:mt-0 max-sm:w-auto" role="dialog" aria-label={t("Notifikasi")}>
-            <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-              <p className="flex-1 text-sm font-bold text-ink">{t("Notifikasi")}</p>
-              {n > 0 && <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={() => void markRead()}>{t("Tanda semua dibaca")}</button>}
-            </div>
-            <ul className="max-h-[60vh] divide-y divide-line/60 overflow-y-auto">
-              {(d?.items ?? []).map((x) => (
-                <li key={x.id}>
-                  <button type="button" className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${x.read ? "text-muted-fg" : "font-semibold text-ink"}`}
-                    onClick={() => { void markRead([x.id]); setOpen(false); if (x.link) router.push(x.link); }}>
-                    {x.title}
-                    {x.body && <span className="block text-xs font-normal text-muted-fg">{x.body}</span>}
-                    <span className="block text-[11px] font-normal text-muted-fg">{myt(x.created_at)}</span>
-                  </button>
-                </li>
-              ))}
-              {!(d?.items ?? []).length && <li className="px-3 py-8 text-center text-xs text-muted-fg">{t("Tiada notifikasi")}</li>}
-            </ul>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
+export { NotifBell, myt };

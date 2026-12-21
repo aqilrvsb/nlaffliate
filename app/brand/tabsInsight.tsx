@@ -11,6 +11,7 @@ import {
   type AdsLink, type Base, type Col, type Prev, AdsHint, adsLink, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMain, shopMode, sum, useJson, useRange,
   hourInWindow, inWindow, useWindow,
 } from "./kit";
+import { BADGE } from "./shellBits";
 import {
   type LivesResp, type ShopLive, ShopBaseHint, ShopFrame, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking, ShopTopPV,
   accLabel, liveSecs, useShop,
@@ -50,17 +51,6 @@ export const SEV = {
   sederhana: { label: "Sederhana", Icon: AlertTriangle, chip: "bg-amber-100 text-amber-900", bar: "border-l-amber-500" },
   peluang: { label: "Peluang", Icon: Rocket, chip: "bg-emerald-100 text-emerald-800", bar: "border-l-emerald-500" },
 } as const;
-/** The badge a LIVE-account action puts on that account's LIVE Sekarang card. */
-export const BADGE: Record<string, { label: string; cls: string }> = {
-  burn: { label: "Spend tanpa jualan", cls: "bg-red-100 text-red-800" },
-  low_roas: { label: "ROAS rendah", cls: "bg-red-100 text-red-800" },
-  nosale: { label: "Tiada jualan", cls: "bg-red-100 text-red-800" },
-  budget: { label: "Bajet hampir habis", cls: "bg-amber-100 text-amber-900" },
-  gap: { label: "Iklan berhenti", cls: "bg-amber-100 text-amber-900" },
-  scale: { label: "Prestasi tinggi — tambah bajet", cls: "bg-emerald-100 text-emerald-800" },
-  organic: { label: "Laku tanpa iklan", cls: "bg-emerald-100 text-emerald-800" },
-  top: { label: "Akaun terbaik", cls: "bg-emerald-100 text-emerald-800" },
-};
 
 /**
  * Today's actions (counts + list + rules) — shown under the LIVE Sekarang wall.
@@ -1073,3 +1063,5 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
   );
 }
 
+
+export { BADGE };

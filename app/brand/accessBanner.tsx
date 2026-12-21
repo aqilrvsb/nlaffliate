@@ -9,7 +9,7 @@ import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { useT } from "@/lib/lang";
 import { fmtDmHm } from "@/lib/format";
-import { ReconnectAdsButton } from "./tabsAds";
+import { ReconnectAdsButton } from "./shellBits";
 
 export type AccessAlert = {
   id: number; source: "gmvmax" | "shop"; kind: "token" | "scope" | "account" | "unauthorized";

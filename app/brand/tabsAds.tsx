@@ -16,6 +16,7 @@ import type { SelfChange } from "@/lib/adsSelfChange";
 import { CTA_LABEL } from "@/lib/adsCtas";
 import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson, useEscClose } from "./kit";
 import { Help } from "./help";
+import { AdsBalanceChips, ReconnectAdsButton, daysText, daysTone, money, tickAllFirst } from "./shellBits";
 import { advise, fmtMyt, isLearning, lowSpend, noLive7, safeRoi, type Advice } from "./beginner";
 import type { DiagFix, DiagKey, DiagResult, DiagRow } from "@/lib/adsDiagnose";
 import { alertDialog, confirmDialog } from "@/lib/swal";
@@ -50,8 +51,6 @@ type PromoDays = {
 export type CreativePick = { item_id: string; title: string | null; op: "REMOVE" | "ADD" };
 type Gate = GmvPayload["gate"];
 
-export const money = (n: number | null | undefined, cur: string) =>
-  n == null ? "—" : cur === "MYR" ? fmtRM(n) : cur ? `${cur} ${fmtNum(n, 2)}` : fmtNum(n, 2);
 const roi1 = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(Number(n) * 100) / 100));
 
 /** The brand's margin (Profile) — set: break-even ROI + estimated profit show; unset / marketer: hidden. */
@@ -98,16 +97,6 @@ export function TypeChip({ type }: { type: "LIVE" | "PRODUCT" }) {
   return <span className={`chip ${type === "LIVE" ? "bg-rose-100 text-rose-800" : "bg-sky-100 text-sky-800"}`}>{type === "LIVE" ? "LIVE" : "Product"}</span>;
 }
 
-/** Days of spend the balance still covers: red < 1, amber < 3. */
-function daysTone(d: number | null) {
-  if (d == null) return "bg-slate-100 text-slate-700";
-  if (d < 1) return "bg-red-100 text-red-800";
-  if (d < 3) return "bg-amber-100 text-amber-900";
-  return "bg-emerald-100 text-emerald-800";
-}
-const daysText = (d: number | null, t: TFn) =>
-  d == null ? t("Baki ≈ — hari") : d < 1 ? t("Baki < 1 hari") : t("Baki ≈ {n} hari", { n: d < 10 ? d.toFixed(1) : Math.round(d) });
-
 /* ── Banners ────────────────────────────────────────────────────── */
 
 /**
@@ -134,52 +123,6 @@ export function ModeBanner({ mode, demo, inline }: { mode: string; demo: boolean
           : t("Tindakan disemak dan direkod dalam log seperti sebenar, tetapi tidak dihantar.")}
       </p>
     </div>
-  );
-}
-
-/**
- * "Sambung semula" — opens TikTok's ads authorisation at once (no Putuskan step). The callback
- * swaps in the new token in place, so every report, link and history row is kept.
- */
-export function ReconnectAdsButton({ className = "btn" }: { className?: string }) {
-  const role = useAdsRole();
-  return role === "marketer" ? null : <ReconnectAdsButtonInner className={className} />;
-}
-
-/**
- * Before TikTok's consent page (TikTok's own page — we cannot tick for the brand): tick EVERY ad
- * account and permission. Unticked accounts are checked on return and named on Sambungan.
- */
-export async function tickAllFirst(t: (k: string) => string): Promise<boolean> {
-  return confirmDialog({
-    title: t("Sebelum ke TikTok: tanda SEMUA akaun iklan"),
-    text: t("Di halaman kebenaran TikTok, tanda SEMUA akaun iklan dalam senarai dan semua kebenaran yang diminta. Akaun iklan yang tidak ditanda tidak dapat dibaca, jadi belanja iklannya tidak masuk laporan. Selepas kembali ke sini, sistem semak sendiri dan beritahu jika masih ada akaun dalam Business Center kedai anda yang tertinggal."),
-    confirmText: t("Teruskan ke TikTok"),
-  });
-}
-
-function ReconnectAdsButtonInner({ className }: { className: string }) {
-  const t = useT();
-  const tx = useText();
-  const [busy, setBusy] = useState(false);
-  async function go() {
-    if (!(await tickAllFirst(t))) return;
-    setBusy(true);
-    try {
-      const res = await fetch("/api/tiktok-ads/connect", { method: "POST" });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok || !d.url) throw new Error(d.error || t("Gagal."));
-      window.location.href = d.url;
-    } catch (e: any) {
-      setBusy(false);
-      await alertDialog({ title: t("Tidak berjaya"), text: tx(e?.message) || t("Ralat."), variant: "warning" });
-    }
-  }
-  return (
-    <button type="button" className={className} onClick={go} disabled={busy}>
-      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plug className="h-4 w-4" aria-hidden="true" />}
-      {t("Sambung semula")}
-    </button>
   );
 }
 
@@ -1955,46 +1898,4 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   );
 }
 
-/* ── Balance chips on LIVE Sekarang ─────────────────────────────── */
-
-export function AdsBalanceChips({ goTab }: { goTab: (k: string) => void }) {
-  const t = useT();
-  const { data, reload } = useJson<{ demo: boolean; accounts: GmvAccount[] }>("/api/brand/ads/gmv?accounts=1");
-  useEffect(() => {
-    const id = setInterval(reload, 5 * 60_000);
-    return () => clearInterval(id);
-  }, [reload]);
-  // Accounts that spend (all of them when none spent in 7 days).
-  const all = data?.accounts ?? [];
-  const list = all.some((a) => a.avg7_rm > 0) ? all.filter((a) => a.avg7_rm > 0) : all;
-  if (!list.length) return null;
-  const muted = "chip !py-1 bg-slate-100 text-slate-700";
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {list.map((a) =>
-        a.balance == null ? (
-          <button key={a.advertiser_id} type="button" onClick={() => goTab("sambungan")} className={muted}>
-            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
-            <span>· {t("Baki: sambung semula untuk lihat")}</span>
-          </button>
-        ) : a.balance_note === "zero_spending" ? (
-          <button key={a.advertiser_id} type="button" onClick={() => goTab("run-gmv")} className={muted}
-            title={t("TikTok laporkan baki 0 tetapi akaun ini masih berbelanja — dana mungkin dari kredit atau Business Center. Semak baki di TikTok Ads Manager.")}>
-            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
-            <span>· {t("Baki: semak di TikTok Ads Manager")}</span>
-          </button>
-        ) : (
-          <button key={a.advertiser_id} type="button" onClick={() => goTab("run-gmv")}
-            className={`chip !py-1 ${daysTone(a.days_left)}`} title={t("Baki akaun iklan · purata belanja 7 hari {v}/hari", { v: fmtRM(a.avg7_rm) })}>
-            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="pv max-w-[10rem] truncate">{a.advertiser_name}</span>
-            <span className="tabular-nums">{money(a.balance, a.currency)}</span>
-            <span>· {daysText(a.days_left, t)}</span>
-          </button>
-        ))}
-    </div>
-  );
-}
-
+export { AdsBalanceChips, ReconnectAdsButton, money, tickAllFirst };

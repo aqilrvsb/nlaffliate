@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug, Trash2,
@@ -21,45 +22,56 @@ import {
   BrandName, DemoOn, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
   useJson, useRange, useWindow, winLabel, type TimeWin,
 } from "./kit";
-import { SalesDailyTab, SalesCampaignTab, ProductCardTab, TtamTab, OverallTab } from "./tabsSales";
-import {
-  type Room, type Action, BADGE, RankingTab, BestTimeTab, ReportingSheetTab, ProductsVideosTab, DataQualityTab,
-  CreatorsTab,
-} from "./tabsInsight";
-import { AffiliateReportTab } from "./tabsAffReport";
-import { AdsBalanceChips, ReconnectAdsButton, tickAllFirst } from "./tabsAds";
+import type { Room, Action } from "./tabsInsight";
+import { AdsBalanceChips, AdsRoleCtx, BADGE, NotifBell, ReconnectAdsButton, tickAllFirst } from "./shellBits";
 import { BillingLinks, NoAdAccountGuide } from "./billingLinks";
-import { GmvCampaignsTab } from "./gmvCampaigns";
-import { GmvReportsTab } from "./gmvReports";
-import { GmvCreateTab } from "./gmvCreatePage";
-import { GmvBatchTab } from "./gmvBatchPage";
-import { AdsControlBlock } from "./adsControlBlock";
 import { TtamLinksBlock } from "./ttamLinks";
 import { BalanceAlerts } from "./balanceAlerts";
 import { AccessBanner, type AccessAlert } from "./accessBanner";
-import { AdsCampaignsTab } from "./adsCampaigns";
-import { AdsCreateTab } from "./adsCreatePage";
-import { AdsCopyTab } from "./adsCopy";
-import { AssetVideosTab } from "./assetVideos";
-import { NEXT_PHASE_KEYS, NextPhase, TaskLogTab } from "./iklan";
-import { AdsLogTab } from "./adsLog";
-import { AdsRulesTab } from "./ttRules";
-import { AdsTemplatesTab } from "./adsTemplates";
-import { AdsLabelsTab } from "./adsLabels";
-import { AssetSparkTab } from "./assetSpark";
-import { AssetBindingTab, AssetPixelTab } from "./assetBc";
-import { AssetCopyTab } from "./assetCopy";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
-import { GmvRulesTab, NotifBell } from "./gmvRules";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
-import { AdsRoleCtx } from "./adsAccessUi";
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
 import type { Pacing } from "@/lib/livePacing";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
 } from "./tabsShop";
+
+/* ── Tabs: each module loads only when its tab is opened ──────────── */
+
+const lazy = <P,>(load: () => Promise<React.ComponentType<P>>) => dynamic<P>(load, { loading: () => <Loading /> });
+const SalesDailyTab = lazy(() => import("./tabsSales").then((m) => m.SalesDailyTab));
+const SalesCampaignTab = lazy(() => import("./tabsSales").then((m) => m.SalesCampaignTab));
+const ProductCardTab = lazy(() => import("./tabsSales").then((m) => m.ProductCardTab));
+const TtamTab = lazy(() => import("./tabsSales").then((m) => m.TtamTab));
+const OverallTab = lazy(() => import("./tabsSales").then((m) => m.OverallTab));
+const RankingTab = lazy(() => import("./tabsInsight").then((m) => m.RankingTab));
+const BestTimeTab = lazy(() => import("./tabsInsight").then((m) => m.BestTimeTab));
+const ReportingSheetTab = lazy(() => import("./tabsInsight").then((m) => m.ReportingSheetTab));
+const ProductsVideosTab = lazy(() => import("./tabsInsight").then((m) => m.ProductsVideosTab));
+const DataQualityTab = lazy(() => import("./tabsInsight").then((m) => m.DataQualityTab));
+const CreatorsTab = lazy(() => import("./tabsInsight").then((m) => m.CreatorsTab));
+const AffiliateReportTab = lazy(() => import("./tabsAffReport").then((m) => m.AffiliateReportTab));
+const GmvCampaignsTab = lazy(() => import("./gmvCampaigns").then((m) => m.GmvCampaignsTab));
+const GmvReportsTab = lazy(() => import("./gmvReports").then((m) => m.GmvReportsTab));
+const GmvCreateTab = lazy(() => import("./gmvCreatePage").then((m) => m.GmvCreateTab));
+const GmvBatchTab = lazy(() => import("./gmvBatchPage").then((m) => m.GmvBatchTab));
+const AdsControlBlock = lazy(() => import("./adsControlBlock").then((m) => m.AdsControlBlock));
+const AdsCampaignsTab = lazy(() => import("./adsCampaigns").then((m) => m.AdsCampaignsTab));
+const AdsCreateTab = lazy(() => import("./adsCreatePage").then((m) => m.AdsCreateTab));
+const AdsCopyTab = lazy(() => import("./adsCopy").then((m) => m.AdsCopyTab));
+const AssetVideosTab = lazy(() => import("./assetVideos").then((m) => m.AssetVideosTab));
+const TaskLogTab = lazy(() => import("./iklan").then((m) => m.TaskLogTab));
+const AdsLogTab = lazy(() => import("./adsLog").then((m) => m.AdsLogTab));
+const AdsRulesTab = lazy(() => import("./ttRules").then((m) => m.AdsRulesTab));
+const AdsTemplatesTab = lazy(() => import("./adsTemplates").then((m) => m.AdsTemplatesTab));
+const AdsLabelsTab = lazy(() => import("./adsLabels").then((m) => m.AdsLabelsTab));
+const AssetSparkTab = lazy(() => import("./assetSpark").then((m) => m.AssetSparkTab));
+const AssetBindingTab = lazy(() => import("./assetBc").then((m) => m.AssetBindingTab));
+const AssetPixelTab = lazy(() => import("./assetBc").then((m) => m.AssetPixelTab));
+const AssetCopyTab = lazy(() => import("./assetCopy").then((m) => m.AssetCopyTab));
+const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -578,7 +590,6 @@ export default function BrandShell({
           {active.key === "asset-copy" && <AssetCopyTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
-          {NEXT_PHASE_KEYS.includes(active.key) && <NextPhase k={active.key} goTab={goTab} />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
           </DemoOn.Provider>

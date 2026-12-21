@@ -1,7 +1,12 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect } from "react";
-import { LANG_COOKIE, makeT, parseLang, translate, translateText, type Lang, type TFn, type Vars } from "@/lib/i18n";
+import dynamic from "next/dynamic";
+import { LANG_COOKIE, parseLang, translateIn, translateTextIn, type Lang, type TFn, type Vars } from "@/lib/i18nCore";
+import { DictContext } from "@/lib/langDict";
+
+/** The English dictionary is its own chunk, fetched only when the page is in EN. */
+const EnDict = dynamic(() => import("./langEn"));
 
 const LangContext = createContext<Lang>("bm");
 
@@ -47,7 +52,7 @@ export function LangProvider({ lang, children }: { lang: Lang; children: React.R
       window.location.reload();
     }
   }, [lang]);
-  return <LangContext.Provider value={lang}>{children}</LangContext.Provider>;
+  return <LangContext.Provider value={lang}>{lang === "en" ? <EnDict>{children}</EnDict> : children}</LangContext.Provider>;
 }
 
 export function useLang(): Lang {
@@ -57,16 +62,19 @@ export function useLang(): Lang {
 /** t("Malay text", vars) → the text in the current language. */
 export function useT(): TFn {
   const lang = useLang();
-  return useCallback((bm: string, vars?: Vars) => translate(lang, bm, vars), [lang]);
+  const d = useContext(DictContext);
+  const dict = lang === "en" ? d?.dict ?? null : null;
+  return useCallback((bm: string, vars?: Vars) => translateIn(dict, bm, vars), [dict]);
 }
 
 /** For texts that arrive whole from the server / DB (sync errors, notes). */
 export function useText(): (text: string | null | undefined) => string {
   const lang = useLang();
-  return useCallback((text: string | null | undefined) => translateText(lang, text), [lang]);
+  const d = useContext(DictContext);
+  const dict = lang === "en" ? d?.dict ?? null : null;
+  const patterns = d?.patterns;
+  return useCallback((text: string | null | undefined) => translateTextIn(dict, patterns ?? [], text), [dict, patterns]);
 }
-
-export { makeT };
 
 /** "BM | EN" switch. */
 export function LangToggle({ className = "" }: { className?: string }) {

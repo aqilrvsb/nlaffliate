@@ -8,6 +8,9 @@ import type { TFn } from "@/lib/i18n";
 import { confirmDialog, toast } from "@/lib/swal";
 import { BeforeAfter, actionLabel } from "./tabsAds";
 import { useEscClose } from "./kit";
+import { AdsRoleCtx, useAdsRole, type AdsRole } from "./shellBits";
+
+export { AdsRoleCtx, useAdsRole, type AdsRole };
 
 /**
  * Marketer access in the brand's ads tabs (lib/adsAccess.ts decides on the server):
@@ -15,10 +18,6 @@ import { useEscClose } from "./kit";
  *  - AccessNote / ProposedNote: in the preview → confirm modals ("Hantar cadangan" instead of "Sahkan").
  *  - ProposalsPanel: "Cadangan marketer" — the brand approves / rejects, the marketer sees and cancels theirs.
  */
-export type AdsRole = "brand" | "marketer";
-export const AdsRoleCtx = createContext<AdsRole>("brand");
-export const useAdsRole = () => useContext(AdsRoleCtx);
-
 export type AccessInfo = { decision: "allow" | "proposal" | "deny"; reason: string | null } | undefined;
 
 /** A gate blocker, worded for whoever is looking (a marketer can't reconnect or flip the brand's switch). */

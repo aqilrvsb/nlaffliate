@@ -24,21 +24,18 @@ import { EN_IKLAN } from "@/lib/i18n/en-iklan";
 import { EN_SERVER, EN_SERVER_PATTERNS } from "@/lib/i18n/en-server";
 import { EN_RULES } from "@/lib/i18n/en-rules";
 
-export type Lang = "bm" | "en";
-export const LANG_COOKIE = "nl_lang";
-export const parseLang = (v: unknown): Lang | null => (v === "en" ? "en" : v === "bm" ? "bm" : null);
+import { translateIn, translateTextIn, type Dict, type Lang, type Patterns, type TFn, type Vars } from "@/lib/i18nCore";
 
-export type Vars = Record<string, string | number | null | undefined>;
-export type TFn = (bm: string, vars?: Vars) => string;
+export { LANG_COOKIE, parseLang, type Lang, type TFn, type Vars } from "@/lib/i18nCore";
 
-const EN: Record<string, string> = { ...EN_SHELL, ...EN_KIT, ...EN_SALES, ...EN_INSIGHT, ...EN_SHOP, ...EN_ADS, ...EN_IKLAN, ...EN_RULES, ...EN_SERVER };
-
-const fill = (s: string, vars?: Vars) =>
-  vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k] ?? "") : m)) : s;
+const EN: Dict = { ...EN_SHELL, ...EN_KIT, ...EN_SALES, ...EN_INSIGHT, ...EN_SHOP, ...EN_ADS, ...EN_IKLAN, ...EN_RULES, ...EN_SERVER };
+/** For lib/langEn (the lazily loaded client chunk). */
+export const EN_DICT: Dict = EN;
+export const EN_PATTERNS: Patterns = EN_SERVER_PATTERNS;
 
 /** One UI text in the chosen language ({name} placeholders filled from vars). */
 export function translate(lang: Lang, bm: string, vars?: Vars): string {
-  return fill(lang === "en" ? EN[bm] ?? bm : bm, vars);
+  return translateIn(lang === "en" ? EN : null, bm, vars);
 }
 
 /**
@@ -48,14 +45,7 @@ export function translate(lang: Lang, bm: string, vars?: Vars): string {
  * Multi-part sync errors are joined with " · " — each part is translated.
  */
 export function translateText(lang: Lang, text: string | null | undefined): string {
-  if (!text || lang !== "en") return text ?? "";
-  const one = (s: string) => {
-    if (EN[s]) return EN[s];
-    for (const [re, to] of EN_SERVER_PATTERNS) if (re.test(s)) return s.replace(re, to);
-    return s;
-  };
-  if (EN[text]) return EN[text];
-  return text.split(" · ").map(one).join(" · ");
+  return translateTextIn(lang === "en" ? EN : null, EN_SERVER_PATTERNS, text);
 }
 
 export const makeT = (lang: Lang): TFn => (bm, vars) => translate(lang, bm, vars);

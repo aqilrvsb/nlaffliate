@@ -1045,6 +1045,9 @@ type SyncState = {
   accounts_due: boolean;
   /** The 90-day backfill may pull now: its turn in the queue, no WhatsApp slot, under the daily-cap guard (lib/backfill). */
   history_now: boolean;
+  /** Day-by-day re-pull (step 3): next day to pull, the night it belongs to (also marks a brand that needed
+   *  day-by-day once), and how many re-pulls in a row did not finish. */
+  week_cursor: string | null; week_anchor: string | null; week_fails: number;
 };
 
 /**
@@ -1325,9 +1328,36 @@ async function syncReal(
   //    not day-2, so a LIVE that crossed midnight into yesterday is inside one window whole).
   if (st.week_due && left(c) > 15000) {
     // Every ticked account, idle ones too (their daily check); every room page.
-    const ok2 = await pullWindow(c, links, addDays(today, -7), addDays(today, -1), { rooms: true, hourlyDays: [], deep: true, backfill: false, prodMulti: true });
-    if (ok2) await set("last_week_sync_at = now()");
-    await recordSync(bid, "gmvmax", "week", { ok: ok2, error: ok2 ? null : "Tarik semula 7 hari tidak siap (masa tamat atau dihadkan TikTok)" });
+    const WEEK: PullOpts = { rooms: true, hourlyDays: [], deep: true, backfill: false, prodMulti: true };
+    const end = addDays(today, -1);
+    // A brand whose 7-day re-pull did not fit one run (SKIN1004: "Kreatif: masa tamat" every night)
+    // goes day by day and keeps its place, so each run moves it on instead of starting over. Once a
+    // brand needed it, it stays day by day (week_anchor kept); the others keep the one-shot window.
+    const byDay = st.week_anchor != null || Number(st.week_fails) > 0;
+    if (!byDay) {
+      const ok2 = await pullWindow(c, links, addDays(today, -7), end, WEEK);
+      if (ok2) await set("last_week_sync_at = now()");
+      await recordSync(bid, "gmvmax", "week", { ok: ok2, error: ok2 ? null : "Tarik semula 7 hari tidak siap (masa tamat atau dihadkan TikTok)" });
+    } else {
+      let cur = st.week_anchor === today && st.week_cursor ? st.week_cursor : addDays(today, -7);
+      let moved = 0;
+      while (cur <= end && !c.limited && left(c) > 15000) {
+        // The day and the next (to day-1): a LIVE that crossed midnight is read whole, so its room
+        // figures may still be replaced (a window cutting it can only raise them). Every other
+        // report is per day, so the overlap just writes the same rows again.
+        const ok = await pullWindow(c, links, cur, cur < end ? addDays(cur, 1) : end, WEEK);
+        if (!ok) break;
+        cur = addDays(cur, 1);
+        moved++;
+        await set("week_cursor = ?::date, week_anchor = ?::date", cur, today);
+      }
+      const done = cur > end;
+      if (done) await set("last_week_sync_at = now(), week_cursor = NULL, week_anchor = ?::date", today);
+      // Progress without finishing is not a failure (no back-off): the next run goes on from cur.
+      await recordSync(bid, "gmvmax", "week", done ? { ok: true }
+        : moved > 0 ? { ok: true, error: `Tarik semula 7 hari: ${moved} hari siap, sambung dari ${cur} (masa tamat)` }
+        : { ok: false, error: "Tarik semula 7 hari tidak siap (masa tamat atau dihadkan TikTok)" });
+    }
   }
   if (links.length && left(c) > 15000) await syncAvatars(c, links).catch(() => null);
   if (links.length && left(c) > 15000) await syncPosts(c, links, today);
@@ -1555,7 +1585,10 @@ export async function syncBrand(
                 AND (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 OR last_week_sync_at < now() - interval '30 hours')))
             AND NOT EXISTS (SELECT 1 FROM sync_health h WHERE h.brand_user_id = tiktok_ads_connections.brand_user_id AND h.source = 'gmvmax' AND h.job = 'week'
               AND h.consec_fails > 0 AND h.last_run_at > now() - CASE WHEN h.consec_fails >= 3 THEN interval '3 hours' ELSE interval '30 minutes' END) AS week_due,
-          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due`
+          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due,
+          to_char(week_cursor, 'YYYY-MM-DD') AS week_cursor, to_char(week_anchor, 'YYYY-MM-DD') AS week_anchor,
+          COALESCE((SELECT h.consec_fails FROM sync_health h WHERE h.brand_user_id = tiktok_ads_connections.brand_user_id
+                      AND h.source = 'gmvmax' AND h.job = 'week'), 0) AS week_fails`
     )
     .get<SyncState>(brandUserId);
   if (!st) return { ok: true, rooms: 0, skipped: true };

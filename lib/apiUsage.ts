@@ -1,5 +1,5 @@
 import db from "@/lib/db";
-import { GROUPS, TT_LIMITS, fuseOverrides, groupConfig } from "@/lib/ttLimit";
+import { GROUPS, TT_LIMITS, baseConfig, fuseOverrides, groupConfig, reportLimits } from "@/lib/ttLimit";
 
 /**
  * TikTok API usage vs TikTok's limits (admin → Semakan Data → "Penggunaan API").
@@ -17,10 +17,14 @@ import { GROUPS, TT_LIMITS, fuseOverrides, groupConfig } from "@/lib/ttLimit";
 export type UsageGroup = "ads:app" | "ads:report" | "shop";
 export const USAGE_GROUPS: { grp: UsageGroup; label: string; limitMin: number | null }[] = [
   { grp: "ads:app", label: "Marketing API (semua)", limitMin: TT_LIMITS.app.perMin },
-  { grp: "ads:report", label: "/gmv_max/report/get/", limitMin: TT_LIMITS.report.perMin },
+  { grp: "ads:report", label: "/gmv_max/report/get/", limitMin: TT_LIMITS.report.perMin }, // the tier's figure: limitOf()
   { grp: "shop", label: "Shop API", limitMin: null },
 ];
 const REPORT = "/gmv_max/report/get/";
+/** TikTok's per-minute limit for a group now (the report endpoint follows the rate tier). */
+async function limitOf(g: UsageGroup, fallback: number | null): Promise<number | null> {
+  return g === "ads:report" ? (await reportLimits()).perMin : fallback;
+}
 /** Which limiter groups (tt_rate_stats) and call rows (tiktok_api_calls) belong to a usage group. */
 const STAT_GROUPS: Record<UsageGroup, string[]> = {
   "ads:app": ["ads:report", "ads:other", "ads:write"],
@@ -79,7 +83,7 @@ const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_00
 async function dayUsage(g: UsageGroup, day: string): Promise<DayUsage> {
   const u = await usageBetween(g, dayStart(day), dayStart(nextDay(day)));
   const def = USAGE_GROUPS.find((x) => x.grp === g)!;
-  return { day, grp: g, ...u, limit_min: def.limitMin ?? 0, fuse_min: await fuseMin(g) };
+  return { day, grp: g, ...u, limit_min: (await limitOf(g, def.limitMin)) ?? 0, fuse_min: await fuseMin(g) };
 }
 
 /** Store every finished MYT day of the last 13 that has raw data and no summary yet. */
@@ -154,7 +158,8 @@ async function windowStats(g: UsageGroup, sinceSql: string, limitMin: number | n
 /** Every dispatcher run (~2 min): open / refresh / close the owner alert per group. Best-effort. */
 export async function evaluateApiLimits(): Promise<void> {
   try {
-    for (const { grp, limitMin } of USAGE_GROUPS) {
+    for (const { grp, limitMin: lm } of USAGE_GROUPS) {
+      const limitMin = await limitOf(grp, lm);
       const w = await windowStats(grp, "now() - interval '60 minutes'", limitMin);
       const hit = w.m90 >= NEAR_MINUTES || w.refusals > 0 || w.fuse > 0;
       const open = await db
@@ -220,7 +225,8 @@ export async function fuseStatus() {
   for (const k of ["ads:report", "ads:other", "ads:write", "shop:analytics"]) {
     const g = await groupConfig(k);
     const o = ov[k];
-    out.push({ grp: k, perMin: g.perMin, perSec: g.perSec, base: { perMin: GROUPS[k].perMin, perSec: GROUPS[k].perSec }, override: o ? { at: o.at, why: o.why } : null });
+    const b = await baseConfig(k);
+    out.push({ grp: k, perMin: g.perMin, perSec: g.perSec, base: { perMin: b.perMin, perSec: b.perSec }, override: o ? { at: o.at, why: o.why } : null });
   }
   return out;
 }

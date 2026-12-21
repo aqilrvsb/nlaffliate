@@ -164,7 +164,7 @@ type TKey = keyof typeof T;
  * still always written because something reads their synced_at:
  *  - rooms: a LIVE still on air (every "on air now" read is ONGOING + synced in the last 45 min);
  *  - camp:  today and yesterday (late attribution still moves them; "data at HH:MM" labels);
- *  - cre:   nothing reads its synced_at.
+ *  - cre, prod: nothing reads their synced_at (rule freshness has its own markers, tiktok_rule_fresh).
  * Not here on purpose: attr (tiktok_gmv_creatives) and pday — their synced_at schedules the
  * next TikTok check ("checked today" / "fresh"), so they must keep moving.
  */
@@ -172,6 +172,7 @@ const SKIP_SAME: Partial<Record<TKey, string>> = {
   rooms: "x.live_status = 'ONGOING' OR x.ended_at IS NULL",
   camp: "x.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1",
   cre: "false",
+  prod: "false",
 };
 const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo,

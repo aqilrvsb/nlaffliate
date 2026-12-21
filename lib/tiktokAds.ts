@@ -110,6 +110,21 @@ function parseBigIntSafe(text: string): any {
   return JSON.parse(text.replace(/([:[,]\s*)(-?\d{16,})(?=\s*[,\]}])/g, '$1"$2"'));
 }
 
+/**
+ * What a GMV Max report call asked for, for the per-purpose call counter (tiktok_api_kinds):
+ * "LIVE:room_id:c1", "PRODUCT:item_id:c1g40:p2" — promotion type, dimensions, how many campaign /
+ * SPU / room ids were filtered on, and the page when it is not the first. Other endpoints: null.
+ */
+function reportKind(path: string, q: Record<string, unknown> | undefined): string | null {
+  if (path !== "/gmv_max/report/get/" || !q) return null;
+  const f = (q.filtering ?? {}) as Record<string, unknown>;
+  const n = (k: string) => (Array.isArray(f[k]) ? (f[k] as unknown[]).length : 0);
+  const types = Array.isArray(f.gmv_max_promotion_types) ? (f.gmv_max_promotion_types as string[]).join("+") : "-";
+  const ids = `${n("campaign_ids") ? `c${n("campaign_ids") > 1 ? "n" : "1"}` : ""}${n("item_group_ids") ? `g${n("item_group_ids") > 1 ? "n" : "1"}` : ""}${n("room_ids") ? "r" : ""}`;
+  const page = Number(q.page ?? 1);
+  return [types, (Array.isArray(q.dimensions) ? q.dimensions : []).join(","), ids || "-", page > 1 ? "p2+" : ""].filter(Boolean).join(":").slice(0, 80);
+}
+
 export async function ttFetch(path: string, opts: TtOpts = {}): Promise<any> {
   return (await ttFetchMeta(path, opts)).data;
 }
@@ -141,12 +156,13 @@ export async function ttFetchMeta(path: string, opts: TtOpts = {}): Promise<{ da
         ? await res.text().then(parseBigIntSafe).catch(() => null)
         : await res.json().catch(() => null);
       if (isRateLimit(res.status, json?.code, json?.message))
-        return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")) };
+        return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")),
+          info: { status: res.status, code: json?.code == null ? null : Number(json.code), message: String(json?.message ?? ""), requestId: json?.request_id ? String(json.request_id) : null } };
       if (!json) throw new TikTokError(`TikTok HTTP ${res.status}`, res.status);
       const requestId = json.request_id ? String(json.request_id) : null;
       if (json.code !== 0) throw new TikTokError(String(json.message || "TikTok error"), Number(json.code), requestId);
       return { limited: false as const, value: { data: json.data ?? {}, requestId } };
-    }, path);
+    }, path, reportKind(path, opts.query));
   } catch (e) {
     if (e instanceof RateLimited) throw new TikTokError(RATE_LIMIT_MESSAGE, 40100);
     throw e;

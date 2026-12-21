@@ -14,8 +14,8 @@ type Fuse = { grp: string; perMin: number; perSec: number; base: { perMin: numbe
 type Data = {
   days: DayUsage[]; today: DayUsage[]; alerts: LimitAlert[]; fuses: Fuse[];
   groups: { grp: string; label: string; limitMin: number | null }[];
-  limits: { app: { perMin: number; perSec: number; perDay: number }; report: { perMin: number; perSec: number } };
-  qpd_fuse: number;
+  limits: { app: { perMin: number; perSec: number; perDay: number }; report: { perMin: number; perSec: number; perDay: number } };
+  qpd_fuse: number; tier: "advanced" | "premium"; report_day: { calls: number; fuse: number; cap: number };
 };
 
 const pctOf = (n: number, lim: number) => (lim > 0 ? Math.round((n / lim) * 100) : null);
@@ -74,6 +74,15 @@ export default function ApiUsageCard() {
     load();
   };
 
+  const setTier = async (tier: "advanced" | "premium") => {
+    if (!confirm(tier === "premium"
+      ? "Tukar ke tahap Premium? Buat ini HANYA selepas TikTok luluskan permohonan (600/min, 20/s, 200,000/hari untuk laporan GMV Max)."
+      : "Kembali ke tahap Advanced (360/min, 12/s, 120,000/hari)?")) return;
+    setBusy("tier");
+    await fetch("/api/admin/api-usage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tier }) }).catch(() => null);
+    setBusy("");
+    load();
+  };
   const rows = data ? [...data.today.map((d) => ({ ...d, today: true })), ...data.days.map((d) => ({ ...d, today: false }))] : [];
   return (
     <div className="space-y-3">
@@ -108,6 +117,16 @@ export default function ApiUsageCard() {
               </span>
             ))}
             <span className="chip bg-slate-100 text-slate-700">Fius harian: {fmtNum(data.qpd_fuse)}</span>
+            <span className={`chip ${data.report_day.calls >= data.report_day.fuse ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700"}`}>
+              Laporan GMV Max hari ini (UTC): {fmtNum(data.report_day.calls)} / {fmtNum(data.report_day.cap)} · segerak berhenti pada {fmtNum(data.report_day.fuse)}
+            </span>
+            <span className="chip bg-indigo-50 text-indigo-800">
+              Tahap TikTok: {data.tier === "premium" ? "Premium" : "Advanced"} ({fmtNum(data.limits.report.perMin)}/min · {data.limits.report.perSec}/s)
+              <button type="button" className="ml-1 underline" disabled={busy === "tier"}
+                onClick={() => setTier(data.tier === "premium" ? "advanced" : "premium")}>
+                {data.tier === "premium" ? "kembali ke Advanced" : "tukar ke Premium"}
+              </button>
+            </span>
           </div>
           <div className="overflow-x-auto rounded-xl border border-line">
             <table className="w-full min-w-[760px] text-sm">

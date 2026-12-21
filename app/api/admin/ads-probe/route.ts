@@ -503,8 +503,11 @@ export async function GET(req: Request) {
       const base = { advertiser_id: a, store_ids: [st], start_date: day, end_date: day };
       const M = ["live_status", "cost", "gross_revenue", "orders", "live_views"];
       const t0 = Date.now();
-      const camps = (await all({ ...base, dimensions: ["campaign_id"], metrics: ["campaign_name", "operation_status", "cost"],
-        filtering: { gmv_max_promotion_types: ["LIVE"] } })).map((r: any) => String(r.dimensions?.campaign_id ?? "")).filter(Boolean);
+      // Active LIVE campaigns of the day (as the sync picks them: spend, views or gross).
+      const camps = (await all({ ...base, dimensions: ["campaign_id"], metrics: ["campaign_name", "operation_status", "cost", "gross_revenue", "live_views"],
+        filtering: { gmv_max_promotion_types: ["LIVE"] } }))
+        .filter((r: any) => Number(r.metrics?.cost) || Number(r.metrics?.gross_revenue) || Number(r.metrics?.live_views))
+        .map((r: any) => String(r.dimensions?.campaign_id ?? "")).filter(Boolean);
       const campCalls = calls;
       const key = (cid: string, rid: string) => `${cid}|${rid}`;
       const nz = (r: any) => Number(r.metrics?.cost) || Number(r.metrics?.gross_revenue) || Number(r.metrics?.live_views);
@@ -517,12 +520,12 @@ export async function GET(req: Request) {
           if (nz(r)) perCamp.set(key(cid, String(r.dimensions?.room_id)), { cost: Number(r.metrics.cost) || 0, gross: Number(r.metrics.gross_revenue) || 0, views: Number(r.metrics.live_views) || 0 });
       }
       const a_calls = calls - c0, a_ms = Date.now() - tA;
-      // (b) one report for every campaign at once
+      // (b) one report for every campaign at once: [campaign_id, room_id] (live_status is refused with campaign_id)
       const multi = new Map<string, { cost: number; gross: number; views: number }>();
       let b_error: string | null = null, b_rows = 0; const c1 = calls; const tB = Date.now();
       try {
-        const rows = await all({ ...base, dimensions: ["campaign_id", "room_id"], metrics: M, filtering: { campaign_ids: camps.slice(0, 100) },
-          sort_field: "cost", sort_type: "DESC" }, true);
+        const rows = await all({ ...base, dimensions: ["campaign_id", "room_id"], metrics: M.filter((x) => x !== "live_status"),
+          filtering: { campaign_ids: camps.slice(0, 100) }, sort_field: "cost", sort_type: "DESC" }, true);
         b_rows = rows.length;
         for (const r of rows) if (nz(r)) multi.set(key(String(r.dimensions?.campaign_id), String(r.dimensions?.room_id)), { cost: Number(r.metrics.cost) || 0, gross: Number(r.metrics.gross_revenue) || 0, views: Number(r.metrics.live_views) || 0 });
       } catch (e: any) { b_error = `${e instanceof TikTokError ? e.code : ""} ${String(e?.message || e).slice(0, 200)}`; }
@@ -531,10 +534,24 @@ export async function GET(req: Request) {
         const x = perCamp.get(k), y = multi.get(k);
         if (!x || !y || Math.abs(x.cost - y.cost) > 0.01 || Math.abs(x.gross - y.gross) > 0.01 || x.views !== y.views) diffs.push({ k, per_campaign: x ?? null, multi: y ?? null });
       }
+      // (c) [room_id] only, every campaign at once, with live_status (rooms summed over their campaigns)
+      const c2 = calls; const tC = Date.now(); let c_error: string | null = null, c_rows = 0, c_nz = 0, c_cost = 0, c_gross = 0;
+      const statuses: Record<string, number> = {};
+      try {
+        const rows = await all({ ...base, dimensions: ["room_id"], metrics: M, filtering: { campaign_ids: camps.slice(0, 100) },
+          sort_field: "cost", sort_type: "DESC" }, true);
+        c_rows = rows.length;
+        for (const r of rows) if (nz(r)) {
+          c_nz++; c_cost += Number(r.metrics.cost) || 0; c_gross += Number(r.metrics.gross_revenue) || 0;
+          const s = String(r.metrics.live_status ?? "?"); statuses[s] = (statuses[s] ?? 0) + 1;
+        }
+      } catch (e: any) { c_error = `${e instanceof TikTokError ? e.code : ""} ${String(e?.message || e).slice(0, 200)}`; }
+      const c_one = { calls: calls - c2, ms: Date.now() - tC, rows: c_rows, rooms_nonzero: c_nz, cost: c_cost, gross: c_gross, statuses, error: c_error };
       const sum = (m: Map<string, { cost: number; gross: number }>) => [...m.values()].reduce((s, v) => ({ cost: s.cost + v.cost, gross: s.gross + v.gross }), { cost: 0, gross: 0 });
       return { adv: a, store: st, day, live_campaigns: camps.length, campaign_list_calls: campCalls,
         a_per_campaign: { calls: a_calls, ms: a_ms, rooms_nonzero: perCamp.size, ...sum(perCamp) },
         b_one_call: { calls: calls - c1, ms: Date.now() - tB, rows: b_rows, rooms_nonzero: multi.size, error: b_error, ...sum(multi) },
+        c_room_only: c_one,
         diffs: diffs.slice(0, 20), diff_count: diffs.length };
     }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
     return NextResponse.json(res);

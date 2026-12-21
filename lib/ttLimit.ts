@@ -51,33 +51,42 @@ const currentCtx = (): TtCtx => ctxStore.getStore() ?? { bid: 0, lane: "ui", dea
  * figure, because a refusal (40100) suspends that endpoint for ~5 minutes for every brand.
  * Tier order (live > ui > sync > history > repair) only matters once a fuse is reached: waiting
  * calls are then granted lowest tier first. Marketing API, Advanced tier (approved 17 Dec 2026):
- * 20 QPS / 1,200 QPM / 1,728,000 QPD per app. /gmv_max/report/get/ has its own endpoint cap,
- * last measured at 240/min / 8/s (Basic) — treated as the limit until real demand proves more.
- * The three Marketing API groups share the app fuse: report + write + other ≤ 1,140/min, 19/s.
+ * 20 QPS / 1,200 QPM / 1,728,000 QPD per endpoint. /gmv_max/report/get/ has its own, lower cap per
+ * rate tier (REPORT_TIERS; settings "tt_rate_tier" picks it — "advanced" until TikTok approves the
+ * Premium application of 21 Dec 2026). The tier sets that endpoint's minute, second and daily fuse.
+ * Writes and every other endpoint keep the shares they had: 30/min, 2/s and 882/min, 10/s.
  * shop:analytics — no documented TikTok limit; our cap stays at 600/min, 10/s.
  * A refusal on ads:report lowers that fuse by 10% (settings "tt_fuse", read every 30 s); the
  * admin "Penggunaan API" card shows and resets it. */
 type Group = { perMin: number; perSec: number; tierCaps: number[]; ownCaps: number[] };
+/** /gmv_max/report/get/ caps per TikTok rate tier (official figures). */
+export const REPORT_TIERS = {
+  advanced: { perMin: 360, perSec: 12, perDay: 120_000 },
+  premium: { perMin: 600, perSec: 20, perDay: 200_000 },
+} as const;
+export type RateTier = keyof typeof REPORT_TIERS;
 export const TT_LIMITS = {
   app: { perMin: 1200, perSec: 20, perDay: 1_728_000 },
-  report: { perMin: 240, perSec: 8 },
+  report: REPORT_TIERS.advanced,
 } as const;
+/** Report calls stop for the sync / history / repair lanes at this share of the report daily cap,
+ *  so LIVE and brand pages keep the rest of the UTC day. */
+const REPORT_DAY_SHARE = 0.9;
 const FUSE = 0.95;
 const fuse = (n: number) => Math.floor(n * FUSE);
 const flat = (n: number) => [n, n, n, n];
 const fused = (perMin: number, perSec: number): Group => ({ perMin, perSec, tierCaps: flat(perMin), ownCaps: flat(perMin) });
 const APP_MIN = fuse(TT_LIMITS.app.perMin);          // 1,140
 const APP_SEC = fuse(TT_LIMITS.app.perSec);          // 19
-const REPORT_MIN = fuse(TT_LIMITS.report.perMin);    // 228
-const REPORT_SEC = fuse(TT_LIMITS.report.perSec);    // 7
 const WRITE_MIN = 30, WRITE_SEC = 2;
+const reportGroup = (t: RateTier) => fused(fuse(REPORT_TIERS[t].perMin), fuse(REPORT_TIERS[t].perSec)); // 342/11, 570/19
 export const QPD_FUSE = fuse(TT_LIMITS.app.perDay);  // 1,641,600
 export const GROUPS: Record<string, Group> = {
-  "ads:report": fused(REPORT_MIN, REPORT_SEC),
+  "ads:report": reportGroup("advanced"),
   // Ads WRITES (lib/adsWrite.ts): only human clicks, at most 30 a minute app-wide.
   "ads:write": fused(WRITE_MIN, WRITE_SEC),
-  // Every other Marketing API call: what is left of the app fuse.
-  "ads:other": fused(APP_MIN - REPORT_MIN - WRITE_MIN, APP_SEC - REPORT_SEC - WRITE_SEC),
+  // Every other Marketing API call: the share it had before the report tiers (1,140 − 228 − 30).
+  "ads:other": fused(APP_MIN - 228 - WRITE_MIN, APP_SEC - 7 - WRITE_SEC),
   "shop:analytics": fused(600, 10),
 };
 /** Marketing API write endpoints (…/create/, …/update/, …/status/update/, …/delete/, …/appeal/). */
@@ -91,23 +100,46 @@ const groupOf = (api: TtApi, endpoint: string): string | null =>
 /* Fuse overrides (settings "tt_fuse" = {"ads:report": {"perMin": …, "perSec": …, "at": ISO, "why": …}}). */
 type FuseOverride = { perMin: number; perSec: number; at: string; why: string };
 let overrides: Record<string, FuseOverride> = {};
+let rateTier: RateTier = "advanced";
 let overridesRead = 0;
 async function readOverrides(force = false): Promise<Record<string, FuseOverride>> {
   if (force || Date.now() - overridesRead > 30_000) {
     overridesRead = Date.now();
     try {
-      const v = await getSetting("tt_fuse");
+      const [v, t] = await Promise.all([getSetting("tt_fuse"), getSetting("tt_rate_tier")]);
       overrides = v ? JSON.parse(v) : {};
+      rateTier = t === "premium" ? "premium" : "advanced";
     } catch {
       /* keep the last known */
     }
   }
   return overrides;
 }
+/** The group's base fuse (ads:report follows the rate tier). */
+const baseGroup = (grp: string): Group => (grp === "ads:report" ? reportGroup(rateTier) : GROUPS[grp]);
 /** The group's fuse now (base, or the override). */
 export async function groupConfig(grp: string): Promise<Group> {
   const o = (await readOverrides())[grp];
-  return o && o.perMin > 0 && o.perSec > 0 ? fused(o.perMin, o.perSec) : GROUPS[grp];
+  return o && o.perMin > 0 && o.perSec > 0 ? fused(o.perMin, o.perSec) : baseGroup(grp);
+}
+export async function baseConfig(grp: string): Promise<Group> {
+  await readOverrides();
+  return baseGroup(grp);
+}
+/** The rate tier now and its report caps. */
+export async function reportLimits(): Promise<{ tier: RateTier; perMin: number; perSec: number; perDay: number; dayFuse: number }> {
+  await readOverrides();
+  const l = REPORT_TIERS[rateTier];
+  return { tier: rateTier, ...l, dayFuse: Math.floor(l.perDay * REPORT_DAY_SHARE) };
+}
+/** Switch the rate tier (one setting) and clear an automatic drop of the report fuse. */
+export async function setRateTier(t: RateTier) {
+  await setSetting("tt_rate_tier", t);
+  const cur = { ...(await readOverrides(true)) };
+  delete cur["ads:report"];
+  await setSetting("tt_fuse", JSON.stringify(cur));
+  overrides = cur;
+  rateTier = t;
 }
 export async function fuseOverrides() {
   return readOverrides(true);
@@ -134,18 +166,22 @@ export async function resetFuse(grp: string) {
 /* QPD guard: today's Marketing API calls (UTC day), read at most once a minute per instance. At
  * 95% of the daily quota only live / brand-page calls go on. One row per UTC day × API
  * (tiktok_api_calls_day, kept by flushApiCalls) instead of summing ~7k minute rows each time. */
-let dayCalls = { at: 0, n: 0 };
-async function overDailyQuota(api: TtApi, tier: number): Promise<boolean> {
+let dayCalls = { at: 0, n: 0, report: 0 };
+async function overDailyQuota(api: TtApi, tier: number, grp: string | null): Promise<boolean> {
   if (api !== "ads" || tier === 0) return false;
   if (Date.now() - dayCalls.at > 60_000) {
     dayCalls.at = Date.now();
     const r = await db
-      .prepare("SELECT COALESCE(SUM(n), 0)::int AS n FROM tiktok_api_calls_day WHERE day = (now() AT TIME ZONE 'UTC')::date AND api = 'ads'")
-      .get<{ n: number }>()
+      .prepare(
+        `SELECT COALESCE(SUM(n) FILTER (WHERE api = 'ads'), 0)::int AS n, COALESCE(SUM(n) FILTER (WHERE api = 'ads:report'), 0)::int AS report
+           FROM tiktok_api_calls_day WHERE day = (now() AT TIME ZONE 'UTC')::date AND api IN ('ads', 'ads:report')`
+      )
+      .get<{ n: number; report: number }>()
       .catch(() => null);
-    if (r) dayCalls.n = Number(r.n) || 0;
+    if (r) dayCalls = { at: dayCalls.at, n: Number(r.n) || 0, report: Number(r.report) || 0 };
   }
-  return dayCalls.n >= QPD_FUSE;
+  if (dayCalls.n >= QPD_FUSE) return true;
+  return grp === "ads:report" && dayCalls.report >= (await reportLimits()).dayFuse;
 }
 /** Longest a call waits for its turn (the caller's own deadline may cut it shorter). */
 const MAX_QUEUE_WAIT: Record<number, number> = { 0: 25_000, 1: 30_000, 2: 40_000, 3: 40_000 };
@@ -247,9 +283,18 @@ let flushing: Promise<void> | null = null;
 export const endpointKey = (path: string) =>
   (path.split("?")[0].replace(/\/\d{10,}(?=\/|$)/g, "/:id").replace(/\/\d{4}-\d{2}-\d{2}(?=\/|$)/g, "/:date") || "/").slice(0, 120);
 
-function tallyCall(api: TtApi, endpoint: string, limited: boolean) {
+/** Per-purpose counts of GMV Max report calls (hour × kind × brand × lane), flushed with the minute rows. */
+let kinds = new Map<string, { h: string; e: string; k: string; b: number; ln: string; n: number }>();
+function tallyCall(api: TtApi, endpoint: string, limited: boolean, kind: string | null = null) {
   const m = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString();
   const { bid, lane } = currentCtx();
+  if (kind) {
+    const h = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString();
+    const kk = `${h}|${endpoint}|${kind}|${bid}|${lane}`;
+    const o = kinds.get(kk) ?? { h, e: endpoint, k: kind, b: bid, ln: lane, n: 0 };
+    o.n++;
+    kinds.set(kk, o);
+  }
   const k = `${m}|${api}|${endpoint}|${bid}|${lane}`;
   const t = tally.get(k) ?? { m, a: api, e: endpoint, b: bid, ln: lane, n: 0, l: 0 };
   t.n++;
@@ -262,7 +307,9 @@ export async function flushApiCalls(): Promise<void> {
   if (flushing) return flushing;
   if (!tally.size) return;
   const rows = [...tally.values()];
+  const kindRows = [...kinds.values()];
   tally = new Map();
+  kinds = new Map();
   lastFlush = Date.now();
   flushing = (async () => {
     try {
@@ -277,16 +324,25 @@ export async function flushApiCalls(): Promise<void> {
              SELECT m, a, e, b, ln, n, l FROM x
              ON CONFLICT (minute, api, endpoint, brand_user_id, lane) DO UPDATE
                SET n = tiktok_api_calls.n + EXCLUDED.n, limited = tiktok_api_calls.limited + EXCLUDED.limited)
+           , kd AS (
+             INSERT INTO tiktok_api_kinds (hour, endpoint, kind, brand_user_id, lane, n)
+             SELECT (k->>'h')::timestamptz, k->>'e', k->>'k', (k->>'b')::int, k->>'ln', (k->>'n')::int
+               FROM jsonb_array_elements(?::text::jsonb) k
+             ON CONFLICT (hour, endpoint, kind, brand_user_id, lane) DO UPDATE SET n = tiktok_api_kinds.n + EXCLUDED.n)
            INSERT INTO tiktok_api_calls_day (day, api, n, limited)
            SELECT (m AT TIME ZONE 'UTC')::date, a, SUM(n), SUM(l) FROM x GROUP BY 1, 2
+           UNION ALL -- the GMV Max report endpoint has its own daily cap
+           SELECT (m AT TIME ZONE 'UTC')::date, 'ads:report', SUM(n), SUM(l) FROM x WHERE a = 'ads' AND e = '/gmv_max/report/get/' GROUP BY 1
            ON CONFLICT (day, api) DO UPDATE
              SET n = tiktok_api_calls_day.n + EXCLUDED.n, limited = tiktok_api_calls_day.limited + EXCLUDED.limited`
         )
-        .run(JSON.stringify(rows));
+        .run(JSON.stringify(rows), JSON.stringify(kindRows));
       if (Date.now() - lastPrune > 3_600_000) {
         lastPrune = Date.now();
         await db.prepare(`DELETE FROM tiktok_api_calls WHERE minute < now() - make_interval(days => ?)`).run(KEEP_DAYS);
         await db.prepare(`DELETE FROM tiktok_api_calls_day WHERE day < (now() AT TIME ZONE 'UTC')::date - 90`).run();
+        await db.prepare(`DELETE FROM tiktok_api_kinds WHERE hour < now() - interval '8 days'`).run();
+        await db.prepare(`DELETE FROM tiktok_api_refusals WHERE at < now() - interval '30 days'`).run();
       }
     } catch {
       // Put the counts back (merged with anything counted meanwhile); cap so a dead DB can't grow it forever.
@@ -295,6 +351,12 @@ export async function flushApiCalls(): Promise<void> {
         const k = `${r.m}|${r.a}|${r.e}|${r.b}|${r.ln}`;
         const t = tally.get(k);
         if (t) { t.n += r.n; t.l += r.l; } else tally.set(k, r);
+      }
+      for (const r of kindRows) {
+        if (kinds.size >= 2_000) break;
+        const k = `${r.h}|${r.e}|${r.k}|${r.b}|${r.ln}`;
+        const o = kinds.get(k);
+        if (o) o.n += r.n; else kinds.set(k, r);
       }
     } finally {
       flushing = null;
@@ -333,6 +395,17 @@ export function retryAfterSecs(h: string | null): number | null {
 // 36009004 Shop API "too many requests" (the two code spaces don't overlap); or TikTok's own
 // wording ("Too many requests", "request frequency exceeds the limit", QPS / rate limit).
 const RATE_CODES = new Set([40100, 36009004]);
+/** What TikTok said when it refused (kept 30 days in tiktok_api_refusals, to tell an app, endpoint
+ *  or advertiser limit apart). The message is TikTok's text: no token, no buyer data. */
+export type RefusalInfo = { status: number; code: number | null; message: string; requestId: string | null };
+function noteRefusal(api: TtApi, endpoint: string, scope: string | null, info?: RefusalInfo) {
+  const { bid, lane } = currentCtx();
+  db.prepare(
+    `INSERT INTO tiktok_api_refusals (api, endpoint, scope, brand_user_id, lane, status, code, message, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .run(api, endpoint, scope, bid, lane, info?.status ?? null, info?.code ?? null, (info?.message ?? "").slice(0, 300), info?.requestId ?? null)
+    .catch(() => null);
+}
 const RATE_RX = /too many requests|rate.?limit|frequen|qps|request limit/i;
 export const isRateLimit = (status: number, code: unknown, message: unknown) =>
   status === 429 || RATE_CODES.has(Number(code)) || RATE_RX.test(String(message ?? ""));
@@ -344,8 +417,8 @@ export const isRateLimit = (status: number, code: unknown, message: unknown) =>
  */
 export async function ttLimited<T>(
   api: TtApi, scope: string | null,
-  call: () => Promise<{ limited: true; retryAfter: number | null } | { limited: false; value: T }>,
-  path = "?"
+  call: () => Promise<{ limited: true; retryAfter: number | null; info?: RefusalInfo } | { limited: false; value: T }>,
+  path = "?", kind: string | null = null
 ): Promise<T> {
   const endpoint = endpointKey(path);
   const grp = groupOf(api, endpoint);
@@ -353,7 +426,7 @@ export async function ttLimited<T>(
     const until = await cooledUntil(api, scope);
     if (until > Date.now()) throw new RateLimited();
     // Every attempt (retries too) takes its turn in the shared budget.
-    if (await overDailyQuota(api, TIER[currentCtx().lane])) throw new RateLimited();
+    if (await overDailyQuota(api, TIER[currentCtx().lane], grp)) throw new RateLimited();
     if (grp) await acquire(grp, await groupConfig(grp), currentCtx());
     await pace(`${api}:app`, APP_GAP);
     if (scope) await pace(`${api}:${scope}`, SCOPE_GAP);
@@ -361,14 +434,15 @@ export async function ttLimited<T>(
     try {
       r = await call();
     } catch (e) {
-      tallyCall(api, endpoint, false);
+      tallyCall(api, endpoint, false, kind);
       await maybeFlush();
       throw e;
     }
-    tallyCall(api, endpoint, r.limited);
+    tallyCall(api, endpoint, r.limited, kind);
     await maybeFlush();
     if (!r.limited) return r.value;
     await countHit(api);
+    noteRefusal(api, endpoint, scope, r.info);
     if (grp) await lowerFuse(grp);
     if (attempt >= MAX_RETRIES) {
       await cool(api, scope, r.retryAfter ?? DEFAULT_COOL_S);

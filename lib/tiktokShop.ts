@@ -172,7 +172,8 @@ export async function shopFetch(
       });
       const json: any = await res.json().catch(() => null);
       if (isRateLimit(res.status, json?.code, json?.message))
-        return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")) };
+        return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")),
+          info: { status: res.status, code: json?.code == null ? null : Number(json.code), message: String(json?.message ?? ""), requestId: json?.request_id ? String(json.request_id) : null } };
       if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status, false);
       if (json.code !== 0) throw new ShopError(String(json.message || "TikTok Shop error"), Number(json.code));
       return { limited: false as const, value: json.data ?? {} };

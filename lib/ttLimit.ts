@@ -25,6 +25,12 @@ const SCOPE_GAP = 110;
 const MAX_RETRIES = 2;
 const MAX_WAIT_MS = 4_000;
 const DEFAULT_COOL_S = 60;
+/**
+ * Endpoints TikTok limits on their own ("Request too frequent." on /gmv_max/store/list/ after ~12
+ * quick calls across a brand's ad accounts, WARONGSIHAT 21-12 19:20): spaced in this process, and a
+ * refusal cools only that endpoint for the ad account, so the account's reports keep syncing.
+ */
+const OWN_GAP: Record<string, number> = { "/gmv_max/store/list/": 500 };
 
 /** User-safe text (Sambungan shows it; the progress bar reads it as "Tertangguh — TikTok hadkan permintaan"). */
 export const RATE_LIMIT_MESSAGE = "TikTok hadkan permintaan (terlalu banyak permintaan) — cuba semula dalam 10 minit";
@@ -468,13 +474,16 @@ export async function ttLimited<T>(
 ): Promise<T> {
   const endpoint = endpointKey(path);
   const grp = groupOf(api, endpoint);
+  const own = OWN_GAP[endpoint];
+  const coolScope = scope && own ? `${scope}@${endpoint}` : scope;
   for (let attempt = 0; ; attempt++) {
-    const until = await cooledUntil(api, scope);
+    const until = await cooledUntil(api, coolScope);
     if (until > Date.now()) throw new RateLimited();
     // Every attempt (retries too) takes its turn in the shared budget.
     if (await overDailyQuota(api, TIER[currentCtx().lane], grp)) throw new RateLimited();
     if (grp) await acquire(grp, await groupConfig(grp), currentCtx());
     await pace(`${api}:app`, APP_GAP);
+    if (own) await pace(`${api}:${endpoint}`, own);
     const release = scope ? await inFlight(`${api}:${scope}`) : null;
     if (scope) await pace(`${api}:${scope}`, SCOPE_GAP);
     let r: Awaited<ReturnType<typeof call>>;
@@ -494,13 +503,13 @@ export async function ttLimited<T>(
     noteRefusal(api, endpoint, scope, r.info, kind);
     if (grp) await lowerFuse(grp);
     if (attempt >= MAX_RETRIES) {
-      await cool(api, scope, r.retryAfter ?? DEFAULT_COOL_S);
+      await cool(api, coolScope, r.retryAfter ?? DEFAULT_COOL_S);
       throw new RateLimited();
     }
     const wait = r.retryAfter != null ? r.retryAfter * 1000 : 800 * 2 ** attempt + Math.random() * 400;
     if (wait > MAX_WAIT_MS) {
       // TikTok asks for longer than a run can wait: cool the scope and move on.
-      await cool(api, scope, wait / 1000);
+      await cool(api, coolScope, wait / 1000);
       throw new RateLimited();
     }
     await sleep(wait);

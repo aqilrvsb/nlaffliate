@@ -64,15 +64,15 @@ export async function pullLiveNow(bid: number, budgetMs = 22_000, opts: { force?
                 SELECT 1 FROM tiktok_shop_lives
                  WHERE brand_user_id = ? AND NOT demo AND ended_at IS NULL
                    AND started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')
-              THEN ? ELSE ? END))
+              THEN ?::int ELSE ?::int END))
         RETURNING brand_user_id`
     )
     .get(bid, bid, SHOP_LIVE_COOLDOWN_S, LIVE_PULL_COOLDOWN_S);
   const state = () =>
     db
       .prepare(
-        `SELECT LEAST(GREATEST(0, CEIL(? - EXTRACT(EPOCH FROM (now() - pulled_at)))),
-                      GREATEST(0, CEIL(? - EXTRACT(EPOCH FROM (now() - COALESCE(shop_pulled_at, pulled_at))))))::int AS wait,
+        `SELECT LEAST(GREATEST(0, CEIL(?::int - EXTRACT(EPOCH FROM (now() - pulled_at)))),
+                      GREATEST(0, CEIL(?::int - EXTRACT(EPOCH FROM (now() - COALESCE(shop_pulled_at, pulled_at))))))::int AS wait,
                 to_char(GREATEST(pulled_at, shop_pulled_at) AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at
            FROM brand_live_pulls WHERE brand_user_id = ?`
       )
@@ -98,8 +98,8 @@ export async function pullLiveNow(bid: number, budgetMs = 22_000, opts: { force?
   await db
     .prepare(
       `UPDATE brand_live_pulls SET changed = ?,
-              pulled_at = CASE WHEN ? THEN now() ELSE pulled_at END,
-              shop_pulled_at = CASE WHEN ? THEN now() ELSE shop_pulled_at END
+              pulled_at = CASE WHEN ?::boolean THEN now() ELSE pulled_at END,
+              shop_pulled_at = CASE WHEN ?::boolean THEN now() ELSE shop_pulled_at END
         WHERE brand_user_id = ?`
     )
     .run(changed, !!adsClaim, !!shopClaim, bid);

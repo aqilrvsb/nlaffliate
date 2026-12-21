@@ -79,6 +79,15 @@ const ACCOUNT_TTL_MIN = 5;
 /** jsonb read back: an object (or, for rows written as JSON text, parsed). */
 const obj = <T,>(v: unknown): T => (typeof v === "string" ? JSON.parse(v) : v) as T;
 const CAMPAIGN_TTL_MIN = 2;
+/** TikTok reads per brand page load run at most this many at a time (one account = 1–4 calls; the
+ *  ads:other fuse is 10/s app-wide). Sequential reads over 8 accounts made the first open take ~6 s. */
+const ACCOUNT_PAR = 4;
+async function eachLimit<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) await fn(items[i++]);
+  }));
+}
 
 /** advertiser/info (balance) + store/list (exclusive authorisation), cached 5 min per account. */
 async function accountInfo(bid: number, token: string, links: { advertiser_id: string; store_id: string }[]) {
@@ -103,7 +112,7 @@ async function accountInfo(bid: number, token: string, links: { advertiser_id: s
     } catch (e: any) {
       infoErr = String(e?.message || e).slice(0, 160);
     }
-    for (const l of need) {
+    await eachLimit(need, ACCOUNT_PAR, async (l) => {
       let exclusive: GmvAccount["exclusive"] = null;
       let error = infoErr;
       try {
@@ -123,7 +132,7 @@ async function accountInfo(bid: number, token: string, links: { advertiser_id: s
         )
         .run(bid, l.advertiser_id, JSON.stringify(data));
       out.set(l.advertiser_id, { ...data, fetched_at: new Date().toISOString() });
-    }
+    });
   }).catch(() => null);
   return out;
 }
@@ -143,7 +152,8 @@ async function tiktokCampaigns(bid: number, token: string, adv: string): Promise
   const list: TtCampaign[] = [];
   try {
     await withTtContext(bid, "ui", 20_000, async () => {
-      for (const [ptype, type] of [["LIVE_GMV_MAX", "LIVE"], ["PRODUCT_GMV_MAX", "PRODUCT"]] as const) {
+      // LIVE and PRODUCT lists in parallel (each up to 2 pages in order); the order of `list` doesn't matter.
+      await Promise.all(([["LIVE_GMV_MAX", "LIVE"], ["PRODUCT_GMV_MAX", "PRODUCT"]] as const).map(async ([ptype, type]) => {
         for (let page = 1; page <= 2; page++) {
           const d = await ttFetch("/gmv_max/campaign/get/", {
             token, bigIntSafe: true,
@@ -157,7 +167,7 @@ async function tiktokCampaigns(bid: number, token: string, adv: string): Promise
             });
           if (Number(d.page_info?.total_page ?? 1) <= page) break;
         }
-      }
+      }));
     });
   } catch (e) {
     if (e instanceof TikTokError) return null;
@@ -350,8 +360,12 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
   // Fresh status / names from TikTok when the token may read GMV Max campaigns.
   const token = !demo && conn?.access_token_enc && scope.ok ? decryptToken(conn.access_token_enc) : null;
   if (token) {
+    // Read every account's list first (in parallel), then merge in link order as before.
+    const lists = new Map<string, TtCampaign[] | null>();
+    const advs = [...new Set(links.map((l) => l.advertiser_id))]; // an account linked to two shops is read once
+    await eachLimit(advs, ACCOUNT_PAR, async (adv) => { lists.set(adv, await tiktokCampaigns(bid, token, adv)); });
     for (const l of links) {
-      const list = await tiktokCampaigns(bid, token, l.advertiser_id);
+      const list = lists.get(l.advertiser_id) ?? null;
       if (!list) continue;
       for (const t of list) {
         if (t.operation_status === "DELETE") { byCamp.delete(t.campaign_id); continue; }

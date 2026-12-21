@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { backfillGate } from "@/lib/backfill";
 
 /**
  * First-sync progress per brand — how much of the 90-day history each source has pulled,
@@ -25,8 +26,10 @@ export type Progress = {
   eta: string | null;
   /** What the next run pulls, e.g. "kooreydhab1 · 2026-10-21". */
   step: string | null;
-  /** Why it is held up (rate limit / error) — already user-safe text from the sync log. */
-  stall: "rate" | "error" | "slow" | null;
+  /** Why it is held up (rate limit / error) — already user-safe text from the sync log; or the back-fill queue
+   *  (lib/backfill): queued = waiting its turn (queue_pos), wa = paused around a WhatsApp slot, cap = daily-cap guard. */
+  stall: "rate" | "error" | "slow" | "queued" | "wa" | "cap" | null;
+  queue_pos?: number | null;
   stall_text: string | null;
   accounts?: { name: string; done: number; need: number; pct: number; cursor: string | null; finished: boolean; slow: boolean }[];
   /** Internal: minutes left at the nominal cron pace (stripped from the API answer). */
@@ -191,6 +194,15 @@ export async function syncProgress(bid: number): Promise<{ running: boolean; sou
       else if (err) { p.status = "stalled"; p.stall = "error"; }
       else if (measured && perMin === 0 && s[s.length - 1].ms - s[0].ms >= 30 * 60_000) { p.status = "stalled"; p.stall = "slow"; }
     }
+  }
+  // Back-fill queue (read only): waiting its turn, or paused for a WhatsApp slot / the daily cap.
+  for (const p of running) {
+    if (p.source === "creatives") continue;
+    const g = await backfillGate(p.source, bid).catch(() => null);
+    if (!g || g.run || !g.hold) continue;
+    p.stall = g.hold === "queued" ? "queued" : g.hold === "wa" ? "wa" : "cap";
+    p.queue_pos = g.pos;
+    if (g.hold !== "wa") { p.status = "stalled"; p.eta = null; }
   }
   for (const p of list) delete p.nominal_min;
   return { running: list.some((p) => p.status !== "done"), sources: list };

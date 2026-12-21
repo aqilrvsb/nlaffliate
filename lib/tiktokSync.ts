@@ -8,6 +8,7 @@ import { durationToSeconds } from "@/lib/format";
 import { withTtContext, type TtLane } from "@/lib/ttLimit";
 import { getSetting, setSetting } from "@/lib/settings";
 import { recordSync } from "@/lib/syncHealth";
+import { backfillGate } from "@/lib/backfill";
 import {
   TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
   listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, windows, ymd,
@@ -1042,7 +1043,7 @@ type SyncState = {
   history_cursor: string | null; history_from: string | null; deep_due: boolean; week_due: boolean;
   /** Real connection with no ad account found yet: re-list them (hourly). */
   accounts_due: boolean;
-  /** The 90-day backfill may run now: 00:00–07:00 MYT, or a connection / re-pull of the last 24 h. */
+  /** The 90-day backfill may pull now: its turn in the queue, no WhatsApp slot, under the daily-cap guard (lib/backfill). */
   history_now: boolean;
 };
 
@@ -1316,7 +1317,9 @@ async function syncReal(
   }
   // 2) History: walk back 90 days per linked ad account (each keeps its own cursor), before the
   //    posts snapshot so a busy run still moves it forward.
-  if (st.history_status !== "done" && st.history_now && left(c) > 12000) await pullHistory(c, links, st, today, set);
+  //    It queues in the history tier (behind LIVE and every brand's regular sync), not this run's sync tier.
+  if (st.history_status !== "done" && st.history_now && left(c) > 12000)
+    await withTtContext(bid, "history", Math.max(0, c.deadline - Date.now()), () => pullHistory(c, links, st, today, set));
 
   // 3) Once a day: re-pull day-7..day-1 so late attribution / net cost settle (ending at day-1,
   //    not day-2, so a LIVE that crossed midnight into yesterday is inside one window whole).
@@ -1552,12 +1555,13 @@ export async function syncBrand(
                 AND (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 OR last_week_sync_at < now() - interval '30 hours')))
             AND NOT EXISTS (SELECT 1 FROM sync_health h WHERE h.brand_user_id = tiktok_ads_connections.brand_user_id AND h.source = 'gmvmax' AND h.job = 'week'
               AND h.consec_fails > 0 AND h.last_run_at > now() - CASE WHEN h.consec_fails >= 3 THEN interval '3 hours' ELSE interval '30 minutes' END) AS week_due,
-          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due,
-          (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7
-            OR connected_at > now() - interval '24 hours' OR history_requested_at > now() - interval '24 hours') AS history_now`
+          (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due`
     )
     .get<SyncState>(brandUserId);
   if (!st) return { ok: true, rooms: 0, skipped: true };
+  // Admission control: at most N back-fills at once, paused around WhatsApp slots / near the daily cap.
+  st.history_now = !st.demo && st.history_status !== "done"
+    && (await backfillGate("ads", brandUserId).catch(() => ({ run: false }))).run;
 
   let rooms = 0;
   let error: string | undefined;

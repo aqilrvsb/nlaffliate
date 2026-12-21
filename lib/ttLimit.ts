@@ -78,6 +78,8 @@ export const TT_LIMITS = {
 /** Report calls stop for the sync / history / repair lanes at this share of the report daily cap,
  *  so LIVE and brand pages keep the rest of the UTC day. */
 const REPORT_DAY_SHARE = 0.9;
+/** History / repair (back-fills, night repairs) stop earlier, at 70% (lib/backfill's guard). */
+const REPORT_DAY_SHARE_LOW = 0.7;
 const FUSE = 0.95;
 const fuse = (n: number) => Math.floor(n * FUSE);
 const flat = (n: number) => [n, n, n, n];
@@ -219,7 +221,9 @@ async function overDailyQuota(api: TtApi, tier: number, grp: string | null): Pro
     if (r) dayCalls = { at: dayCalls.at, n: Number(r.n) || 0, report: Number(r.report) || 0 };
   }
   if (dayCalls.n >= QPD_FUSE) return true;
-  return grp === "ads:report" && dayCalls.report >= (await reportLimits()).dayFuse;
+  if (grp !== "ads:report") return false;
+  const lim = await reportLimits();
+  return dayCalls.report >= (tier >= 2 ? Math.floor(lim.perDay * REPORT_DAY_SHARE_LOW) : lim.dayFuse);
 }
 /** Longest a call waits for its turn (the caller's own deadline may cut it shorter). */
 const MAX_QUEUE_WAIT: Record<number, number> = { 0: 25_000, 1: 30_000, 2: 40_000, 3: 40_000 };

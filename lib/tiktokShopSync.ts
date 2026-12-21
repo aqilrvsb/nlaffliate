@@ -1,6 +1,7 @@
 import db from "@/lib/db";
 import { withTtContext } from "@/lib/ttLimit";
 import { recordSync } from "@/lib/syncHealth";
+import { backfillGate } from "@/lib/backfill";
 import { recordSyncSample } from "@/lib/syncProgress";
 import { SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
@@ -386,8 +387,9 @@ async function syncShopReal(
     await recordSync(c.bid, "shop", "recent", { ok, error: ok ? null : "Hari-hari terkini tidak siap (masa tamat atau dihadkan TikTok)" });
   }
 
-  // 3) First connection: 90 days back, one 7-day chunk per run.
-  if (st.history_status !== "done" && left(c) > 15000) {
+  // 3) First connection: 90 days back, one 7-day chunk per run — when it is this shop's turn
+  //    (lib/backfill: at most N at once, paused around WhatsApp slots).
+  if (st.history_status !== "done" && left(c) > 15000 && (await backfillGate("shop", c.bid).catch(() => ({ run: false }))).run) {
     const target = st.history_from ?? addDays(today, -HISTORY_DAYS);
     const end = st.history_cursor ? addDays(st.history_cursor, -1) : addDays(today, -(RECENT_DAYS + 1));
     if (end < target) {

@@ -17,7 +17,9 @@ export type SyncSource = {
   status: "running" | "done" | "stalled";
   done: number; need: number; pct: number; unit: "days" | "items";
   eta: string | null; step: string | null;
-  stall: "rate" | "error" | "slow" | null; stall_text: string | null;
+  stall: "rate" | "error" | "slow" | "queued" | "wa" | "cap" | null; stall_text: string | null;
+  /** Place in the back-fill queue when stall = queued. */
+  queue_pos?: number | null;
   accounts?: Acc[];
 };
 type Resp = { running: boolean; sources: SyncSource[] };
@@ -92,6 +94,9 @@ function stallText(t: ReturnType<typeof useT>, tx: ReturnType<typeof useText>, s
   if (s.stall === "rate") return t("Tertangguh — TikTok hadkan permintaan, cuba semula 10 minit");
   if (s.stall === "slow") return t("Tertangguh — tiada kemajuan 30 minit; sistem akan cuba semula secara automatik");
   if (s.stall === "error") return `${t("Tertangguh —")} ${tx(s.stall_text)}`;
+  if (s.stall === "queued") return t("Dalam giliran (#{n}) — sejarah 90 hari bermula bila tiba giliran; data hari ini sudah ditarik", { n: s.queue_pos ?? 1 });
+  if (s.stall === "wa") return t("Dijeda sebentar semasa slot report WhatsApp — bersambung dalam beberapa minit");
+  if (s.stall === "cap") return t("Dijeda — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT");
   return null;
 }
 
@@ -189,6 +194,8 @@ export function SyncBanner({ goTab }: { goTab: (k: string) => void }) {
   const pct = need ? Math.min(99, Math.floor((done / need) * 100)) : Math.min(...run.map((s) => s.pct));
   const stalled = run.some((s) => s.status === "stalled");
   const rate = run.some((s) => s.stall === "rate");
+  const queued = run.some((s) => s.stall === "queued");
+  const cap = run.some((s) => s.stall === "cap");
   // Latest ETA among the running sources = when everything is in.
   const last = run.map((s) => s.eta).filter((x): x is string => !!x).sort().pop() ?? null;
   return (
@@ -200,6 +207,8 @@ export function SyncBanner({ goTab }: { goTab: (k: string) => void }) {
         <span className="tabular-nums">{pct}%</span>
         {" · "}
         {rate ? t("Tertangguh — TikTok hadkan permintaan, cuba semula 10 minit")
+          : queued ? t("Dalam giliran — sejarah bermula bila tiba giliran; data hari ini sudah ditarik")
+          : cap ? t("Dijeda — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT")
           : stalled ? t("Tertangguh — sistem akan cuba semula secara automatik")
           : eta(last) ?? t("data lama muncul sedikit demi sedikit")}
       </span>

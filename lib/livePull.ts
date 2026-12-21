@@ -1,13 +1,16 @@
 import db from "@/lib/db";
 import { syncBrand } from "@/lib/tiktokSync";
 import { syncShop } from "@/lib/tiktokShopSync";
+import { getSetting } from "@/lib/settings";
+import { waSlotSoon } from "@/lib/liveWaReport";
 
 /**
  * LIVE Sekarang: pull today's LIVEs from TikTok for ONE brand right now, each source behind its own
  * per-brand gate (server-side, so several open tabs or the 60 s auto-refresh never multiply calls):
- *  - Marketing API (GMV Max LIVE campaigns + rooms: spend / ROAS): at most once per 100 s; with a
- *    LIVE on air the 2-minute lane pulls it too. TikTok's ad numbers move slowly, so faster adds
- *    report calls without fresher numbers.
+ *  - Marketing API (GMV Max LIVE campaigns + rooms: spend / ROAS): at most once per 100 s while LIVE
+ *    Sekarang is open or a WhatsApp report is near, else every ~6 min (liveGaps); with a LIVE on air
+ *    the 2-minute lane pulls it too. TikTok's ad numbers move slowly, so faster adds report calls
+ *    without fresher numbers.
  *  - Shop API (Seller Center LIVE list + today's total: sales, views, orders): every 55 s while the
  *    brand has a LIVE on air, so each card's "dikemas kini" moves every minute; else every 100 s.
  *    TikTok Shop limits per app × shop (suggested start for analytics: 0.2–1 call/s per shop); one
@@ -15,6 +18,22 @@ import { syncShop } from "@/lib/tiktokShopSync";
  * Both syncs keep their own DB lock, so a pull never runs alongside the cron for the same data.
  */
 export const LIVE_PULL_COOLDOWN_S = 100;
+/**
+ * GMV Max LIVE pull cadence (report-call budget for many brands): every LIVE_PULL_COOLDOWN_S while
+ * someone has LIVE Sekarang open (viewed in the last 3 min) or a WhatsApp report of the brand is
+ * within 10 min; otherwise every idle seconds (~6 min with the 2-minute cron). Settings, so one
+ * change reverts it: live_ads_gap_viewed_s, live_ads_gap_idle_s. Seller Center stays at 60 s.
+ */
+let gapCache: { at: number; viewed: number; idle: number } | null = null;
+export async function liveGaps(): Promise<{ viewed: number; idle: number }> {
+  if (gapCache && Date.now() - gapCache.at < 60_000) return gapCache;
+  const num = async (k: string, d: number, lo: number, hi: number) => {
+    const v = Number(await getSetting(k).catch(() => null));
+    return Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : d;
+  };
+  gapCache = { at: Date.now(), viewed: await num("live_ads_gap_viewed_s", LIVE_PULL_COOLDOWN_S, 50, 600), idle: await num("live_ads_gap_idle_s", 340, 50, 1800) };
+  return gapCache;
+}
 export const SHOP_LIVE_COOLDOWN_S = 55;
 
 /** Today's LIVE numbers, to tell the viewer whether the pull changed anything. */
@@ -45,17 +64,23 @@ export type LivePull = {
 };
 
 /** force: the brand pressed Refresh — every ticked ad account, not only the ones in the live lane. */
-export async function pullLiveNow(bid: number, budgetMs = 22_000, opts: { force?: boolean } = {}): Promise<LivePull> {
+export async function pullLiveNow(bid: number, budgetMs = 22_000, opts: { force?: boolean; viewer?: boolean } = {}): Promise<LivePull> {
   // Claim each source's slot atomically: only one caller per gate gets a row back.
   await db
     .prepare("INSERT INTO brand_live_pulls (brand_user_id, pulled_at) VALUES (?, now() - interval '1 hour') ON CONFLICT (brand_user_id) DO NOTHING")
     .run(bid);
+  // LIVE Sekarang open (its 60-second refresh comes here): the brand keeps the viewer cadence for 3 min.
+  if (opts.viewer) await db.prepare("UPDATE brand_live_pulls SET viewed_at = now() WHERE brand_user_id = ?").run(bid);
+  const gaps = await liveGaps();
+  const fast = !!opts.viewer || (await waSlotSoon(bid).catch(() => true));
   const adsClaim = await db
     .prepare(
       `UPDATE brand_live_pulls SET pulled_at = now()
-        WHERE brand_user_id = ? AND pulled_at < now() - make_interval(secs => ?) RETURNING brand_user_id`
+        WHERE brand_user_id = ? AND pulled_at < now() - make_interval(secs => CASE
+              WHEN ?::boolean OR viewed_at > now() - interval '3 minutes' THEN ?::int ELSE ?::int END)
+        RETURNING brand_user_id`
     )
-    .get(bid, LIVE_PULL_COOLDOWN_S);
+    .get(bid, fast, gaps.viewed, gaps.idle);
   const shopClaim = await db
     .prepare(
       `UPDATE brand_live_pulls SET shop_pulled_at = now()

@@ -391,6 +391,28 @@ export function cleanSchedule(raw: unknown): { ok: true; windows: WaWindow[] } |
   return { ok: true, windows: w };
 }
 
+/**
+ * A report of this brand (preview or send) is due within `mins` minutes, or one was due in the last
+ * 2 minutes. lib/livePull keeps the brand's LIVE ads pull at its 2-minute cadence then, so the report
+ * reads fresh rooms (the report also pulls its own rooms just before sending).
+ */
+export async function waSlotSoon(bid: number, mins = 10): Promise<boolean> {
+  const rows = await db
+    .prepare("SELECT schedule FROM wa_live_reports WHERE brand_user_id = ? AND mode <> 'off'")
+    .all<{ schedule: unknown }>(bid);
+  const now = nowWall();
+  const near = (t: number) => t >= now - 2 * 60_000 && t - now <= mins * 60_000;
+  for (const r of rows) {
+    const c = cleanSchedule(typeof r.schedule === "string" ? JSON.parse(r.schedule) : r.schedule);
+    if (!c.ok) continue;
+    for (const { s, e } of windowsAround(now, c.windows)) {
+      for (let t = s + SLOT_MS; t < e; t += SLOT_MS) if (near(t)) return true;
+      if (near(e)) return true;
+    }
+  }
+  return false;
+}
+
 /** The windows of yesterday, today and tomorrow as wall-clock ms. */
 function windowsAround(now: number, sched: WaWindow[]) {
   const today = Math.floor(now / DAY_MS) * DAY_MS;

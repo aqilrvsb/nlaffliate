@@ -953,17 +953,18 @@ function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
   const spendCamps = c.camps.filter((x) => x.cost > 0).sort((a, b) => b.cost - a.cost);
   const campLine = (x: Room) => t("{c}: spend {s} · ROAS {r}",
     { c: x.campaign_name || x.campaign_id, s: fmtRM(x.cost), r: fmtRoas(x.cost > 0 ? x.gross_revenue / x.cost : 0) });
-  // Ad spend state: running while the spend rose in the last 10 min, stopped once it hasn't for 10 min.
+  // Ad spend state: stopped once a pull made 10+ min after the last spend change still shows the same
+  // spend (so ≥ 2 unchanged pulls even at the ~6-min cadence of an unwatched brand), else running.
   // Judged only on fresh data (synced in the last 8 min) so a stalled sync doesn't read as "stopped".
   const ad = (() => {
     if (!withAds || !r?.cost_changed_at || !r.synced_at || r.ended_at) return null;
     const now = wallMs(nowWall());
     if (now - wallMs(r.synced_at) > 8 * 60_000) return null;
-    const idle = Math.max(0, now - wallMs(r.cost_changed_at));
+    const idle = Math.max(0, wallMs(r.synced_at) - wallMs(r.cost_changed_at));
     const at = fmtTime(r.cost_changed_at.slice(11, 16));
     return idle >= AD_IDLE_MS
       ? { on: false, label: t("Iklan berhenti"), cls: "bg-red-100 text-red-800",
-          tip: t("Spend tidak berubah sejak {time} ({n} minit) — semak bajet & status kempen GMV Max akaun ini.", { time: at, n: Math.floor(idle / 60_000) }) }
+          tip: t("Spend tidak berubah sejak {time} ({n} minit) — semak bajet & status kempen GMV Max akaun ini.", { time: at, n: Math.floor(Math.max(0, now - wallMs(r.cost_changed_at)) / 60_000) }) }
       : { on: true, label: t("Iklan berjalan"), cls: "bg-emerald-100 text-emerald-800",
           tip: t("Spend masih naik — kali terakhir berubah {time}.", { time: at }) };
   })();

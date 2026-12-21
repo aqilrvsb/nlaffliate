@@ -176,6 +176,8 @@ async function startOffset(bid: number, t0: number, spreadMs: number) {
 
 /** Due full-sync jobs, oldest first: GMV Max connections and TikTok Shop connections in one queue. */
 async function dueFull(): Promise<FullJob[]> {
+  // While a LIVE is on air (setting sync_onair_min, default 15; the 2-minute LIVE lane keeps its rooms fresh).
+  const onAirMin = Math.min(30, Math.max(5, Number(await getSetting("sync_onair_min").catch(() => null)) || 15));
   const rows = await db
     .prepare(
       `SELECT * FROM (
@@ -184,8 +186,8 @@ async function dueFull(): Promise<FullJob[]> {
                 EXTRACT(EPOCH FROM now() - last_sync_at)::int AS wait_s
            FROM tiktok_ads_connections c
           WHERE (demo OR access_token_enc IS NOT NULL)
-            -- Adaptive cadence (GMV Max report quota): 10 min while a LIVE is on air (the 2-minute
-            -- pass keeps its rooms fresh), 15 min while the totals still move, else 30 min by day and
+            -- Adaptive cadence (GMV Max report quota): 15 min while a LIVE is on air (sync_onair_min; the
+            -- 2-minute pass keeps its rooms fresh), 15 min while the totals still move, else 30 min by day and
             -- 60 min at night (00:00–07:00 MYT). Demo brands (no TikTok call) keep 8 min.
             AND (last_sync_at IS NULL OR last_sync_at < now() - CASE
                   WHEN demo THEN interval '8 minutes'
@@ -196,7 +198,7 @@ async function dueFull(): Promise<FullJob[]> {
                                 WHERE s.brand_user_id = c.brand_user_id AND NOT s.demo AND s.ended_at IS NULL
                                   AND s.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
                                   AND s.started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')
-                    THEN interval '10 minutes'
+                    THEN make_interval(mins => ?::int)
                   WHEN c.last_change_at > now() - interval '30 minutes' THEN interval '15 minutes'
                   WHEN EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 THEN interval '60 minutes'
                   ELSE interval '30 minutes' END)
@@ -210,7 +212,7 @@ async function dueFull(): Promise<FullJob[]> {
         ORDER BY demo, last_sync_at NULLS FIRST, src
         LIMIT 60`
     )
-    .all<{ src: "ads" | "shop"; bid: number; locked: boolean; wait_s: number | null; demo: boolean }>();
+    .all<{ src: "ads" | "shop"; bid: number; locked: boolean; wait_s: number | null; demo: boolean }>(onAirMin);
   return rows.map((r) => ({ src: r.src, bid: Number(r.bid), locked: !!r.locked, demo: !!r.demo, wait_s: r.wait_s == null ? null : Number(r.wait_s) }));
 }
 

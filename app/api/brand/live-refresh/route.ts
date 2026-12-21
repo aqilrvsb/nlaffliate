@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   // A click on "Muat semula" ({manual: true}) reads every ticked ad account; the 60 s auto-refresh
   // only the ones in the live lane (lib/tiktokSync.ts linkActivity).
   const body = await req.json().catch(() => ({}));
-  const r = await pullLiveNow(ctx.brandUserId, undefined, { force: body?.manual === true });
+  const r = await pullLiveNow(ctx.brandUserId, undefined, { force: body?.manual === true, viewer: true });
   await flushApiCalls();
   dropBrandCache(ctx.brandUserId);
   return NextResponse.json({ ok: true, ...r });

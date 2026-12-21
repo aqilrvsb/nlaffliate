@@ -9,7 +9,7 @@ import db from "@/lib/db";
  *
  * Alerts (sync_alerts, one open per brand × source × job × kind, kept 30 days):
  *  - fails: 3 failed runs in a row;
- *  - stale: no successful full sync for 30 min, or no successful LIVE pull for 10 min while the
+ *  - stale: no successful full sync for 30 min, or no successful LIVE pull for 15 min while the
  *    brand has a LIVE on air;
  *  - token: the connection needs a reconnect (revoked / expired / refused token).
  * A successful run closes that job's fails + stale alerts (and the source's token alert).
@@ -21,7 +21,8 @@ export type FailKind = "token" | "scope" | "rate" | "other";
 
 export const FAILS_TO_ALERT = 3;
 export const STALE_FULL_MIN = 30;
-export const STALE_LIVE_MIN = 10;
+/** 15 (was 10): an unwatched brand's LIVE ads pull runs every ~6 min (lib/livePull liveGaps). */
+export const STALE_LIVE_MIN = 15;
 
 const TOKEN_CODES = new Set([40102, 40104, 40105, 105001, 105002, 105005]);
 const SCOPE_CODES = new Set([40001, 40002, 105003, 105004]);

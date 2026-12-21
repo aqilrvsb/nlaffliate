@@ -185,7 +185,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
       return;
     }
     let saved: { adv?: string } = {};
-    try { saved = JSON.parse(localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {}; } catch { /* private mode */ }
+    try { saved = JSON.parse(localStorage.getItem(`nl.iklan.ttam.${data.bid}`) || localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {}; } catch { /* private mode */ }
     const a = data.accounts.find((x) => x.id === saved.adv) ?? (data.accounts.length === 1 ? data.accounts[0] : undefined);
     if (a) setSrc(a.id);
   }, [data]);
@@ -652,7 +652,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
           <span>{t("Akaun sasaran mesti ada Pixel yang disediakan terlebih dahulu. Instant Page dan borang segera dipadankan ikut nama — jika tiada, pilih halaman akaun sasaran dalam pratonton.")}</span>
         </p>
       )}
-      {camps.data?.gate && <ModeBanner mode={camps.data.gate.mode} demo={camps.data.gate.demo} />}
+      {camps.data?.gate && <ModeBanner mode={camps.data.gate.mode} demo={camps.data.gate.demo} gate={camps.data.gate} />}
       {issues.length > 0 && (
         <div className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">
           <p className="font-semibold">{t("Sesetengah medan perlu dibetulkan.")}</p>
@@ -674,8 +674,8 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
             <select className="input" value={src} onChange={(e) => {
               setSrc(e.target.value);
               try {
-                const prev = JSON.parse(localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {};
-                localStorage.setItem(`nl.iklan.scope.${data.bid}`, JSON.stringify({ ...prev, adv: e.target.value }));
+                const prev = JSON.parse(localStorage.getItem(`nl.iklan.ttam.${data.bid}`) || "{}") || {};
+                localStorage.setItem(`nl.iklan.ttam.${data.bid}`, JSON.stringify({ ...prev, adv: e.target.value }));
               } catch { /* private mode */ }
             }}>
               {!src && <option value="">{t("Pilih akaun iklan")}</option>}

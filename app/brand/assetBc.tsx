@@ -62,7 +62,7 @@ function BcShell({ goTab, children }: { goTab: (k: string) => void; children: (m
   const admin = bc?.role === "ADMIN";
   return (
     <div className="space-y-4">
-      <ModeBanner mode={meta.gate.mode} demo={meta.demo} />
+      <ModeBanner mode={meta.gate.mode} demo={meta.demo} gate={meta.gate} />
       {!meta.bcs.length ? (
         <div className="glass flex flex-col items-center gap-2 rounded-2xl px-4 py-10 text-center">
           <Building2 className="h-8 w-8 text-muted-fg" aria-hidden="true" />

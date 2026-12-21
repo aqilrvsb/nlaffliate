@@ -99,13 +99,36 @@ export function TypeChip({ type }: { type: "LIVE" | "PRODUCT" }) {
 
 /* ── Banners ────────────────────────────────────────────────────── */
 
+type BannerGate = { allowed: boolean; reason?: string | null; reasonKey?: string | null; blockers?: { key: string; reason: string }[] };
+const SAMBUNGAN_KEYS = ["no_conn", "no_account", "scope", "toggle"];
+
 /**
  * One compact line. On a page (default) a demo brand shows nothing here: the shell's single
  * "DEMO · Mod ujian" line already says it. `inline` (a confirm step / dialog) always shows it.
+ * `gate`: a live brand whose page is locked for a brand-side reason (reconnect, switch, kill…) does
+ * not get "Mod sebenar" above disabled buttons — `quiet` pages (they show GateCard) show nothing,
+ * the others a short lock line with the reason. "not_open" (one action untested) keeps the banner.
  */
-export function ModeBanner({ mode, demo, inline }: { mode: string; demo: boolean; inline?: boolean }) {
+export function ModeBanner({ mode, demo, inline, gate, quiet }: { mode: string; demo: boolean; inline?: boolean; gate?: BannerGate | null; quiet?: boolean }) {
   const t = useT();
+  const gateText = useGateText();
+  const marketer = useAdsRole() === "marketer";
   if (demo && !inline) return null;
+  const block = !inline && mode === "live" && !demo && gate && !gate.allowed
+    ? (gate.blockers ?? []).find((b) => b.key !== "not_open")
+      ?? (gate.reasonKey && gate.reasonKey !== "not_open" ? { key: gate.reasonKey, reason: gate.reason ?? "" } : null)
+    : null;
+  if (block && quiet) return null;
+  if (block)
+    return (
+      <div className="flex flex-wrap items-start gap-2 rounded-xl bg-slate-100 px-3 py-2 text-xs text-slate-800">
+        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <p className="min-w-0 flex-1"><b>{t("Kawalan iklan dikunci")}</b> — {gateText(block.key, block.reason)}</p>
+        {!marketer && SAMBUNGAN_KEYS.includes(block.key) && (
+          <a href="/brand?tab=sambungan" className="btn !min-h-0 !px-3 !py-1 text-xs">{t("Buka Sambungan")}</a>
+        )}
+      </div>
+    );
   if (mode === "live" && !demo)
     return (
       <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-900">
@@ -1787,7 +1810,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <MarginCtx.Provider value={margin}>
     <div className="space-y-4">
-      <ModeBanner mode={data.mode} demo={data.demo} />
+      <ModeBanner mode={data.mode} demo={data.demo} gate={data.gate} quiet />
       {role === "marketer" && (
         <p className="text-xs text-muted-fg">{prefs.beginner ? t("Mod pemula: hidup (tetapan brand)") : t("Mod pemula: mati (tetapan brand)")}</p>
       )}

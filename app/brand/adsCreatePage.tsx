@@ -893,7 +893,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     if (!data) return;
     if (data.auths.length === 1) setAuth(data.auths[0].id);
     let saved: { adv?: string } = {};
-    try { saved = JSON.parse(localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {}; } catch { /* private mode */ }
+    try { saved = JSON.parse(localStorage.getItem(`nl.iklan.ttam.${data.bid}`) || localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {}; } catch { /* private mode */ }
     const a = data.accounts.find((x) => x.id === saved.adv) ?? (data.accounts.length === 1 ? data.accounts[0] : undefined);
     if (a) setAdv(a.id);
   }, [data]);
@@ -1313,7 +1313,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
         </button>
       </div>
       {stepper}
-      {ctx?.gate && <ModeBanner mode={ctx.gate.mode} demo={ctx.gate.demo} />}
+      {ctx?.gate && <ModeBanner mode={ctx.gate.mode} demo={ctx.gate.demo} gate={ctx.gate} />}
       {useTpl && data && !adv && (
         <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900" role="status">
           <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1392,7 +1392,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 )}
                 <select className="input" value={adv} onChange={(e) => {
                   setAdv(e.target.value); setFresh(0); setPv(null);
-                  try { localStorage.setItem(`nl.iklan.scope.${data.bid}`, JSON.stringify({ adv: e.target.value })); } catch { /* private mode */ }
+                  try { localStorage.setItem(`nl.iklan.ttam.${data.bid}`, JSON.stringify({ adv: e.target.value })); } catch { /* private mode */ }
                 }}>
                   {!adv && <option value="">{t("Pilih akaun iklan")}</option>}
                   {accounts.map((a) => <option key={a.id} value={a.id}>{acctLabel(a)}</option>)}

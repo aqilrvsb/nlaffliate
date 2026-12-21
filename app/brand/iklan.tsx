@@ -215,14 +215,17 @@ type ScopeResp = {
 };
 export type IklanScope = { adv: string; store: string | null; from: string; to: string; account: ScopeAccount };
 
-const scopeKey = (bid: number) => `nl.iklan.scope.${bid}`;
+/** GMV Max pages: nl.iklan.scope.<bid>; TTAM pages (stores "none"): nl.iklan.ttam.<bid>. */
+const scopeKey = (bid: number, ttam = false) => (ttam ? `nl.iklan.ttam.${bid}` : `nl.iklan.scope.${bid}`);
 export const acctLabel = (a: { id: string; name: string | null }) => (a.name ? `${a.name} (${a.id})` : a.id);
 
 /**
  * The scope bar at the top of every IKLAN page. Data loads only after Search (as in AdRate).
  * stores: "linked" = every shop linked to the account (campaign pages); "eligible" = only shops where
  * a new GMV Max campaign can be created (create pages); "none" = no store select (Ads pages).
- * The last account + store is remembered per brand (localStorage nl.iklan.scope.<brandUserId>).
+ * The last account + store is remembered per brand and section (GMV Max: nl.iklan.scope.<bid>,
+ * TTAM: nl.iklan.ttam.<bid>). On an auto GMV page a remembered account with no GMV Max spend in
+ * 7 days gives way to the busiest one (a choice saved elsewhere must not open on an idle account).
  * auto: pre-select and search once on open (no click) — the saved choice, else the account (and its
  * store) with the most GMV Max spend in the last 7 days, else the first one with a shop. Only for pages
  * whose search reads our own synced rows (no live TikTok call). onMissing tells the page what is missing
@@ -248,11 +251,14 @@ export function ScopeBar({ stores = "linked", dates = true, busy = false, auto =
     const authId = data.auths.length === 1 || (auto && data.auths.length) ? data.auths[0].id : "";
     if (authId) setAuth(authId);
     let saved: { adv?: string; store?: string } = {};
-    try { saved = JSON.parse(localStorage.getItem(scopeKey(data.bid)) || "{}") || {}; } catch { /* private mode */ }
+    const ttam = stores === "none";
+    try { saved = JSON.parse(localStorage.getItem(scopeKey(data.bid, ttam)) || (ttam ? localStorage.getItem(scopeKey(data.bid)) : null) || "{}") || {}; } catch { /* private mode */ }
     const usable = (a: ScopeAccount) => a.stores.filter((s) => stores !== "eligible" || s.eligible);
     const ranked = [...data.accounts].sort((a, b) =>
-      (stores === "none" ? 0 : Number(usable(b).length > 0) - Number(usable(a).length > 0)) || (b.spend7 ?? 0) - (a.spend7 ?? 0));
-    const acct = data.accounts.find((a) => a.id === saved.adv)
+      (ttam ? 0 : Number(usable(b).length > 0) - Number(usable(a).length > 0)) || (b.spend7 ?? 0) - (a.spend7 ?? 0));
+    const savedAcct = data.accounts.find((a) => a.id === saved.adv);
+    const idleSaved = !ttam && auto && !!savedAcct && !(savedAcct.spend7 ?? 0) && (ranked[0]?.spend7 ?? 0) > 0;
+    const acct = (idleSaved ? undefined : savedAcct)
       ?? (data.accounts.length === 1 ? data.accounts[0] : auto ? ranked[0] : undefined);
     let st: ScopeStore | undefined;
     if (acct) {
@@ -280,7 +286,7 @@ export function ScopeBar({ stores = "linked", dates = true, busy = false, auto =
 
   function search() {
     if (!ready || !account || !data) return;
-    try { localStorage.setItem(scopeKey(data.bid), JSON.stringify({ adv, store: store || undefined })); } catch { /* private mode */ }
+    try { localStorage.setItem(scopeKey(data.bid, stores === "none"), JSON.stringify({ adv, store: store || undefined })); } catch { /* private mode */ }
     onSearch({ adv, store: stores === "none" ? null : store, from, to, account });
   }
 

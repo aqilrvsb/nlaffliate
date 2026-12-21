@@ -43,7 +43,7 @@ export function AssetSparkTab({ goTab }: { goTab: (k: string) => void }) {
   if (!d) return null;
   return (
     <div className="space-y-4">
-      <ModeBanner mode={d.gate.mode} demo={d.demo} />
+      <ModeBanner mode={d.gate.mode} demo={d.demo} gate={d.gate} />
       <div role="tablist" className="flex gap-1 border-b border-line">
         {([["apply", "Guna Kod Kebenaran"], ["posts", "Siaran Dibenarkan"]] as const).map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}

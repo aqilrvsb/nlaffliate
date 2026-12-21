@@ -208,7 +208,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <MarginCtx.Provider value={margin}>
       <div className="space-y-4">
-        <ModeBanner mode={data.mode} demo={data.demo} />
+        <ModeBanner mode={data.mode} demo={data.demo} gate={data.accounts.length ? data.gate : withoutNoAccount(data.gate)} quiet />
 
         <div role="tablist" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
           {(["PRODUCT", "LIVE"] as const).map((k) => (

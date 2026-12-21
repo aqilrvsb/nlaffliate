@@ -29,6 +29,8 @@ export const EN_SERVER: Record<string, string> = {
   "Kempen atau ad group induknya masih dihentikan sementara — ia tidak berbelanja sehingga induknya diaktifkan.": "Its campaign or ad group is still paused — it won't spend until that is switched on.",
   "{a} hari ini · {b} mulai esok": "{a} today · {b} from tomorrow",
   "Cipta {t} belum diuji secara langsung dengan TikTok.": "Creating {t} has not been tested live with TikTok yet.",
+  "Akan dibuka selepas ujian — cipta kempen Produk belum diuji secara langsung dengan TikTok.": "Opens after testing — creating Product campaigns has not been tested live with TikTok yet.",
+  "Akan dibuka selepas ujian — Batch Cipta mencipta kempen Produk, yang belum diuji secara langsung dengan TikTok. Anda boleh susun dan semak pelan, tetapi belum boleh hantar.": "Opens after testing — Batch Create makes Product campaigns, which have not been tested live with TikTok yet. You can build and review plans, but you can't send them yet.",
   "Smart+ akan dibuka selepas ujian — pilih Manual untuk cipta iklan sekarang.": "Smart+ opens after testing — choose Manual to create ads now.",
   "Kempen yang dipadam tidak boleh dipulihkan atau diubah lagi.": "A deleted campaign cannot be restored or changed again.",
   "Nama kempen tidak boleh kosong.": "The campaign name cannot be empty.",

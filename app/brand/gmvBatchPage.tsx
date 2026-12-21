@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, FlaskConical, Layers, ListChecks, Loader2, Package, Plug, Plus, Radio,
+  AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, FlaskConical, Layers, ListChecks, Loader2, Lock, Package, Plug, Plus, Radio,
   Search, ShoppingBag, Trash2, X, XCircle, Zap,
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
@@ -32,7 +32,7 @@ import { ShopProductsMore, useShopProducts } from "./useShopProducts";
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
 type Gate = { allowed: boolean; reason: string | null; reasonKey?: string | null; mode: string; demo: boolean };
 type Info = { source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string; gate: Gate };
-type StoresPayload = Info & { stores: StoreOpt[] };
+type StoresPayload = Info & { stores: StoreOpt[]; gates?: { PRODUCT?: Gate & { notOpen?: boolean } } };
 type StorePayload = Info & {
   store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; products_total_page?: number; products_total?: number | null;
   usage?: Usage; recommend?: Recommend;
@@ -410,6 +410,13 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
             ) : stores?.source === "none" ? (
               <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-800">{stores.note}</p>
             ) : (
+              <>
+              {stores?.gates?.PRODUCT?.notOpen && (
+                <p className="mb-3 flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-800">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {t("Akan dibuka selepas ujian — Batch Cipta mencipta kempen Produk, yang belum diuji secara langsung dengan TikTok. Anda boleh susun dan semak pelan, tetapi belum boleh hantar.")}
+                </p>
+              )}
               <label className="block">
                 <span className="label">{t("Pilih Kedai")}</span>
                 <select className={`${sel2} pv`} value={storeId}
@@ -428,6 +435,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
                   </span>
                 )}
               </label>
+              </>
             )}
           </div>
         )}

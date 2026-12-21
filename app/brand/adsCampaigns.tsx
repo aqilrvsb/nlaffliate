@@ -44,7 +44,8 @@ const MAX_ACC = 10;
 /** Salin Pantas copies up to 20 campaigns of one account at once (COPY_LIMITS.campaigns in lib/adsCopy.ts). */
 const COPY_MAX = 20;
 const keyOf = (c: { advertiser_id: string; campaign_id: string }) => `${c.advertiser_id}:${c.campaign_id}`;
-const scopeKey = (bid: number) => `nl.iklan.scope.${bid}`;
+/** TTAM pages remember their own accounts (GMV Max pages use nl.iklan.scope.<bid>). */
+const scopeKey = (bid: number) => `nl.iklan.ttam.${bid}`;
 const isDemoAdv = (adv: string) => adv.startsWith("DEMO-");
 /** Opens the campaign in TikTok Ads Manager (the account's campaign list, filtered to this ID). */
 const campaignUrl = (adv: string, cid: string) =>
@@ -264,7 +265,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
     if (!d) return;
     if (d.auths.length === 1) setAuth(d.auths[0].id);
     let saved: { ads?: string[]; adv?: string } = {};
-    try { saved = JSON.parse(localStorage.getItem(scopeKey(d.bid)) || "{}") || {}; } catch { /* private mode */ }
+    try { saved = JSON.parse(localStorage.getItem(scopeKey(d.bid)) || localStorage.getItem(`nl.iklan.scope.${d.bid}`) || "{}") || {}; } catch { /* private mode */ }
     const ids = new Set(d.accounts.map((a) => a.id));
     const pick = (saved.ads ?? (saved.adv ? [saved.adv] : [])).filter((x) => ids.has(x)).slice(0, MAX_ACC);
     const first = pick.length ? pick : d.accounts.length === 1 ? [d.accounts[0].id] : [];
@@ -360,7 +361,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
 
   return (
     <div className="space-y-4">
-      {(data || sc.data?.mode) && <ModeBanner mode={data?.mode ?? sc.data?.mode ?? "dry_run"} demo={data?.demo ?? !!sc.data?.auths[0]?.demo} />}
+      {(data || sc.data?.mode) && <ModeBanner mode={data?.mode ?? sc.data?.mode ?? "dry_run"} demo={data?.demo ?? !!sc.data?.auths[0]?.demo} gate={data?.gate} quiet />}
 
       {/* Authorization → Ad Account (multi) → Refresh / Search */}
       {!scope.auths.length ? (

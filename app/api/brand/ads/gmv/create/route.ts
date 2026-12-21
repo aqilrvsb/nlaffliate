@@ -8,6 +8,15 @@ import {
   createContext, createdToday, listIdentities, listPosts, listProducts, listStores, newRequestId, planCreate, productPage, recommendNew, shopUsage,
 } from "@/lib/adsCreate";
 import { createCreateJob, runJob } from "@/lib/adsBatch";
+
+/** Per promotion type: is creating one open for this brand (live brands send only proven actions)? */
+async function typeGates(bid: number) {
+  const [LIVE, PRODUCT] = await Promise.all([
+    writeGate(bid, "gmv_max", "gmv_max:campaign:create_live"),
+    writeGate(bid, "gmv_max", "gmv_max:campaign:create_product"),
+  ]);
+  return { LIVE, PRODUCT };
+}
 import { createProposal, decideAccess } from "@/lib/adsAccess";
 
 export const runtime = "nodejs";
@@ -53,11 +62,11 @@ export async function GET(req: Request) {
     return NextResponse.json({
       source: "none", reason: "no_shop", advertiser_name: own.advertiser_name ?? adv, currency: own.currency, stores: [],
       note: t("Tiada kedai TikTok Shop dipadankan dengan akaun iklan ini — akaun GMV Max dipadankan ikut kedai. Sambung TikTok Shop di tab Sambungan."),
-      gate: await writeGate(bid, "gmv_max"),
+      gate: await writeGate(bid, "gmv_max"), gates: await typeGates(bid),
     });
   }
   const { ctx: c, conn, link } = got;
-  const info = { ...c, note: c.note ? t(c.note) : null, gate: await writeGate(bid, "gmv_max") };
+  const info = { ...c, note: c.note ? t(c.note) : null, gate: await writeGate(bid, "gmv_max"), gates: await typeGates(bid) };
   if (c.source === "none") return NextResponse.json({ ...info, stores: [] });
   try {
     const stores = await listStores(bid, adv, conn, link);

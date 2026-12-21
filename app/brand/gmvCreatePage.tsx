@@ -25,7 +25,7 @@ import { ShopProductsMore, useShopProducts } from "./useShopProducts";
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
 type Gate = { allowed: boolean; reason: string; reasonKey?: string | null; mode: string; demo: boolean };
 type Info = { source: "tiktok" | "demo" | "none"; note: string | null; currency: string; tz: string; advertiser_name: string; gate: Gate };
-type StoresPayload = Info & { stores: StoreOpt[]; request_id?: string; today?: { n: number; tests: number } };
+type StoresPayload = Info & { stores: StoreOpt[]; request_id?: string; today?: { n: number; tests: number }; gates?: { LIVE?: Gate & { notOpen?: boolean }; PRODUCT?: Gate & { notOpen?: boolean } } };
 type StorePayload = Info & {
   store: StoreOpt; identities: IdentityOpt[]; products?: ProductOpt[]; products_total_page?: number; products_total?: number | null;
   usage?: Usage; recommend?: Recommend;
@@ -182,6 +182,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
       .then((d) => {
         if (gone) return;
         setStores(d);
+        if (d.gates?.PRODUCT?.notOpen && !d.gates?.LIVE?.notOpen) setType("LIVE");
         const ok = d.stores.filter((s) => s.usable);
         if (ok.length === 1) setStoreId(ok[0].store_id);
       })
@@ -189,6 +190,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
       .finally(() => { if (!gone) setStoresBusy(false); });
     return () => { gone = true; };
   }, [adv, auth, t, tx]);
+  const productLocked = !!stores?.gates?.PRODUCT?.notOpen;
 
   // Identities, products and shop usage for the type.
   useEffect(() => {
@@ -518,7 +520,9 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                 <legend className="label">{t("Jenis promosi")}</legend>
                 <Choice name="ptype" value={type} onChange={(k) => { if (k === type) return; setSp(null); setSpBusy(true); setType(k); setBudgetSet(false); setRoasSet(false); }}
                   options={[
-                    { key: "PRODUCT", label: t("Produk"), hint: t("TikTok pilih video dan produk terbaik untuk dijual."), icon: <Package className="h-4 w-4 text-primary" aria-hidden="true" /> },
+                    productLocked
+                      ? { key: "PRODUCT", label: t("Produk"), disabled: true, hint: t("Akan dibuka selepas ujian — cipta kempen Produk belum diuji secara langsung dengan TikTok."), icon: <Lock className="h-4 w-4 text-muted-fg" aria-hidden="true" /> }
+                      : { key: "PRODUCT", label: t("Produk"), hint: t("TikTok pilih video dan produk terbaik untuk dijual."), icon: <Package className="h-4 w-4 text-primary" aria-hidden="true" /> },
                     { key: "LIVE", label: "LIVE", hint: t("Tolak penonton ke LIVE satu akaun TikTok."), icon: <Radio className="h-4 w-4 text-primary" aria-hidden="true" /> },
                   ]} />
               </fieldset>

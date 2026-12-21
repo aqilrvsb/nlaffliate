@@ -221,7 +221,7 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
           </p>
         </div>
       )}
-      <ModeBanner mode={d.gate.mode} demo={d.demo} />
+      <ModeBanner mode={d.gate.mode} demo={d.demo} gate={d.gate} />
 
       <div className="glass flex flex-wrap items-center gap-3 rounded-2xl border-2 border-dashed border-transparent p-3">
         <input ref={file} type="file" accept={ACCEPT} multiple className="hidden" onChange={(e) => void onFiles(e.target.files)} />

@@ -104,7 +104,7 @@ export default function DataCheckTab() {
         <div className="min-w-0">
           <h2 className="section-title">Semakan spend GMV Max</h2>
           <p className="text-sm text-muted-fg">
-            Setiap pagi (selepas 08:30) spend yang kami simpan dibandingkan dengan kos kempen TikTok sendiri, bagi semalam
+            Setiap pagi (selepas 07:00) spend yang kami simpan dibandingkan dengan kos kempen TikTok sendiri, bagi semalam
             dan 7 hari sebelumnya. Merah = beza lebih 2% <b>dan</b> lebih RM20. Brand tidak nampak halaman ini.
           </p>
         </div>

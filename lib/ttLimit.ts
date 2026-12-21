@@ -132,14 +132,15 @@ export async function resetFuse(grp: string) {
 }
 
 /* QPD guard: today's Marketing API calls (UTC day), read at most once a minute per instance. At
- * 95% of the daily quota only live / brand-page calls go on. */
+ * 95% of the daily quota only live / brand-page calls go on. One row per UTC day × API
+ * (tiktok_api_calls_day, kept by flushApiCalls) instead of summing ~7k minute rows each time. */
 let dayCalls = { at: 0, n: 0 };
 async function overDailyQuota(api: TtApi, tier: number): Promise<boolean> {
   if (api !== "ads" || tier === 0) return false;
   if (Date.now() - dayCalls.at > 60_000) {
     dayCalls.at = Date.now();
     const r = await db
-      .prepare("SELECT COALESCE(SUM(n), 0)::int AS n FROM tiktok_api_calls WHERE api = 'ads' AND minute >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'")
+      .prepare("SELECT COALESCE(SUM(n), 0)::int AS n FROM tiktok_api_calls_day WHERE day = (now() AT TIME ZONE 'UTC')::date AND api = 'ads'")
       .get<{ n: number }>()
       .catch(() => null);
     if (r) dayCalls.n = Number(r.n) || 0;
@@ -267,16 +268,25 @@ export async function flushApiCalls(): Promise<void> {
     try {
       await db
         .prepare(
-          `INSERT INTO tiktok_api_calls (minute, api, endpoint, brand_user_id, lane, n, limited)
-           SELECT (x->>'m')::timestamptz, x->>'a', x->>'e', (x->>'b')::int, x->>'ln', (x->>'n')::int, (x->>'l')::int
-           FROM jsonb_array_elements(?::text::jsonb) x
-           ON CONFLICT (minute, api, endpoint, brand_user_id, lane) DO UPDATE
-             SET n = tiktok_api_calls.n + EXCLUDED.n, limited = tiktok_api_calls.limited + EXCLUDED.limited`
+          `WITH x AS (
+             SELECT (x->>'m')::timestamptz AS m, x->>'a' AS a, x->>'e' AS e, (x->>'b')::int AS b, x->>'ln' AS ln,
+                    (x->>'n')::int AS n, (x->>'l')::int AS l
+               FROM jsonb_array_elements(?::text::jsonb) x),
+           mins AS (
+             INSERT INTO tiktok_api_calls (minute, api, endpoint, brand_user_id, lane, n, limited)
+             SELECT m, a, e, b, ln, n, l FROM x
+             ON CONFLICT (minute, api, endpoint, brand_user_id, lane) DO UPDATE
+               SET n = tiktok_api_calls.n + EXCLUDED.n, limited = tiktok_api_calls.limited + EXCLUDED.limited)
+           INSERT INTO tiktok_api_calls_day (day, api, n, limited)
+           SELECT (m AT TIME ZONE 'UTC')::date, a, SUM(n), SUM(l) FROM x GROUP BY 1, 2
+           ON CONFLICT (day, api) DO UPDATE
+             SET n = tiktok_api_calls_day.n + EXCLUDED.n, limited = tiktok_api_calls_day.limited + EXCLUDED.limited`
         )
         .run(JSON.stringify(rows));
       if (Date.now() - lastPrune > 3_600_000) {
         lastPrune = Date.now();
         await db.prepare(`DELETE FROM tiktok_api_calls WHERE minute < now() - make_interval(days => ?)`).run(KEEP_DAYS);
+        await db.prepare(`DELETE FROM tiktok_api_calls_day WHERE day < (now() AT TIME ZONE 'UTC')::date - 90`).run();
       }
     } catch {
       // Put the counts back (merged with anything counted meanwhile); cap so a dead DB can't grow it forever.

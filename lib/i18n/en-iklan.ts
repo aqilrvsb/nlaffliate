@@ -149,7 +149,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Bajet heating + peratus": "Heating budget + percentage",
   "Bajet heating − jumlah tetap": "Heating budget − fixed amount",
   "Bajet heating − peratus": "Heating budget − percentage",
-  "Hantar notifikasi kumpulan": "Send group notification",
+  "Hantar notifikasi": "Send notification",
   "Salin & bina semula kempen": "Copy & rebuild campaign",
   // P1.2 — date range button, info tips, Tasks & Logs actions
   "Julat tarikh": "Date range",
@@ -1811,7 +1811,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Tidak dapat dibaca": "Can't be read",
   "Cukup": "OK",
   "Amaran baki rendah": "Low-balance alerts",
-  "Hidupkan untuk akaun yang anda mahu pantau. Kami semak baki lebih kurang setiap jam; bila baki jatuh bawah had, satu notifikasi dihantar ke loceng (dan webhook jika ditetapkan). Tetapan ini disimpan dalam sistem kami sahaja — tiada apa dihantar ke TikTok.": "Turn it on for the accounts you want to watch. We check the balance about once an hour; when it drops below your floor, one notification goes to the bell (and the webhook, if set). These settings stay in our system — nothing is sent to TikTok.",
+  "Hidupkan untuk akaun yang anda mahu pantau. Kami semak baki lebih kurang setiap jam; bila baki jatuh bawah had, satu notifikasi dihantar ke loceng. Tetapan ini disimpan dalam sistem kami sahaja — tiada apa dihantar ke TikTok.": "Turn it on for the accounts you want to watch. We check the balance about once an hour; when it drops below your floor, one notification goes to the bell. These settings stay in our system — nothing is sent to TikTok.",
   "Semakan terakhir {at} (MYT)": "Last checked {at} (MYT)",
   "Semak sekarang": "Check now",
   "Akaun demo — baki ialah contoh, bukan dari TikTok.": "Demo account — balances are samples, not from TikTok.",

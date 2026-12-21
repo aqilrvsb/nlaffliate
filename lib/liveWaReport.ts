@@ -556,6 +556,14 @@ async function runOne(deadline: number, cfg: WaReportCfg): Promise<RunResult> {
     const redo = rows.filter((x) => !x.ok && x.retryable && x.attempt < MAX_ATTEMPTS && x.age >= 25 && x.age < RETRY_WINDOW_MS / 1000);
     const groups = cfg.groups.filter((g) => redo.some((x) => x.group_jid === g.jid));
     if (groups.length) {
+      // Two triggers run every minute (pg_cron + Vercel Cron): only one of them may retry.
+      const mine = await db
+        .prepare(
+          `UPDATE wa_live_reports SET retry_claim_at = now()
+            WHERE id = ? AND (retry_claim_at IS NULL OR retry_claim_at < now() - interval '90 seconds') RETURNING id`
+        )
+        .get(cfg.id);
+      if (!mine) return { id: cfg.id, action: "retry-claimed-elsewhere" };
       const r = await deliver(cfg, cfg.last_slot!, redo[0].body, redo[0].lives, groups, 2);
       await done(r.ok, r.detail);
       return { id: cfg.id, action: "retry", detail: r.detail };

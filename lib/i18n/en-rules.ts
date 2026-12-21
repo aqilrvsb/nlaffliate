@@ -384,7 +384,7 @@ export const EN_RULES: Record<string, string> = {
   "Mula sekarang, untuk beberapa hari": "Start now, for a number of days",
   "hari": "days",
   "Hari perlindungan": "Protection days",
-  "Notifikasi dalam aplikasi + webhook kumpulan (jika ditetapkan di Profil).": "In-app notification + group webhook (if set in Profile).",
+  "Notifikasi muncul di loceng papan pemuka.": "The notification appears in the dashboard bell.",
   "Buang tindakan": "Remove action",
   "anda menolak cadangan ini, jadi tiada perubahan dibuat.": "you rejected this suggestion, so nothing was changed.",
   "Semua peraturan": "All rules",

@@ -1138,7 +1138,7 @@ function ActionEditor({ a, scope, onChange, onDelete }: { a: TtAction; scope: Tt
       {a.code === "DELETE" && <span className="text-xs text-amber-800">{t("Padam tidak boleh dibuat asal — ia sentiasa menunggu kelulusan anda, walaupun dalam mod Auto penuh.")}</span>}
       {a.code.startsWith("bid:") && <span className="text-xs text-muted-fg">{t("Hanya untuk ad group kempen Manual yang guna bida tersuai; yang lain dilangkau.")}</span>}
       {a.code.startsWith("budget:") && scope === "adgroup" && <span className="text-xs text-muted-fg">{t("Bajet harian ad group Manual berubah mulai esok (cara TikTok).")}</span>}
-      {a.code === "notify:webhook" && <span className="text-xs text-muted-fg">{t("Notifikasi dalam aplikasi + webhook kumpulan (jika ditetapkan di Profil).")}</span>}
+      {a.code === "notify:webhook" && <span className="text-xs text-muted-fg">{t("Notifikasi muncul di loceng papan pemuka.")}</span>}
       {onDelete && (
         <button type="button" className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg text-red-700 hover:bg-red-50" onClick={onDelete} aria-label={t("Buang tindakan")} title={t("Buang tindakan")}>
           <X className="h-4 w-4" aria-hidden="true" />

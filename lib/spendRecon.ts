@@ -216,13 +216,14 @@ export async function runSpendRecon(bid: number, from: string, to: string, budge
 }
 
 /**
- * Brands due their daily check: from 08:30 MYT, once the day's re-pull has run (last_week_sync_at
- * today), or from 10:00 whatever it did. One run a day per brand.
+ * Brands due their daily check: from 07:00 MYT, once the day's re-pull has run (last_week_sync_at
+ * today — it runs 00:00–07:00), or from 10:00 whatever it did. One run a day per brand. (Was 08:30:
+ * moved before the 08:00 LIVE start so it stays off the morning WhatsApp report slots.)
  */
 export async function reconDue(): Promise<number[]> {
   const now = nowMYT();
   const mins = now.getUTCHours() * 60 + now.getUTCMinutes();
-  if (mins < 8 * 60 + 30) return [];
+  if (mins < 7 * 60) return [];
   const rows = await db
     .prepare(
       `SELECT c.brand_user_id FROM tiktok_ads_connections c

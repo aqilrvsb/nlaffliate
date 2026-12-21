@@ -291,7 +291,7 @@ export const TT_ACTIONS: TtActionDef[] = [
   { code: "bid:dec:%", label: "Bida − peratus", group: "Bida (ikut acara bil)", scopes: ["adgroup"], param: "percent" },
   { code: "bid:new:", label: "Tetapkan bida", group: "Bida (ikut acara bil)", scopes: ["adgroup"], param: "value" },
   { code: "custom_close_other_ads", label: "Tutup iklan lain pada jualan pertama", group: "Khas", scopes: ["ad"] },
-  { code: "notify:webhook", label: "Hantar notifikasi kumpulan", group: "Notifikasi", scopes: ALL_M },
+  { code: "notify:webhook", label: "Hantar notifikasi", group: "Notifikasi", scopes: ALL_M },
 ];
 export const TT_ACTION = Object.fromEntries(TT_ACTIONS.map((a) => [a.code, a])) as Record<string, TtActionDef>;
 export const ttActionsFor = (scope: TtScope) => TT_ACTIONS.filter((a) => a.scopes.includes(scope));
@@ -308,7 +308,7 @@ export const TT_LOG_ACTIONS: { label: string; codes: string[] }[] = [
   { label: "Bida ±Tetap", codes: ["bid:inc:$", "bid:dec:$"] }, { label: "Bida ±%", codes: ["bid:inc:%", "bid:dec:%"] },
   { label: "Tetapkan Bida", codes: ["bid:new:"] },
   { label: "Tutup Iklan Lain pada Jualan Pertama", codes: ["custom_close_other_ads"] },
-  { label: "Hantar notifikasi kumpulan", codes: ["notify:webhook"] },
+  { label: "Hantar notifikasi", codes: ["notify:webhook"] },
 ];
 
 /* ── Validation ─────────────────────────────────────────────────── */

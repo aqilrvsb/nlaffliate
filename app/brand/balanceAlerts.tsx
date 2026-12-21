@@ -199,7 +199,7 @@ export function BalanceAlerts() {
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-sm font-bold text-ink"><Wallet className="h-4 w-4 text-accent" aria-hidden="true" />{t("Amaran baki rendah")}</p>
           <p className="mt-0.5 text-xs text-muted-fg">
-            {t("Hidupkan untuk akaun yang anda mahu pantau. Kami semak baki lebih kurang setiap jam; bila baki jatuh bawah had, satu notifikasi dihantar ke loceng (dan webhook jika ditetapkan). Tetapan ini disimpan dalam sistem kami sahaja — tiada apa dihantar ke TikTok.")}
+            {t("Hidupkan untuk akaun yang anda mahu pantau. Kami semak baki lebih kurang setiap jam; bila baki jatuh bawah had, satu notifikasi dihantar ke loceng. Tetapan ini disimpan dalam sistem kami sahaja — tiada apa dihantar ke TikTok.")}
           </p>
         </div>
         <div className="flex items-center gap-3">

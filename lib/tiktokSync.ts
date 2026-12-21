@@ -1018,13 +1018,17 @@ async function syncReal(
  * Creator avatars for the LIVE cards / report rows: profile_image of every identity that
  * /gmv_max/identity/get/ returns for the brand's shops (affiliates authorised to the BC + the
  * shop's own accounts), keyed by lower(user_name). Only the URL is kept, never the image. The
- * URL is signed and expires after ~48 h, so it is re-read about once a day (3 h after an error).
+ * URL is signed and expires after ~48 h, so it is re-read once a night (00:00–07:00 MYT), or after
+ * 40 h whatever the hour (3 h after an error).
  * One store/list + one identity/get per shop — every ad account of a shop sees the same list.
  */
 async function syncAvatars(c: SyncCtx, links: Link[]) {
   const st = await db
     .prepare(
-      `SELECT checked_at > now() - CASE WHEN ok THEN interval '20 hours' ELSE interval '3 hours' END AS fresh
+      `SELECT CASE WHEN NOT ok THEN checked_at > now() - interval '3 hours'
+              ELSE checked_at > now() - interval '40 hours'
+                   AND ((checked_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date = (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
+                        OR EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') >= 7) END AS fresh
          FROM brand_avatar_sync WHERE brand_user_id = ?`
     )
     .get<{ fresh: boolean }>(c.bid);
@@ -1215,7 +1219,12 @@ export async function syncBrand(
           to_char(history_cursor, 'YYYY-MM-DD') AS history_cursor,
           to_char(history_from, 'YYYY-MM-DD') AS history_from,
           (last_deep_sync_at IS NULL OR last_deep_sync_at < now() - interval '55 minutes') AS deep_due,
-          (last_week_sync_at IS NULL OR last_week_sync_at < now() - interval '20 hours') AS week_due,
+          -- Day-7..day-1 re-pull: once a night, 00:00–07:00 MYT, so it never lands on the morning LIVE
+          -- start / WhatsApp slots (it used to run every 20 h and drift into 08:00). A brand that missed
+          -- the night (or a new one) still gets it after 30 h.
+          (last_week_sync_at IS NULL
+            OR ((last_week_sync_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date < (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date
+                AND (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 OR last_week_sync_at < now() - interval '30 hours'))) AS week_due,
           (NOT demo AND (accounts_checked_at IS NULL OR accounts_checked_at < now() - interval '1 hour')) AS accounts_due`
     )
     .get<SyncState>(brandUserId);

@@ -31,7 +31,7 @@ export const GMV_RULE_ACTIONS: { code: string; label: string; scopes: GmvActionS
   { code: "heat_budget:inc:%", label: "Bajet heating + peratus", scopes: ["creative"] },
   { code: "heat_budget:dec:$", label: "Bajet heating − jumlah tetap", scopes: ["creative"] },
   { code: "heat_budget:dec:%", label: "Bajet heating − peratus", scopes: ["creative"] },
-  { code: "notify:webhook", label: "Hantar notifikasi kumpulan", scopes: ["campaign", "product", "creative", "live_room"] },
+  { code: "notify:webhook", label: "Hantar notifikasi", scopes: ["campaign", "product", "creative", "live_room"] },
   { code: "campaign:copy_rebuild", label: "Salin & bina semula kempen", scopes: ["campaign"] },
 ];
 

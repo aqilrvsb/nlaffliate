@@ -25,7 +25,7 @@ export const maxDuration = 60;
  *   ?live=1     every 2 min  — brands with a LIVE on air: today's LIVEs (LIVE Sekarang)
  *   ?history=1  every 10 min — creative checks + the 90-day back-fill of new connections; between
  *               01:00 and 07:00 MYT the dispatcher also runs one week of each open repair job,
- *               and from 08:30 MYT the daily spend check of each brand (lib/spendRecon.ts)
+ *               and from 07:00 MYT the daily spend check of each brand (lib/spendRecon.ts)
  *
  * Scale-out: the call that pg_cron makes is the dispatcher. It counts the due work and starts
  * up to MAX_WORKERS-1 extra workers (the same URL with &worker=N, same secret), each its own

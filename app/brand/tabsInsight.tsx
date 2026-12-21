@@ -1061,8 +1061,8 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
               minWidth={860} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(r) => r.tt_account_name || "?"} />
             <Note>
               {unmapped > 0
-                ? t("Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap jam untuk produk yang aktif; {n} video-hari belum ada butiran creator. Product Card tidak dikira.", { n: unmapped })
-                : t("Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap jam untuk produk yang aktif. Product Card tidak dikira.")}
+                ? t("Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap ~2.5 jam untuk produk yang aktif; {n} video-hari belum ada butiran creator. Product Card tidak dikira.", { n: unmapped })
+                : t("Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap ~2.5 jam untuk produk yang aktif. Product Card tidak dikira.")}
             </Note>
           </>
         );

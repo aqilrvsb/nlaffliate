@@ -141,10 +141,10 @@ export const EN_INSIGHT: Record<string, string> = {
   "GMV dari video": "GMV from videos",
   "Creator Quantity — ikut hari": "Creator Quantity — by day",
   "Creator — ikut GMV": "Creators — by GMV",
-  "Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap jam untuk produk yang aktif; {n} video-hari belum ada butiran creator. Product Card tidak dikira.":
-    "Source: TikTok GMV Max at creative level — videos with spend (item_id) are matched to that creative's tt_account_name & tt_account_authorization_type. Creator details are updated every hour for active products; {n} video-days don't have creator details yet. Product Cards are not counted.",
-  "Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap jam untuk produk yang aktif. Product Card tidak dikira.":
-    "Source: TikTok GMV Max at creative level — videos with spend (item_id) are matched to that creative's tt_account_name & tt_account_authorization_type. Creator details are updated every hour for active products. Product Cards are not counted.",
+  "Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap ~2.5 jam untuk produk yang aktif; {n} video-hari belum ada butiran creator. Product Card tidak dikira.":
+    "Source: TikTok GMV Max at creative level — videos with spend (item_id) are matched to that creative's tt_account_name & tt_account_authorization_type. Creator details are updated every ~2.5 h for active products; {n} video-days don't have creator details yet. Product Cards are not counted.",
+  "Sumber: TikTok GMV Max peringkat kreatif — video yang ada spend (item_id) dipadankan dengan tt_account_name & tt_account_authorization_type kreatif itu. Butiran creator dikemas kini setiap ~2.5 jam untuk produk yang aktif. Product Card tidak dikira.":
+    "Source: TikTok GMV Max at creative level — videos with spend (item_id) are matched to that creative's tt_account_name & tt_account_authorization_type. Creator details are updated every ~2.5 h for active products. Product Cards are not counted.",
 
   // ── Unknown
   "LIVE terakhir": "Last LIVE",

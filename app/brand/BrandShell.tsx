@@ -1025,6 +1025,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [] }: {
         {t("Mula")} {fmtTime(c.started.slice(11, 16))} · <span className="font-semibold text-ink" title={t("Tempoh setakat ini")}>{clock(secs)}</span>
       </p>
       <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
+        <div className="col-span-2 min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{t("Tempoh")}</dt>
+          <dd className="truncate font-semibold tabular-nums">{clock(secs)}</dd></div>
         {cell("Views", fmtNum(c.views), c.views)}
         {cell(t("Penonton"), c.viewers == null ? "—" : fmtNum(c.viewers), c.viewers)}
         {cell(t("Pesanan"), fmtNum(c.orders), c.orders)}
@@ -1949,7 +1951,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 )}
               </div>
               <p className="mt-2 text-xs text-muted-fg">
-                {t("Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
+                {t("Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap ~2.5 jam (setiap jam pada waktu malam); 7 hari lepas dikemas kini sekali setiap malam. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).")}
               </p>
             </>
           )}
@@ -2034,7 +2036,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           <p className="mb-2 flex items-center gap-2 font-bold text-ink"><Info className="h-4 w-4 text-accent" aria-hidden="true" />{t("Nota data")}</p>
           <ul className="list-disc space-y-1 pl-5 text-muted-fg">
             <li>{inline(t("Kependaman data: laporan GMV Max mungkin lewat beberapa minit; {el} boleh lewat sehingga 11 jam."), <i>net cost</i>)}</li>
-            <li>{t("Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.")}</li>
+            <li>{t("Butiran creator & status kreatif ditarik beberapa produk setiap ~2.5 jam — produk baharu mungkin ambil masa untuk lengkap.")}</li>
             <li>{t("Semua masa dalam waktu Malaysia (MYT): masa LIVE GMV Max ditukar dari UTC, jam laporan ditukar dari zon waktu setiap akaun iklan; akaun bermata wang lain ditukar ke RM pada kadar tetap di Profil → Tukaran Mata Wang.")}</li>
             <li>{t("TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.")}</li>
           </ul>

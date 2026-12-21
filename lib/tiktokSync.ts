@@ -1218,7 +1218,11 @@ export async function syncBrand(
         RETURNING demo, access_token_enc, history_status,
           to_char(history_cursor, 'YYYY-MM-DD') AS history_cursor,
           to_char(history_from, 'YYYY-MM-DD') AS history_from,
-          (last_deep_sync_at IS NULL OR last_deep_sync_at < now() - interval '55 minutes') AS deep_due,
+          -- Products + creatives ("deep pass"): every ~2.5 h from 08:00 to 24:00 MYT (it was the largest
+          -- DB writer at LIVE time), hourly at night. Auto Rules freshen their own data (lib/adsRuleData).
+          (last_deep_sync_at IS NULL OR last_deep_sync_at < now() - CASE
+             WHEN EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') >= 8 THEN interval '150 minutes'
+             ELSE interval '55 minutes' END) AS deep_due,
           -- Day-7..day-1 re-pull: once a night, 00:00–07:00 MYT, so it never lands on the morning LIVE
           -- start / WhatsApp slots (it used to run every 20 h and drift into 08:00). A brand that missed
           -- the night (or a new one) still gets it after 30 h.

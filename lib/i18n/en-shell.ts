@@ -140,7 +140,7 @@ export const EN_SHELL: Record<string, string> = {
   "Sambung akaun sebenar": "Connect real account",
   "Semak semula akaun iklan": "Recheck ad accounts",
   "Putuskan": "Disconnect",
-  "Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap jam; 7 hari lepas dikemas kini sekali sehari. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).": "Automatic sync every ~10 min (today + yesterday); products, creatives & TTAM every hour; the last 7 days are updated once a day. The first connection pulls 90 days of history (hourly data: 30 days).",
+  "Kemas kini automatik setiap ~10 minit (hari ini + semalam); produk, kreatif & TTAM setiap ~2.5 jam (setiap jam pada waktu malam); 7 hari lepas dikemas kini sekali setiap malam. Sambungan pertama menarik sejarah 90 hari (ikut jam: 30 hari).": "Automatic sync every ~10 min (today + yesterday); products, creatives & TTAM every ~2.5 h (hourly at night); the last 7 days are updated once a night. The first connection pulls 90 days of history (hourly data: 30 days).",
 
   // Connections — ad account & shop picker
   "Akaun iklan & kedai GMV Max": "GMV Max ad accounts & shops",
@@ -173,7 +173,7 @@ export const EN_SHELL: Record<string, string> = {
   "Perkara belum disahkan": "Not yet confirmed",
   "Kependaman data: laporan GMV Max mungkin lewat beberapa minit; {el} boleh lewat sehingga 11 jam.": "Data latency: GMV Max reports may be a few minutes late; {el} can be up to 11 hours late.",
   "Sama ada {el} API sama dengan angka \"views\" di dashboard LIVE TikTok.": "Whether the API's {el} matches the \"views\" figure on TikTok's LIVE dashboard.",
-  "Butiran creator & status kreatif ditarik beberapa produk setiap jam — produk baharu mungkin ambil masa untuk lengkap.": "Creator details & creative status are pulled for a few products every hour — new products may take a while to fill in.",
+  "Butiran creator & status kreatif ditarik beberapa produk setiap ~2.5 jam — produk baharu mungkin ambil masa untuk lengkap.": "Creator details & creative status are pulled for a few products every ~2.5 h — new products may take a while to fill in.",
   "Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.": "OAuth flow details will be confirmed on the first real connection.",
   "TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.": "TikTok Shop: analytics are T+1 (only today's LIVE totals are real-time); shop time zone is assumed to be UTC+8; organic = shop GMV − ad GMV is an estimate.",
   "Keselamatan data": "Data security",

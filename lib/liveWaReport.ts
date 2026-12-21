@@ -52,6 +52,8 @@ export type Item = {
   nick: string | null;
   /** Seconds since its GMV Max room was last read from TikTok (null = no room / no ads). */
   age: number | null;
+  /** How long this LIVE has run: on air = now − start, ended = end − start (a restart sums its sessions). */
+  secs: number;
 };
 
 /* ── Time: Malaysia wall clock as "UTC" milliseconds ─────────────── */
@@ -101,6 +103,17 @@ const roasFmt = (gross: number, spend: number, gmv: number, onAir = false) =>
     ? gross > 0 ? (gross / spend).toFixed(2) : onAir && gmv > 0 ? "0 (jualan iklan belum masuk)" : "0"
     : gmv > 0 ? "—" : "0";
 /** The gateway turns "[BUTTON:" / "[LINK:" into WhatsApp buttons — never let data produce them. */
+/** "2j 15m" / "45m" (EN "2h 15m"): the LIVE's duration, whole minutes. */
+export const durFmt = (secs: number) => {
+  const m = Math.max(0, Math.floor(secs / 60));
+  return m >= 60 ? `${Math.floor(m / 60)}j ${m % 60}m` : `${m}m`;
+};
+/** Seconds a LIVE has run at wall time `now`: on air → now − start, ended → end − start (never past now). */
+const liveSecs = (start: string | null, end: string | null, onAir: boolean, now: number) => {
+  if (!start) return 0;
+  const stop = onAir || !end ? now : Math.min(wallMs(end), now);
+  return Math.max(0, (stop - wallMs(start)) / 1000);
+};
 const safe = (s: string) => s.replace(/\[(?=\s*(BUTTON|LINK)\s*:)/gi, "(");
 
 /** One block per account: an account with two LIVEs in the window (a restart) is summed. */
@@ -111,6 +124,7 @@ function byAccount(items: Item[]): Item[] {
     const a = m.get(k);
     if (!a) { m.set(k, { ...i }); continue; }
     a.views += i.views; a.spend += i.spend; a.gross += i.gross; a.gmv += i.gmv;
+    a.secs += i.secs; // a restart: the sessions' durations, not first start → last end
     a.onAir ||= i.onAir;
     a.age = a.age == null ? i.age : i.age == null ? a.age : Math.max(a.age, i.age);
     a.nick ??= i.nick;
@@ -127,6 +141,7 @@ export function reportText(slotMs: number, items: Item[], final = false): string
       `Produk: ${i.product}`,
       `Acc : ${i.acc}`,
       `Views : ${viewsFmt(i.views)}`,
+      `Tempoh: ${durFmt(i.secs)}`,
       `Spend: ${spendFmt(i.spend)}`,
       `GMV: ${money(i.gmv)}`,
       `ROAS: ${roasFmt(i.gross, i.spend, i.gmv, i.onAir)}`,
@@ -201,6 +216,7 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
       onAir, views, spend, gross, gmv: l.gmv,
       product: productName(l.campaign_name ?? r?.campaign_name ?? r?.live_name, catalogue),
       nick: l.creator_nickname ?? null, age: r ? Number(r.age) : null,
+      secs: liveSecs(l.started_at, l.ended_at, onAir, now),
     });
   }
   // A room the shop list has not caught up with yet (first minutes of a LIVE).
@@ -211,7 +227,7 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
     out.push({
       key: `r${r.room_id}`, acc, start: r.start, end: null, onAir: true,
       views: r.views, spend: r.cost, gross: r.gross, gmv: r.gross, product: productName(r.campaign_name || r.live_name, catalogue),
-      nick: r.tt_account_name, age: Number(r.age),
+      nick: r.tt_account_name, age: Number(r.age), secs: liveSecs(r.start, null, true, now),
     });
   }
   return out.sort((a, b) => a.start.localeCompare(b.start) || a.acc.localeCompare(b.acc));

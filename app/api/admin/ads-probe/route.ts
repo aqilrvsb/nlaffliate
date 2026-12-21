@@ -477,6 +477,69 @@ export async function GET(req: Request) {
   // ?set=roomfind&adv=<id>&store=<id>&from=&to=&rooms=a,b: every LIVE campaign of the account with activity in the
   // window (report, as the sync reads it), then each one's room report (room_id dimension) — which campaign reports
   // the given room ids, and every room each campaign served in the window. READ only.
+  // ?set=roommulti&adv=&store=[&day=YYYY-MM-DD]: quota research, READ only. Today's LIVE rooms of one ad account read
+  // (a) the way the sync does it — one room report per LIVE campaign — and (b) in ONE report with
+  // dimensions [campaign_id, room_id] and every LIVE campaign in filtering.campaign_ids (≤100), cost-sorted.
+  // Returns calls, rows and per-(campaign, room) differences; ids and numbers only.
+  if (url.searchParams.get("set") === "roommulti") {
+    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("day") ?? "") ? url.searchParams.get("day")! : today;
+    const a = url.searchParams.get("adv") || adv, st = url.searchParams.get("store") || store;
+    if (!/^\d{6,25}$/.test(a) || !/^\d{6,25}$/.test(st)) return NextResponse.json({ error: "adv and store required" }, { status: 400 });
+    const res = await withTtContext(bid, "ui", 55_000, async () => {
+      let calls = 0;
+      const all = async (q: Record<string, unknown>, stopAtZero = false) => {
+        const rows: any[] = [];
+        for (let page = 1; page <= 20; page++) {
+          calls++;
+          const r = await ttFetchMeta("/gmv_max/report/get/", { token, query: { ...q, page, page_size: 1000 }, bigIntSafe: true, timeoutMs: 20_000 });
+          const list: any[] = (r.data as any)?.list ?? [];
+          rows.push(...list);
+          const zero = (x: any) => !Number(x?.metrics?.cost) && !Number(x?.metrics?.gross_revenue) && !Number(x?.metrics?.live_views);
+          if (page >= Number((r.data as any)?.page_info?.total_page ?? 1) || (stopAtZero && list.length > 0 && zero(list[list.length - 1]))) break;
+        }
+        return rows;
+      };
+      const base = { advertiser_id: a, store_ids: [st], start_date: day, end_date: day };
+      const M = ["live_status", "cost", "gross_revenue", "orders", "live_views"];
+      const t0 = Date.now();
+      const camps = (await all({ ...base, dimensions: ["campaign_id"], metrics: ["campaign_name", "operation_status", "cost"],
+        filtering: { gmv_max_promotion_types: ["LIVE"] } })).map((r: any) => String(r.dimensions?.campaign_id ?? "")).filter(Boolean);
+      const campCalls = calls;
+      const key = (cid: string, rid: string) => `${cid}|${rid}`;
+      const nz = (r: any) => Number(r.metrics?.cost) || Number(r.metrics?.gross_revenue) || Number(r.metrics?.live_views);
+      // (a) per campaign, as the sync does (early stop on the cost-sorted tail)
+      const perCamp = new Map<string, { cost: number; gross: number; views: number }>();
+      const tA = Date.now(); const c0 = calls;
+      for (const cid of camps.slice(0, 100)) {
+        if (Date.now() - t0 > 30_000) break;
+        for (const r of await all({ ...base, dimensions: ["room_id"], metrics: M, filtering: { campaign_ids: [cid] }, sort_field: "cost", sort_type: "DESC" }, true))
+          if (nz(r)) perCamp.set(key(cid, String(r.dimensions?.room_id)), { cost: Number(r.metrics.cost) || 0, gross: Number(r.metrics.gross_revenue) || 0, views: Number(r.metrics.live_views) || 0 });
+      }
+      const a_calls = calls - c0, a_ms = Date.now() - tA;
+      // (b) one report for every campaign at once
+      const multi = new Map<string, { cost: number; gross: number; views: number }>();
+      let b_error: string | null = null, b_rows = 0; const c1 = calls; const tB = Date.now();
+      try {
+        const rows = await all({ ...base, dimensions: ["campaign_id", "room_id"], metrics: M, filtering: { campaign_ids: camps.slice(0, 100) },
+          sort_field: "cost", sort_type: "DESC" }, true);
+        b_rows = rows.length;
+        for (const r of rows) if (nz(r)) multi.set(key(String(r.dimensions?.campaign_id), String(r.dimensions?.room_id)), { cost: Number(r.metrics.cost) || 0, gross: Number(r.metrics.gross_revenue) || 0, views: Number(r.metrics.live_views) || 0 });
+      } catch (e: any) { b_error = `${e instanceof TikTokError ? e.code : ""} ${String(e?.message || e).slice(0, 200)}`; }
+      const diffs: unknown[] = [];
+      for (const k of new Set([...perCamp.keys(), ...multi.keys()])) {
+        const x = perCamp.get(k), y = multi.get(k);
+        if (!x || !y || Math.abs(x.cost - y.cost) > 0.01 || Math.abs(x.gross - y.gross) > 0.01 || x.views !== y.views) diffs.push({ k, per_campaign: x ?? null, multi: y ?? null });
+      }
+      const sum = (m: Map<string, { cost: number; gross: number }>) => [...m.values()].reduce((s, v) => ({ cost: s.cost + v.cost, gross: s.gross + v.gross }), { cost: 0, gross: 0 });
+      return { adv: a, store: st, day, live_campaigns: camps.length, campaign_list_calls: campCalls,
+        a_per_campaign: { calls: a_calls, ms: a_ms, rooms_nonzero: perCamp.size, ...sum(perCamp) },
+        b_one_call: { calls: calls - c1, ms: Date.now() - tB, rows: b_rows, rooms_nonzero: multi.size, error: b_error, ...sum(multi) },
+        diffs: diffs.slice(0, 20), diff_count: diffs.length };
+    }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
+    return NextResponse.json(res);
+  }
+
   if (url.searchParams.get("set") === "roomfind") {
     const d10 = (k: string, dflt: string) => (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get(k) ?? "") ? url.searchParams.get(k)! : dflt);
     const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);

@@ -114,7 +114,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     const p = await db
       .prepare(
         `SELECT to_char(GREATEST(
-                  (SELECT pulled_at FROM brand_live_pulls WHERE brand_user_id = ?),
+                  (SELECT GREATEST(pulled_at, shop_pulled_at) FROM brand_live_pulls WHERE brand_user_id = ?),
                   (SELECT last_sync_at FROM tiktok_ads_connections WHERE brand_user_id = ?),
                   (SELECT last_sync_at FROM tiktok_shop_connections WHERE brand_user_id = ?)
                 ) AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at`

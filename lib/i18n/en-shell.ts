@@ -212,7 +212,7 @@ export const EN_SHELL: Record<string, string> = {
   "Iklan tak sampai LIVE": "Ads not reaching LIVE",
   "Kempen LIVE GMV Max \"{c}\" ON, tetapi TikTok belum kaitkan iklan dengan LIVE ini (Ads Manager: \"Asset is not available\"). Pastikan host LIVE pada akaun TikTok kempen itu.":
     "LIVE GMV Max campaign \"{c}\" is ON, but TikTok has not linked its ads to this LIVE (Ads Manager: \"Asset is not available\"). Make sure the host is LIVE on that campaign's TikTok account.",
-  "Halaman ini dimuat semula setiap 60 saat; TikTok ditanya paling kerap sekali setiap 100 saat bagi setiap brand. Semasa ada LIVE, data juga ditarik setiap 2 minit di latar.": "This page refreshes every 60 seconds; TikTok is asked at most once every 100 seconds per brand. While a LIVE is on air, data is also pulled every 2 minutes in the background.",
+  "Halaman ini dimuat semula setiap 60 saat. Semasa ada LIVE: jualan, views & pesanan (Seller Center) dikemas kini setiap 60 saat; iklan (spend, ROAS) setiap 2 minit.": "This page refreshes every 60 seconds. While a LIVE is on air: sales, views & orders (Seller Center) update every 60 seconds; ads (spend, ROAS) every 2 minutes.",
   "LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.": "Ended LIVEs: see LIVE Report or Organic & Ad LIVEs.",
   "Buka LIVE di TikTok": "Open the LIVE on TikTok",
   "Memuat semula…": "Refreshing…",

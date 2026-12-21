@@ -909,7 +909,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       <div className="space-y-1">
         {withAds && <Note>{t("Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
         {withAds && <Note>{t("Cip amaran pada kad hanya memberitahu (tiada perubahan dibuat): bajet lebih 80%, RM0 iklan 20+ min, ROI bawah 90% sasaran, iklan tak sampai LIVE, Max Delivery tanpa masa tamat. Tekan cip untuk sebab.")}</Note>}
-        <Note>{t("Halaman ini dimuat semula setiap 60 saat; TikTok ditanya paling kerap sekali setiap 100 saat bagi setiap brand. Semasa ada LIVE, data juga ditarik setiap 2 minit di latar.")}</Note>
+        <Note>{t("Halaman ini dimuat semula setiap 60 saat. Semasa ada LIVE: jualan, views & pesanan (Seller Center) dikemas kini setiap 60 saat; iklan (spend, ROAS) setiap 2 minit.")}</Note>
         <Note>{t("LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.")}</Note>
       </div>
     </div>

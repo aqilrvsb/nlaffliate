@@ -3,13 +3,19 @@ import { syncBrand } from "@/lib/tiktokSync";
 import { syncShop } from "@/lib/tiktokShopSync";
 
 /**
- * LIVE Sekarang: pull today's LIVEs from TikTok for ONE brand right now —
- * GMV Max LIVE campaigns + rooms (spend / GMV / status) and the Seller Center
- * LIVE list — at most once per 100 s per brand (server-side, so several open
- * tabs or the 60 s auto-refresh never multiply TikTok calls). Both syncs keep
- * their own DB lock, so a pull never runs alongside the cron for the same data.
+ * LIVE Sekarang: pull today's LIVEs from TikTok for ONE brand right now, each source behind its own
+ * per-brand gate (server-side, so several open tabs or the 60 s auto-refresh never multiply calls):
+ *  - Marketing API (GMV Max LIVE campaigns + rooms: spend / ROAS): at most once per 100 s; with a
+ *    LIVE on air the 2-minute lane pulls it too. TikTok's ad numbers move slowly, so faster adds
+ *    report calls without fresher numbers.
+ *  - Shop API (Seller Center LIVE list + today's total: sales, views, orders): every 55 s while the
+ *    brand has a LIVE on air, so each card's "dikemas kini" moves every minute; else every 100 s.
+ *    TikTok Shop limits per app × shop (suggested start for analytics: 0.2–1 call/s per shop); one
+ *    pull is ~5 calls, i.e. ~0.08 call/s per shop.
+ * Both syncs keep their own DB lock, so a pull never runs alongside the cron for the same data.
  */
 export const LIVE_PULL_COOLDOWN_S = 100;
+export const SHOP_LIVE_COOLDOWN_S = 55;
 
 /** Today's LIVE numbers, to tell the viewer whether the pull changed anything. */
 async function fingerprint(bid: number): Promise<string> {
@@ -40,44 +46,65 @@ export type LivePull = {
 
 /** force: the brand pressed Refresh — every ticked ad account, not only the ones in the live lane. */
 export async function pullLiveNow(bid: number, budgetMs = 22_000, opts: { force?: boolean } = {}): Promise<LivePull> {
-  // Claim the slot atomically: only one caller per minute gets a row back.
-  const claim = await db
+  // Claim each source's slot atomically: only one caller per gate gets a row back.
+  await db
+    .prepare("INSERT INTO brand_live_pulls (brand_user_id, pulled_at) VALUES (?, now() - interval '1 hour') ON CONFLICT (brand_user_id) DO NOTHING")
+    .run(bid);
+  const adsClaim = await db
     .prepare(
-      `INSERT INTO brand_live_pulls (brand_user_id, pulled_at) VALUES (?, now())
-       ON CONFLICT (brand_user_id) DO UPDATE SET pulled_at = now()
-         WHERE brand_live_pulls.pulled_at < now() - make_interval(secs => ?)
-       RETURNING brand_user_id`
+      `UPDATE brand_live_pulls SET pulled_at = now()
+        WHERE brand_user_id = ? AND pulled_at < now() - make_interval(secs => ?) RETURNING brand_user_id`
     )
     .get(bid, LIVE_PULL_COOLDOWN_S);
-  if (!claim) {
-    const r = await db
+  const shopClaim = await db
+    .prepare(
+      `UPDATE brand_live_pulls SET shop_pulled_at = now()
+        WHERE brand_user_id = ?
+          AND (shop_pulled_at IS NULL OR shop_pulled_at < now() - make_interval(secs => CASE WHEN EXISTS (
+                SELECT 1 FROM tiktok_shop_lives
+                 WHERE brand_user_id = ? AND NOT demo AND ended_at IS NULL
+                   AND started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')
+              THEN ? ELSE ? END))
+        RETURNING brand_user_id`
+    )
+    .get(bid, bid, SHOP_LIVE_COOLDOWN_S, LIVE_PULL_COOLDOWN_S);
+  const state = () =>
+    db
       .prepare(
-        `SELECT GREATEST(0, CEIL(? - EXTRACT(EPOCH FROM (now() - pulled_at))))::int AS wait, changed,
-                to_char(pulled_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at
+        `SELECT LEAST(GREATEST(0, CEIL(? - EXTRACT(EPOCH FROM (now() - pulled_at)))),
+                      GREATEST(0, CEIL(? - EXTRACT(EPOCH FROM (now() - COALESCE(shop_pulled_at, pulled_at))))))::int AS wait,
+                to_char(GREATEST(pulled_at, shop_pulled_at) AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at
            FROM brand_live_pulls WHERE brand_user_id = ?`
       )
-      .get<{ wait: number; changed: boolean | null; at: string }>(LIVE_PULL_COOLDOWN_S, bid);
-    return { pulled: false, wait: r?.wait ?? LIVE_PULL_COOLDOWN_S, changed: false, at: r?.at ?? null };
+      .get<{ wait: number; at: string }>(LIVE_PULL_COOLDOWN_S, SHOP_LIVE_COOLDOWN_S, bid);
+  if (!adsClaim && !shopClaim) {
+    const r = await state();
+    return { pulled: false, wait: r?.wait ?? SHOP_LIVE_COOLDOWN_S, changed: false, at: r?.at ?? null };
   }
   const before = await fingerprint(bid);
   const t0 = Date.now();
-  const ads = await db
-    .prepare("SELECT 1 AS x FROM tiktok_ads_connections WHERE brand_user_id = ? AND (demo OR access_token_enc IS NOT NULL)")
-    .get(bid);
+  const ads = adsClaim
+    ? await db
+        .prepare("SELECT 1 AS x FROM tiktok_ads_connections WHERE brand_user_id = ? AND (demo OR access_token_enc IS NOT NULL)")
+        .get(bid)
+    : null;
   if (ads) await syncBrand(bid, Math.max(6_000, budgetMs - 8_000), "live", { force: opts.force }).catch(() => null);
-  const shop = await db
-    .prepare("SELECT 1 AS x FROM tiktok_shop_connections WHERE brand_user_id = ? AND revoked_at IS NULL")
-    .get(bid);
+  const shop = shopClaim
+    ? await db.prepare("SELECT 1 AS x FROM tiktok_shop_connections WHERE brand_user_id = ? AND revoked_at IS NULL").get(bid)
+    : null;
   const left = budgetMs - (Date.now() - t0);
   if (shop && left > 4_000) await syncShop(bid, Math.min(9_000, left), "live").catch(() => null);
   const changed = (await fingerprint(bid)) !== before;
-  const r = await db
+  await db
     .prepare(
-      `UPDATE brand_live_pulls SET pulled_at = now(), changed = ? WHERE brand_user_id = ?
-       RETURNING to_char(pulled_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS at`
+      `UPDATE brand_live_pulls SET changed = ?,
+              pulled_at = CASE WHEN ? THEN now() ELSE pulled_at END,
+              shop_pulled_at = CASE WHEN ? THEN now() ELSE shop_pulled_at END
+        WHERE brand_user_id = ?`
     )
-    .get<{ at: string }>(changed, bid);
-  return { pulled: true, wait: LIVE_PULL_COOLDOWN_S, changed, at: r?.at ?? null };
+    .run(changed, !!adsClaim, !!shopClaim, bid);
+  const r = await state();
+  return { pulled: true, wait: r?.wait ?? SHOP_LIVE_COOLDOWN_S, changed, at: r?.at ?? null };
 }
 
 /** Brands with a LIVE on air right now (GMV Max ONGOING room or a shop LIVE with no end yet). */

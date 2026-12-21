@@ -133,16 +133,17 @@ function byAccount(items: Item[]): Item[] {
   return [...m.values()];
 }
 
-/** Listed account with no real LIVE in the window — none, or a blip under a minute (inspirasi_sihat7
- *  21-12-2026: 23 s, 0 views), not on air now, no views / spend / sales: a "Tidak LIVE" line, never
- *  the red SPEND X JALAN alarm, which means "LIVE on, ads not spending". */
+/** A session that was no real LIVE: a blip under a minute (inspirasi_sihat7 21-12-2026: 23 s,
+ *  0 views), not on air now, no views / spend / sales. Owner 21-12-2026: such accounts are left out
+ *  of the report entirely (liveItems drops them), so the red SPEND X JALAN alarm only ever shows for
+ *  an account that really was LIVE with RM0 spend, and a slot with nobody really LIVE sends nothing. */
 const notLive = (i: Item) =>
   !i.onAir && i.secs < 60 && i.views < 1 && i.spend < 0.005 && i.gmv < 0.005 && i.gross < 0.005;
 
 export function reportText(slotMs: number, items: Item[], final = false): string {
   const d = new Date(slotMs);
   const title = `REPORT ${final ? "TAMAT " : ""}LIVE ${slotLabel(slotMs)} (${d.getUTCDate()}/${d.getUTCMonth() + 1})`;
-  const blocks = byAccount(items).map((i) => notLive(i) ? [`Produk: ${i.product}`, `Acc : ${i.acc} — Tidak LIVE`].join("\n") :
+  const blocks = byAccount(items).filter((i) => !notLive(i)).map((i) =>
     [
       `Produk: ${i.product}`,
       `Acc : ${i.acc}`,
@@ -236,7 +237,7 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
       nick: r.tt_account_name, age: Number(r.age), secs: liveSecs(r.start, null, true, now),
     });
   }
-  return out.sort((a, b) => a.start.localeCompare(b.start) || a.acc.localeCompare(b.acc));
+  return out.filter((i) => !notLive(i)).sort((a, b) => a.start.localeCompare(b.start) || a.acc.localeCompare(b.acc));
 }
 
 /**

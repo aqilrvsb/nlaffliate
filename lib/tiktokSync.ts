@@ -1949,6 +1949,53 @@ export async function connectDemo(brandUserId: number): Promise<void> {
 
 /* ── Fresh numbers for Auto Rules (WP-11) ─────────────────────────── */
 
+/** One GMV Max LIVE campaign to re-read (names are stored on the room rows, so they must be the real ones). */
+export type RoomTarget = { advertiser_id: string; store_id: string; campaign_id: string; campaign_name: string | null; tt_account_name: string | null };
+
+/**
+ * WA Report LIVE: right before a report time is built, re-read today's rooms of the report's on-air
+ * accounts only (their LIVE campaigns), so Spend / gross are fresh at send. Live lane (first in the
+ * shared TikTok budget), hard budget, no brand sync lock (rooms are upserts that only move forward;
+ * the regular pass may run alongside). Never a full sync. Returns what it managed in the budget.
+ */
+export async function freshenLiveRooms(bid: number, targets: RoomTarget[], budgetMs: number): Promise<{ pulled: number; errors: string[] }> {
+  if (!targets.length) return { pulled: 0, errors: [] };
+  const conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!conn || conn.demo || !conn.access_token_enc || !tiktokConfigured()) return { pulled: 0, errors: [] };
+  const token = decryptToken(conn.access_token_enc);
+  const links = await db
+    .prepare(
+      `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
+        WHERE brand_user_id = ? AND selected AND store_id <> ''`
+    )
+    .all<Link>(bid);
+  const rates = await rateMap(bid);
+  const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs, errors: [], codes: [], rooms: 0, limited: false, fx: new Map(), tz: new Map() };
+  const byPair = new Map<string, Link>();
+  for (const l of links) {
+    c.tz.set(l.advertiser_id, tzOffsetHours(l.timezone));
+    if (l.currency && l.currency !== HOME_CURRENCY && rates.has(l.currency))
+      c.fx.set(l.advertiser_id, { currency: l.currency, per_myr: rates.get(l.currency)! });
+    // Same currency rule as the sync: no rate → never stored as RM.
+    if (!l.currency || l.currency === HOME_CURRENCY || c.fx.has(l.advertiser_id)) byPair.set(`${l.advertiser_id}|${l.store_id}`, l);
+  }
+  const today = ymd(nowMYT());
+  let pulled = 0;
+  await withTtContext(bid, "live", budgetMs, async () => {
+    for (const t of targets) {
+      const l = byPair.get(`${t.advertiser_id}|${t.store_id}`);
+      if (!l) continue;
+      if (c.limited || left(c) < 2500) break;
+      const ok = await step(c, "Room LIVE", () =>
+        pullRooms(c, l, t.campaign_id, { name: t.campaign_name, acc: t.tt_account_name }, today, today, true).then(() => true));
+      if (ok) pulled++;
+    }
+  });
+  return { pulled, errors: c.errors };
+}
+
 export type FreshNeed = {
   /** Today's product/day for these campaigns (Produk rules). */
   products: boolean;

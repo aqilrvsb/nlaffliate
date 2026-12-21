@@ -4,6 +4,7 @@ import { joinedLives } from "@/lib/brandAgg";
 import { accKey } from "@/lib/affiliateLabels";
 import { getSetting } from "@/lib/settings";
 import { decryptToken } from "@/lib/tiktokAds";
+import { freshenLiveRooms, type RoomTarget } from "@/lib/tiktokSync";
 
 /**
  * "Report LIVE" to WhatsApp groups through the PeningBot gateway (its admin device).
@@ -47,6 +48,10 @@ type DataCfg = Pick<WaReportCfg, "brand_user_id" | "accounts" | "product">;
 export type Item = {
   key: string; acc: string; start: string; end: string | null; onAir: boolean;
   views: number; spend: number; gross: number; gmv: number; product: string;
+  /** Seller Center nickname (GMV Max rooms go by the display name). */
+  nick: string | null;
+  /** Seconds since its GMV Max room was last read from TikTok (null = no room / no ads). */
+  age: number | null;
 };
 
 /* ── Time: Malaysia wall clock as "UTC" milliseconds ─────────────── */
@@ -89,8 +94,12 @@ const viewsFmt = (n: number) => {
  * No spend = no ROAS: "—" when the LIVE still sold (a "0" read as "the ads lost money"), as the dashboard's WhatsApp
  * copy shows it; "0" when nothing moved at all (the owner's template).
  */
-const roasFmt = (gross: number, spend: number, gmv: number) =>
-  spend > 0 ? (gross > 0 ? (gross / spend).toFixed(2) : "0") : gmv > 0 ? "—" : "0";
+/** ROAS = GMV Max gross ÷ spend. On air with spend and shop sales but no ad gross yet: TikTok has not
+ *  attributed the sale to the ad yet — say so instead of a bare 0 next to the GMV. */
+const roasFmt = (gross: number, spend: number, gmv: number, onAir = false) =>
+  spend > 0
+    ? gross > 0 ? (gross / spend).toFixed(2) : onAir && gmv > 0 ? "0 (jualan iklan belum masuk)" : "0"
+    : gmv > 0 ? "—" : "0";
 /** The gateway turns "[BUTTON:" / "[LINK:" into WhatsApp buttons — never let data produce them. */
 const safe = (s: string) => s.replace(/\[(?=\s*(BUTTON|LINK)\s*:)/gi, "(");
 
@@ -103,6 +112,8 @@ function byAccount(items: Item[]): Item[] {
     if (!a) { m.set(k, { ...i }); continue; }
     a.views += i.views; a.spend += i.spend; a.gross += i.gross; a.gmv += i.gmv;
     a.onAir ||= i.onAir;
+    a.age = a.age == null ? i.age : i.age == null ? a.age : Math.max(a.age, i.age);
+    a.nick ??= i.nick;
     if (a.product === "—") a.product = i.product;
   }
   return [...m.values()];
@@ -118,7 +129,7 @@ export function reportText(slotMs: number, items: Item[], final = false): string
       `Views : ${viewsFmt(i.views)}`,
       `Spend: ${spendFmt(i.spend)}`,
       `GMV: ${money(i.gmv)}`,
-      `ROAS: ${roasFmt(i.gross, i.spend, i.gmv)}`,
+      `ROAS: ${roasFmt(i.gross, i.spend, i.gmv, i.onAir)}`,
     ].join("\n")
   );
   return safe([title, ...blocks].join("\n\n"));
@@ -154,13 +165,14 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
               (array_agg(campaign_name ORDER BY cost DESC NULLS LAST))[1] AS campaign_name,
               (array_agg(live_name ORDER BY cost DESC NULLS LAST))[1] AS live_name,
               to_char(MIN(launched_at), 'YYYY-MM-DD HH24:MI:SS') AS start,
-              MAX(live_views)::float8 AS views, SUM(cost)::float8 AS cost, SUM(gross_revenue)::float8 AS gross
+              MAX(live_views)::float8 AS views, SUM(cost)::float8 AS cost, SUM(gross_revenue)::float8 AS gross,
+              EXTRACT(EPOCH FROM now() - MAX(synced_at))::float8 AS age
          FROM tiktok_live_rooms
         WHERE brand_user_id = ? AND NOT demo AND live_status = 'ONGOING'
           AND synced_at > now() - interval '45 minutes'
         GROUP BY room_id`
     )
-    .all<{ room_id: string; tt_account_name: string | null; campaign_name: string | null; live_name: string | null; start: string | null; views: number; cost: number; gross: number }>(cfg.brand_user_id);
+    .all<{ room_id: string; tt_account_name: string | null; campaign_name: string | null; live_name: string | null; start: string | null; views: number; cost: number; gross: number; age: number }>(cfg.brand_user_id);
   // Names a listed account goes by (GMV Max rooms use the display name).
   const alias = new Map<string, string>();
   for (const a of want) alias.set(a, a);
@@ -188,6 +200,7 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
       // the pre-discount price and always ran higher (RM1,000 vs RM800).
       onAir, views, spend, gross, gmv: l.gmv,
       product: productName(l.campaign_name ?? r?.campaign_name ?? r?.live_name, catalogue),
+      nick: l.creator_nickname ?? null, age: r ? Number(r.age) : null,
     });
   }
   // A room the shop list has not caught up with yet (first minutes of a LIVE).
@@ -198,10 +211,52 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
     out.push({
       key: `r${r.room_id}`, acc, start: r.start, end: null, onAir: true,
       views: r.views, spend: r.cost, gross: r.gross, gmv: r.gross, product: productName(r.campaign_name || r.live_name, catalogue),
+      nick: r.tt_account_name, age: Number(r.age),
     });
   }
   return out.sort((a, b) => a.start.localeCompare(b.start) || a.acc.localeCompare(b.acc));
 }
+
+/**
+ * The GMV Max LIVE campaigns behind the on-air accounts of a report: rooms already known (by room id =
+ * Seller Center LIVE id), plus today's LIVE campaigns under the account's name (a LIVE whose room we
+ * have not seen yet). At most 20.
+ */
+export async function reportTargets(bid: number, items: Item[]): Promise<RoomTarget[]> {
+  const on = items.filter((i) => i.onAir);
+  if (!on.length) return [];
+  const accs = new Set(on.map((i) => accKey(i.acc)));
+  const alias = new Map<string, string>();
+  for (const i of on) {
+    alias.set(accKey(i.acc), accKey(i.acc));
+    if (i.nick) alias.set(accKey(i.nick), accKey(i.acc));
+  }
+  const roomIds = on.map((i) => i.key.slice(1));
+  const today = wallStr(nowWall()).slice(0, 10);
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT ON (advertiser_id, store_id, campaign_id) advertiser_id, store_id, campaign_id, campaign_name, tt_account_name, by_room
+         FROM (SELECT advertiser_id, store_id, campaign_id, campaign_name, tt_account_name, synced_at, true AS by_room
+                 FROM tiktok_live_rooms
+                WHERE brand_user_id = ? AND NOT demo AND room_id = ANY(?::text[])
+               UNION ALL
+               SELECT advertiser_id, store_id, campaign_id, campaign_name, tt_account_name, synced_at, false
+                 FROM tiktok_gmv_campaign_daily
+                WHERE brand_user_id = ? AND NOT demo AND promotion_type = 'LIVE' AND stat_date = ?::date
+                  AND (cost > 0 OR live_views > 0)
+                  AND lower(btrim(ltrim(tt_account_name, '@'))) = ANY(?::text[])) x
+        ORDER BY advertiser_id, store_id, campaign_id, by_room DESC, synced_at DESC`
+    )
+    .all<RoomTarget & { by_room: boolean }>(bid, roomIds, bid, today, [...alias.keys()]);
+  // A room found by its id belongs to an on-air LIVE; a campaign row only when its account is one of them.
+  return rows
+    .filter((r) => r.by_room || accs.has(alias.get(accKey(r.tt_account_name)) ?? ""))
+    .map((r) => ({ advertiser_id: r.advertiser_id, store_id: r.store_id, campaign_id: String(r.campaign_id), campaign_name: r.campaign_name, tt_account_name: r.tt_account_name }))
+    .slice(0, 20);
+}
+
+/** Room pull right before a report is built: never longer than this; on timeout it sends what it has. */
+const FRESH_BUDGET_MS = 20_000;
 
 /* ── Gateway ─────────────────────────────────────────────────────── */
 
@@ -376,25 +431,25 @@ function scheduleActive(sched: WaWindow[], now: number) {
 
 /* ── The scheduler (cron, every 2 minutes) ───────────────────────── */
 
-async function logSend(cfg: WaReportCfg, slot: string, jid: string | null, attempt: number, lives: number, r: SendResult, body: string, mode: string) {
+async function logSend(cfg: WaReportCfg, slot: string, jid: string | null, attempt: number, lives: number, r: SendResult, body: string, mode: string, age: unknown = null) {
   await db
     .prepare(
-      `INSERT INTO wa_live_report_log (report_id, slot, mode, lives, ok, detail, body, group_jid, attempt, retryable)
-       VALUES (?, ?::timestamp, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO wa_live_report_log (report_id, slot, mode, lives, ok, detail, body, group_jid, attempt, retryable, data_age)
+       VALUES (?, ?::timestamp, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)`
     )
-    .run(cfg.id, slot, mode, lives, r.ok, r.detail, body, jid, attempt, r.retryable)
+    .run(cfg.id, slot, mode, lives, r.ok, r.detail, body, jid, attempt, r.retryable, age == null ? null : JSON.stringify(age))
     .catch(() => null);
 }
 
-async function deliver(cfg: WaReportCfg, slot: string, text: string, lives: number, groups: WaGroup[], attempt: number) {
+async function deliver(cfg: WaReportCfg, slot: string, text: string, lives: number, groups: WaGroup[], attempt: number, age: unknown = null) {
   if (cfg.mode !== "send") {
-    await logSend(cfg, slot, null, attempt, lives, { ok: true, retryable: false, detail: "preview (tidak dihantar)" }, text, cfg.mode);
+    await logSend(cfg, slot, null, attempt, lives, { ok: true, retryable: false, detail: "preview (tidak dihantar)" }, text, cfg.mode, age);
     return { ok: true, detail: "preview" };
   }
   // The groups are independent: post to them at the same time (HTTP only, no DB pool use).
   const device = cfgDevice(cfg);
   const results = await Promise.all(groups.map((g) => sendToGroup(device, g.jid, text).then((r) => ({ g, r }))));
-  for (const { g, r } of results) await logSend(cfg, slot, g.jid, attempt, lives, r, text, cfg.mode);
+  for (const { g, r } of results) await logSend(cfg, slot, g.jid, attempt, lives, r, text, cfg.mode, age);
   const bad = results.filter((x) => !x.r.ok);
   return { ok: !bad.length, detail: bad.length ? bad.map((x) => `${x.g.name}: ${x.r.detail}`).join("; ") : `${results.length} group` };
 }
@@ -465,9 +520,11 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
     )
     .all<WaReportCfg>();
   const out: RunResult[] = [];
+  // The cron route has 60 s: a report time is only claimed with enough left to build and send it.
+  const deadline = Date.now() + 50_000;
   for (const cfg of cfgs) {
     try {
-      out.push(await runOne({ ...cfg, groups: Array.isArray(cfg.groups) ? cfg.groups : [], schedule: Array.isArray(cfg.schedule) ? cfg.schedule : [] }));
+      out.push(await runOne(deadline, { ...cfg, groups: Array.isArray(cfg.groups) ? cfg.groups : [], schedule: Array.isArray(cfg.schedule) ? cfg.schedule : [] }));
       // A check that failed earlier is cleared once one goes through (no write when there was none).
       await db.prepare("UPDATE wa_live_reports SET check_error = NULL WHERE id = ? AND check_error IS NOT NULL").run(cfg.id).catch(() => null);
     } catch (e: any) {
@@ -480,7 +537,7 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
   return out;
 }
 
-async function runOne(cfg: WaReportCfg): Promise<RunResult> {
+async function runOne(deadline: number, cfg: WaReportCfg): Promise<RunResult> {
   const now = nowWall();
   const last = cfg.last_slot ? wallMs(cfg.last_slot) : null;
   const done = (ok: boolean, detail: string) =>
@@ -509,6 +566,9 @@ async function runOne(cfg: WaReportCfg): Promise<RunResult> {
   const items = await liveItems(cfg);
   const d = decide(cfg.schedule, last, items, now);
   if (d.kind === "none") return { id: cfg.id, action: "wait" };
+  // Too little time left in this call (several brands due at once / a slow DB): the next minute's
+  // tick takes it — never claim a report time that might not be sent.
+  if (Date.now() > deadline - 25_000) return { id: cfg.id, action: "deferred" };
 
   // Claim the report time (one sender even if two cron runs overlap), then build and send.
   const slot = wallStr(d.slotMs);
@@ -519,8 +579,44 @@ async function runOne(cfg: WaReportCfg): Promise<RunResult> {
     )
     .get(slot, cfg.id, cfg.last_slot);
   if (!claim) return { id: cfg.id, action: "claimed-elsewhere" };
-  const n = byAccount(d.items).length;
-  const r = await deliver(cfg, slot, reportText(d.slotMs, d.items, d.final), n, cfg.groups, 1);
+
+  // Fresh GMV Max rooms for the on-air accounts (one targeted pull per report time, hard budget):
+  // the regular pass can leave a room ~15 min old, and a stale room read Spend high / ROAS 0.
+  const t0 = Date.now();
+  let pull: { pulled: number; targets: number; errors: string[]; timeout?: boolean } = { pulled: 0, targets: 0, errors: [] };
+  let show = d.items;
+  try {
+    const targets = await reportTargets(cfg.brand_user_id, d.items);
+    pull.targets = targets.length;
+    // Leave ~15 s of the call for the re-read and the send.
+    const budget = Math.min(FRESH_BUDGET_MS, deadline - Date.now() - 15_000);
+    if (targets.length && budget >= 5_000) {
+      const res = await Promise.race([
+        freshenLiveRooms(cfg.brand_user_id, targets, budget - 2_000),
+        new Promise<null>((ok) => setTimeout(() => ok(null), budget)),
+      ]);
+      pull = res ? { ...pull, ...res } : { ...pull, timeout: true };
+      // Rebuild with the fresh rooms; same report time, same rule. Too slow / failed: the first read goes.
+      const fresh = await Promise.race([
+        liveItems(cfg),
+        new Promise<null>((ok) => setTimeout(() => ok(null), Math.max(3_000, deadline - Date.now() - 8_000))),
+      ]);
+      const again = fresh ? decide(cfg.schedule, last, fresh, now) : null;
+      if (again?.kind === "due" && again.slotMs === d.slotMs) show = again.items;
+      else pull.errors.push(fresh ? "rebuild: slot changed" : "rebuild: timeout");
+    } else if (targets.length) {
+      pull.errors.push("skipped: no time left");
+    }
+  } catch (e: any) {
+    pull.errors.push(String(e?.message || e).slice(0, 140));
+  }
+  const blocks = byAccount(show);
+  const age = {
+    pull: { ...pull, errors: pull.errors.slice(0, 3), ms: Date.now() - t0 },
+    blocks: blocks.map((b) => ({ acc: b.acc, age_s: b.age == null ? null : Math.round(b.age), spend: +b.spend.toFixed(2), gross: +b.gross.toFixed(2), gmv: +b.gmv.toFixed(2) })),
+  };
+  const n = blocks.length;
+  const r = await deliver(cfg, slot, reportText(d.slotMs, show, d.final), n, cfg.groups, 1, age);
   await done(r.ok, r.detail);
   return { id: cfg.id, action: `${cfg.mode === "send" ? "sent" : "preview"}${d.final ? "-final" : ""}`, detail: `${slot.slice(11, 16)} · ${n} akaun · ${r.detail}` };
 }

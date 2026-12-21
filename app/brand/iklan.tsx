@@ -219,6 +219,16 @@ export type IklanScope = { adv: string; store: string | null; from: string; to: 
 const scopeKey = (bid: number, ttam = false) => (ttam ? `nl.iklan.ttam.${bid}` : `nl.iklan.scope.${bid}`);
 export const acctLabel = (a: { id: string; name: string | null }) => (a.name ? `${a.name} (${a.id})` : a.id);
 
+/** Create pages: the saved account if it has a GMV Max-eligible shop (or no account has one); a saved
+ *  account without one gives way to the busiest account that has one; with nothing saved, the only account. */
+export function pickCreateAccount(accounts: ScopeAccount[], savedAdv?: string): ScopeAccount | undefined {
+  const ok = (a: ScopeAccount) => a.stores.some((s) => s.eligible);
+  const saved = accounts.find((a) => a.id === savedAdv);
+  const withShop = accounts.filter(ok).sort((a, b) => (b.spend7 ?? 0) - (a.spend7 ?? 0));
+  if (saved) return ok(saved) || !withShop.length ? saved : withShop[0];
+  return accounts.length === 1 ? accounts[0] : undefined;
+}
+
 /**
  * The scope bar at the top of every IKLAN page. Data loads only after Search (as in AdRate).
  * stores: "linked" = every shop linked to the account (campaign pages); "eligible" = only shops where

@@ -11,7 +11,7 @@ import { confirmDialog } from "@/lib/swal";
 import { ErrorBox, Loading, useJson } from "./kit";
 import { BeforeAfter, money } from "./tabsAds";
 import { useGateText } from "./adsAccessUi";
-import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, type ScopeAccount } from "./iklan";
+import { GmvNoAccount, InfoTip, JobDrawer, acctLabel, pickCreateAccount, type ScopeAccount } from "./iklan";
 import { at, ddmm, getJson, storeReason } from "./gmvCreate";
 import { Choice, Section, Switch } from "./gmvCreatePage";
 import { BreakEvenHint, avgPrice, useBrandMargin } from "./breakEven";
@@ -146,7 +146,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
     if (data.auths.length === 1) setAuth(data.auths[0].id);
     let saved: { adv?: string } = {};
     try { saved = JSON.parse(localStorage.getItem(`nl.iklan.scope.${data.bid}`) || "{}") || {}; } catch { /* private mode */ }
-    const a = data.accounts.find((x) => x.id === saved.adv) ?? (data.accounts.length === 1 ? data.accounts[0] : undefined);
+    const a = pickCreateAccount(data.accounts, saved.adv);
     if (a) setAdv(a.id);
   }, [data]);
 

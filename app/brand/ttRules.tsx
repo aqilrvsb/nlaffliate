@@ -301,7 +301,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                 <th className="px-3 py-3">{t("Mod pencetus")}</th>
                 <th className="px-3 py-3">{t("Terakhir dicetuskan")}</th>
                 <th className="px-3 py-3">
-                  <span className="inline-flex items-center gap-1">{t("Skor")}<InfoTip label={t("Maksud {h}", { h: t("Skor") })} text={t("Semakan automatik tetapan peraturan (0–100): had belanja sebelum jeda, sekali sehari dan had siling untuk kenaikan, dan selang semakan.")} /></span>
+                  <span className="inline-flex items-center gap-1">{t("Skor")}<InfoTip label={t("Maksud {h}", { h: t("Skor") })} text={t("Semakan automatik tetapan peraturan (0–100): had belanja sebelum henti sementara, sekali sehari dan had siling untuk kenaikan, dan selang semakan.")} /></span>
                 </th>
                 <th className="px-3 py-3">{t("Dicipta")}</th>
                 <th className="px-3 py-3 text-right">{t("Tindakan")}</th>
@@ -538,10 +538,10 @@ function SmartDialog({ accounts, onClose, onDone }: { accounts: Account[]; onClo
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const rows: { k: keyof typeof v; label: string; hint: string }[] = [
-    { k: "max_cpa", label: "CPA maksimum", hint: "Ad group yang kos setiap penukarannya melebihi angka ini hari ini dijeda (sekali sehari)." },
-    { k: "max_cpc", label: "CPC maksimum", hint: "Iklan yang kos setiap kliknya melebihi angka ini (selepas 20 klik) dijeda." },
-    { k: "zero_cap", label: "Had belanja tanpa penukaran", hint: "Ad group yang sudah belanja sebanyak ini hari ini tanpa sebarang penukaran dijeda." },
-    { k: "test_budget", label: "Belanja ujian setiap iklan", hint: "Iklan yang sudah belanja sebanyak ini hari ini tanpa penukaran dijeda (uji & tapis kreatif)." },
+    { k: "max_cpa", label: "CPA maksimum", hint: "Ad group yang kos setiap penukarannya melebihi angka ini hari ini dihentikan sementara (sekali sehari)." },
+    { k: "max_cpc", label: "CPC maksimum", hint: "Iklan yang kos setiap kliknya melebihi angka ini (selepas 20 klik) dihentikan sementara." },
+    { k: "zero_cap", label: "Had belanja tanpa penukaran", hint: "Ad group yang sudah belanja sebanyak ini hari ini tanpa sebarang penukaran dihentikan sementara." },
+    { k: "test_budget", label: "Belanja ujian setiap iklan", hint: "Iklan yang sudah belanja sebanyak ini hari ini tanpa penukaran dihentikan sementara (uji & tapis kreatif)." },
   ];
   async function go() {
     setBusy(true); setErr("");
@@ -565,7 +565,7 @@ function SmartDialog({ accounts, onClose, onDone }: { accounts: Account[]; onClo
           {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}{busy ? t("Menjana…") : t("Jana peraturan")}
         </button>
       </>}>
-      <p className="text-sm text-muted-fg">{t("Isi had harian anda. Kami bina empat peraturan asas: jeda ad group tanpa penukaran, jeda ad group CPA melebihi had, jeda iklan CPC tinggi, serta uji & tapis kreatif. Semua dicipta dalam keadaan mati supaya anda boleh semak dahulu.")}</p>
+      <p className="text-sm text-muted-fg">{t("Isi had harian anda. Kami bina empat peraturan asas: henti sementara ad group tanpa penukaran, henti sementara ad group CPA melebihi had, henti sementara iklan CPC tinggi, serta uji & tapis kreatif. Semua dicipta dalam keadaan mati supaya anda boleh semak dahulu.")}</p>
       <div className="mt-3 grid gap-4 lg:grid-cols-2">
         <div>
           <p className="mb-1 text-sm font-semibold text-ink">{t("Akaun iklan (maksimum 10)")}</p>
@@ -762,7 +762,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block md:col-span-2">
             <span className="text-sm font-semibold text-ink">{t("Nama peraturan")}</span>
-            <input className={field} value={r.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder={t("Contoh: Jeda ad group tanpa penukaran")} />
+            <input className={field} value={r.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder={t("Contoh: Henti sementara ad group tanpa penukaran")} />
           </label>
           <div className="md:col-span-2">
             <span className="text-sm font-semibold text-ink">{t("Mod pencetus")}</span>
@@ -801,7 +801,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
             {warnIdx != null && (
               <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1">{t("\"Jeda\" dalam cabang {n} akan berulang pada objek yang sudah dijeda setiap kali semakan. Cadangan penapis status: Sedang dihantar + Tidak dihantar.", { n: warnIdx + 1 })}</span>
+                <span className="min-w-0 flex-1">{t("\"Henti sementara\" dalam cabang {n} akan berulang pada objek yang sudah dihentikan sementara setiap kali semakan. Cadangan penapis status: Sedang dihantar + Tidak dihantar.", { n: warnIdx + 1 })}</span>
                 <button type="button" className="font-semibold underline" onClick={() => set({ status_filter: ["delivering", "not_delivering"] })}>{t("Guna cadangan")}</button>
               </p>
             )}

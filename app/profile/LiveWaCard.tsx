@@ -249,7 +249,7 @@ export default function LiveWaCard() {
       {data.gate && !data.gate.ok && (
         <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <p>
-            <b>Report dijeda</b> — report automatik dan test hanya dihantar bila TikTok Ads (GMV Max) dan
+            <b>Report dihentikan sementara</b> — report automatik dan test hanya dihantar bila TikTok Ads (GMV Max) dan
             TikTok Shop (Seller Center) kedua-duanya bersambung. Belum bersambung:
           </p>
           <ul className="mt-1 list-disc pl-5">

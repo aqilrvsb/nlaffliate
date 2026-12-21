@@ -115,7 +115,7 @@ export type RuleInput = {
 /* ── Scenarios (editor entry) ──────────────────────────────────── */
 
 export const SCENARIOS: { scope: RuleScope; label: string; text: string; live: boolean; product: boolean }[] = [
-  { scope: "campaign", label: "Pengoptimuman Kempen", text: "Jeda, ubah bajet atau ROI target kempen ikut prestasi.", live: true, product: true },
+  { scope: "campaign", label: "Pengoptimuman Kempen", text: "Henti sementara, ubah bajet atau ROI target kempen ikut prestasi.", live: true, product: true },
   { scope: "product", label: "Boost Produk", text: "Mula atau tamatkan Max Delivery bagi produk dalam kempen Product.", live: false, product: true },
   { scope: "creative", label: "Pengurusan Kreatif", text: "Buang, pulihkan atau panaskan (heating) video dalam kempen Product.", live: false, product: true },
   { scope: "live_room", label: "Pencetus Bilik LIVE", text: "Bertindak ke atas kempen LIVE ikut prestasi bilik LIVE.", live: true, product: false },
@@ -260,7 +260,7 @@ export const METRICS: MetricDef[] = [
   { key: "campaign_name", label: "Nama kempen", kind: "name", scopes: ["campaign"], windowed: false, group: "attr" },
   {
     key: "operation_status", label: "Status kempen", kind: "enum", scopes: ["campaign"], windowed: false, group: "attr",
-    enum: [{ value: "ENABLE", label: "Aktif" }, { value: "DISABLE", label: "Dijeda" }],
+    enum: [{ value: "ENABLE", label: "Aktif" }, { value: "DISABLE", label: "Berhenti" }],
   },
   { key: "budget", label: "Bajet", kind: "money", scopes: ["campaign"], windowed: false, group: "attr" },
   { key: "roas_bid", label: "ROI target", kind: "ratio", scopes: ["campaign"], windowed: false, group: "attr" },
@@ -684,12 +684,12 @@ export function ruleScore(r: Pick<RuleInput, "branches" | "trigger_mode" | "chec
       && !cs.some((c) => c.metric === "creative_delivery_status" && ((c.op === "enum_not_equal" && c.value === "EXCLUDED") || (c.op === "enum_equal" && c.value !== "EXCLUDED"))))
       noExcl = true;
   }
-  if (noFloor) { score -= 25; reasons.push("Tiada had kos minimum sebelum tindakan jeda/buang — objek baharu boleh dijeda terlalu awal."); }
+  if (noFloor) { score -= 25; reasons.push("Tiada had kos minimum sebelum tindakan henti sementara/buang — objek baharu boleh dihentikan sementara terlalu awal."); }
   if (noOnce) { score -= 20; reasons.push("Kenaikan bajet/ROI tanpa \"Sekali sehari bagi setiap sasaran\" — boleh naik berulang kali sehari."); }
   if (noCap) { score -= 20; reasons.push("Kenaikan tanpa syarat had (contoh: Bajet < X) — tiada siling."); }
   if (fastRoi) { score -= 15; reasons.push("ROI hari ini disemak kurang dari setiap 30 minit — angka awal hari masih tidak stabil."); }
   if (roiOff) { score -= 20; reasons.push("Lindungi ROI protection dimatikan untuk tindakan yang boleh menggugurkannya."); }
-  if (noLearn) { score -= 10; reasons.push("Tiada semakan fasa pembelajaran — elak jeda / potong bajet dalam 3 hari pertama atau sebelum 50 pesanan (tambah Jam berjalan ≥ 72 atau Pesanan ≥ 50)."); }
+  if (noLearn) { score -= 10; reasons.push("Tiada semakan fasa pembelajaran — elak henti sementara / potong bajet dalam 3 hari pertama atau sebelum 50 pesanan (tambah Jam berjalan ≥ 72 atau Pesanan ≥ 50)."); }
   if (noExcl) { score -= 5; reasons.push("Tiada syarat \"Status penghantaran kreatif ≠ Dikecualikan\" — tambah supaya video yang sudah dibuang tidak dikira semula."); }
   if (!reasons.length) reasons.push("Tetapan peraturan kemas.");
   return { score: Math.max(0, score), reasons };
@@ -707,7 +707,7 @@ export type Template = {
 };
 export const TEMPLATES: Template[] = [
   {
-    key: "high_spend_low_roi_pause", label: "Jeda auto kos tinggi ROI rendah", scope: "campaign", rule_type: "gmv_max_product", roiNote: true,
+    key: "high_spend_low_roi_pause", label: "Henti sementara auto kos tinggi ROI rendah", scope: "campaign", rule_type: "gmv_max_product", roiNote: true,
     rule: { rule_type: "gmv_max_product", scope: "campaign", trigger_mode: "stop_once_daily", check_interval_min: 30, unconditional: false,
       branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("running_hours", "greater_or_equal", 72), c("cost", "greater", 50), c("roi", "less", 1)), [{ code: "DISABLE" }])] },
   },
@@ -767,7 +767,7 @@ export const TEMPLATES: Template[] = [
         [{ code: "roas:inc:%", value: 15 }, { code: "notify:webhook" }])] },
   },
   {
-    key: "live_room_high_spend_low_roi_pause", label: "Jeda bilik LIVE kos tinggi ROI rendah", scope: "live_room", rule_type: "gmv_max_live", roiNote: true,
+    key: "live_room_high_spend_low_roi_pause", label: "Henti sementara bilik LIVE kos tinggi ROI rendah", scope: "live_room", rule_type: "gmv_max_live", roiNote: true,
     rule: { rule_type: "gmv_max_live", scope: "live_room", trigger_mode: "stop_once_daily", check_interval_min: 15, unconditional: false,
       branches: [one(AND(c("cost", "greater", 100), c("roi", "less", 1)), [{ code: "DISABLE" }])] },
   },
@@ -826,11 +826,11 @@ export function smartGenerate(i: SmartInput, targets: Targets): RuleInput[] {
   });
   const cap = Math.max(0, Math.round((i.start_budget * 3 - i.extra_budget) * 100) / 100);
   const out: RuleInput[] = [
-    base("Jeda kos tanpa pesanan", "campaign", {
+    base("Henti sementara kos tanpa pesanan", "campaign", {
       trigger_mode: "stop_once_daily", check_interval_min: 30,
       branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("cost", "greater_or_equal", i.zero_cap), c("orders", "equal", 0)), [{ code: "DISABLE" }])],
     }),
-    base("Jeda kos setiap pesanan melebihi had", "campaign", {
+    base("Henti sementara kos setiap pesanan melebihi had", "campaign", {
       trigger_mode: "stop_once_daily", check_interval_min: 30,
       branches: [one(AND(c("operation_status", "enum_equal", "ENABLE"), c("orders", "greater_or_equal", 1), c("cost_per_order", "greater", i.max_cpo)), [{ code: "DISABLE" }])],
     }),

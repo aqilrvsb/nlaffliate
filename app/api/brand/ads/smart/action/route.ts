@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
-import { runWrite, writeGate } from "@/lib/adsWrite";
+import { runWrite, writeGate, writeKey } from "@/lib/adsWrite";
 import { createProposal, decideAccess } from "@/lib/adsAccess";
 import { SP_ACTIONS, SP_LEVELS, dropSmartCache, planSmartAction, verifySmart, type SpAction, type SpLevel } from "@/lib/adsSmart";
 import { ADS_ACTIONS, planAdsAction, verifyAdsCampaign, type AdsAction, type AdsCtype } from "@/lib/adsCampaigns";
@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   if (b?.step !== "commit") {
     return NextResponse.json({
       before: plan.before, after: plan.after, warnings, access: { decision: access.decision, reason: access.reason },
-      request: { path: plan.path, body: plan.body }, gate: await writeGate(bid, "smart_plus"),
+      request: { path: plan.path, body: plan.body }, gate: await writeGate(bid, "smart_plus", writeKey({ platform: "smart_plus", objectType: plan.objectType, action, path: plan.path, body: plan.body })),
       source: plan.state.source, currency: plan.state.currency, object: { name: plan.objectName, level },
     });
   }

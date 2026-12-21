@@ -7,7 +7,7 @@ export type GmvActionScope = "campaign" | "product" | "creative" | "live_room";
 
 export const GMV_RULE_ACTIONS: { code: string; label: string; scopes: GmvActionScope[] }[] = [
   { code: "ENABLE", label: "Hidupkan kempen", scopes: ["campaign", "live_room"] },
-  { code: "DISABLE", label: "Jeda kempen", scopes: ["campaign", "live_room"] },
+  { code: "DISABLE", label: "Henti sementara kempen", scopes: ["campaign", "live_room"] },
   { code: "DELETE", label: "Padam kempen", scopes: ["campaign", "live_room"] },
   { code: "budget:inc:$", label: "Bajet + jumlah tetap", scopes: ["campaign", "live_room"] },
   { code: "budget:inc:%", label: "Bajet + peratus", scopes: ["campaign", "live_room"] },

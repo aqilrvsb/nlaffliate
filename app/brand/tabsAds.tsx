@@ -84,7 +84,7 @@ function BelowBreakEven({ m, c, roi }: { m: Margin; c: GmvCampaign; roi: number 
 
 function statusLabel(s: string, t: TFn) {
   if (s === "ENABLE") return t("Aktif");
-  if (s === "DISABLE") return t("Dijeda");
+  if (s === "DISABLE") return t("Berhenti");
   if (s === "DELETE") return t("Dipadam");
   return s || "—";
 }
@@ -329,7 +329,7 @@ export function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, 
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "status")}>
             {live ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
-            {live ? t("Jeda") : t("Aktifkan")}
+            {live ? t("Henti sementara") : t("Aktifkan")}
           </button>
           <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "budget_roi")}>
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROI")}
@@ -403,7 +403,7 @@ export function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, 
 /* ── Before → after ─────────────────────────────────────────────── */
 
 const FIELD: Record<string, string> = {
-  operation_status: "Status", budget: "Bajet harian", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet", promotion_days: "Hari promosi",
+  operation_status: "Status", budget: "Bajet harian", budget_tomorrow: "Bajet mulai esok", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet", promotion_days: "Hari promosi",
   adgroup_name: "Nama ad group", creative: "Kreatif", appeal_reason: "Sebab rayuan", review: "Semakan",
   creative_status: "Status video", boost: "Boost", product: "Produk", end_local: "Tamat",
   type: "Jenis", store: "Kedai", products: "Produk", identities: "Akaun TikTok", start: "Mula", affiliate_posts: "Video affiliate",
@@ -440,7 +440,7 @@ const dm = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)}`;
 function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (v == null || v === "—") return "—";
   if (k === "operation_status") return statusLabel(String(v), t);
-  if (k === "budget") return money(Number(v), cur);
+  if (k === "budget" || k === "budget_tomorrow") return money(Number(v), cur);
   if (k === "roas_bid") return roi1(Number(v));
   if (k === "review") return v === "rejected" ? t("Ditolak") : String(v);
   if (k === "call_to_action") return v === "DYNAMIC" ? t("Dinamik (dipilih TikTok)") : CTA_LABEL[String(v)] ? t(CTA_LABEL[String(v)]) : String(v);
@@ -461,7 +461,7 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "products") return v === "ALL" ? t("Semua produk") : Array.isArray(v) ? shortList(v.map(String), t) : String(v);
   if (k === "identities") return Array.isArray(v) ? (v.length ? shortList(v.map((x) => `@${x}`), t) : t("Tiada (gambar produk)")) : String(v);
   if (k === "affiliate_posts") return v ? t("Ya") : t("Tidak");
-  if (k === "status_after") return v === "DISABLE" ? t("Dijeda") : t("Aktif");
+  if (k === "status_after") return v === "DISABLE" ? t("Berhenti") : t("Aktif");
   if (k === "creative_mode") return v === "MANUAL" ? t("Pilihan manual") : t("Pilihan automatik");
   if (k === "videos") return t("{n} video", { n: Number(v) });
   if (k === "objective") return v === "VIDEO_VIEWS" ? t("Tontonan video") : String(v);
@@ -496,7 +496,9 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
 }
 export function BeforeAfter({ before, after, cur }: { before: Record<string, unknown>; after: Record<string, unknown>; cur: string }) {
   const t = useT();
-  const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((k) => k in after && !HIDE.has(k));
+  // A daily ad-group budget change shows as "Bajet mulai esok" alone (today's budget doesn't change).
+  const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])]
+    .filter((k) => k in after && !HIDE.has(k) && !(k === "budget" && "budget_tomorrow" in after));
   // A new object (create): no "before" — show the values alone.
   const fresh = Object.keys(before).length === 0;
   return (
@@ -558,7 +560,7 @@ function AdviceBox({ c, margin, off, low, onAct }: {
 
 export type Prefill = { roas_bid: number | null; budget: number | null };
 const DIAG_TITLE: Record<DiagKey, string> = {
-  status: "Status kempen", program: "Jeda oleh TikTok", live: "LIVE sedang berjalan?", roi: "ROI target", budget: "Bajet harian",
+  status: "Status kempen", program: "Dihentikan sementara oleh TikTok", live: "LIVE sedang berjalan?", roi: "ROI target", budget: "Bajet harian",
   creatives: "Video kempen", learning: "Fasa belajar", balance: "Baki akaun", currency: "Mata wang",
 };
 const DIAG_ICON: Record<DiagRow["state"], { icon: typeof CheckCircle2; cls: string }> = {
@@ -933,7 +935,7 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
     || action === "session_delete";
   const noForm = action === "status" || action === "creative" || action === "session_delete";
   const sessionForm = action === "session_create" || action === "session_update";
-  const title = action === "status" ? (c.status === "ENABLE" ? t("Jeda kempen") : t("Aktifkan kempen"))
+  const title = action === "status" ? (c.status === "ENABLE" ? t("Henti sementara kempen") : t("Aktifkan kempen"))
     : action === "creative" ? (creative?.op === "REMOVE" ? t("Buang video dari kempen") : t("Pulihkan video ke kempen"))
     : action === "session_create" ? (session?.kind === "creative_boost" ? t("Mula creative boost") : t("Mula max delivery"))
     : action === "session_update" ? t("Ubah sesi boost")
@@ -1442,7 +1444,7 @@ type ExtRow = {
 };
 function extLabel(e: ExtRow, t: TFn) {
   const m: Record<string, string> = {
-    roi: t("ROI target diubah"), budget: t("Bajet diubah"), pause: t("Dijeda"), enable: t("Diaktifkan"),
+    roi: t("ROI target diubah"), budget: t("Bajet diubah"), pause: t("Berhenti"), enable: t("Diaktifkan"),
     delete: t("Dipadam"), create: t("Dicipta"),
   };
   return m[e.kind] ?? e.section ?? e.field ?? t("Perubahan");
@@ -1713,9 +1715,9 @@ export function SelfChangeBanner({ reloadKey }: { reloadKey: number }) {
   };
   const head = (i: SelfChange) =>
     i.kind === "budget_up" ? (i.pct != null ? t("Bajet naik +{p}%", { p: i.pct }) : t("Bajet naik"))
-      : i.kind === "paused" ? t("Dijeda")
-      : i.kind === "program_paused" ? t("{n} kempen GMV Max dijeda pada hari yang sama", { n: i.count })
-      : t("{n} kempen manual dijeda serentak", { n: i.count });
+      : i.kind === "paused" ? t("Berhenti")
+      : i.kind === "program_paused" ? t("{n} kempen GMV Max dihentikan sementara pada hari yang sama", { n: i.count })
+      : t("{n} kempen manual dihentikan sementara serentak", { n: i.count });
   return (
     <section className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950" aria-label={t("Diubah di luar app ini")}>
       <div className="flex flex-wrap items-center gap-2">

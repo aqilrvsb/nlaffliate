@@ -95,8 +95,8 @@ function stallText(t: ReturnType<typeof useT>, tx: ReturnType<typeof useText>, s
   if (s.stall === "slow") return t("Tertangguh — tiada kemajuan 30 minit; sistem akan cuba semula secara automatik");
   if (s.stall === "error") return `${t("Tertangguh —")} ${tx(s.stall_text)}`;
   if (s.stall === "queued") return t("Dalam giliran (#{n}) — sejarah 90 hari bermula bila tiba giliran; data hari ini sudah ditarik", { n: s.queue_pos ?? 1 });
-  if (s.stall === "wa") return t("Dijeda sebentar semasa slot report WhatsApp — bersambung dalam beberapa minit");
-  if (s.stall === "cap") return t("Dijeda — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT");
+  if (s.stall === "wa") return t("Dihentikan sementara sebentar semasa slot report WhatsApp — bersambung dalam beberapa minit");
+  if (s.stall === "cap") return t("Dihentikan sementara — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT");
   return null;
 }
 
@@ -208,7 +208,7 @@ export function SyncBanner({ goTab }: { goTab: (k: string) => void }) {
         {" · "}
         {rate ? t("Tertangguh — TikTok hadkan permintaan, cuba semula 10 minit")
           : queued ? t("Dalam giliran — sejarah bermula bila tiba giliran; data hari ini sudah ditarik")
-          : cap ? t("Dijeda — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT")
+          : cap ? t("Dihentikan sementara — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT")
           : stalled ? t("Tertangguh — sistem akan cuba semula secara automatik")
           : eta(last) ?? t("data lama muncul sedikit demi sedikit")}
       </span>

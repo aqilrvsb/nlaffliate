@@ -47,7 +47,7 @@ async function isDemo(bid: number) {
 export async function sparkMeta(bid: number): Promise<{ demo: boolean; gate: Gate; accounts: { advertiser_id: string; advertiser_name: string }[]; limits: typeof SPARK_LIMITS }> {
   const demo = await isDemo(bid);
   const accounts = (await smartAccounts(bid, demo)).map((a) => ({ advertiser_id: a.advertiser_id, advertiser_name: a.advertiser_name }));
-  return { demo, gate: await writeGate(bid, "smart_plus"), accounts, limits: SPARK_LIMITS };
+  return { demo, gate: await writeGate(bid, "smart_plus", "aset:spark"), accounts, limits: SPARK_LIMITS };
 }
 
 async function ownAccount(bid: number, demo: boolean, adv: string) {
@@ -133,7 +133,7 @@ export async function applySpark(bid: number, actor: Actor, rawPairs: unknown, r
   const demo = await isDemo(bid);
   const accounts = new Map((await smartAccounts(bid, demo)).map((a) => [a.advertiser_id, a.advertiser_name]));
   if (pairs.some((p) => !accounts.has(p.adv))) throw new Error("Akaun iklan ini bukan milik brand ini.");
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "aset:spark");
   if (!gate.allowed) throw new Error(gate.reason ?? "Dikunci");
   const tok = demo ? "" : await token(bid);
 

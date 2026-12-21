@@ -181,13 +181,15 @@ export function AssetVideosTab({ goTab }: { goTab: (k: string) => void }) {
     const ok = await confirmDialog({
       title: t("Padam video \"{n}\"?", { n: v.name }),
       text: t("Fail dipadam dari Pustaka Video. Salinan yang sudah ditolak ke akaun iklan kekal di TikTok."),
-      confirmText: t("Padam"), cancelText: t("Batal"),
+      confirmText: t("Padam"), cancelText: t("Batal"), danger: true,
     });
     if (!ok) return;
     setBusy(v.id);
     try {
       await post({ op: "delete", id: v.id });
       setSel((s) => { const n = new Set(s); n.delete(v.id); return n; });
+      // The finished-upload list no longer applies once a video is gone (errors stay to be read).
+      setUps((u) => u.filter((x) => x.state !== "done"));
       toast(t("Video dipadam")); refresh();
     } catch (e: any) { toast(tx(String(e?.message || e)), "error"); }
     setBusy(0);

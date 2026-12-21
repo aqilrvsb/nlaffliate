@@ -77,7 +77,7 @@ export function diagnose(x: DiagInput): DiagRow[] {
   const end = utcMs(x.schedule_end);
   if (x.status === "DELETE") out.push({ key: "status", state: "bad", text: "Kempen ini sudah dipadam." });
   else if (x.status === "DISABLE")
-    out.push({ key: "status", state: "bad", text: "Kempen dijeda — iklan tak akan spend sehingga diaktifkan.", fix: "status" });
+    out.push({ key: "status", state: "bad", text: "Kempen dihentikan sementara — iklan tak akan spend sehingga diaktifkan.", fix: "status" });
   else if (start != null && start > x.now)
     out.push({ key: "status", state: "bad", text: "Kempen belum bermula — dijadual mula {d} MYT.", vars: { d: mytLabel(start) } });
   else if (end != null && end < x.now)
@@ -94,12 +94,12 @@ export function diagnose(x: DiagInput): DiagRow[] {
   else if (x.pause.today) {
     const who = x.pause.today.who === "promo" ? "program hari promosi" : x.pause.today.who === "auto" ? "bajet automatik" : "sistem TikTok (cth. Growth Reinvestment)";
     if (x.status === "DISABLE")
-      out.push({ key: "program", state: "bad", text: "TikTok sendiri menjeda kempen ini hari ini pada {t} ({w}).", vars: { t: x.pause.today.at, w: who }, fix: "status" });
+      out.push({ key: "program", state: "bad", text: "TikTok sendiri menghentikan sementara kempen ini hari ini pada {t} ({w}).", vars: { t: x.pause.today.at, w: who }, fix: "status" });
     else
-      out.push({ key: "program", state: "info", text: "TikTok menjeda kempen ini hari ini pada {t} ({w}) — kini aktif semula, jadi spend hari ini lebih rendah.", vars: { t: x.pause.today.at, w: who } });
+      out.push({ key: "program", state: "info", text: "TikTok menghentikan sementara kempen ini hari ini pada {t} ({w}) — kini aktif semula, jadi spend hari ini lebih rendah.", vars: { t: x.pause.today.at, w: who } });
   } else if (x.pause.brand_today >= 2)
-    out.push({ key: "program", state: "info", text: "TikTok menjeda {n} kempen lain brand ini hari ini — kempen ini tidak terlibat.", vars: { n: x.pause.brand_today } });
-  else out.push({ key: "program", state: "ok", text: "Tiada jeda oleh TikTok hari ini." });
+    out.push({ key: "program", state: "info", text: "TikTok menghentikan sementara {n} kempen lain brand ini hari ini — kempen ini tidak terlibat.", vars: { n: x.pause.brand_today } });
+  else out.push({ key: "program", state: "ok", text: "Tiada henti sementara oleh TikTok hari ini." });
 
   // 3. LIVE GMV Max spends only while the account is on air.
   if (x.type === "LIVE") {

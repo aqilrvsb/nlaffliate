@@ -22,7 +22,10 @@ type Audit = {
   object_id: string | null; object_name: string | null; action: string; before: unknown; after: unknown;
   mode: string; status: string; response_code: number | null; response_message: string | null; request_id: string | null;
 };
-type Data = { mode: "off" | "dry_run" | "live"; live_brands?: number[]; kill: boolean; brands: Brand[]; audit: Audit[] };
+type Data = {
+  mode: "off" | "dry_run" | "live"; live_brands?: number[]; all_live?: boolean; test_brands?: number[];
+  open_actions?: { key: string; label: string }[]; kill: boolean; brands: Brand[]; audit: Audit[];
+};
 
 const STATUS: Record<string, [string, string]> = {
   dry_run: ["Ujian", "bg-amber-100 text-amber-800"], ok: ["Berjaya", "bg-emerald-100 text-emerald-700"],
@@ -102,14 +105,26 @@ export default function AdsControlTab() {
           </button>
         </div>
         {err && <p className="text-sm text-danger">{err}</p>}
+        {!!d.open_actions?.length && (
+          <div className="rounded-lg bg-white/70 px-3 py-2 text-sm">
+            <p className="font-semibold text-ink">Tindakan dibuka (terbukti live) — lain-lain: "Akan dibuka selepas ujian"; Peraturan Auto tidak bertindak sendiri</p>
+            <ul className="mt-1 grid gap-x-4 gap-y-0.5 text-xs text-muted-fg sm:grid-cols-2">
+              {d.open_actions.map((a) => <li key={a.key}><code className="text-ink">{a.key}</code> — {a.label}</li>)}
+            </ul>
+          </div>
+        )}
         {d.mode === "live" ? (
           <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-900">
             <Zap className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              Mod pelayan: <b>live</b> — hanya untuk brand dalam env ADS_WRITE_LIVE_BRANDS:{" "}
-              <b>{d.live_brands?.length
+              Mod pelayan: <b>live</b> — brand live (env ADS_WRITE_LIVE_BRANDS):{" "}
+              <b>{d.all_live ? "SEMUA brand (bukan demo)" : d.live_brands?.length
                 ? d.live_brands.map((id) => d.brands.find((b) => Number(b.brand_user_id) === id)?.name ?? `#${id}`).join(", ")
-                : "tiada"}</b>. Brand lain kekal mod ujian (direkod sahaja).
+                : "tiada"}</b>.{!d.all_live && " Brand lain kekal mod ujian (direkod sahaja)."}
+              {" "}Brand ujian (semua tindakan, env ADS_WRITE_TEST_BRANDS):{" "}
+              <b>{d.test_brands?.length
+                ? d.test_brands.map((id) => d.brands.find((b) => Number(b.brand_user_id) === id)?.name ?? `#${id}`).join(", ")
+                : "tiada"}</b>.
             </span>
           </p>
         ) : (

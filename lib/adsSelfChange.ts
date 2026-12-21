@@ -79,8 +79,8 @@ export async function selfChanges(bid: number, t: TFn = makeT("bm")): Promise<Se
         pct: b > 0 ? Math.round(((a - b) / b) * 100) : null, count: 1, who, cause, ...base(r) });
     } else {
       const cause = who === "person"
-        ? t("Dijeda terus di TikTok Ads Manager oleh {op} — bukan dari app ini.", { op: r.operator ?? "—" })
-        : t("Dijeda oleh TikTok sendiri — biasanya baki akaun habis, produk / kedai tidak layak, atau iklan ditolak semakan.");
+        ? t("Dihentikan sementara terus di TikTok Ads Manager oleh {op} — bukan dari app ini.", { op: r.operator ?? "—" })
+        : t("Dihenti sementara oleh TikTok sendiri — biasanya baki akaun habis, produk / kedai tidak layak, atau iklan ditolak semakan.");
       out.push({ key: `p${r.id}`, kind: "paused", campaign_id: r.campaign_id, campaign_name: r.campaign_name, before: r.before, after: r.after,
         pct: null, count: 1, who: who === "person" ? "person" : "system", cause, ...base(r) });
     }
@@ -98,7 +98,7 @@ export async function selfChanges(bid: number, t: TFn = makeT("bm")): Promise<Se
       key: `g${last.id}`, kind: "program_paused", campaign_id: null,
       campaign_name: [...new Set(hit.map((r) => r.campaign_name || r.campaign_id))].slice(0, 4).join(", "),
       before: null, after: null, pct: null, count: ids.size, who: "system",
-      cause: t("Kemungkinan Growth Reinvestment — TikTok menjeda kempen GMV Max yang anda cipta apabila kedai dimasukkan ke program ini. Lihat Radar Growth Reinvestment di tab Overall untuk cara keluar."),
+      cause: t("Kemungkinan Growth Reinvestment — TikTok menghentikan sementara kempen GMV Max yang anda cipta apabila kedai dimasukkan ke program ini. Lihat Radar Growth Reinvestment di tab Overall untuk cara keluar."),
       ...base(last),
     });
   }
@@ -116,8 +116,8 @@ export async function selfChanges(bid: number, t: TFn = makeT("bm")): Promise<Se
         key: `m${burst[0].id}`, kind: "manual_paused", campaign_id: null, campaign_name: null, before: null, after: null, pct: null,
         count: ids.size, who: whoOf(last) === "person" ? "person" : "system",
         cause: whoOf(last) === "person"
-          ? t("Dijeda serentak di TikTok Ads Manager oleh {op}.", { op: last.operator ?? "—" })
-          : t("Kemungkinan Growth Reinvestment — TikTok menjeda kempen manual yang bersaing dengan GMV Max untuk produk yang sama. Semak di TikTok Ads Manager."),
+          ? t("Dihentikan sementara serentak di TikTok Ads Manager oleh {op}.", { op: last.operator ?? "—" })
+          : t("Kemungkinan Growth Reinvestment — TikTok menghentikan sementara kempen manual yang bersaing dengan GMV Max untuk produk yang sama. Semak di TikTok Ads Manager."),
         ...base(last),
       });
     }

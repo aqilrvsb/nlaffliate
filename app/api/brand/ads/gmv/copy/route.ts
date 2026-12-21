@@ -40,7 +40,7 @@ export async function POST(req: Request) {
     roi = { mode: "set", value: r };
   }
   const bid = ctx.brandUserId;
-  const gate = await writeGate(bid, "gmv_max");
+  const gate = await writeGate(bid, "gmv_max", "gmv_max:campaign:copy");
 
   let plan;
   try {

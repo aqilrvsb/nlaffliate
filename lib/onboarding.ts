@@ -33,7 +33,7 @@ type Row = {
   shop_synced: boolean; shop_reauth: string | null; shop_revoked: boolean; shop_hist: string | null; shop_error: string | null;
   ads_row: boolean; ads_conn: boolean; ads_demo: boolean | null; ads_ok: boolean | null; ads_synced: boolean;
   ads_hist: string | null; ads_error: string | null;
-  acc_sel: number; gmv_links: number; gmv_avail: number; unauth: boolean; access_lost: boolean;
+  acc_sel: number; acc_ttam: number; gmv_links: number; gmv_avail: number; unauth: boolean; access_lost: boolean;
   wa_rows: number; wa_on: boolean; wa_ready: boolean;
 };
 
@@ -48,6 +48,8 @@ const STATUS_SQL = `
          a.demo AS ads_demo, a.last_sync_ok AS ads_ok, (a.last_sync_at IS NOT NULL) AS ads_synced,
          a.history_status AS ads_hist, left(a.last_error, 160) AS ads_error,
          (SELECT COUNT(*) FROM tiktok_ads_links l WHERE l.brand_user_id = u.id AND l.selected)::int AS acc_sel,
+         -- TTAM-only ad accounts (no shop, so never "ticked" for GMV Max) count as connected accounts too
+         (SELECT COUNT(*) FROM tiktok_ads_links l WHERE l.brand_user_id = u.id AND l.ttam_linked AND NOT l.selected)::int AS acc_ttam,
          (SELECT COUNT(*) FROM tiktok_ads_links l WHERE l.brand_user_id = u.id AND l.selected AND l.store_id <> '')::int AS gmv_links,
          (SELECT COUNT(*) FROM tiktok_ads_links l
            WHERE l.brand_user_id = u.id AND l.selected AND l.store_id <> '' AND l.gmv_max_available)::int AS gmv_avail,
@@ -76,11 +78,13 @@ function stepsOf(r: Row): Step[] {
   const ads: Step = !r.ads_conn
     ? { key: "ads", state: r.ads_row ? "warn" : "todo", note: r.ads_row ? "Diputuskan — sambung semula TikTok Ads" : "Belum disambung" }
     : r.access_lost ? { key: "ads", state: "warn", note: "Akses TikTok Ads hilang — sambung semula" }
-    : r.acc_sel === 0 ? { key: "ads", state: "warn", note: "Tiada akaun iklan ditanda" }
+    : r.acc_sel + r.acc_ttam === 0 ? { key: "ads", state: "warn", note: "Tiada akaun iklan ditanda" }
     : r.unauth ? { key: "ads", state: "warn", note: "Ada akaun iklan belum ditanda — sambung semula & tanda SEMUA" }
     : r.ads_ok === false ? { key: "ads", state: "warn", note: "Ralat segerak TikTok Ads" }
-    : { key: "ads", state: "ok", note: "{n} akaun iklan", vars: { n: r.acc_sel } };
-  const gmv: Step = !r.ads_conn || r.acc_sel === 0
+    : { key: "ads", state: "ok", note: "{n} akaun iklan", vars: { n: r.acc_sel + r.acc_ttam } };
+  const gmv: Step = r.ads_conn && r.acc_sel === 0 && r.acc_ttam > 0
+    ? { key: "gmv", state: "todo", note: "Akaun TTAM sahaja — GMV Max perlu akaun iklan yang dipautkan pada kedai TikTok Shop" }
+    : !r.ads_conn || r.acc_sel === 0
     ? { key: "gmv", state: "todo", note: r.ads_conn ? "Selepas akaun iklan ditanda" : "Selepas TikTok Ads disambung" }
     : r.gmv_links === 0 ? { key: "gmv", state: "warn", note: "Akaun iklan belum dipautkan pada kedai TikTok Shop" }
     : r.gmv_avail === 0 ? { key: "gmv", state: "warn", note: "GMV Max belum tersedia untuk kedai ini" }
@@ -89,12 +93,12 @@ function stepsOf(r: Row): Step[] {
     : r.wa_on ? { key: "wa", state: "warn", note: "Hidup tetapi tiada instance PeningBot / group", optional: true }
     : { key: "wa", state: "todo", note: r.wa_rows ? "Dimatikan" : "Belum ditetapkan", optional: true };
   // a sync with nothing to read (no ad account ticked, no shop picked) is not "first data in"
-  const anyOk = (r.ads_synced && r.ads_ok === true && r.acc_sel > 0) || (r.shop_synced && r.shop_ok === true && !!r.shop_name);
+  const anyOk = (r.ads_synced && r.ads_ok === true && r.acc_sel + r.acc_ttam > 0) || (r.shop_synced && r.shop_ok === true && !!r.shop_name);
   const data: Step = anyOk ? { key: "data", state: "ok", note: null }
     : (r.ads_synced && r.ads_ok === false) || (r.shop_synced && r.shop_ok === false)
       ? { key: "data", state: "warn", note: "Segerak pertama gagal — lihat Sambungan" }
       : { key: "data", state: "todo",
-          note: (r.ads_conn && r.acc_sel > 0) || (r.shop_conn && r.shop_name) ? "Menunggu segerak pertama (10–15 min)" : "Selepas sambungan" };
+          note: (r.ads_conn && r.acc_sel + r.acc_ttam > 0) || (r.shop_conn && r.shop_name) ? "Menunggu segerak pertama (10–15 min)" : "Selepas sambungan" };
   return [shop, ads, gmv, wa, data];
 }
 

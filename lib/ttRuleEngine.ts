@@ -24,7 +24,7 @@ import {
  * Peraturan Auto — Iklan TTAM (engine "ads"; AdRate parity spec §2, Standard Ads).
  *
  *  - One check ("tick") of one rule: the rule's ad accounts → campaigns (Manual + Smart+, GMV Max excluded) →
- *    ad groups or ads at the rule's scope, kept by the target status filter (Sedang dihantar / Dijeda / Tidak dihantar).
+ *    ad groups or ads at the rule's scope, kept by the target status filter (Sedang dihantar / Dihentikan sementara / Tidak dihantar).
  *    Numbers: one TikTok BASIC auction report per account per time window per check (the 78 metric names TikTok
  *    accepted on 17 Dec 2026). Branches in order: an object belongs to the first branch whose conditions match.
  *  - Skips (each logged as Skipped): once per target per day · same rule within one check interval · another rule
@@ -107,7 +107,7 @@ const pos = (v: unknown) => { const n = nOrNull(v); return n != null && n > 0 ? 
 const chunk100 = (xs: string[]) => xs.slice(0, 100);
 
 type SpAdLike = { ad_id: string; adgroup_id: string; name: string; creatives: { material_id: string; status: string; label: string; video_id: string | null; tiktok_item_id: string | null; images?: string[] }[] };
-/** One Smart+ ad → its creatives as rule objects. A creative that is off = Dijeda; on inside an ad that is not delivering = Tidak dihantar. */
+/** One Smart+ ad → its creatives as rule objects. A creative that is off = Dihentikan sementara; on inside an ad that is not delivering = Tidak dihantar. */
 function materialObjs(
   ad: SpAdLike, adDelivery: TtStatus, c: { campaign_id: string; name: string; objective: string },
   adv: string, currency: string, adgroupName: string | null, created: number | null,
@@ -658,7 +658,7 @@ function toCall(o: TtObj, a: TtAction): Call | { skip: string } {
   }
   const lvl = TT_SCOPE_LABEL[o.level];
   if (code === "ENABLE") return o.status === "ENABLE" ? { skip: `${lvl} ini sudah aktif.` } : { action: "status", value: { operation_status: "ENABLE" } };
-  if (code === "DISABLE" || code === "custom_close_other_ads") return o.status !== "ENABLE" ? { skip: `${lvl} ini sudah dijeda.` } : { action: "status", value: { operation_status: "DISABLE" } };
+  if (code === "DISABLE" || code === "custom_close_other_ads") return o.status !== "ENABLE" ? { skip: `${lvl} ini sudah dihentikan sementara.` } : { action: "status", value: { operation_status: "DISABLE" } };
   if (code === "DELETE") return { action: "delete", value: {} };
   if (code.startsWith("budget:")) {
     if (o.level === "ad") return { skip: "Bajet tiada di peringkat iklan." };
@@ -724,7 +724,7 @@ async function write(bid: number, actor: Actor, t: Target, call: Call, plan: SpP
 }
 
 /** Planner errors that mean "nothing to do" (logged as Skipped, not Failed). */
-const ALREADY_RX = /sudah aktif|sudah dijeda|sudah dipadam|sudah hidup|sudah dimatikan|mesti kekal hidup|sama seperti sekarang|Tiada perubahan|ditetapkan di peringkat|tiada bajet sendiri|Bajet tiada di peringkat|bida automatik|tiada bida|Bida hanya/i;
+const ALREADY_RX = /sudah aktif|sudah dihentikan sementara|sudah dipadam|sudah hidup|sudah dimatikan|mesti kekal hidup|sama seperti sekarang|Tiada perubahan|ditetapkan di peringkat|tiada bajet sendiri|Bajet tiada di peringkat|bida automatik|tiada bida|Bida hanya/i;
 
 /* ── Executions log ─────────────────────────────────────────────── */
 

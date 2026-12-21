@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, Copy, ExternalLink, Info, Layers, Loader2, Lock, Pause, Pencil, Play, RefreshCw, Search,
-  Plus, SlidersHorizontal, Tag, X,
+  Plus, SlidersHorizontal, Tag, Trash2, X,
 } from "lucide-react";
 import { fmtRM } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
@@ -131,7 +131,7 @@ function AccountMulti({ accounts, sel, onChange, labels }: {
 
 /** TikTok's delivery state under the on/off switch — in words, and hidden when it only repeats "on". */
 const SECONDARY: Record<string, [string, string]> = {
-  CAMPAIGN_STATUS_DISABLE: ["Dijeda", "bg-slate-100 text-slate-700"],
+  CAMPAIGN_STATUS_DISABLE: ["Berhenti", "bg-slate-100 text-slate-700"],
   CAMPAIGN_STATUS_DELETE: ["Dipadam", "bg-red-100 text-red-800"],
   CAMPAIGN_STATUS_BUDGET_EXCEED: ["Bajet kempen habis", "bg-amber-100 text-amber-900"],
   CAMPAIGN_STATUS_ADVERTISER_AUDIT: ["Akaun dalam semakan", "bg-amber-100 text-amber-900"],
@@ -185,12 +185,12 @@ function StatusSwitch({ c, disabled, onClick }: { c: AdsCampaign; disabled: bool
   const on = c.status === "ENABLE";
   return (
     <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={(e) => { e.stopPropagation(); onClick(); }}
-      aria-label={on ? t("Jeda kempen {n}", { n: c.name }) : t("Hidupkan kempen {n}", { n: c.name })}
+      aria-label={on ? t("Henti sementara kempen {n}", { n: c.name }) : t("Hidupkan kempen {n}", { n: c.name })}
       className="inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
       <span className={`relative inline-block h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
         <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
       </span>
-      <span className="text-xs text-ink">{on ? t("Aktif") : t("Dijeda")}</span>
+      <span className="text-xs text-ink">{on ? t("Aktif") : t("Berhenti")}</span>
     </button>
   );
 }
@@ -267,7 +267,10 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
     try { saved = JSON.parse(localStorage.getItem(scopeKey(d.bid)) || "{}") || {}; } catch { /* private mode */ }
     const ids = new Set(d.accounts.map((a) => a.id));
     const pick = (saved.ads ?? (saved.adv ? [saved.adv] : [])).filter((x) => ids.has(x)).slice(0, MAX_ACC);
-    setAdvSel(pick.length ? pick : d.accounts.length === 1 ? [d.accounts[0].id] : []);
+    const first = pick.length ? pick : d.accounts.length === 1 ? [d.accounts[0].id] : [];
+    setAdvSel(first);
+    // Load straight away (like Kempen GMV Max) — "Cari" is only needed to change the accounts.
+    setSearched((cur) => cur ?? (first.length ? first : null));
   }, [sc.data]);
 
   const url = searched ? `/api/brand/ads/campaigns?advertiser_ids=${searched.map(encodeURIComponent).join(",")}&k=${k}${fresh ? "&fresh=1" : ""}` : null;
@@ -435,7 +438,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
             <select className="input min-h-[40px] w-full !py-1.5 text-sm sm:!w-40" value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label={t("Status")}>
               <option value="">{t("Semua status")}</option>
               <option value="ENABLE">{t("Aktif")}</option>
-              <option value="DISABLE">{t("Dijeda")}</option>
+              <option value="DISABLE">{t("Berhenti")}</option>
             </select>
             <label className="relative min-w-0 flex-1 basis-48">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
@@ -450,7 +453,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
               <span className="chip bg-slate-100 text-slate-800">Manual {counts.manual}</span>
               <span className="chip bg-violet-100 text-violet-900">Smart+ {counts.smart}</span>
               <span className="chip bg-emerald-100 text-emerald-900">{t("Aktif")} {counts.on}</span>
-              <span className="chip bg-slate-200 text-slate-800">{t("Dijeda")} {counts.off}</span>
+              <span className="chip bg-slate-200 text-slate-800">{t("Berhenti")} {counts.off}</span>
             </p>
             <div className="flex flex-wrap items-center gap-1 rounded-xl border border-line bg-white/70 p-0.5" role="group" aria-label={t("Susun")}>
               {sortBtn("name", t("Nama"))}{sortBtn("budget", t("Bajet"))}{sortBtn("created", t("Dicipta"))}
@@ -461,7 +464,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
             <div className="glass flex flex-wrap items-center gap-2 rounded-2xl border-primary/40 p-3" role="toolbar" aria-label={t("Tindakan pukal")}>
               <span className="text-sm font-semibold text-ink">{t("{n} kempen dipilih", { n: sel.size })}</span>
               <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={lockTip} onClick={() => setBulk("enable")}><Play className="h-3.5 w-3.5" aria-hidden="true" />{t("Hidupkan")}</button>
-              <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={lockTip} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Jeda")}</button>
+              <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={lockTip} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Henti sementara")}</button>
               <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={lockTip} onClick={() => setBulk("budget")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}</button>
               <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => copyFrom(picked)}
                 title={pickedAdvs.length > 1 ? t("Pilih kempen dari satu akaun sahaja untuk disalin") : t("Buka Salin Iklan dengan kempen ini")}>
@@ -559,6 +562,12 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin")}
                               </button>
                             )}
+                            {brandOnly && (
+                              <button type="button" className="btn-ghost !px-2 !py-1 text-xs text-red-700" disabled={!can} title={lockTip}
+                                onClick={() => act(c, { action: "delete" })}>
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -583,7 +592,7 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
 
       {drawerC && data && (
         <AdsDrawer c={drawerC} per={accName.get(drawerC.advertiser_id)?.per_myr ?? null} accName={accName.get(drawerC.advertiser_id)?.advertiser_name ?? null}
-          can={can} reloadKey={histKey} onClose={() => setDrawer(null)}
+          can={can} canDelete={brandOnly} reloadKey={histKey} onClose={() => setDrawer(null)}
           onAct={(x) => setModal(x)} onCampaign={(x) => act(drawerC, x)} onReview={(adv, ad) => setReview({ adv, ad })} />
       )}
       {bulk && (
@@ -607,8 +616,8 @@ export function AdsCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
 
 /* ── Right-hand drawer: one campaign ────────────────────────────── */
 
-function AdsDrawer({ c, per, accName, can, reloadKey, onClose, onAct, onCampaign, onReview }: {
-  c: AdsCampaign; per: number | null; accName: string | null; can: boolean; reloadKey: number; onClose: () => void;
+function AdsDrawer({ c, per, accName, can, canDelete, reloadKey, onClose, onAct, onCampaign, onReview }: {
+  c: AdsCampaign; per: number | null; accName: string | null; can: boolean; canDelete?: boolean; reloadKey: number; onClose: () => void;
   onAct: (x: Target) => void; onCampaign: (x: Pick<Target, "action"> & Partial<Target>) => void; onReview: (adv: string, ad: ReviewTarget) => void;
 }) {
   const t = useT();
@@ -651,11 +660,16 @@ function AdsDrawer({ c, per, accName, can, reloadKey, onClose, onAct, onCampaign
                 <button type="button" className="btn-ghost !px-2.5 !py-1.5 text-xs" disabled={!can}
                   onClick={() => onCampaign({ action: "status", value: { operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" } })}>
                   {c.status === "ENABLE" ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
-                  {c.status === "ENABLE" ? t("Jeda") : t("Aktifkan")}
+                  {c.status === "ENABLE" ? t("Henti sementara") : t("Aktifkan")}
                 </button>
                 {c.budget != null && (
                   <button type="button" className="btn-ghost !px-2.5 !py-1.5 text-xs" disabled={!can} onClick={() => onCampaign({ action: "budget", current: { budget: c.budget } })}>
                     <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}
+                  </button>
+                )}
+                {canDelete && (
+                  <button type="button" className="btn-ghost !px-2.5 !py-1.5 text-xs text-red-700" disabled={!can} onClick={() => onCampaign({ action: "delete" })}>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}
                   </button>
                 )}
               </div>
@@ -680,7 +694,7 @@ type PreviewRow = {
 const MODES = [
   ["set", "Tetapkan kepada"], ["inc$", "Naikkan (nilai tetap)"], ["dec$", "Turunkan (nilai tetap)"], ["inc%", "Naikkan (%)"], ["dec%", "Turunkan (%)"],
 ] as const;
-const bulkTitle = (k: BulkKind, t: TFn) => (k === "enable" ? t("Hidupkan kempen") : k === "pause" ? t("Jeda kempen") : t("Ubah bajet"));
+const bulkTitle = (k: BulkKind, t: TFn) => (k === "enable" ? t("Hidupkan kempen") : k === "pause" ? t("Henti sementara kempen") : t("Ubah bajet"));
 
 function AdsBulkDialog({ kind, campaigns, onClose, onJob }: {
   kind: BulkKind; campaigns: AdsCampaign[]; onClose: () => void; onJob: (id: number) => void;

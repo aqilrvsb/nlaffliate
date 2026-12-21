@@ -1018,14 +1018,14 @@ export async function planWizard(bid: number, raw: any, opts: { check?: boolean;
   steps.push(...adSteps(v));
 
   const warnings: string[] = [
-    "Kempen dicipta dalam keadaan dijeda dahulu, kemudian ad group dan iklan di bawahnya. Jika mana-mana langkah gagal, rantai berhenti dan kempen kekal dijeda — tiada belanja.",
+    "Kempen dicipta dalam keadaan dihentikan sementara dahulu, kemudian ad group dan iklan di bawahnya. Jika mana-mana langkah gagal, rantai berhenti dan kempen kekal dihentikan sementara — tiada belanja.",
   ];
   if (sunset)
     warnings.push(`TikTok berhenti menerima kempen Manual (legacy) untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 (${sunset.days} hari lagi) — selepas tarikh itu gunakan Smart+.`);
   if (v.cleanup) warnings.push("Jika ad group atau iklan gagal, kempen baharu ini dipadam secara automatik (mod sebenar sahaja).");
   if (v.campaign.enable) warnings.push("Kempen dihidupkan sebaik semua langkah berjaya; iklan mula berbelanja selepas TikTok meluluskannya.");
-  else warnings.push("Kempen kekal dijeda selepas dicipta — hidupkan di senarai Kempen bila sedia.");
-  if (!v.adgroup.enable) warnings.push("Ad group dicipta dalam keadaan dijeda.");
+  else warnings.push("Kempen kekal dihentikan sementara selepas dicipta — hidupkan di senarai Kempen bila sedia.");
+  if (!v.adgroup.enable) warnings.push("Ad group dicipta dalam keadaan dihentikan sementara.");
   warnings.push("TikTok boleh belanja sehingga 125% bajet harian pada hari tertentu, tetapi purata = bajet harian dan maks 7× seminggu.");
   warnings.push("TikTok menyemak setiap iklan baharu (biasanya dalam 24 jam) sebelum ia ditayang.");
   if (v.creative.carousels.length && v.creative.dynamic_cta && !smart) warnings.push("Karusel tidak menyokong CTA dinamik — karusel guna CTA tetap.");

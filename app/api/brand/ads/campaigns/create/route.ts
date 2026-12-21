@@ -49,7 +49,7 @@ export async function GET(req: Request) {
   const c = await ttamCreateContext(bid, adv);
   if (!c) return NextResponse.json({ error: t("Akaun iklan tidak dijumpai untuk brand ini.") }, { status: 404 });
   return NextResponse.json({
-    ...c, error: c.error ? t(c.error) : null, gate: await writeGate(bid, "smart_plus"),
+    ...c, error: c.error ? t(c.error) : null, gate: await writeGate(bid, "smart_plus", ["ttam:campaign:create", "ttam:adgroup:create", "ttam:ad:create"]),
     rid: { campaign: newRequestId(), adgroup: newRequestId() },
   }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
   } catch (e: any) {
     return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", ["ttam:campaign:create", "ttam:adgroup:create", "ttam:ad:create"]);
   const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
     platform: "smart_plus", action: "create", before: plan.before, after: plan.after, currency: plan.currency,
   }, t);

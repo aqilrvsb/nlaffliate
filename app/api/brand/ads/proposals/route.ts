@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { MARKETER_ADS_ACCESS, getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
-import { runWrite, writeGate } from "@/lib/adsWrite";
+import { runWrite, writeGate, writeKey } from "@/lib/adsWrite";
 import { planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
 import { dropCampaignCache } from "@/lib/adsControl";
 import { planCreate, verifyCreate } from "@/lib/adsCreate";
@@ -150,7 +150,7 @@ export async function POST(req: Request) {
   } catch (e: any) {
     return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
-  const gate = await writeGate(bid, p.platform);
+  const gate = await writeGate(bid, p.platform, writeKey({ platform: p.platform, objectType: plan.objectType, action: p.action, path: plan.path, body: plan.body }));
   const warnings = plan.warnings.map((w) => t(w));
   if (op === "preview") {
     return NextResponse.json({

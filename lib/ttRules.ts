@@ -67,15 +67,15 @@ export type TtRuleInput = {
 /* ── Scenarios / scopes ─────────────────────────────────────────── */
 
 export const TT_SCENARIOS: { scope: TtScope; label: string; text: string; soon?: boolean }[] = [
-  { scope: "campaign", label: "Kempen", text: "Ubah bajet, jeda atau hidupkan kempen ikut prestasi." },
+  { scope: "campaign", label: "Kempen", text: "Ubah bajet, henti sementara atau hidupkan kempen ikut prestasi." },
   { scope: "adgroup", label: "Ad Group", text: "Henti rugi, kawal CPA dan besarkan ad group yang menang." },
-  { scope: "ad", label: "Iklan / Kreatif", text: "Jeda kreatif yang lemah atau tutup iklan lain selepas jualan pertama." },
+  { scope: "ad", label: "Iklan / Kreatif", text: "Henti sementara kreatif yang lemah atau tutup iklan lain selepas jualan pertama." },
   { scope: "material", label: "Bahan Kreatif", text: "Matikan atau hidupkan semula video / karusel dalam iklan Smart+ ikut prestasi setiap satu." },
 ];
 export const TT_SCOPE_LABEL: Record<TtScope, string> = { campaign: "Kempen", adgroup: "Ad Group", ad: "Iklan", material: "Bahan Kreatif" };
 export const TT_STATUSES: { key: TtStatus; label: string }[] = [
   { key: "delivering", label: "Sedang dihantar" },
-  { key: "paused", label: "Dijeda" },
+  { key: "paused", label: "Berhenti" },
   { key: "not_delivering", label: "Tidak dihantar" },
 ];
 export const MAX_TT_ACCOUNTS = 10;
@@ -278,7 +278,7 @@ const ALL: TtScope[] = ["campaign", "adgroup", "ad"];
 const ALL_M: TtScope[] = [...ALL, "material"];
 export const TT_ACTIONS: TtActionDef[] = [
   { code: "ENABLE", label: "Hidupkan", group: "Togol", scopes: ALL_M },
-  { code: "DISABLE", label: "Jeda", group: "Togol", scopes: ALL_M },
+  { code: "DISABLE", label: "Henti sementara", group: "Togol", scopes: ALL_M },
   { code: "DELETE", label: "Padam", group: "Togol", scopes: ALL },
   { code: "budget:inc:$", label: "Bajet + jumlah tetap", group: "Bajet", scopes: CG, param: "amount" },
   { code: "budget:inc:%", label: "Bajet + peratus", group: "Bajet", scopes: CG, param: "percent" },
@@ -299,7 +299,7 @@ export const TT_PAUSE = new Set(["DISABLE", "DELETE", "custom_close_other_ads"])
 const TT_INCREASE = new Set(["budget:inc:$", "budget:inc:%", "bid:inc:$", "bid:inc:%"]);
 /** Log filter (Log Aktiviti → Pelaksanaan Peraturan): AdRate's 14 values → the codes each covers ("lama" = legacy). */
 export const TT_LOG_ACTIONS: { label: string; codes: string[] }[] = [
-  { label: "Hidupkan", codes: ["ENABLE"] }, { label: "Jeda", codes: ["DISABLE"] }, { label: "Padam", codes: ["DELETE"] },
+  { label: "Hidupkan", codes: ["ENABLE"] }, { label: "Henti sementara", codes: ["DISABLE"] }, { label: "Padam", codes: ["DELETE"] },
   { label: "Bajet ±Tetap", codes: ["budget:inc:$", "budget:dec:$"] }, { label: "Bajet ±%", codes: ["budget:inc:%", "budget:dec:%"] },
   { label: "Tetapkan Bajet", codes: ["budget:new:"] },
   { label: "Bida Penukaran ±Tetap (lama)", codes: ["conv_bid:inc:$", "conv_bid:dec:$"] },
@@ -504,7 +504,7 @@ export function ttRuleSummary(r: Pick<TtRuleInput, "check_interval_min" | "trigg
   return `${head}: ${br.join("; ")}.${tail}`;
 }
 
-/** Editor warning: a Pause branch with "Dijeda" in the status filter re-matches paused objects every run (AdRate). */
+/** Editor warning: a Pause branch with "Berhenti" in the status filter re-matches paused objects every run (AdRate). */
 export function ttStatusWarning(r: Pick<TtRuleInput, "status_filter" | "branches">): number | null {
   const all = !r.status_filter.length;
   if (!all && !r.status_filter.includes("paused")) return null;
@@ -534,11 +534,11 @@ export function ttRuleScore(
     if (cs.some((c) => c.window === "today" && ["cpa", "cost_per_conversion", "ctr", "cpc", "complete_payment_roas", "onsite_shopping_roas"].includes(c.metric)) && r.check_interval_min < 30) fast = true;
     if (codes.includes("DELETE")) del = true;
   }
-  if (noFloor) { score -= 25; reasons.push("Tiada had belanja / tera minimum sebelum tindakan jeda — objek baharu boleh dijeda terlalu awal."); }
+  if (noFloor) { score -= 25; reasons.push("Tiada had belanja / tera minimum sebelum tindakan henti sementara — objek baharu boleh dihentikan sementara terlalu awal."); }
   if (noOnce) { score -= 20; reasons.push("Kenaikan bajet/bida tanpa \"Sekali sehari\" — boleh naik berulang kali sehari."); }
   if (noCap) { score -= 20; reasons.push("Kenaikan tanpa syarat had (contoh: Jumlah bajet < X) — tiada siling."); }
   if (fast) { score -= 15; reasons.push("Nisbah hari ini disemak kurang dari setiap 30 minit — angka awal hari masih tidak stabil."); }
-  if (del) { score -= 10; reasons.push("Padam tidak boleh dibuat asal — pertimbangkan Jeda dahulu."); }
+  if (del) { score -= 10; reasons.push("Padam tidak boleh dibuat asal — pertimbangkan Henti sementara dahulu."); }
   if (r.targets && !ttHasTargets(r.targets)) { score -= 40; reasons.unshift("Tiada akaun iklan sasaran — peraturan ini tidak akan berjalan."); }
   if (!reasons.length) reasons.push("Tetapan peraturan kemas.");
   return { score: Math.max(0, score), reasons };
@@ -559,7 +559,7 @@ export const TT_TEMPLATES: TtTemplate[] = [
       branches: [one(AND(c("budget_usage_rate", "greater", 80), c("conversion", "greater_or_equal", 3), c("cpa", "less", 30), c("budget_amount", "less", 500)), [{ code: "budget:inc:%", value: 20 }])] },
   },
   {
-    key: "stop_loss_pause", label: "Jeda henti rugi (belanja tinggi, tiada penukaran)", scope: "adgroup",
+    key: "stop_loss_pause", label: "Henti sementara henti rugi (belanja tinggi, tiada penukaran)", scope: "adgroup",
     rule: { scope: "adgroup", trigger_mode: "repeat", check_interval_min: 30, status_filter: DND,
       branches: [one(AND(c("spend", "greater", 50), c("conversion", "equal", 0)), [{ code: "DISABLE" }])] },
   },
@@ -579,7 +579,7 @@ export const TT_TEMPLATES: TtTemplate[] = [
       branches: [one(AND(c("after_time_hour", "greater", 48), c("conversion", "equal", 0), c("spend", "greater", 30)), [{ code: "DISABLE" }])] },
   },
   {
-    key: "low_performing_creative_pause", label: "Jeda kreatif berprestasi rendah", scope: "ad",
+    key: "low_performing_creative_pause", label: "Henti sementara kreatif berprestasi rendah", scope: "ad",
     rule: { scope: "ad", trigger_mode: "stop_once_daily", check_interval_min: 60, status_filter: DND,
       branches: [one(AND(c("impressions", "greater", 1000), c("ctr", "less", 0.5)), [{ code: "DISABLE" }])] },
   },
@@ -641,15 +641,15 @@ export function ttSmartGenerate(i: TtSmartInput, advertiser_ids: string[]): TtRu
     ...blankTtRule(scope), name, status_filter: DND, targets: { advertiser_ids }, template: "smart_generate", ...extra,
   });
   const out: TtRuleInput[] = [
-    base("Jeda ad group tanpa penukaran", "adgroup", {
+    base("Henti sementara ad group tanpa penukaran", "adgroup", {
       trigger_mode: "repeat", check_interval_min: 30,
       branches: [one(AND(c("spend", "greater_or_equal", i.zero_cap, "today"), c("conversion", "equal", 0, "today")), [{ code: "DISABLE" }])],
     }),
-    base("Jeda ad group CPA melebihi had", "adgroup", {
+    base("Henti sementara ad group CPA melebihi had", "adgroup", {
       trigger_mode: "stop_once_daily", check_interval_min: 60,
       branches: [one(AND(c("conversion", "greater_or_equal", 1, "today"), c("cpa", "greater", i.max_cpa, "today")), [{ code: "DISABLE" }])],
     }),
-    base("Jeda iklan CPC tinggi", "ad", {
+    base("Henti sementara iklan CPC tinggi", "ad", {
       trigger_mode: "stop_once_daily", check_interval_min: 60,
       branches: [one(AND(c("clicks", "greater_or_equal", 20, "today"), c("cpc", "greater", i.max_cpc, "today")), [{ code: "DISABLE" }])],
     }),

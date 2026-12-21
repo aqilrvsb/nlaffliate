@@ -41,7 +41,7 @@ export type ProtStatus = {
 export function lostReasons(type: CampType, c: ProtCounts): string[] {
   const r: string[] = [];
   if (c.deleted) r.push("Kempen dipadam hari ini.");
-  if (c.paused) r.push("Kempen dijeda hari ini.");
+  if (c.paused) r.push("Kempen dihentikan sementara hari ini.");
   if (type === "PRODUCT") {
     if (c.raises > 0) r.push("ROI target dinaikkan hari ini.");
     if (c.lowers > 1) r.push("ROI target diturunkan lebih sekali hari ini.");
@@ -63,7 +63,7 @@ const IMPACT: Record<string, string> = {
   "PRODUCT:lower": "Ini penurunan ROI kali kedua hari ini — kempen Product hanya boleh turun sekali sehari.",
   "LIVE:raise": "Ini perubahan ROI kali ketiga hari ini — kempen LIVE hanya boleh ubah 2 kali sehari.",
   "LIVE:lower": "Ini perubahan ROI kali ketiga hari ini — kempen LIVE hanya boleh ubah 2 kali sehari.",
-  pause: "Menjeda kempen menggugurkan ROI protection untuk hari ini.",
+  pause: "Menghentikan sementara kempen menggugurkan ROI protection untuk hari ini.",
   delete: "Memadam kempen menggugurkan ROI protection untuk hari ini.",
 };
 

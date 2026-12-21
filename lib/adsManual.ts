@@ -382,11 +382,12 @@ export async function planManualAction(bid: number, adv: string, level: ManualLe
     const op = String(value?.operation_status ?? "");
     if (op !== "ENABLE" && op !== "DISABLE") throw new Error("Status tidak sah.");
     if (op === status) {
-      throw new Error(level === "adgroup" ? (op === "ENABLE" ? "Ad group ini sudah aktif." : "Ad group ini sudah dijeda.")
-        : op === "ENABLE" ? "Iklan ini sudah aktif." : "Iklan ini sudah dijeda.");
+      throw new Error(level === "adgroup" ? (op === "ENABLE" ? "Ad group ini sudah aktif." : "Ad group ini sudah dihentikan sementara.")
+        : op === "ENABLE" ? "Iklan ini sudah aktif." : "Iklan ini sudah dihentikan sementara.");
     }
-    if (op === "ENABLE") warnings.push("Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
-    if (op === "DISABLE" && level === "adgroup") warnings.push("Semua iklan di bawahnya berhenti dihantar selagi ia dijeda.");
+    const parentOff = (s.level === "adgroup" && s.campaign != null && s.campaign.status !== "ENABLE") || value?.parent_active === false;
+    if (op === "ENABLE") warnings.push(parentOff ? "Kempen atau ad group induknya masih dihentikan sementara — ia tidak berbelanja sehingga induknya diaktifkan." : "Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
+    if (op === "DISABLE" && level === "adgroup") warnings.push("Semua iklan di bawahnya berhenti dihantar selagi ia dihentikan sementara.");
     if (op === "ENABLE" && s.level === "ad" && s.a.review === "rejected") warnings.push("Iklan ini ditolak oleh TikTok — ia tidak akan ditayang walaupun diaktifkan.");
     const path = level === "adgroup" ? "/adgroup/status/update/" : "/ad/status/update/";
     const ids = level === "adgroup" ? { adgroup_ids: [id] } : { ad_ids: [id] };
@@ -402,8 +403,11 @@ export async function planManualAction(bid: number, adv: string, level: ManualLe
     const b = Number(value?.budget);
     if (!(b > 0)) throw new Error("Bajet mesti lebih daripada 0.");
     const nb = Math.round(b * 100) / 100;
-    if (Math.abs(nb - cur) < 0.005) throw new Error("Bajet sama seperti sekarang.");
     const lifetime = /TOTAL/i.test(s.g.budget_mode ?? "");
+    // A daily budget already changed for tomorrow: compare with that (TikTok keeps one scheduled budget per ad group).
+    const sched = lifetime ? null : s.g.info?.scheduled_budget ?? null;
+    if (sched != null && Math.abs(nb - sched) < 0.005) throw new Error("Bajet ini sudah dijadualkan mulai esok.");
+    if (sched == null && Math.abs(nb - cur) < 0.005) throw new Error("Bajet sama seperti sekarang.");
     const ccy = s.currency || "MYR";
     const low = lifetime
       ? lifetimeBudgetError(ccy, nb, scheduleDays(s.raw?.schedule_start_time, s.raw?.schedule_end_time))
@@ -422,8 +426,11 @@ export async function planManualAction(bid: number, adv: string, level: ManualLe
     if (s.level === "adgroup" && s.g.info?.scheduled_budget != null)
       warnings.push("Ad group ini sudah ada perubahan bajet yang dijadualkan — yang baharu akan menggantikannya.");
     warnings.push("TikTok tidak menerima perubahan bajet antara 23:55 dan 00:00.");
-    return { before: { budget: cur, ...m }, after: { budget: nb, ...m }, warnings, path: "/adgroup/budget/update/",
-      body: { advertiser_id: adv, scheduled_budget: [{ adgroup_id: id, scheduled_budget: nb }] }, ...base };
+    // Shown as "Bajet mulai esok" (today's budget stays); the read-back checks scheduled_budget, not budget.
+    return { before: { budget: cur, budget_tomorrow: sched ?? cur, ...m }, after: { budget: nb, budget_tomorrow: nb, ...m }, warnings,
+      path: "/adgroup/budget/update/",
+      body: { advertiser_id: adv, scheduled_budget: [{ adgroup_id: id, scheduled_budget: nb }] },
+      expect: { set: Math.abs(nb - cur) < 0.005 ? {} : { scheduled_budget: nb }, keep: { budget: cur } }, ...base };
   }
   if (action === "bid") {
     if (s.level !== "adgroup") throw new Error("Bida hanya ada di peringkat ad group.");

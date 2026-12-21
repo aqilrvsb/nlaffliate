@@ -108,12 +108,12 @@ function StatusSwitch({ c, disabled, onClick }: { c: GmvCampaign; disabled: bool
   const on = c.status === "ENABLE";
   return (
     <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={(e) => { e.stopPropagation(); onClick(); }}
-      aria-label={on ? t("Jeda kempen {n}", { n: c.name }) : t("Hidupkan kempen {n}", { n: c.name })}
+      aria-label={on ? t("Henti sementara kempen {n}", { n: c.name }) : t("Hidupkan kempen {n}", { n: c.name })}
       className="group inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
       <span className={`relative inline-block h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
         <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
       </span>
-      <span className="text-xs text-ink">{on ? t("Aktif") : t("Dijeda")}</span>
+      <span className="text-xs text-ink">{on ? t("Aktif") : t("Berhenti")}</span>
     </button>
   );
 }
@@ -126,7 +126,11 @@ type BulkKind = "enable" | "pause" | "delete" | "budget" | "roas";
 export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const role = useAdsRole();
-  const { data, loading, error, reload } = useJson<GmvPayload>("/api/brand/ads/gmv");
+  const full = useJson<GmvPayload>("/api/brand/ads/gmv");
+  // First paint from the database + last cached TikTok reads (no TikTok call) while the full load runs (spinner on Muat semula).
+  const quick = useJson<GmvPayload>(full.data ? null : "/api/brand/ads/gmv?quick=1");
+  const data = full.data ?? quick.data;
+  const { loading, error, reload } = full;
   const [scope, setScope] = useState<IklanScope | null>(null);
   const [missing, setMissing] = useState<ScopeMissing | null>(null);
   const [type, setType] = useState<"PRODUCT" | "LIVE">("PRODUCT");
@@ -242,7 +246,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
               <select className="input min-h-[40px] w-full !py-1.5 text-sm sm:!w-44" value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label={t("Status")}>
                 <option value="">{t("Semua status")}</option>
                 <option value="ENABLE">{t("Aktif")}</option>
-                <option value="DISABLE">{t("Dijeda")}</option>
+                <option value="DISABLE">{t("Berhenti")}</option>
               </select>
               <label className="relative min-w-0 flex-1 basis-48">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
@@ -277,7 +281,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
               <div className="glass flex flex-wrap items-center gap-2 rounded-2xl border-primary/40 p-3" role="toolbar" aria-label={t("Tindakan pukal")}>
                 <span className="text-sm font-semibold text-ink">{t("{n} kempen dipilih", { n: sel.size })}</span>
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("enable")}><Play className="h-3.5 w-3.5" aria-hidden="true" />{t("Hidupkan")}</button>
-                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Jeda")}</button>
+                <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("pause")}><Pause className="h-3.5 w-3.5" aria-hidden="true" />{t("Henti sementara")}</button>
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("budget")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}</button>
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("roas")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Sasaran ROAS")}</button>
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs !text-red-700" disabled={!can} title={!can ? t("Dikunci — lihat langkah di atas") : undefined} onClick={() => setBulk("delete")}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Padam")}</button>
@@ -435,7 +439,7 @@ const MODES = [
 ] as const;
 
 function bulkTitle(kind: BulkKind, t: TFn) {
-  return kind === "enable" ? t("Hidupkan kempen") : kind === "pause" ? t("Jeda kempen") : kind === "delete" ? t("Padam kempen")
+  return kind === "enable" ? t("Hidupkan kempen") : kind === "pause" ? t("Henti sementara kempen") : kind === "delete" ? t("Padam kempen")
     : kind === "budget" ? t("Ubah bajet") : t("Ubah sasaran ROAS");
 }
 
@@ -604,7 +608,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
           <button type="button" className="btn-ghost !p-1.5" onClick={onClose} disabled={!!busy} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>
         </div>
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 text-sm">
-          <p className="text-xs text-muted-fg">{t("Bina semula kempen Produk yang merosot: kempen baharu dengan tetapan yang sama dicipta, dan kempen sumber dijeda dahulu.")}</p>
+          <p className="text-xs text-muted-fg">{t("Bina semula kempen Produk yang merosot: kempen baharu dengan tetapan yang sama dicipta, dan kempen sumber dihentikan sementara dahulu.")}</p>
           <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
             <label className="flex flex-col gap-1 text-xs font-semibold text-muted-fg">
               {t("Nama kempen baharu")}
@@ -642,7 +646,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
                 )}
               </div>
               <ol className="list-decimal space-y-1 pl-5 text-xs text-ink">
-                {pv.source.status === "ENABLE" && <li>{t("Jeda kempen sumber.")}</li>}
+                {pv.source.status === "ENABLE" && <li>{t("Henti sementara kempen sumber.")}</li>}
                 <li>{t("Cipta kempen baharu dengan tetapan di atas (TikTok terus menghidupkannya).")}</li>
                 <li>{t("Jika cipta gagal, kempen sumber dihidupkan semula secara automatik.")}</li>
               </ol>
@@ -656,7 +660,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
               {pv.source.status === "ENABLE" && (
                 <p className="flex items-start gap-1.5 rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  {t("Menjeda kempen sumber membatalkan perlindungan ROI TikTok untuk kempen itu hari ini.")}
+                  {t("Menghentikan sementara kempen sumber membatalkan perlindungan ROI TikTok untuk kempen itu hari ini.")}
                 </p>
               )}
             </>
@@ -711,7 +715,7 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "status")}>
               {c.status === "ENABLE" ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
-              {c.status === "ENABLE" ? t("Jeda") : t("Aktifkan")}
+              {c.status === "ENABLE" ? t("Henti sementara") : t("Aktifkan")}
             </button>
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "rename")}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}</button>
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "end_time")}><CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />{t("Masa tamat")}</button>

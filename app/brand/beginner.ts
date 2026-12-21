@@ -76,8 +76,8 @@ export function advise(
 
   if (c.status !== "ENABLE") {
     if (target != null && c.d7.spend > 0 && roi7 != null && roi7 >= target)
-      out.push({ tone: "ok", act: "status", text: "Kempen dijeda, tetapi ROI 7 hari {r} capai target {t}. Boleh aktifkan semula.", vars: { r: r2(roi7), t: r2(target) } });
-    else out.push({ tone: "info", text: "Kempen dijeda. Aktifkan bila produk atau LIVE sudah sedia." });
+      out.push({ tone: "ok", act: "status", text: "Kempen dihentikan sementara, tetapi ROI 7 hari {r} capai target {t}. Boleh aktifkan semula.", vars: { r: r2(roi7), t: r2(target) } });
+    else out.push({ tone: "info", text: "Kempen dihentikan sementara. Aktifkan bila produk atau LIVE sudah sedia." });
     return out;
   }
 

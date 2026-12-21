@@ -198,7 +198,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
                 <div className={lab}>
                   {t("Selepas dicipta")}
                   <div className="flex flex-wrap gap-1.5">
-                    <button type="button" className={seg(!startNow)} aria-pressed={!startNow} onClick={() => setStartNow(false)}>{t("Kekal dijeda (disyorkan)")}</button>
+                    <button type="button" className={seg(!startNow)} aria-pressed={!startNow} onClick={() => setStartNow(false)}>{t("Kekal dihentikan sementara (disyorkan)")}</button>
                     <button type="button" className={seg(startNow)} aria-pressed={startNow} onClick={() => setStartNow(true)}>{t("Mula sebaik dicipta")}</button>
                   </div>
                 </div>

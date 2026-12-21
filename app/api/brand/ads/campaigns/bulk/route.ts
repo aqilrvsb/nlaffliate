@@ -46,7 +46,7 @@ export async function POST(req: Request) {
   const owned = new Set((conn ? await smartAccounts(bid, !!conn.demo) : []).map((a) => a.advertiser_id));
   if (items.some((i) => !owned.has(i.advertiser_id)))
     return NextResponse.json({ error: t("Akaun iklan ini bukan milik brand ini.") }, { status: 403 });
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", `ttam:campaign:${op.kind}`);
 
   if (b?.step !== "commit") {
     const rows = await previewAdsBulk(bid, items, op);
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
   const go = items.filter((r) => !keep || keep.has(r.campaign_id))
     .map((r) => ({ ...r, name: typeof names[r.campaign_id] === "string" ? String(names[r.campaign_id]).slice(0, 200) : null }));
   if (!go.length) return NextResponse.json({ error: t("Tiada kempen untuk diubah.") }, { status: 400 });
-  const title = op.kind === "status" ? (op.value === "ENABLE" ? "Hidupkan kempen" : "Jeda kempen") : "Bajet";
+  const title = op.kind === "status" ? (op.value === "ENABLE" ? "Hidupkan kempen" : "Henti sementara kempen") : "Bajet";
   const jobId = await createAdsBulkJob(bid, { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role }, go, op, title);
   return NextResponse.json({ job_id: jobId, mode: gate.mode });
 }

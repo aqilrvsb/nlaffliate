@@ -5,7 +5,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { adsWriteMode, adsWriteModeFor, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
 import {
   NO_SCOPE, ZERO, addDays, cacheGet, cachePut, demoAll, demoMetric, getConn, hash, lastChanges, mytToday, nOrNull, pages,
-  parseAd, parseCampaignRaw, planSmartAction, reportBy, reviewOf, smartAccounts, smartState, str, verifySmart,
+  parseAd, parseCampaignRaw, planDeleteCheck, planSmartAction, readDeleted, reportBy, reviewOf, smartAccounts, smartState, str, verifySmart,
   type SpChange, type SpMetric, type SpPlan, type SpState,
 } from "@/lib/adsSmart";
 
@@ -269,8 +269,8 @@ async function spentToday(bid: number, adv: string, cid: string): Promise<number
 }
 
 const EMOJI = /\p{Extended_Pictographic}/u;
-export type AdsAction = "status" | "budget" | "rename";
-export const ADS_ACTIONS: AdsAction[] = ["status", "budget", "rename"];
+export type AdsAction = "status" | "budget" | "rename" | "delete";
+export const ADS_ACTIONS: AdsAction[] = ["status", "budget", "rename", "delete"];
 
 /** One campaign action of either type: validate and build the exact request. Throws Error(message). */
 export async function planAdsAction(bid: number, adv: string, ctype: AdsCtype, cid: string, action: AdsAction, value: any,
@@ -290,12 +290,17 @@ export async function planAdsAction(bid: number, adv: string, ctype: AdsCtype, c
   if (c.status === "DELETE") throw new Error("Objek ini sudah dipadam.");
   const warnings: string[] = [];
   const base = { objectType: "campaign", objectName: c.name, state: s };
+  if (action === "delete") {
+    warnings.push(...planDeleteCheck(c.name, value));
+    return { before: { operation_status: c.status }, after: { operation_status: "DELETE" }, warnings, path: "/campaign/status/update/",
+      body: { advertiser_id: adv, campaign_ids: [cid], operation_status: "DELETE" }, ...base };
+  }
   if (action === "status") {
     const op = String(value?.operation_status ?? "");
     if (op !== "ENABLE" && op !== "DISABLE") throw new Error("Status tidak sah.");
-    if (op === c.status) throw new Error(op === "ENABLE" ? "Kempen ini sudah aktif." : "Kempen ini sudah dijeda.");
+    if (op === c.status) throw new Error(op === "ENABLE" ? "Kempen ini sudah aktif." : "Kempen ini sudah dihentikan sementara.");
     if (op === "ENABLE") warnings.push("Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
-    else warnings.push("Semua iklan di bawahnya berhenti dihantar selagi ia dijeda.");
+    else warnings.push("Semua iklan di bawahnya berhenti dihantar selagi ia dihentikan sementara.");
     return { before: { operation_status: c.status }, after: { operation_status: op }, warnings, path: "/campaign/status/update/",
       body: { advertiser_id: adv, campaign_ids: [cid], operation_status: op }, ...base };
   }
@@ -333,6 +338,7 @@ export async function planAdsAction(bid: number, adv: string, ctype: AdsCtype, c
 /** Live only: re-read the campaign after the write. */
 export async function verifyAdsCampaign(token: string, adv: string, ctype: AdsCtype, cid: string, action: AdsAction): Promise<unknown> {
   if (ctype === "SMART") return verifySmart(token, adv, "campaign", cid, action);
+  if (action === "delete") return readDeleted(token, "/campaign/get/", adv, cid);
   const c = await readManual(token, adv, cid);
   return c ? { operation_status: c.status, campaign_name: c.name, budget: c.budget, secondary_status: c.secondary_status } : { found: false };
 }

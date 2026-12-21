@@ -24,13 +24,13 @@ type Ctl = {
 const ROWS: { p: Platform; name: string; desc: string; confirm: string }[] = [
   {
     p: "gmv_max", name: "Kawalan iklan GMV Max",
-    desc: "Tab Kempen GMV Max — jeda/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.",
-    confirm: "Anda boleh jeda / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Kempen GMV Max. Setiap tindakan perlu disahkan dan direkod dalam log.",
+    desc: "Tab Kempen GMV Max — henti sementara/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.",
+    confirm: "Anda boleh henti sementara / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Kempen GMV Max. Setiap tindakan perlu disahkan dan direkod dalam log.",
   },
   {
     p: "smart_plus", name: "Kawalan iklan TTAM",
-    desc: "Tab Kempen TTAM — jeda/aktifkan, bajet, nama.",
-    confirm: "Anda boleh jeda / aktifkan, ubah bajet dan tukar nama kempen dari tab Kempen TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.",
+    desc: "Tab Kempen TTAM — henti sementara/aktifkan, bajet, nama.",
+    confirm: "Anda boleh henti sementara / aktifkan, ubah bajet dan tukar nama kempen dari tab Kempen TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.",
   },
 ];
 

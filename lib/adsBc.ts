@@ -71,7 +71,7 @@ async function demoAccounts(bid: number): Promise<BcAccount[]> {
 
 export async function bcList(bid: number): Promise<{ demo: boolean; gate: Gate; bcs: Bc[] }> {
   const { demo, tok } = await conn(bid);
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "aset:bc");
   if (demo) return { demo, gate, bcs: [DEMO_BC] };
   const rows = await pages(bid, tok, "/bc/get/", {});
   const bcs = rows
@@ -232,7 +232,7 @@ export async function linkPixel(bid: number, actor: Actor, bcId: string, rawCode
   if (advs.length > BC_LIMITS.chunk) throw new Error(`Maksimum ${BC_LIMITS.chunk} akaun iklan setiap permintaan.`);
   const accounts = new Map((await bcAccounts(bid, bcId)).map((a) => [a.advertiser_id, a.name]));
   if (advs.some((a) => !accounts.has(a))) throw new Error("Akaun iklan ini bukan dalam Business Center ini.");
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "aset:bc");
   if (!gate.allowed) throw new Error(gate.reason ?? "Dikunci");
   const results: PairResult[] = [];
   for (const adv of advs) {
@@ -268,7 +268,7 @@ export async function bindPairs(
   if (users.some((u) => !members.has(u))) throw new Error("Ahli ini bukan dalam Business Center ini.");
   if (op === "bind" && users.some((u) => members.get(u)!.status !== "BOUND"))
     throw new Error("Hanya ahli berstatus BOUND boleh diberi akaun iklan (jemputan PENDING atau REJECTED tidak boleh).");
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "aset:bc");
   if (!gate.allowed) throw new Error(gate.reason ?? "Dikunci");
   // Who already has each account: a bind of a pair that exists is skipped (TikTok would refuse it or quietly change
   // the role — to change a role, unbind first); an unbind of a pair with no access is skipped too.

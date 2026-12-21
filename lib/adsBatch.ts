@@ -623,8 +623,8 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
         await db
           .prepare("UPDATE ads_batch_items SET status = ?, error = ?, finished_at = now(), lease_until = NULL WHERE id = ?")
           .run(rehearsal ? "skipped" : "failed",
-            rehearsal ? "Mod ujian — tiada kempen baharu di TikTok untuk dijeda."
-              : "TikTok tidak memulangkan ID kempen baharu — jeda kempen ini sendiri di senarai Kempen.", it.id);
+            rehearsal ? "Mod ujian — tiada kempen baharu di TikTok untuk dihentikan sementara."
+              : "TikTok tidak memulangkan ID kempen baharu — henti sementara kempen ini sendiri di senarai Kempen.", it.id);
         await settle(jobId);
         continue;
       }
@@ -661,7 +661,7 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
     if (pl.kind === "ads_action" && pl.step === "start_new") {
       // Start the campaign this task just built — only when all three steps succeeded. A rehearsal built nothing.
       const skip = chain!.rehearsal ? "Mod ujian — tiada kempen baharu di TikTok untuk dihidupkan."
-        : !chain!.campaign_id || !chain!.ad_id ? "Kempen tidak lengkap — ia kekal dijeda. Semak langkah sebelum ini." : null;
+        : !chain!.campaign_id || !chain!.ad_id ? "Kempen tidak lengkap — ia kekal dihentikan sementara. Semak langkah sebelum ini." : null;
       if (skip) {
         await db
           .prepare("UPDATE ads_batch_items SET status = ?, error = ?, finished_at = now(), lease_until = NULL WHERE id = ?")
@@ -681,9 +681,9 @@ async function runJobItems(bid: number, job: JobRow, actor: Actor, budgetMs: num
         let skip: string | null = null, fail: string | null = null, op: "ENABLE" | "DELETE" | null = null;
         if (copyChain.rehearsal) skip = "Mod ujian — tiada kempen baharu di TikTok untuk langkah ini.";
         else if (!copyChain.campaign_id) fail = "TikTok tidak memulangkan ID kempen baharu — langkah ini tidak dihantar.";
-        else if (copyChain.ads > 0) { if (cfg?.status === "ENABLE") op = "ENABLE"; else skip = "Kempen ada iklan — ia kekal dijeda."; }
+        else if (copyChain.ads > 0) { if (cfg?.status === "ENABLE") op = "ENABLE"; else skip = "Kempen ada iklan — ia kekal dihentikan sementara."; }
         else if (cfg?.cleanup) op = "DELETE";
-        else skip = "Tiada iklan berjaya dicipta — kempen kekal dijeda.";
+        else skip = "Tiada iklan berjaya dicipta — kempen kekal dihentikan sementara.";
         if (!op) {
           await db
             .prepare("UPDATE ads_batch_items SET status = ?, error = ?, finished_at = now(), lease_until = NULL WHERE id = ?")

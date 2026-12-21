@@ -4,6 +4,10 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import { writeGate } from "@/lib/adsWrite";
+
+/** Write-allowlist keys per ad type (lib/adsWrite.ts LIVE_ACTIONS): Manual = the three TTAM creates; Smart+ = its own. */
+const MANUAL_KEYS = ["ttam:campaign:create", "ttam:adgroup:create", "ttam:ad:create"];
+const SMART_KEYS = ["smart_plus:campaign:create"];
 import { decideAccess } from "@/lib/adsAccess";
 import { createWizardJob, runJob } from "@/lib/adsBatch";
 import { newRequestId } from "@/lib/adsCreate";
@@ -59,7 +63,8 @@ export async function GET(req: Request) {
     const c = await wizardContext(bid, adv, u.searchParams.get("fresh") === "1");
     if (!c) return NextResponse.json({ error: t("Akaun iklan tidak dijumpai untuk brand ini.") }, { status: 404 });
     return NextResponse.json({
-      ...c, errors: c.errors.map((e) => serverText(e)), gate: await writeGate(bid, "smart_plus"), sunset: await manualSunset(bid, c.source === "demo"),
+      ...c, errors: c.errors.map((e) => serverText(e)), gate: await writeGate(bid, "smart_plus", "smart_plus:campaign:create"),
+      gates: { SMART_PLUS: await writeGate(bid, "smart_plus", SMART_KEYS), MANUAL: await writeGate(bid, "smart_plus", MANUAL_KEYS) }, sunset: await manualSunset(bid, c.source === "demo"),
       rid: { campaign: newRequestId(), adgroup: newRequestId() },
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (e: any) {
@@ -137,7 +142,7 @@ export async function POST(req: Request) {
   } catch (e: any) {
     return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
   }
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", plan.value.ad_type === "MANUAL" ? MANUAL_KEYS : SMART_KEYS);
   const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
     platform: "smart_plus", action: "create", before: plan.before, after: { ...plan.after, budget: plan.access.budget },
     currency: plan.currency, lifetime: plan.access.lifetime,

@@ -65,6 +65,8 @@ export type GmvPayload = {
   margin?: Margin | null;
   /** Currencies of ad accounts with no exchange rate (not counted) — the beginner checklist. */
   no_rate?: string[];
+  /** ?quick=1: database + cached TikTok reads only; the full payload (fresh TikTok status / balance) follows. */
+  partial?: boolean;
 };
 
 const mytToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -89,18 +91,19 @@ async function eachLimit<T>(items: T[], n: number, fn: (x: T) => Promise<void>) 
   }));
 }
 
-/** advertiser/info (balance) + store/list (exclusive authorisation), cached 5 min per account. */
-async function accountInfo(bid: number, token: string, links: { advertiser_id: string; store_id: string }[]) {
+/** advertiser/info (balance) + store/list (exclusive authorisation), cached 5 min per account.
+ *  quick: the last cached read whatever its age, never TikTok (the page's instant first paint). */
+async function accountInfo(bid: number, token: string, links: { advertiser_id: string; store_id: string }[], quick = false) {
   const out = new Map<string, { balance: number | null; exclusive: GmvAccount["exclusive"]; error: string | null; fetched_at: string }>();
   const cached = await db
     .prepare(
       `SELECT advertiser_id, data, fetched_at::text AS fetched_at FROM ads_account_cache
         WHERE brand_user_id = ? AND advertiser_id NOT LIKE '%:%' AND fetched_at > now() - make_interval(mins => ?)`
     )
-    .all<{ advertiser_id: string; data: any; fetched_at: string }>(bid, ACCOUNT_TTL_MIN);
+    .all<{ advertiser_id: string; data: any; fetched_at: string }>(bid, quick ? 7 * 24 * 60 : ACCOUNT_TTL_MIN);
   for (const c of cached) out.set(c.advertiser_id, { ...obj<object>(c.data), fetched_at: c.fetched_at } as any);
   const need = links.filter((l) => !out.has(l.advertiser_id));
-  if (!need.length) return out;
+  if (!need.length || quick) return out;
   await withTtContext(bid, "ui", 25_000, async () => {
     const balances = new Map<string, number | null>();
     let infoErr: string | null = null;
@@ -139,16 +142,17 @@ async function accountInfo(bid: number, token: string, links: { advertiser_id: s
 
 type TtCampaign = { campaign_id: string; campaign_name: string; operation_status: string; secondary_status: string | null; modify_time: string | null; type: "LIVE" | "PRODUCT" };
 
-/** gmv_max/campaign/get for one account (LIVE + PRODUCT, up to 200 each), cached 2 min. */
-async function tiktokCampaigns(bid: number, token: string, adv: string): Promise<TtCampaign[] | null> {
+/** gmv_max/campaign/get for one account (LIVE + PRODUCT, up to 200 each), cached 2 min. quick: last cached list, never TikTok. */
+async function tiktokCampaigns(bid: number, token: string, adv: string, quick = false): Promise<TtCampaign[] | null> {
   const key = `${adv}:campaigns`;
   const c = await db
     .prepare(
       `SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ?
           AND fetched_at > now() - make_interval(mins => ?)`
     )
-    .get<{ data: TtCampaign[] }>(bid, key, CAMPAIGN_TTL_MIN);
+    .get<{ data: TtCampaign[] }>(bid, key, quick ? 24 * 60 : CAMPAIGN_TTL_MIN);
   if (c) return obj<TtCampaign[]>(c.data);
+  if (quick) return null;
   const list: TtCampaign[] = [];
   try {
     await withTtContext(bid, "ui", 20_000, async () => {
@@ -253,11 +257,11 @@ export async function brandLinks(bid: number, demo: boolean): Promise<Link[]> {
 }
 
 /** Balance, days of spend left and exclusive authorisation per account. */
-async function buildAccounts(bid: number, conn: Conn, links: Link[], spend7ByAdv: Map<string, number>): Promise<GmvAccount[]> {
+async function buildAccounts(bid: number, conn: Conn, links: Link[], spend7ByAdv: Map<string, number>, quick = false): Promise<GmvAccount[]> {
   const demo = !!conn?.demo;
   const rates = await rateMap(bid);
   const info = !demo && conn?.access_token_enc
-    ? await accountInfo(bid, decryptToken(conn.access_token_enc), links)
+    ? await accountInfo(bid, decryptToken(conn.access_token_enc), links, quick)
     : new Map<string, { balance: number | null; exclusive: GmvAccount["exclusive"]; error: string | null; fetched_at: string }>();
   return links.map((l) => {
     const per = l.currency === HOME_CURRENCY ? 1 : rates.get(l.currency) ?? null;
@@ -297,7 +301,9 @@ export async function loadGmvAccounts(bid: number): Promise<{ demo: boolean; acc
   return { demo: !!conn.demo, accounts: await buildAccounts(bid, conn, links, spend7) };
 }
 
-export async function loadGmvControl(bid: number): Promise<GmvPayload> {
+/** quick: database + last cached TikTok reads only (instant first paint); the page then loads the full payload. */
+export async function loadGmvControl(bid: number, opts: { quick?: boolean } = {}): Promise<GmvPayload> {
+  const quick = !!opts.quick;
   const today = mytToday();
   const yday = addDays(today, -1);
   const from7 = addDays(today, -6);
@@ -363,7 +369,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     // Read every account's list first (in parallel), then merge in link order as before.
     const lists = new Map<string, TtCampaign[] | null>();
     const advs = [...new Set(links.map((l) => l.advertiser_id))]; // an account linked to two shops is read once
-    await eachLimit(advs, ACCOUNT_PAR, async (adv) => { lists.set(adv, await tiktokCampaigns(bid, token, adv)); });
+    await eachLimit(advs, ACCOUNT_PAR, async (adv) => { lists.set(adv, await tiktokCampaigns(bid, token, adv, quick)); });
     for (const l of links) {
       const list = lists.get(l.advertiser_id) ?? null;
       if (!list) continue;
@@ -383,6 +389,29 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
           });
         }
       }
+    }
+  }
+
+  // A campaign the sync hasn't read yet (created / edited minutes ago): budget and ROAS target from
+  // TikTok's own read-back after our last live write, instead of "—".
+  if ([...byCamp.values()].some((c) => c.budget == null || c.roas_bid == null)) {
+    const back = await db
+      .prepare(
+        `SELECT DISTINCT ON (cid) cid, (verified->>'budget')::float8 AS budget, (verified->>'roas_bid')::float8 AS roas_bid
+           FROM (SELECT COALESCE(NULLIF(object_id, 'new'), verified->>'campaign_id') AS cid, verified, at
+                   FROM ads_write_audit
+                  WHERE brand_user_id = ? AND platform = 'gmv_max' AND object_type = 'campaign' AND mode = 'live' AND status = 'ok'
+                    AND at > now() - interval '3 days' AND verified->>'budget' IS NOT NULL) x
+          WHERE cid IS NOT NULL
+          ORDER BY cid, at DESC`
+      )
+      .all<{ cid: string; budget: number | null; roas_bid: number | null }>(bid)
+      .catch(() => []);
+    for (const r of back) {
+      const c = byCamp.get(r.cid);
+      if (!c) continue;
+      if (c.budget == null && r.budget != null) { c.budget = r.budget; if (c.currency === "MYR") c.budget_rm = r.budget; }
+      if (c.roas_bid == null && r.roas_bid != null) c.roas_bid = r.roas_bid;
     }
   }
 
@@ -445,7 +474,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
     )
     .all<{ currency: string }>(bid);
 
-  const accounts = await buildAccounts(bid, conn, links, spend7ByAdv);
+  const accounts = await buildAccounts(bid, conn, links, spend7ByAdv, quick);
 
   // LIVE campaigns: their LIVE days (Seller Center lives of the account + GMV Max rooms of the
   // campaign) and the session on air now. Matching by account = username or nickname, as elsewhere.
@@ -507,6 +536,7 @@ export async function loadGmvControl(bid: number): Promise<GmvPayload> {
   return {
     demo, mode: adsWriteModeFor(bid), gate, scope: { ok: scope.ok, code: scope.code, message: scope.message }, accounts, campaigns, today,
     no_rate: demo ? [] : noRate.map((r) => r.currency),
+    ...(quick && !demo ? { partial: true } : {}),
   };
 }
 

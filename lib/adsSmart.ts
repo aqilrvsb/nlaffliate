@@ -24,8 +24,16 @@ import { brandLinks } from "@/lib/adsControl";
  */
 
 export type SpLevel = "campaign" | "adgroup" | "ad";
-export type SpAction = "status" | "budget" | "rename" | "creative_status" | "appeal" | "ad_edit";
-export const SP_ACTIONS: SpAction[] = ["status", "budget", "rename", "creative_status", "appeal", "ad_edit"];
+export type SpAction = "status" | "budget" | "rename" | "creative_status" | "appeal" | "ad_edit" | "delete";
+export const SP_ACTIONS: SpAction[] = ["status", "budget", "rename", "creative_status", "appeal", "ad_edit", "delete"];
+
+/** Campaign delete (TTAM + Smart+): the user types the campaign's exact name to confirm. */
+export function planDeleteCheck(name: string, value: any) {
+  if (String(value?.confirm_name ?? "").trim() !== name.trim())
+    throw new Error("Taip nama kempen dengan tepat untuk mengesahkan padam.");
+  return ["Padam tidak boleh dibatalkan — kempen, ad group dan iklan di bawahnya berhenti terus dan tidak boleh dihidupkan semula.",
+    "Data prestasi lama kekal dalam laporan."];
+}
 export const SP_LEVELS: SpLevel[] = ["campaign", "adgroup", "ad"];
 
 export type SpMetric = {
@@ -520,6 +528,19 @@ export type SpState =
 
 export const NO_SCOPE = "Token TikTok ini belum ada kebenaran Smart+ — sila sambung semula akaun iklan TikTok.";
 
+/** After a delete: TikTok's default list hides deleted campaigns, so ask for every status; not listed = gone. */
+export async function readDeleted(token: string, path: string, adv: string, cid: string): Promise<unknown> {
+  try {
+    const d = await ttFetch(path, { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { campaign_ids: [cid], primary_status: "STATUS_ALL" }, page_size: 1 } });
+    const x = d.list?.[0];
+    if (x) return { operation_status: x.operation_status ?? null, secondary_status: x.secondary_status ?? null, campaign_name: x.campaign_name ?? null };
+  } catch { /* filter not accepted: fall through to the default read */ }
+  const d = await ttFetch(path, { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { campaign_ids: [cid] }, page_size: 1 } });
+  const x = d.list?.[0];
+  return x ? { operation_status: x.operation_status ?? null, secondary_status: x.secondary_status ?? null, note: "still listed" }
+    : { found: false, note: "not listed any more (deleted)" };
+}
+
 async function readCampaign(token: string, adv: string, cid: string): Promise<RawCampaign | null> {
   const d = await ttFetch("/smart_plus/campaign/get/", { token, bigIntSafe: true, query: { advertiser_id: adv, filtering: { campaign_ids: [cid] }, page_size: 1 } });
   const x = d.list?.[0];
@@ -596,9 +617,9 @@ export const EMOJI = /\p{Extended_Pictographic}/u;
 const nameOf = (s: SpState) => (s.level === "campaign" ? s.c.name : s.level === "adgroup" ? s.g.name : s.a.name);
 const statusOf = (s: SpState) => (s.level === "campaign" ? s.c.status : s.level === "adgroup" ? s.g.status : s.a.status);
 const ALREADY: Record<SpLevel, [string, string]> = {
-  campaign: ["Kempen ini sudah aktif.", "Kempen ini sudah dijeda."],
-  adgroup: ["Ad group ini sudah aktif.", "Ad group ini sudah dijeda."],
-  ad: ["Iklan ini sudah aktif.", "Iklan ini sudah dijeda."],
+  campaign: ["Kempen ini sudah aktif.", "Kempen ini sudah dihentikan sementara."],
+  adgroup: ["Ad group ini sudah aktif.", "Ad group ini sudah dihentikan sementara."],
+  ad: ["Iklan ini sudah aktif.", "Iklan ini sudah dihentikan sementara."],
 };
 
 /** Validate one action and build its exact request. Throws Error(message) on invalid input (shown to the user). */
@@ -610,12 +631,21 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
   const warnings: string[] = [];
   const base = { objectType: level, objectName: name, state: s };
 
+  if (action === "delete") {
+    if (level !== "campaign") throw new Error("Padam hanya untuk kempen.");
+    warnings.push(...planDeleteCheck(name, value));
+    return { before: { operation_status: status }, after: { operation_status: "DELETE" }, warnings, path: "/smart_plus/campaign/status/update/",
+      body: { advertiser_id: adv, campaign_ids: [id], operation_status: "DELETE" }, ...base };
+  }
+
   if (action === "status") {
     const op = String(value?.operation_status ?? "");
     if (op !== "ENABLE" && op !== "DISABLE") throw new Error("Status tidak sah.");
     if (op === status) throw new Error(op === "ENABLE" ? ALREADY[level][0] : ALREADY[level][1]);
-    if (op === "ENABLE") warnings.push("Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
-    if (op === "DISABLE" && level !== "ad") warnings.push("Semua iklan di bawahnya berhenti dihantar selagi ia dijeda.");
+    // "Starts spending" only when the parents already run (the page sends parent_active; an ad group also knows its campaign).
+    const parentOff = (s.level === "adgroup" && s.campaign != null && s.campaign.status !== "ENABLE") || value?.parent_active === false;
+    if (op === "ENABLE") warnings.push(parentOff ? "Kempen atau ad group induknya masih dihentikan sementara — ia tidak berbelanja sehingga induknya diaktifkan." : "Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
+    if (op === "DISABLE" && level !== "ad") warnings.push("Semua iklan di bawahnya berhenti dihantar selagi ia dihentikan sementara.");
     const path = `/smart_plus/${level}/status/update/`;
     const ids = level === "campaign" ? { campaign_ids: [id] } : level === "adgroup" ? { adgroup_ids: [id] } : { smart_plus_ad_ids: [id] };
     return { before: { operation_status: status }, after: { operation_status: op }, warnings, path,
@@ -694,6 +724,7 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
 
 /** Live only: re-read what the write changed. */
 export async function verifySmart(token: string, adv: string, level: SpLevel, id: string, action: SpAction): Promise<unknown> {
+  if (level === "campaign" && action === "delete") return readDeleted(token, "/smart_plus/campaign/get/", adv, id);
   if (level === "campaign") {
     const c = await readCampaign(token, adv, id);
     return c ? { operation_status: c.status, campaign_name: c.name, budget: c.budget, secondary_status: c.secondary_status } : { found: false };

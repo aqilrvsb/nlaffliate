@@ -140,7 +140,7 @@ export async function campaignInfoRaw(bid: number, adv: string, cid: string): Pr
 
 /** The campaign as TikTok has it now (scope allowing), else our latest synced row. keep.raw = TikTok's full
  *  /campaign/gmv_max/info/ answer when it was read (the campaign drawer shows its configuration from it). */
-export async function campaignState(bid: number, adv: string, cid: string, keep?: { raw?: any }): Promise<CampaignState | null> {
+export async function campaignState(bid: number, adv: string, cid: string, keep?: { raw?: any; failed?: boolean; deleted?: boolean }): Promise<CampaignState | null> {
   const conn = await db
     .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
@@ -171,11 +171,24 @@ export async function campaignState(bid: number, adv: string, cid: string, keep?
         bid_type: row.bid_type, auto_budget: null, promotion_days: null, source: conn.demo ? "demo" : "synced", roi_protection: null,
       }
     : null;
+  // Deleted through the app (TikTok's info still answers operation_status DISABLE for it).
+  const gone = !conn.demo && !!(await db
+    .prepare(`SELECT 1 AS x FROM ads_write_audit WHERE brand_user_id = ? AND platform = 'gmv_max' AND object_id = ? AND action = 'delete'
+                AND mode = 'live' AND status = 'ok' LIMIT 1`)
+    .get(bid, cid));
+  if (gone && keep) keep.deleted = true;
   if (conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return synced;
   try {
     const token = decryptToken(conn.access_token_enc);
-    const d = await withTtContext(bid, "ui", 15_000, () =>
+    const info = () => withTtContext(bid, "ui", 15_000, () =>
       ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } }));
+    // A campaign created minutes ago has no synced row to fall back on: one more try before "not found"
+    // (a read right after a status write sometimes fails once).
+    const d = await info().catch(async (e) => {
+      if (synced) throw e;
+      await new Promise((r) => setTimeout(r, 1500));
+      return info();
+    });
     if (keep) keep.raw = d;
     const ab = d.auto_budget ?? null;
     return {
@@ -197,8 +210,10 @@ export async function campaignState(bid: number, adv: string, cid: string, keep?
       schedule_start: d.schedule_start_time ? String(d.schedule_start_time) : null,
       schedule_end: d.schedule_end_time ? String(d.schedule_end_time) : null,
       schedule_type: d.schedule_type ? String(d.schedule_type) : null,
+      ...(gone || String(d.secondary_status ?? "") === "CAMPAIGN_STATUS_DELETE" ? { status: "DELETE" } : {}),
     };
   } catch {
+    if (keep) keep.failed = true;
     return synced;
   }
 }
@@ -301,7 +316,7 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
   if (action === "status") {
     const op = String(value?.operation_status ?? "");
     if (op !== "ENABLE" && op !== "DISABLE") throw new Error("Status tidak sah.");
-    if (op === s.status) throw new Error(op === "ENABLE" ? "Kempen sudah aktif." : "Kempen sudah dijeda.");
+    if (op === s.status) throw new Error(op === "ENABLE" ? "Kempen sudah aktif." : "Kempen sudah dihentikan sementara.");
     if (op === "ENABLE") warnings.push("Iklan akan mula berbelanja serta-merta selepas diaktifkan.");
     else impact("pause");
     const r = statusRequest(adv, cid, op);
@@ -336,7 +351,7 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
     const rest = { objectName: s.name, state: s, roiChangesToday: roiToday, protection };
     if (!raw) {
       if (!nowEnd) throw new Error("Kempen ini sudah berjalan berterusan (tiada masa tamat).");
-      warnings.push("Kempen akan berjalan berterusan tanpa masa tamat sehingga dijeda atau dipadam.");
+      warnings.push("Kempen akan berjalan berterusan tanpa masa tamat sehingga dihentikan sementara atau dipadam.");
       return { before: { end_local: nowEnd }, after: { end_local: "SCHEDULE_FROM_NOW" }, warnings, path,
         body: { ...base, schedule_type: "SCHEDULE_FROM_NOW" }, ...rest };
     }
@@ -348,7 +363,7 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
     const local = raw.replace("T", " ");
     if (nowEnd === local) throw new Error("Masa tamat sama seperti sekarang.");
     warnings.push("Pada masa tamat, kempen berhenti menghantar iklan dengan sendirinya. Untuk sambung selepas itu, tetapkan masa tamat baharu atau pilih Berterusan.");
-    if (s.status !== "ENABLE") warnings.push("Kempen ini sedang dijeda — masa tamat hanya berkesan selepas ia diaktifkan.");
+    if (s.status !== "ENABLE") warnings.push("Kempen ini sedang dihentikan sementara — masa tamat hanya berkesan selepas ia diaktifkan.");
     return { before: { end_local: nowEnd ?? "SCHEDULE_FROM_NOW" }, after: { end_local: local }, warnings, path,
       body: { ...base, schedule_type: "SCHEDULE_START_END", schedule_end_time: utcString(d) }, ...rest };
   }

@@ -115,7 +115,7 @@ export const EN_SHELL: Record<string, string> = {
   // Connections — GMV Max ads card
   "Akaun Iklan TikTok (GMV Max)": "TikTok Ad Account (GMV Max)",
   "Sambung akaun iklan TikTok anda untuk laporan GMV Max + TTAM.": "Connect your TikTok ad account for GMV Max + TTAM reports.",
-  "Kawalan iklan (jeda, bajet, ROI, cipta kempen) {el} secara lalai — hanya berfungsi selepas anda hidupkan suisnya (muncul di sini selepas bersambung), dan setiap tindakan perlu klik pengesahan.": "Ads control (pause, budget, ROI, create campaign) is {el} by default — it only works after you turn on its switch (shown here once connected), and every action needs a confirm click.",
+  "Kawalan iklan (henti sementara, bajet, ROI, cipta kempen) {el} secara lalai — hanya berfungsi selepas anda hidupkan suisnya (muncul di sini selepas bersambung), dan setiap tindakan perlu klik pengesahan.": "Ads control (pause, budget, ROI, create campaign) is {el} by default — it only works after you turn on its switch (shown here once connected), and every action needs a confirm click.",
   "Menunggu kelulusan app TikTok — sambungan akan dibuka sebaik diluluskan.": "Waiting for TikTok app approval — connecting opens as soon as it is approved.",
   "Menunggu kelulusan app TikTok": "Waiting for TikTok app approval",
   "Sambung Akaun Iklan TikTok": "Connect TikTok Ad Account",
@@ -313,6 +313,7 @@ export const EN_SHELL: Record<string, string> = {
   "Ralat segerak Seller Center": "Seller Center sync error",
   "Diputuskan — sambung semula TikTok Ads": "Disconnected — reconnect TikTok Ads",
   "Akses TikTok Ads hilang — sambung semula": "TikTok Ads access lost — reconnect",
+  "Akaun TTAM sahaja — GMV Max perlu akaun iklan yang dipautkan pada kedai TikTok Shop": "TTAM-only account — GMV Max needs an ad account linked to a TikTok Shop",
   "Tiada akaun iklan ditanda": "No ad account ticked",
   "Ada akaun iklan belum ditanda — sambung semula & tanda SEMUA": "Some ad accounts aren't ticked — reconnect and tick ALL",
   "Ralat segerak TikTok Ads": "TikTok Ads sync error",
@@ -329,8 +330,8 @@ export const EN_SHELL: Record<string, string> = {
   "Menunggu segerak pertama (10–15 min)": "Waiting for the first sync (10–15 min)",
   "Selepas sambungan": "After connecting",
   "Dalam giliran (#{n}) — sejarah 90 hari bermula bila tiba giliran; data hari ini sudah ditarik": "In the queue (#{n}) — the 90-day history starts when its turn comes; today's data is already in",
-  "Dijeda sebentar semasa slot report WhatsApp — bersambung dalam beberapa minit": "Paused briefly for a WhatsApp report slot — continues in a few minutes",
-  "Dijeda — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT": "Paused — TikTok's daily limit is nearly used; continues after 08:00 MYT",
+  "Dihentikan sementara sebentar semasa slot report WhatsApp — bersambung dalam beberapa minit": "Paused briefly for a WhatsApp report slot — continues in a few minutes",
+  "Dihentikan sementara — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT": "Paused — TikTok's daily limit is nearly used; continues after 08:00 MYT",
   "Dalam giliran — sejarah bermula bila tiba giliran; data hari ini sudah ditarik": "In the queue — the history starts when its turn comes; today's data is already in",
   // Freshness tag (every tab, next to the date filter)
   "Belum pernah dikemas kini": "Never updated",

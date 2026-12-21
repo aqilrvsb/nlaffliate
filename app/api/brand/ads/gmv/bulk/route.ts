@@ -34,7 +34,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
   if (cids.length > MAX_BULK) return NextResponse.json({ error: t("Maksimum {n} kempen sekali gus.", { n: MAX_BULK }) }, { status: 400 });
   const bid = ctx.brandUserId;
-  const gate = await writeGate(bid, "gmv_max");
+  const gate = await writeGate(bid, "gmv_max", `gmv_max:campaign:${op.kind === "budget" || op.kind === "roas" ? "budget_roi" : op.kind}`);
 
   if (b?.step !== "commit") {
     const rows = await previewBulk(bid, adv, cids, op);
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
   const keep = Array.isArray(b?.keep) ? new Set<string>(b.keep.map(String)) : null;
   const items = cids.filter((c) => !keep || keep.has(c)).map((c) => ({ campaign_id: c, name: nm.get(c) ?? null }));
   if (!items.length) return NextResponse.json({ error: t("Tiada kempen untuk diubah.") }, { status: 400 });
-  const title = op.kind === "status" ? (op.value === "ENABLE" ? "Hidupkan kempen" : "Jeda kempen")
+  const title = op.kind === "status" ? (op.value === "ENABLE" ? "Hidupkan kempen" : "Henti sementara kempen")
     : op.kind === "delete" ? "Padam kempen" : op.kind === "budget" ? "Bajet" : "Sasaran ROAS";
   const jobId = await createBulkJob(bid, { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role }, adv, items, op, title);
   return NextResponse.json({ job_id: jobId, mode: gate.mode });

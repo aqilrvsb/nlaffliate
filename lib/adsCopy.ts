@@ -681,7 +681,7 @@ function buildUnit(u: UnitIn): CopyUnit {
     Object.assign(body, { campaign_name: u.name, operation_status: "DISABLE", request_id: rid() });
     steps.push({
       step: "campaign", kind: "campaign", name: u.name, path: smart ? "/smart_plus/campaign/create/" : "/campaign/create/", body,
-      note: "Kempen baharu dicipta dalam keadaan dijeda dahulu.",
+      note: "Kempen baharu dicipta dalam keadaan dihentikan sementara dahulu.",
     });
   }
 

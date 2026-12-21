@@ -142,7 +142,7 @@ export async function listVideos(bid: number): Promise<{
     fix_flaws: fixableFlaws(r.width, r.height),
   }));
   const accounts = (await smartAccounts(bid, demo)).map((a) => ({ advertiser_id: a.advertiser_id, advertiser_name: a.advertiser_name }));
-  return { videos, usage: await videoUsage(bid), limits: VIDEO_LIMITS, push_max: PUSH_MAX_PAIRS, accounts, gate: await writeGate(bid, "smart_plus"), demo };
+  return { videos, usage: await videoUsage(bid), limits: VIDEO_LIMITS, push_max: PUSH_MAX_PAIRS, accounts, gate: await writeGate(bid, "smart_plus", "aset:videos"), demo };
 }
 
 /** Signed read URLs (1 h) for many Storage paths in one request. */
@@ -296,7 +296,7 @@ export async function planPush(bid: number, videoIds: unknown, advIds: unknown, 
     .all<{ id: number; name: string; status: string }>(bid, vids);
   if (videos.length !== vids.length) throw new Error("Video tidak dijumpai.");
   if (videos.some((v) => v.status === "archived")) throw new Error("Video yang diarkib tidak boleh ditolak — pulihkan dahulu.");
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "aset:videos");
   if (!gate.allowed) throw new Error(gate.reason ?? "Dikunci");
   // Same order as picked: per video, the accounts in the brand's order (the first gets the upload, the rest share it).
   const order = new Map(vids.map((id, i) => [id, i]));
@@ -312,7 +312,7 @@ export async function planPush(bid: number, videoIds: unknown, advIds: unknown, 
  * background worker can pick the task up first) has its own row: it is skipped, never doubled.
  */
 export async function insertPendingPushes(bid: number, actor: Actor, jobId: number, plan: PushPlan) {
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "aset:videos");
   const mode = gate.mode === "live" && !gate.demo ? "live" : "dry_run";
   for (const v of plan.videos)
     for (const a of plan.accounts)
@@ -421,7 +421,7 @@ export async function runPushItem(
     .get<{ id: number; status: PushStatus; advertiser_name: string | null }>(job.id, p.video, adv);
   if (!push) {
     const acc = (await smartAccounts(bid, demo)).find((a) => a.advertiser_id === adv)?.advertiser_name ?? null;
-    const g = await writeGate(bid, "smart_plus");
+    const g = await writeGate(bid, "smart_plus", "aset:videos");
     push = await db
       .prepare(
         `INSERT INTO ads_video_pushes (brand_user_id, video_id, video_name, advertiser_id, advertiser_name, mode, status, smart_fix, job_id, created_by, created_by_name)

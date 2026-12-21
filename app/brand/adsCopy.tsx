@@ -717,7 +717,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                               <span className={`chip ${c.ctype === "SMART" ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-700"}`}>
                                 {c.ctype === "SMART" ? <Sparkles className="h-3 w-3" aria-hidden="true" /> : <Layers className="h-3 w-3" aria-hidden="true" />}{c.ctype === "SMART" ? "Smart+" : "Manual"}
                               </span>
-                              <span className={`chip ${c.status === "ENABLE" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{c.status === "ENABLE" ? t("Aktif") : t("Dijeda")}</span>
+                              <span className={`chip ${c.status === "ENABLE" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{c.status === "ENABLE" ? t("Aktif") : t("Berhenti")}</span>
                               {c.ctype === "MANUAL" && TO_SMART.has(c.objective) && <span className="hidden sm:block">{smartBtn(c.campaign_id)}</span>}
                             </span>
                           </label>
@@ -839,7 +839,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
                               <input type="checkbox" checked={adOn(a.ad_id)} onChange={() => toggleAd(a.ad_id)} />
                               <span className="pv min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">{a.name}</span>
                               {a.spark && <span className="chip bg-violet-100 text-violet-800">{t("Spark")}</span>}
-                              {a.status === "DISABLE" && <span className="chip bg-slate-100 text-slate-700">{t("Dijeda")}</span>}
+                              {a.status === "DISABLE" && <span className="chip bg-slate-100 text-slate-700">{t("Berhenti")}</span>}
                             </label>
                           </li>
                         ))}
@@ -944,7 +944,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t("Status selepas salin")}>
               <select className="input" value={status} onChange={(e) => setStatus(e.target.value as "DISABLE" | "ENABLE")}>
-                <option value="DISABLE">{t("Dijeda (Disyorkan)")}</option>
+                <option value="DISABLE">{t("Dihentikan sementara (Disyorkan)")}</option>
                 <option value="ENABLE">{t("Aktif")}</option>
               </select>
             </Field>
@@ -960,7 +960,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
           <p className="text-[11px] text-muted-fg">
             {targetExisting
               ? t("Ad group baharu dicipta dalam kempen sedia ada dengan status yang dipilih.")
-              : t("Kempen baharu dicipta dijeda dahulu; ia dihidupkan hanya selepas sekurang-kurangnya satu iklan berjaya. Nama salinan diberi akhiran rawak 4 aksara.")}
+              : t("Kempen baharu dicipta dihentikan sementara dahulu; ia dihidupkan hanya selepas sekurang-kurangnya satu iklan berjaya. Nama salinan diberi akhiran rawak 4 aksara.")}
           </p>
         </Card>
       )}

@@ -8,8 +8,13 @@ import { withTtContext } from "@/lib/ttLimit";
  *
  *  - Mode: env ADS_WRITE_MODE = off | dry_run | live. Unset or unknown = dry_run, so nothing reaches
  *    TikTok until someone deliberately sets "live" on the server. "live" applies ONLY to the brands listed in
- *    env ADS_WRITE_LIVE_BRANDS (comma-separated brand user ids, e.g. "129"); every other brand — and every brand
- *    when the list is empty — stays dry_run (adsWriteModeFor). Demo brands are always dry_run.
+ *    env ADS_WRITE_LIVE_BRANDS (comma-separated brand user ids, e.g. "129", or "*" = every brand); every other
+ *    brand — and every brand when the list is empty — stays dry_run (adsWriteModeFor). Demo brands are always dry_run.
+ *  - Per action: for a live brand only the write actions in LIVE_ACTIONS (proven live in a supervised
+ *    test) are sent; any other action is blocked with NOT_OPEN ("Akan dibuka selepas ujian"), never
+ *    rehearsed. Auto Rules (actor role "rule") are never sent. Brands in env ADS_WRITE_TEST_BRANDS
+ *    (supervised tests only) send every action. Brands that are not live (and demo brands) keep the
+ *    dry_run practice for every action.
  *      off      every write is refused (audited as "blocked");
  *      dry_run  the whole flow runs (checks, confirm, the exact request) and is written to the audit
  *               log as "dry_run" — no call to TikTok;
@@ -33,17 +38,87 @@ export function adsWriteMode(): WriteMode {
   return v === "live" ? "live" : v === "off" ? "off" : "dry_run";
 }
 
+const idList = (v: string | undefined) =>
+  String(v ?? "").split(/[\s,]+/).map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
+
 /** Brands allowed to write for real when ADS_WRITE_MODE=live (env ADS_WRITE_LIVE_BRANDS="129,130"). Empty = none. */
 export function liveBrands(): number[] {
-  return String(process.env.ADS_WRITE_LIVE_BRANDS ?? "")
-    .split(/[\s,]+/).map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
+  return idList(process.env.ADS_WRITE_LIVE_BRANDS);
+}
+/** ADS_WRITE_LIVE_BRANDS="*": every (non-demo) brand is live, no redeploy per new brand. */
+export function allBrandsLive(): boolean {
+  return String(process.env.ADS_WRITE_LIVE_BRANDS ?? "").split(/[\s,]+/).includes("*");
+}
+/** Supervised-test brands (env ADS_WRITE_TEST_BRANDS): every action is sent, not only LIVE_ACTIONS. */
+export function testBrands(): number[] {
+  return idList(process.env.ADS_WRITE_TEST_BRANDS);
 }
 
 /** The write mode for one brand: "live" only when the server is live AND the brand is on the live list. */
 export function adsWriteModeFor(bid: number): WriteMode {
   const m = adsWriteMode();
   if (m !== "live") return m;
-  return liveBrands().includes(Number(bid)) ? "live" : "dry_run";
+  return allBrandsLive() || liveBrands().includes(Number(bid)) || testBrands().includes(Number(bid)) ? "live" : "dry_run";
+}
+
+/**
+ * Write actions proven live, each in a supervised test with a read-back from TikTok. Key =
+ * family:object:action, family = gmv_max | ttam (TikTok Ads Manager endpoints) | smart_plus (/smart_plus/...).
+ * Add a key only after its own live test.
+ */
+export const LIVE_ACTIONS: Record<string, string> = {
+  // GMV Max — 112 / COMEBACK 1, 22 Dec 2026 (audit #578–#588)
+  "gmv_max:campaign:create_live": "Cipta kempen LIVE",
+  "gmv_max:campaign:status": "Hidupkan / henti sementara",
+  "gmv_max:campaign:rename": "Nama",
+  "gmv_max:campaign:budget_roi": "Bajet & ROI (termasuk edit pukal)",
+  "gmv_max:campaign:end_time": "Masa tamat",
+  "gmv_max:campaign:auto_budget": "Auto bajet",
+  "gmv_max:campaign:promotion_days": "Hari promosi",
+  "gmv_max:campaign:delete": "Padam",
+  // TTAM — 129 / AITHI, 17 Dec 2026 (audit #87–#93, #271) and 22 Dec 2026 (#589–#594)
+  "ttam:campaign:create": "Cipta kempen",
+  "ttam:adgroup:create": "Cipta ad group",
+  "ttam:ad:create": "Cipta iklan",
+  "ttam:campaign:status": "Hidupkan / henti sementara kempen",
+  "ttam:adgroup:status": "Hidupkan / henti sementara ad group",
+  "ttam:ad:status": "Hidupkan / henti sementara iklan",
+  "ttam:campaign:rename": "Nama kempen",
+  "ttam:adgroup:rename": "Nama ad group",
+  "ttam:ad:rename": "Nama iklan",
+  "ttam:adgroup:budget": "Bajet ad group",
+  // Salin Pantas (same account, paused): task #76, audit #596–#598 — its writes are the create keys above.
+  "ttam:campaign:copy": "Salin kempen (Salin Pantas)",
+  // Pustaka Video → tolak ke akaun iklan: /file/video/ad/upload/, 129, 17 Dec (audit #111). Image uploads stay closed.
+  "ttam:asset:upload_video": "Muat naik video ke akaun iklan",
+  "aset:videos": "Pustaka Video — tolak ke akaun iklan",
+};
+
+/** The allowlist key of one write (see LIVE_ACTIONS). */
+export function writeKey(w: { platform: string; objectType: string | null; action: string; path?: string; body?: Record<string, unknown> }): string {
+  const fam = w.platform === "gmv_max" ? "gmv_max" : String(w.path ?? "").startsWith("/smart_plus/") ? "smart_plus" : "ttam";
+  let action = w.action;
+  if (fam === "gmv_max" && w.objectType === "campaign" && action === "create")
+    action = String(w.body?.shopping_ads_type ?? "").toUpperCase() === "LIVE" ? "create_live" : "create_product";
+  if (w.objectType === "asset" && action === "upload")
+    action = /\/video\//.test(String(w.path ?? "")) ? "upload_video" : "upload_image";
+  return `${fam}:${w.objectType ?? "-"}:${action}`;
+}
+
+export const NOT_OPEN = "Akan dibuka selepas ujian — tindakan ini belum diuji secara langsung dengan TikTok.";
+export const RULE_NOT_OPEN = "Peraturan Auto belum dibenarkan bertindak sendiri — gunakan Cadangan (anda luluskan setiap tindakan).";
+
+/** Keys opened after a supervised test without a code change (env ADS_WRITE_EXTRA_ACTIONS, comma-separated, redeploy to apply). */
+export function extraActions(): string[] {
+  return String(process.env.ADS_WRITE_EXTRA_ACTIONS ?? "").split(",").map((s) => s.trim())
+    .filter((s) => /^[a-z_]+:[a-z_-]+:[a-z_]+$/.test(s) && !(s in LIVE_ACTIONS));
+}
+
+/** May this write go to TikTok (the brand is live)? Proven actions only; never an Auto Rule; test brands send all. */
+export function actionOpen(bid: number, key: string, actorRole?: string): boolean {
+  if (actorRole === "rule") return false;
+  if (testBrands().includes(Number(bid))) return true;
+  return key in LIVE_ACTIONS || extraActions().includes(key);
 }
 
 export async function killSwitchOn(): Promise<boolean> {
@@ -140,12 +215,25 @@ export async function scopeOk(bid: number, platform: Platform, force = false): P
 
 export type Gate = {
   allowed: boolean; mode: WriteMode; demo: boolean; reason: string | null; reasonKey: string | null;
+  /** The brand is live but the asked action(s) are not open yet (blocked, reasonKey "not_open"). */
+  notOpen?: boolean;
   /** Everything still in the way (e.g. reconnect AND the Sambungan switch), first = reason. */
   blockers: { key: string; reason: string }[];
 };
 
 /** Everything that must be true before a write (shown in the UI as the lock reason). */
-export async function writeGate(bid: number, platform: Platform): Promise<Gate> {
+export async function writeGate(bid: number, platform: Platform, keys?: string | string[]): Promise<Gate> {
+  const g = await brandGate(bid, platform);
+  // Asked about specific actions: for a live brand the ones not proven yet are locked.
+  const ks = keys == null ? [] : Array.isArray(keys) ? keys : [keys];
+  if (g.mode === "live" && !g.demo && ks.length && ks.some((k) => !actionOpen(bid, k))) {
+    const blockers = [{ key: "not_open", reason: NOT_OPEN }, ...g.blockers];
+    return { ...g, allowed: false, notOpen: true, reason: NOT_OPEN, reasonKey: "not_open", blockers };
+  }
+  return g;
+}
+
+async function brandGate(bid: number, platform: Platform): Promise<Gate> {
   const mode = adsWriteModeFor(bid);
   const conn = await db
     .prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?")
@@ -261,6 +349,11 @@ const unlockAdvertiser = (adv: string) =>
 export async function runWrite(w: WriteInput): Promise<WriteResult> {
   const request = { path: w.path, body: clean(w.body) };
   const gate = await writeGate(w.bid, w.platform);
+  // A live brand sends only proven actions (LIVE_ACTIONS); any other is blocked, not rehearsed.
+  if (gate.allowed && gate.mode === "live" && !gate.demo && !actionOpen(w.bid, writeKey(w), w.actor.role)) {
+    gate.allowed = false;
+    gate.reason = w.actor.role === "rule" ? RULE_NOT_OPEN : NOT_OPEN;
+  }
   if (!gate.allowed) {
     const id = await audit(w, gate.mode, "blocked", { message: gate.reason });
     return { auditId: id, mode: gate.mode, status: "blocked", code: null, message: gate.reason, requestId: null, verified: null, request };

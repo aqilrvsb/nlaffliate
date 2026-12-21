@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle, CheckCircle2, FilePenLine, FlaskConical, Info, Loader2, Lock, Pause, Pencil, Play,
-  Send, SlidersHorizontal, X, XCircle, Zap,
+  Send, SlidersHorizontal, Trash2, X, XCircle, Zap,
 } from "lucide-react";
 import { CTAS, CTA_LABEL } from "@/lib/adsCtas";
 import { fmtNum, fmtRM } from "@/lib/format";
@@ -30,7 +30,7 @@ type Extra = { data: SpCreativeExtra | null; loading: boolean };
  */
 
 type Level = "campaign" | "adgroup" | "ad";
-type Action = "status" | "budget" | "rename" | "creative_status" | "appeal" | "ad_edit";
+type Action = "status" | "budget" | "rename" | "creative_status" | "appeal" | "ad_edit" | "delete";
 export type Target = {
   adv: string; level: Level; id: string; name: string; action: Action; currency: string;
   /** Ads → Campaigns rows: MANUAL = regular campaign, SMART = Smart+ (campaign level). Absent = Smart+ drill-down. */
@@ -39,6 +39,8 @@ export type Target = {
   value?: Record<string, unknown>;
   current?: {
     budget?: number | null; name?: string; creative?: string;
+    /** Manual ad group (daily): the budget TikTok already has scheduled from 00:00 tomorrow. */
+    scheduled?: number | null;
     /** ad_edit (Manual ad): the ad's text / CTA / landing URL now; spark = a TikTok post (its caption is the text). */
     text?: string; cta?: string; ctaDynamic?: boolean; landing?: string; spark?: boolean;
   };
@@ -116,7 +118,7 @@ function StatusButton({ status, can, onClick }: { status: string; can: boolean; 
   return (
     <button type="button" className={BTN} disabled={!can} onClick={onClick}>
       {live ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
-      {live ? t("Jeda") : t("Aktifkan")}
+      {live ? t("Henti sementara") : t("Aktifkan")}
     </button>
   );
 }
@@ -178,9 +180,9 @@ function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview, ma
         </div>
         <div className="flex flex-wrap gap-1.5">
           <StatusButton status={g.status} can={can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "status",
-            value: { operation_status: g.status === "ENABLE" ? "DISABLE" : "ENABLE" } })} />
+            value: { operation_status: g.status === "ENABLE" ? "DISABLE" : "ENABLE", parent_active: c.status === "ENABLE" } })} />
           {ownBudget && (
-            <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "budget", current: { budget: g.budget } })}>
+            <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, level: "adgroup", id: g.adgroup_id, name: g.name, action: "budget", current: { budget: g.budget, scheduled: g.info?.scheduled_budget ?? null } })}>
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet")}
             </button>
           )}
@@ -207,15 +209,15 @@ function AdgroupBlock({ g, c, per, can, ads, changes, extra, onAct, onReview, ma
       <LastChange c={changes[g.adgroup_id]} />
       <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-fg"><span>ID {g.adgroup_id}</span><TtamLink adv={c.advertiser_id} /></p>
       <div className="mt-2 space-y-2">
-        {ads.length ? ads.map((a) => <AdBlock key={a.ad_id} a={a} c={c} per={per} can={can} change={changes[a.ad_id]} extra={extra} onAct={onAct} onReview={onReview} />)
+        {ads.length ? ads.map((a) => <AdBlock key={a.ad_id} a={a} c={c} parentOn={c.status === "ENABLE" && g.status === "ENABLE"} per={per} can={can} change={changes[a.ad_id]} extra={extra} onAct={onAct} onReview={onReview} />)
           : <p className="text-xs text-muted-fg">{t("Tiada iklan dalam ad group ini.")}</p>}
       </div>
     </div>
   );
 }
 
-function AdBlock({ a, c, per, can, change, extra, onAct, onReview }: {
-  a: SpAd; c: SpCampaign; per: number | null; can: boolean; change: SpChange | undefined; extra: Extra;
+function AdBlock({ a, c, parentOn, per, can, change, extra, onAct, onReview }: {
+  a: SpAd; c: SpCampaign; parentOn: boolean; per: number | null; can: boolean; change: SpChange | undefined; extra: Extra;
   onAct: (t: Target) => void; onReview: (adv: string, x: ReviewTarget) => void;
 }) {
   const t = useT();
@@ -233,7 +235,7 @@ function AdBlock({ a, c, per, can, change, extra, onAct, onReview }: {
         </div>
         <div className="flex flex-wrap gap-1.5">
           <StatusButton status={a.status} can={can} onClick={() => onAct({ ...base, action: "status",
-            value: { operation_status: a.status === "ENABLE" ? "DISABLE" : "ENABLE" } })} />
+            value: { operation_status: a.status === "ENABLE" ? "DISABLE" : "ENABLE", parent_active: parentOn } })} />
           {a.review === "rejected" && (
             <>
               <button type="button" className={BTN} onClick={() => onReview(c.advertiser_id, a)}>
@@ -292,14 +294,15 @@ async function postAction(body: Record<string, unknown>) {
 function titleOf(x: Target, t: TFn) {
   if (x.action === "status") {
     const on = x.value?.operation_status === "ENABLE";
-    return x.level === "campaign" ? (on ? t("Aktifkan kempen") : t("Jeda kempen"))
-      : x.level === "adgroup" ? (on ? t("Aktifkan ad group") : t("Jeda ad group"))
-      : on ? t("Aktifkan iklan") : t("Jeda iklan");
+    return x.level === "campaign" ? (on ? t("Aktifkan kempen") : t("Henti sementara kempen"))
+      : x.level === "adgroup" ? (on ? t("Aktifkan ad group") : t("Henti sementara ad group"))
+      : on ? t("Aktifkan iklan") : t("Henti sementara iklan");
   }
   if (x.action === "creative_status") return x.value?.operation_status === "ENABLE" ? t("Hidupkan kreatif") : t("Matikan kreatif");
   if (x.action === "appeal") return x.level === "adgroup" ? t("Rayu ad group yang ditolak") : t("Rayu iklan yang ditolak");
   if (x.action === "ad_edit") return t("Edit iklan");
   if (x.action === "budget") return x.level === "campaign" ? t("Bajet kempen") : t("Bajet ad group");
+  if (x.action === "delete") return t("Padam kempen");
   return x.level === "campaign" ? t("Nama kempen") : x.level === "adgroup" ? t("Nama ad group") : t("Nama iklan");
 }
 
@@ -319,6 +322,7 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
   const [text, setText] = useState(x.current?.text ?? "");
   const [cta, setCta] = useState(x.current?.cta ?? "");
   const [landing, setLanding] = useState(x.current?.landing ?? "");
+  const [confirmName, setConfirmName] = useState("");
   const ids = { advertiser_id: x.adv, level: x.level, object_id: x.id, action: x.action, ...(x.ctype ? { ctype: x.ctype } : {}) };
   // Status switches and an inline budget edit (value given) go straight to the review.
   const instant = x.action === "status" || x.action === "creative_status" || (x.action === "budget" && x.value?.budget != null);
@@ -359,11 +363,12 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
     if (x.action === "budget") preview({ budget: budget.trim() === "" ? null : Number(budget) });
     else if (x.action === "rename") preview({ name });
     else if (x.action === "appeal") preview({ reason });
+    else if (x.action === "delete") preview({ confirm_name: confirmName });
     else if (x.action === "ad_edit") preview({ ...(x.current?.spark ? {} : { text }), ...(cta ? { cta } : {}), ...(x.current?.landing ? { landing } : {}) });
   };
 
   const title = titleOf(x, t);
-  const danger = x.action === "status" && x.value?.operation_status === "DISABLE";
+  const danger = (x.action === "status" && x.value?.operation_status === "DISABLE") || x.action === "delete";
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-3" onClick={() => !busy && onClose()}>
       <div role="dialog" aria-modal="true" aria-label={title}
@@ -389,7 +394,9 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
             <>
               <div className="rounded-lg bg-slate-50 px-3 py-2">
                 <p className="text-xs text-muted-fg">{t("Bajet sekarang")}</p>
-                <p className="font-bold tabular-nums text-ink">{money(x.current?.budget ?? null, x.currency)}</p>
+                <p className="font-bold tabular-nums text-ink">{x.current?.scheduled != null
+                  ? t("{a} hari ini · {b} mulai esok", { a: money(x.current?.budget ?? null, x.currency), b: money(x.current.scheduled, x.currency) })
+                  : money(x.current?.budget ?? null, x.currency)}</p>
               </div>
               <label className="block">
                 <span className="label">{t("Bajet baharu ({c})", { c: x.currency })}</span>
@@ -439,6 +446,20 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
               <p className="text-xs text-muted-fg">{t("Hanya medan yang anda ubah dihantar sebagai perubahan; tetapan lain iklan dihantar semula seperti sedia ada.")}</p>
             </>
           )}
+          {phase === "form" && x.action === "delete" && (
+            <>
+              <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-red-900">
+                <Trash2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                {t("Padam tidak boleh dibatalkan — kempen, ad group dan iklan di bawahnya berhenti terus dan tidak boleh dihidupkan semula.")}
+              </p>
+              <label className="block">
+                <span className="label">{t("Taip nama kempen untuk sahkan")}</span>
+                <input className="input pv" value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder={x.name}
+                  autoComplete="off" spellCheck={false} />
+                <span className="pv break-all text-xs text-muted-fg">{x.name}</span>
+              </label>
+            </>
+          )}
           {phase === "form" && x.action === "appeal" && (
             <label className="block">
               <span className="label">{t("Sebab rayuan")}</span>
@@ -455,7 +476,7 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
               {pv.warnings.length > 0 && (
                 <ul className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                   {pv.warnings.map((w) => (
-                    <li key={w} className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{w}</li>
+                    <li key={w} className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{tx(w)}</li>
                   ))}
                 </ul>
               )}
@@ -526,14 +547,15 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
                 {instant ? t("Batal") : t("Kembali")}
               </button>
               <button type="button" className={`btn ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`} disabled={busy || !pv?.gate.allowed || pv?.access?.decision === "deny"} onClick={commit}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{commitText(pv?.access, x.action === "appeal" ? t("Hantar rayuan") : t("Sahkan"), t)}
+                {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{commitText(pv?.access, x.action === "appeal" ? t("Hantar rayuan") : x.action === "delete" ? t("Padam kempen") : t("Sahkan"), t)}
               </button>
             </>
           ) : (
             <>
               <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
               {!instant && (
-                <button type="button" className="btn" disabled={busy} onClick={submitForm}>
+                <button type="button" className={`btn ${x.action === "delete" ? "!bg-red-600 hover:!bg-red-700" : ""}`}
+                  disabled={busy || (x.action === "delete" && confirmName.trim() !== x.name.trim())} onClick={submitForm}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Semak perubahan")}
                 </button>
               )}

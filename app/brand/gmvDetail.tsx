@@ -78,7 +78,7 @@ function adviceFor(c: GmvCampaign, a: GmvAccount | undefined, d: GmvDetail | nul
   if (a?.days_left != null && a.days_left < 3)
     tips.push({ tone: "bad", text: t("Baki akaun iklan cukup untuk ~{d} hari sahaja → tambah baki supaya iklan tidak berhenti.", { d: fmtNum(Math.max(0, Math.floor(a.days_left))) }) });
   if (c.status !== "ENABLE") {
-    tips.push({ tone: "info", text: t("Kempen dijeda — tiada perbelanjaan. Aktifkan jika mahu jualan dari kempen ini.") });
+    tips.push({ tone: "info", text: t("Kempen dihentikan sementara — tiada perbelanjaan. Aktifkan jika mahu jualan dari kempen ini.") });
     return tips;
   }
   // ROI protection (TikTok rules: Product = no raise, at most 1 lower a day; LIVE = at most 2 changes a day).
@@ -87,7 +87,7 @@ function adviceFor(c: GmvCampaign, a: GmvAccount | undefined, d: GmvDetail | nul
     tips.push({ tone: "warn", text: t("ROI protection hari ini sudah hilang (sebab di bawah) → ia bermula semula esok. Elak ubah ROI berulang kali supaya TikTok sempat belajar.") });
   } else if (p?.state === "active") {
     if (p.credit)
-      tips.push({ tone: "info", text: t("ROI hari ini di bawah 90% target dengan lebih 20 pesanan → kempen mungkin layak kredit ROI protection (anggaran {v}). Jangan ubah ROI atau jeda kempen hari ini.", { v: fmtRM(p.credit.amount) }) });
+      tips.push({ tone: "info", text: t("ROI hari ini di bawah 90% target dengan lebih 20 pesanan → kempen mungkin layak kredit ROI protection (anggaran {v}). Jangan ubah ROI atau henti sementara kempen hari ini.", { v: fmtRM(p.credit.amount) }) });
     if (c.type === "LIVE" && p.counts.changes === 1)
       tips.push({ tone: "info", text: t("ROI sudah diubah sekali hari ini → boleh ubah sekali lagi sahaja hari ini (had LIVE: 2 kali sehari).") });
     else if (c.type === "LIVE" && p.counts.changes >= 2)
@@ -212,7 +212,7 @@ function ProtectionPanel({ c, account }: { c: GmvCampaign; account: GmvAccount |
         <ul className="mt-1 list-disc space-y-0.5 pl-4">
           <li>{t("Product: jangan naikkan ROI target; turunkan maksimum sekali sehari.")}</li>
           <li>{t("LIVE: ubah ROI target maksimum 2 kali sehari.")}</li>
-          <li>{t("Jeda atau padam kempen = tiada perlindungan untuk hari itu.")}</li>
+          <li>{t("Henti sementara atau padam kempen = tiada perlindungan untuk hari itu.")}</li>
           <li>{t("Kredit hanya jika ROI hari itu di bawah 90% target dan lebih 20 pesanan.")}</li>
           <li>{t("Max Delivery, Creative Boost dan Viewer Boost tidak dilindungi.")}</li>
           <li>{t("Hari dikira ikut zon waktu akaun iklan ({tz}).", { tz: p.tz })}</li>

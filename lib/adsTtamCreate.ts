@@ -286,14 +286,14 @@ export async function planTtamCreate(bid: number, raw: any, opts: { check?: bool
   }
 
   const warnings: string[] = [
-    "Kempen dicipta dalam keadaan dijeda dahulu, kemudian ad group dan iklan di bawahnya. Jika mana-mana langkah gagal, rantai berhenti dan kempen kekal dijeda — tiada belanja.",
+    "Kempen dicipta dalam keadaan dihentikan sementara dahulu, kemudian ad group dan iklan di bawahnya. Jika mana-mana langkah gagal, rantai berhenti dan kempen kekal dihentikan sementara — tiada belanja.",
   ];
   if (!minBudget)
-    warnings.push("TikTok menetapkan bajet harian minimum ad group dalam mata wang akaun ini. Jika bajet terlalu rendah, TikTok menolak langkah ad group (mesej TikTok dipaparkan) dan kempen kosong itu kekal dijeda.");
+    warnings.push("TikTok menetapkan bajet harian minimum ad group dalam mata wang akaun ini. Jika bajet terlalu rendah, TikTok menolak langkah ad group (mesej TikTok dipaparkan) dan kempen kosong itu kekal dihentikan sementara.");
   warnings.push("TikTok boleh belanja sehingga 125% bajet harian pada hari tertentu, tetapi purata = bajet harian dan maks 7× seminggu.");
   warnings.push(v.start_now
     ? "Iklan mula berbelanja sebaik semua langkah berjaya dan TikTok meluluskan iklan."
-    : "Kempen kekal dijeda selepas dicipta — hidupkan di senarai Kempen bila sedia.");
+    : "Kempen kekal dihentikan sementara selepas dicipta — hidupkan di senarai Kempen bila sedia.");
   warnings.push("TikTok menyemak setiap iklan baharu (biasanya dalam 24 jam) sebelum ia ditayang.");
   warnings.push("Iklan Spark: siaran TikTok dipromosi seperti sedia ada, dengan kapsyen siaran itu.");
 

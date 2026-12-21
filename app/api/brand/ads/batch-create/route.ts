@@ -64,7 +64,7 @@ export async function POST(req: Request) {
   const first = batch.plans[0].plan;
   // Access rules see the biggest budget of the batch (copies can have their own budgets).
   const top = batch.plans.reduce((x, p) => ((p.plan.access.budget ?? 0) > (x.access.budget ?? 0) ? p.plan : x), first);
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", ["ttam:campaign:create", "ttam:adgroup:create", "ttam:ad:create"]);
   const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
     platform: "smart_plus", action: "create", before: first.before, after: { ...first.after, budget: top.access.budget },
     currency: first.currency, lifetime: top.access.lifetime,

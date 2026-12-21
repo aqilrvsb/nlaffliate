@@ -1711,7 +1711,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             }
           : {
               title: t("Putuskan sambungan TikTok Ads?"),
-              text: t("Token dibatalkan dan kemas kini data iklan dihentikan. Data 90 hari, laporan dan tetapan DISIMPAN. Report LIVE WhatsApp dijeda dan peraturan automatik yang hidup dimatikan. Tekan Sambung semula (akaun TikTok for Business yang sama) untuk teruskan — data yang tertinggal ditarik semula secara automatik."),
+              text: t("Token dibatalkan dan kemas kini data iklan dihentikan. Data 90 hari, laporan dan tetapan DISIMPAN. Report LIVE WhatsApp dihentikan sementara dan peraturan automatik yang hidup dimatikan. Tekan Sambung semula (akaun TikTok for Business yang sama) untuk teruskan — data yang tertinggal ditarik semula secara automatik."),
               confirmText: t("Putuskan (simpan data)"),
               danger: true,
             }
@@ -1824,7 +1824,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
               <p className="mb-4 text-sm text-muted-fg">
                 {t("Sambung akaun iklan TikTok anda untuk laporan GMV Max + TTAM.")}{" "}
                 {inline(
-                  t("Kawalan iklan (jeda, bajet, ROI, cipta kempen) {el} secara lalai — hanya berfungsi selepas anda hidupkan suisnya (muncul di sini selepas bersambung), dan setiap tindakan perlu klik pengesahan."),
+                  t("Kawalan iklan (henti sementara, bajet, ROI, cipta kempen) {el} secara lalai — hanya berfungsi selepas anda hidupkan suisnya (muncul di sini selepas bersambung), dan setiap tindakan perlu klik pengesahan."),
                   <b>{t("MATI")}</b>
                 )}
               </p>
@@ -1879,7 +1879,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                     {t("Diputuskan pada {d} {h} — data iklan disimpan", { d: fmtDate(conn.disconnected_at.slice(0, 10)), h: hm(conn.disconnected_at) })}
                   </p>
                   <p className="mt-1 text-xs">
-                    {t("Kemas kini data iklan, Report LIVE WhatsApp dan peraturan automatik dijeda. Tab lain masih papar data sehingga tarikh ini.")}
+                    {t("Kemas kini data iklan, Report LIVE WhatsApp dan peraturan automatik dihentikan sementara. Tab lain masih papar data sehingga tarikh ini.")}
                   </p>
                   <p className="mt-1 text-xs">
                     {t("Tekan Sambung semula dengan akaun TikTok for Business yang sama — data dari tarikh ini hingga hari ini ditarik semula secara automatik, dan Report LIVE WhatsApp berjalan semula ikut jadual.")}
@@ -2069,7 +2069,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
             <li>{t("Token disulitkan (AES-256-GCM) sebelum disimpan.")}</li>
             <li>{t("Tiada data peribadi pembeli disimpan.")}</li>
             <li>{t("TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.")}</li>
-            <li>{t('"Putuskan" membatalkan token dan menjeda kemas kini — data disimpan sehingga anda sambung semula atau tekan "Padam semua data".')}</li>
+            <li>{t('"Putuskan" membatalkan token dan menghentikan sementara kemas kini — data disimpan sehingga anda sambung semula atau tekan "Padam semua data".')}</li>
           </ul>
         </div>
       </div>

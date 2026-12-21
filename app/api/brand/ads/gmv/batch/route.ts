@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
-import { writeGate } from "@/lib/adsWrite";
+import { writeGate, writeKey } from "@/lib/adsWrite";
 import { newRequestId, planCreateMany } from "@/lib/adsCreate";
 import { MAX_BATCH_PRODUCTS, MAX_PLANS, createBatchCreateJob } from "@/lib/adsBatch";
 import { decideAccess } from "@/lib/adsAccess";
@@ -120,7 +120,8 @@ export async function POST(req: Request) {
       request: r.plan ? { path: r.plan.path, body: r.plan.body } : null,
     });
   }
-  const gate = await writeGate(bid, "gmv_max");
+  const gate = await writeGate(bid, "gmv_max",
+    planned.filter((x) => x.plan).map((x) => writeKey({ platform: "gmv_max", objectType: "campaign", action: "create", body: x.plan!.body })));
   const first = planned.find((x) => x.plan)?.plan;
   const meta = { currency: first?.ctx.currency ?? "MYR", tz: first?.ctx.tz ?? null, source: first?.ctx.source ?? null };
 

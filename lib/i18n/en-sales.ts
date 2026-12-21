@@ -97,7 +97,7 @@ export const EN_SALES: Record<string, string> = {
   "Perlu data kedai untuk dikira": "Needs shop data to compute",
   "Spend akaun iklan {c} tidak dikira (tiada kadar tukaran) — kadar iklan sebenar mungkin lebih tinggi.":
     "Spend of the {c} ad account is not counted (no exchange rate) — the real take rate may be higher.",
-  "TikTok menjeda 2+ kempen GMV Max anda pada hari yang sama — kemungkinan kedai dimasukkan ke program.":
+  "TikTok menghentikan sementara 2+ kempen GMV Max anda pada hari yang sama — kemungkinan kedai dimasukkan ke program.":
     "TikTok paused 2+ of your GMV Max campaigns on the same day — the shop may have been enrolled in the program.",
   "Cara keluar program (opt-out)": "How to leave the program (opt-out)",
   "Semak e-mel dan notifikasi Seller Center tentang \"Growth Reinvestment Program\".":
@@ -108,7 +108,7 @@ export const EN_SALES: Record<string, string> = {
     "Ask to opt out of the program. TikTok takes up to 15 business days.",
   "Selepas diluluskan, hidupkan semula kempen GMV Max anda di tab Kempen GMV Max.":
     "Once approved, turn your GMV Max campaigns back on in the GMV Max Campaigns tab.",
-  "Peraturan TikTok Shop Malaysia (mulai 15 Sep 2026): kedai dengan purata GMV harian 30 hari melebihi USD 250 dan kadar iklan bawah 5% (3% elektronik) boleh dimasukkan secara automatik pada 15hb; 3–5% GMV dilaburkan semula ke kempen GMV Max automatik dan kempen GMV Max sedia ada dijeda. TikTok tiada API untuk status program, jadi radar ini hanya kemungkinan, dikira dari data kedai dan akaun iklan yang disambung.":
+  "Peraturan TikTok Shop Malaysia (mulai 15 Sep 2026): kedai dengan purata GMV harian 30 hari melebihi USD 250 dan kadar iklan bawah 5% (3% elektronik) boleh dimasukkan secara automatik pada 15hb; 3–5% GMV dilaburkan semula ke kempen GMV Max automatik dan kempen GMV Max sedia ada dihentikan sementara. TikTok tiada API untuk status program, jadi radar ini hanya kemungkinan, dikira dari data kedai dan akaun iklan yang disambung.":
     "TikTok Shop Malaysia rules (from 15 Sep 2026): shops with a 30-day average daily GMV above USD 250 and an ad take rate below 5% (3% for electronics) can be enrolled automatically on the 15th; 3–5% of GMV is reinvested into an automatic GMV Max campaign and existing GMV Max campaigns are paused. TikTok has no API for program status, so this radar is only a possibility, computed from the connected shop and ad accounts.",
   "Belum dapat dinilai — tetapkan kadar {c} di Profil → Tukaran Mata Wang": "Cannot be assessed — set the {c} rate in Profile → Currency Conversion",
 };

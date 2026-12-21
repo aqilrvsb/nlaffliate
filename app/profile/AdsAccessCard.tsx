@@ -30,7 +30,7 @@ const dmy = (s: string) => {
 };
 
 const MATRIX: [string, "yes" | "ask" | "no"][] = [
-  ["Jeda kempen / iklan", "yes"],
+  ["Henti sementara kempen / iklan", "yes"],
   ["Aktifkan semula (bajet dalam had)", "yes"],
   ["Ubah bajet (dalam had di bawah)", "yes"],
   ["Turunkan sasaran ROI (tidak di bawah lantai ROI)", "yes"],

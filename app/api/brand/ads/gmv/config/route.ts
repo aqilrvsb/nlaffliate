@@ -32,8 +32,10 @@ export async function GET(req: Request) {
   const cid = u.get("campaign_id") ?? "";
   if (!ADV_RX.test(adv) || !CID_RX.test(cid)) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
   const bid = ctx.brandUserId;
-  const keep: { raw?: any } = {};
+  const keep: { raw?: any; failed?: boolean; deleted?: boolean } = {};
   const s = await campaignState(bid, adv, cid, keep);
+  if (keep.deleted || s?.status === "DELETE") return NextResponse.json({ error: t("Kempen ini telah dipadam."), deleted: true }, { status: 404 });
+  if (!s && keep.failed) return NextResponse.json({ error: t("TikTok lambat menjawab — cuba lagi sebentar.") }, { status: 503 });
   if (!s) return NextResponse.json({ error: t("Kempen tidak dijumpai dalam akaun iklan brand ini.") }, { status: 404 });
   const raw = keep.raw ?? null;
 

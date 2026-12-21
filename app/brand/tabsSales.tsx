@@ -560,7 +560,7 @@ function GrowthRadarCard() {
         <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950" role="note">
           <p className="flex items-start gap-2 font-semibold">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
-            <span>{t("TikTok menjeda 2+ kempen GMV Max anda pada hari yang sama — kemungkinan kedai dimasukkan ke program.")}</span>
+            <span>{t("TikTok menghentikan sementara 2+ kempen GMV Max anda pada hari yang sama — kemungkinan kedai dimasukkan ke program.")}</span>
           </p>
           <ul className="space-y-1 text-sm">
             {r.pauses.map((p) => (
@@ -582,7 +582,7 @@ function GrowthRadarCard() {
         </ol>
       </details>
       <Note>
-        {t("Peraturan TikTok Shop Malaysia (mulai 15 Sep 2026): kedai dengan purata GMV harian 30 hari melebihi USD 250 dan kadar iklan bawah 5% (3% elektronik) boleh dimasukkan secara automatik pada 15hb; 3–5% GMV dilaburkan semula ke kempen GMV Max automatik dan kempen GMV Max sedia ada dijeda. TikTok tiada API untuk status program, jadi radar ini hanya kemungkinan, dikira dari data kedai dan akaun iklan yang disambung.")}
+        {t("Peraturan TikTok Shop Malaysia (mulai 15 Sep 2026): kedai dengan purata GMV harian 30 hari melebihi USD 250 dan kadar iklan bawah 5% (3% elektronik) boleh dimasukkan secara automatik pada 15hb; 3–5% GMV dilaburkan semula ke kempen GMV Max automatik dan kempen GMV Max sedia ada dihentikan sementara. TikTok tiada API untuk status program, jadi radar ini hanya kemungkinan, dikira dari data kedai dan akaun iklan yang disambung.")}
       </Note>
     </section>
   );

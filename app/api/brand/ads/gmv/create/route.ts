@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT } from "@/lib/i18nServer";
-import { writeGate } from "@/lib/adsWrite";
+import { writeGate, writeKey } from "@/lib/adsWrite";
 import {
   createContext, createdToday, listIdentities, listPosts, listProducts, listStores, newRequestId, planCreate, productPage, recommendNew, shopUsage,
 } from "@/lib/adsCreate";
@@ -106,7 +106,7 @@ export async function POST(req: Request) {
   } catch (e: any) {
     return NextResponse.json({ error: t(String(e?.message || e)) }, { status: 400 });
   }
-  const gate = await writeGate(bid, "gmv_max");
+  const gate = await writeGate(bid, "gmv_max", writeKey({ platform: "gmv_max", objectType: "campaign", action: "create", body: plan.body }));
   const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
     platform: "gmv_max", action: "create", before: plan.before, after: plan.after, currency: plan.ctx.currency,
   }, t);

@@ -825,7 +825,7 @@ export function BatchConfirm({ v, sel, cleanup, setCleanup, onBack, onDone, onAg
           </section>
           <label className="flex items-start gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink">
             <input type="checkbox" className="mt-0.5" checked={cleanup} onChange={(e) => setCleanup(e.target.checked)} />
-            <span>{t("Padam kempen jika ad group atau iklan gagal")}<span className="block text-[11px] text-muted-fg">{t("Setiap salinan berasingan. Mod sebenar sahaja. Tanpa ini, kempen yang separuh siap kekal dijeda — tiada belanja.")}</span></span>
+            <span>{t("Padam kempen jika ad group atau iklan gagal")}<span className="block text-[11px] text-muted-fg">{t("Setiap salinan berasingan. Mod sebenar sahaja. Tanpa ini, kempen yang separuh siap kekal dihentikan sementara — tiada belanja.")}</span></span>
           </label>
           <p className="flex items-center gap-2 text-xs text-muted-fg"><Ban className="h-3.5 w-3.5" aria-hidden="true" />{t("Batch yang sudah dihantar tidak boleh dibatalkan.")}</p>
           {!pv.gate.allowed && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gateText(pv.gate.reasonKey, pv.gate.reason)}</p>}

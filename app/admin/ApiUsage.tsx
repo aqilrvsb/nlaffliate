@@ -25,8 +25,8 @@ type Capacity = {
 };
 const HOLD: Record<NonNullable<QRow["hold"]>, string> = {
   queued: "Dalam giliran",
-  wa: "Dijeda: slot report WhatsApp (±5 min)",
-  cap: "Dijeda: report hari ini ≥ 70% had",
+  wa: "Dihentikan sementara: slot report WhatsApp (±5 min)",
+  cap: "Dihentikan sementara: report hari ini ≥ 70% had",
   cap_start: "Belum dimulakan: unjuran hujung hari ≥ 70% had",
 };
 
@@ -41,8 +41,8 @@ function CapacityPanel({ c, onMax, busy }: { c: Capacity; onMax: (n: number) => 
       <div className="flex flex-wrap gap-2 text-xs">
         <span className={`chip ${tone(c.day.share)}`}>Report GMV Max hari ini (UTC): {fmtNum(c.day.used)} / {fmtNum(c.day.cap)} ({pct(c.day.share)}%)</span>
         <span className={`chip ${tone(c.day.projected_share)}`}>Unjuran hujung hari: {fmtNum(c.day.projected)} ({pct(c.day.projected_share)}%) · 60 min lepas {fmtNum(c.day.last_hour)}</span>
-        <span className="chip bg-slate-100 text-slate-700">Pengawal: back-fill baharu tidak bermula bila unjuran ≥ {pct(c.guard)}%; semua back-fill dijeda bila hari ini ≥ {pct(c.guard)}%</span>
-        {c.wa_now && <span className="chip bg-sky-50 text-sky-800">Slot WhatsApp sekarang: back-fill dijeda</span>}
+        <span className="chip bg-slate-100 text-slate-700">Pengawal: back-fill baharu tidak bermula bila unjuran ≥ {pct(c.guard)}%; semua back-fill dihentikan sementara bila hari ini ≥ {pct(c.guard)}%</span>
+        {c.wa_now && <span className="chip bg-sky-50 text-sky-800">Slot WhatsApp sekarang: back-fill dihentikan sementara</span>}
         <span className="chip bg-indigo-50 text-indigo-800">
           Back-fill serentak (setiap sumber):{" "}
           <select className="ml-1 rounded border border-line bg-white px-1" value={c.max} disabled={busy}

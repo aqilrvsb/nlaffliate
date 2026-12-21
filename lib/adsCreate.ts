@@ -500,7 +500,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string; m
       if (u.promote_all !== true && !(opts.copyOf && u.promote_all === false))
         throw new Error("TikTok tidak membenarkan \"Semua produk\" untuk kedai ini sekarang — pilih produk tertentu.");
       if (opts.copyOf && u.promote_all === false)
-        warnings.push("Semua produk kini digunakan oleh kempen sumber — kempen sumber dijeda dahulu sebelum salinan dicipta.");
+        warnings.push("Semua produk kini digunakan oleh kempen sumber — kempen sumber dihentikan sementara dahulu sebelum salinan dicipta.");
       if (u.shop_ads) warnings.push("Kedai ini juga digunakan oleh Shopping Ads lain yang aktif — semak di TikTok Ads Manager.");
       body.product_specific_type = "ALL";
       after.products = "ALL";
@@ -522,7 +522,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string; m
       if (!opts.copyOf && list.some((p) => occ(p!))) throw new Error("Produk yang dipilih sudah digunakan oleh kempen GMV Max lain yang aktif.");
       if (list.some((p) => !p!.usable && !(opts.copyOf && occ(p!)))) throw new Error("Produk yang dipilih tidak tersedia untuk iklan.");
       if (opts.copyOf && list.some((p) => occ(p!)))
-        warnings.push("Produk ini kini digunakan oleh kempen sumber — kempen sumber dijeda dahulu sebelum salinan dicipta.");
+        warnings.push("Produk ini kini digunakan oleh kempen sumber — kempen sumber dihentikan sementara dahulu sebelum salinan dicipta.");
       if (list.some((p) => p!.shop_ads)) warnings.push("Sebahagian produk yang dipilih juga digunakan oleh Shopping Ads lain yang aktif — semak di TikTok Ads Manager.");
       body.product_specific_type = "CUSTOMIZED_PRODUCTS";
       body.item_group_ids = spus;
@@ -614,7 +614,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string; m
   if (recommend?.roas_bid && roas > recommend.roas_bid * 1.5)
     warnings.push("ROI target jauh lebih tinggi daripada cadangan TikTok — kempen mungkin sukar berbelanja.");
   if (pauseAfter)
-    warnings.push("TikTok tiada pilihan \"dijeda\" semasa cipta: kempen dicipta dahulu, kemudian dijeda serta-merta oleh langkah kedua tugasan ini. Ia mungkin berbelanja beberapa saat.");
+    warnings.push("TikTok tiada pilihan \"dihentikan sementara\" semasa cipta: kempen dicipta dahulu, kemudian dihentikan sementara serta-merta oleh langkah kedua tugasan ini. Ia mungkin berbelanja beberapa saat.");
   else
     warnings.push(startLocal && !lateStart ? "Kempen akan mula pada masa yang dipilih dan terus berbelanja." : "Kempen akan aktif serta-merta selepas disahkan dan mula berbelanja.");
   warnings.push("Kempen baharu perlu masa untuk belajar — elak ubah ROI target dalam 3 hari pertama.");

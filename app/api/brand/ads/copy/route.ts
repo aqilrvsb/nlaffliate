@@ -54,7 +54,7 @@ export async function GET(req: Request) {
     }
     const c = await copyCampaigns(bid, adv);
     return NextResponse.json(
-      { ...c, error: c.error ? serverText(c.error) : null, rid: newRequestId(), limits: COPY_LIMITS, gate: await writeGate(bid, "smart_plus") },
+      { ...c, error: c.error ? serverText(c.error) : null, rid: newRequestId(), limits: COPY_LIMITS, gate: await writeGate(bid, "smart_plus", "ttam:campaign:copy") },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (e: any) {
@@ -94,7 +94,7 @@ export async function POST(req: Request) {
   const mode: CopyMode = b.mode === "custom" || b.mode === "adgroup" ? b.mode : "quick";
   const status = b.status === "ENABLE" ? "ENABLE" : "DISABLE";
   const cleanup = b.cleanup !== false;
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "ttam:campaign:copy");
   const access = await decideAccess(bid, ctx.viaMarketer ? ctx.marketerId ?? null : null, {
     platform: "smart_plus", action: "create", before: {}, after: { operation_status: status, budget: plan.budget },
     currency: plan.currency, lifetime: plan.lifetime,

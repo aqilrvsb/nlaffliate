@@ -11,7 +11,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, FileDown, Film, FileText, Globe,
-  Image as ImageIcon, Layers, Loader2, Music, Plug, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
+  Image as ImageIcon, Layers, Loader2, Lock, Music, Plug, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import type { Gate } from "@/lib/adsWrite";
@@ -38,7 +38,7 @@ import { BatchAccountsStep, BatchConfirm, batchIssues, emptySel, type BatchMatch
 import type { BatchDistribute } from "@/lib/adsBatchCreate";
 
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
-type Ctx = WizContext & { gate: Gate; rid: { campaign: string; adgroup: string }; sunset?: { passed: boolean; days: number; test: boolean } };
+type Ctx = WizContext & { gate: Gate; gates?: { SMART_PLUS: Gate; MANUAL: Gate }; rid: { campaign: string; adgroup: string }; sunset?: { passed: boolean; days: number; test: boolean } };
 type Req = { step: string; kind: string; name: string; path: string; body: unknown; note: string | null };
 type Preview = {
   after: Record<string, unknown>; warnings: string[]; access: AccessInfo; gate: Gate; requests: Req[];
@@ -137,7 +137,9 @@ function keepCreative(next: WizValue, from: WizValue, ctx: Ctx): WizValue {
 /** A fresh value for an account (keeps the non-account parts of `prev` — a template or the form before the account changed). */
 /** After TikTok's Manual cut-off (1 Jan 2027) Sales / App / Lead can only be Smart+: such a form (a template, "Cipta semula") becomes Smart+. */
 function rebase(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) => string): WizValue {
-  const out = rebaseRaw(prev, adv, ctx, t);
+  let out = rebaseRaw(prev, adv, ctx, t);
+  // A live brand whose Smart+ create isn't open yet (write allowlist) starts a fresh form on Manual.
+  if (!prev && ctx.gates?.SMART_PLUS.notOpen && ctx.gates.MANUAL.allowed) out = applyAdType(out, "MANUAL", ctx);
   return ctx.sunset?.passed && out.ad_type === "MANUAL" && OBJ[out.objective].sunset ? applyAdType(out, "SMART_PLUS", ctx) : out;
 }
 
@@ -1331,7 +1333,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
         <div className="flex items-start gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900" role="status">
           <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <p className="[overflow-wrap:anywhere]">{t("Borang Smart+ diisi daripada kempen Manual “{c}” (ad group “{g}”) — kempen baharu dijeda; semak setiap langkah, kemudian cipta. Tiada apa dihantar sehingga anda sahkan.", { c: fromSmart.name, g: fromSmart.adgroup })}</p>
+            <p className="[overflow-wrap:anywhere]">{t("Borang Smart+ diisi daripada kempen Manual “{c}” (ad group “{g}”) — kempen baharu dihentikan sementara; semak setiap langkah, kemudian cipta. Tiada apa dihantar sehingga anda sahkan.", { c: fromSmart.name, g: fromSmart.adgroup })}</p>
             {fromSmart.notes.length > 0 && (
               <ul className="mt-1 list-disc space-y-0.5 pl-4">
                 {fromSmart.notes.map((x) => <li key={x.code} className="[overflow-wrap:anywhere]">{smartNote(x, t)}</li>)}
@@ -1341,9 +1343,15 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
           <button type="button" className="shrink-0 font-semibold underline" onClick={() => setFromSmart(null)}>{t("Tutup")}</button>
         </div>
       )}
-      {ctx?.gate && !ctx.gate.allowed && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gateText(ctx.gate.reasonKey, ctx.gate.reason)}</p>
-      )}
+      {(() => {
+        // The lock for the ad type on the form (Manual and Smart+ open separately on a live brand).
+        const g = ctx ? (v && ctx.gates ? ctx.gates[v.ad_type] : ctx.gate) : null;
+        return g && !g.allowed ? (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            {v?.ad_type === "SMART_PLUS" && g.notOpen ? t("Smart+ akan dibuka selepas ujian — pilih Manual untuk cipta iklan sekarang.") : gateText(g.reasonKey, g.reason)}
+          </p>
+        ) : null;
+      })()}
       {ctx?.errors.length ? (
         <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1400,13 +1408,26 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 ? <span className="text-amber-700">{t("Mulai 1 Jan 2027 TikTok hanya terima Manual untuk Trafik dan Interaksi Komuniti — Jualan, Aplikasi dan Prospek guna Smart+.")}{ctx.sunset.test ? ` (${t("jam ujian demo")})` : ""}</span>
                 : undefined}>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {([["MANUAL", "Manual", "Kawalan manual penuh", Layers], ["SMART_PLUS", "Smart+", "Penghantaran dioptimumkan automatik", Sparkles]] as const).map(([k, l, h, Icon]) => (
-                    <button key={k} type="button" onClick={() => changeAdType(k)} aria-pressed={v.ad_type === k}
-                      className={`flex items-start gap-3 rounded-xl border p-3 text-left transition ${v.ad_type === k ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-line hover:bg-slate-50"}`}>
-                      <Icon className="mt-0.5 h-5 w-5 text-primary" aria-hidden="true" />
-                      <span><span className="block font-bold text-ink">{l}</span><span className="block text-xs text-muted-fg">{t(h)}</span></span>
-                    </button>
-                  ))}
+                  {([["MANUAL", "Manual", "Kawalan manual penuh", Layers], ["SMART_PLUS", "Smart+", "Penghantaran dioptimumkan automatik", Sparkles]] as const).map(([k, l, h, Icon]) => {
+                    // Not proven live with TikTok yet (write allowlist) → locked for this brand, with the reason.
+                    const locked = !!ctx.gates?.[k].notOpen && v.ad_type !== k;
+                    return (
+                      <button key={k} type="button" onClick={() => changeAdType(k)} aria-pressed={v.ad_type === k} disabled={locked}
+                        title={locked ? t("Akan dibuka selepas ujian — tindakan ini belum diuji secara langsung dengan TikTok.") : undefined}
+                        className={`flex items-start gap-3 rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${v.ad_type === k ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-line hover:bg-slate-50"}`}>
+                        {locked ? <Lock className="mt-0.5 h-5 w-5 text-muted-fg" aria-hidden="true" /> : <Icon className="mt-0.5 h-5 w-5 text-primary" aria-hidden="true" />}
+                        <span>
+                          <span className="block font-bold text-ink">{l}</span>
+                          <span className="block text-xs text-muted-fg">{t(h)}</span>
+                          {ctx.gates?.[k].notOpen && (
+                            <span className="mt-1 block text-xs font-semibold text-amber-800">{t("Akan dibuka selepas ujian")}
+                              <span className="block font-normal text-amber-700">{t("Cipta {t} belum diuji secara langsung dengan TikTok.", { t: l })}</span>
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </Card>
               <Card title={t("Objektif")} fid="objective">
@@ -2097,7 +2118,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                   ["Wilayah", v.adgroup.locations.map((id) => regions?.rows.find((r) => r.id === id)?.name ?? id).join(", ")],
                   ["Identiti", v.creative.identity_name || v.creative.identity_id],
                   ["Kreatif", t("{p} siaran · {v} video · {c} karusel", { p: v.creative.posts.length + v.creative.auth_items.length, v: v.creative.videos.length, c: v.creative.carousels.length })],
-                  ["Selepas dicipta", v.campaign.enable ? t("Dihidupkan") : t("Kekal dijeda")],
+                  ["Selepas dicipta", v.campaign.enable ? t("Dihidupkan") : t("Kekal dihentikan sementara")],
                 ] as [string, string][]).map(([k, x]) => (
                   <div key={k} className="flex justify-between gap-3 border-b border-line/60 pb-1.5">
                     <dt className="text-muted-fg">{t(k)}</dt><dd className="text-right font-semibold text-ink">{x}</dd>
@@ -2141,7 +2162,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 </section>
                 <label className="flex items-start gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs text-ink">
                   <input type="checkbox" className="mt-0.5" checked={v.cleanup} onChange={(e) => setTop({ cleanup: e.target.checked })} />
-                  <span>{t("Padam kempen jika ad group atau iklan gagal")}<span className="block text-[11px] text-muted-fg">{t("Mod sebenar sahaja. Tanpa ini, kempen yang separuh siap kekal dijeda — tiada belanja.")}</span></span>
+                  <span>{t("Padam kempen jika ad group atau iklan gagal")}<span className="block text-[11px] text-muted-fg">{t("Mod sebenar sahaja. Tanpa ini, kempen yang separuh siap kekal dihentikan sementara — tiada belanja.")}</span></span>
                 </label>
                 {!pv.gate.allowed && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{gateText(pv.gate.reasonKey, pv.gate.reason)}</p>}
                 {err && <p className="rounded-xl bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">{err}</p>}

@@ -364,7 +364,7 @@ function RuleList({ goTab }: { goTab: (k: string) => void }) {
                 <th className="px-3 py-3">{t("Mod pencetus")}</th>
                 <th className="px-3 py-3">{t("Terakhir dicetuskan")}</th>
                 <th className="px-3 py-3">
-                  <span className="inline-flex items-center gap-1">{t("Skor")}<InfoTip label={t("Maksud {h}", { h: t("Skor") })} text={t("Semakan automatik tetapan peraturan (0–100): had kos sebelum jeda, had siling kenaikan, sekali sehari, perlindungan ROI, fasa pembelajaran dan video yang sudah dikecualikan.")} /></span>
+                  <span className="inline-flex items-center gap-1">{t("Skor")}<InfoTip label={t("Maksud {h}", { h: t("Skor") })} text={t("Semakan automatik tetapan peraturan (0–100): had kos sebelum henti sementara, had siling kenaikan, sekali sehari, perlindungan ROI, fasa pembelajaran dan video yang sudah dikecualikan.")} /></span>
                 </th>
                 <th className="sticky right-0 bg-slate-50 px-3 py-3 text-right">{t("Tindakan")}</th>
               </tr>
@@ -602,7 +602,7 @@ function TargetPicker({ value, onChange, type, max, allOpt, exclude = [] }: {
                     <span className="min-w-0 flex-1">
                       <span className="pv block truncate font-semibold text-ink">{c.campaign_name || c.campaign_id}</span>
                       <span className="block text-xs text-muted-fg">
-                        {c.campaign_id} · {c.promotion_type} · {c.operation_status === "ENABLE" ? t("Aktif") : t("Dijeda")}
+                        {c.campaign_id} · {c.promotion_type} · {c.operation_status === "ENABLE" ? t("Aktif") : t("Berhenti")}
                         {c.fresh && <> · <span className="font-semibold text-primary">{t("Baharu — belum ada data laporan")}</span></>}
                       </span>
                     </span>
@@ -669,8 +669,8 @@ function SmartDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
   const [err, setErr] = useState("");
   const rows: { k: keyof typeof v; label: string; hint: string }[] = [
     { k: "target_cpo", label: "Sasaran kos setiap pesanan", hint: "Kos setiap pesanan yang anda gembira — kempen di bawah angka ini ditambah bajet." },
-    { k: "max_cpo", label: "Kos maksimum setiap pesanan", hint: "Kempen yang melebihi angka ini dijeda." },
-    { k: "zero_cap", label: "Had kos tanpa pesanan", hint: "Jeda kempen yang sudah belanja sebanyak ini tanpa sebarang pesanan hari ini." },
+    { k: "max_cpo", label: "Kos maksimum setiap pesanan", hint: "Kempen yang melebihi angka ini dihentikan sementara." },
+    { k: "zero_cap", label: "Had kos tanpa pesanan", hint: "Henti sementara kempen yang sudah belanja sebanyak ini tanpa sebarang pesanan hari ini." },
     { k: "extra_budget", label: "Tambahan bajet setiap kali", hint: "Jumlah ditambah pada bajet kempen yang berprestasi." },
     { k: "start_budget", label: "Bajet permulaan harian", hint: "Bajet ditetapkan semula setiap tengah malam (siling kenaikan = 3× bajet ini)." },
   ];
@@ -698,7 +698,7 @@ function SmartDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
           {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}{t("Jana peraturan")}
         </button>
       </>}>
-      <p className="text-sm text-muted-fg">{t("Isi strategi harian anda. Kami bina satu set peraturan asas untuk kempen Product terpilih: jeda kos tanpa pesanan, jeda kos setiap pesanan melebihi had, tambah bajet kempen berprestasi, dan set semula bajet tengah malam. Semua dicipta dalam keadaan mati supaya anda boleh semak dahulu.")}</p>
+      <p className="text-sm text-muted-fg">{t("Isi strategi harian anda. Kami bina satu set peraturan asas untuk kempen Product terpilih: henti sementara kos tanpa pesanan, henti sementara kos setiap pesanan melebihi had, tambah bajet kempen berprestasi, dan set semula bajet tengah malam. Semua dicipta dalam keadaan mati supaya anda boleh semak dahulu.")}</p>
       <div className="mt-3 grid gap-4 lg:grid-cols-2">
         <div>
           <p className="mb-1 text-sm font-semibold text-ink">{t("Kempen Product (maksimum 10)")}</p>
@@ -955,7 +955,7 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block md:col-span-2">
             <span className="text-sm font-semibold text-ink">{t("Nama peraturan")}</span>
-            <input className={field} value={r.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder={t("Contoh: Jeda kempen ROI rendah")} />
+            <input className={field} value={r.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder={t("Contoh: Henti sementara kempen ROI rendah")} />
           </label>
           {types.length > 1 && (
             <div className="md:col-span-2">
@@ -1028,13 +1028,13 @@ function RuleEditor({ edit, goTab }: { edit: string; goTab: (k: string) => void 
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={r.protect_roi} onChange={(e) => set({ protect_roi: e.target.checked })} />
           <span>
             <span className="font-semibold">{t("Lindungi ROI protection")}</span>
-            <span className="block text-xs text-muted-fg">{t("Langkau tindakan (jeda, ubah ROI target, Max Delivery, salin & bina semula) yang akan menggugurkan ROI protection TikTok untuk hari ini.")}</span>
+            <span className="block text-xs text-muted-fg">{t("Langkau tindakan (henti sementara, ubah ROI target, Max Delivery, salin & bina semula) yang akan menggugurkan ROI protection TikTok untuk hari ini.")}</span>
           </span>
         </label>
         {(risky || roiNote) && (
           <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {t("Tindakan dalam peraturan ini boleh menggugurkan ROI protection (pampasan TikTok apabila ROI sebenar jauh di bawah sasaran). Jeda, ubah ROI target atau Max Delivery semasa hari berjalan boleh menyebabkan kempen hilang perlindungan untuk hari itu.")}
+            {t("Tindakan dalam peraturan ini boleh menggugurkan ROI protection (pampasan TikTok apabila ROI sebenar jauh di bawah sasaran). Henti sementara, ubah ROI target atau Max Delivery semasa hari berjalan boleh menyebabkan kempen hilang perlindungan untuk hari itu.")}
           </p>
         )}
       </Section>
@@ -1141,7 +1141,7 @@ function BranchEditor({ idx, count, b, scope, type, unconditional, onChange, onM
       <p className="mb-1 mt-3 flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-fg">{t("Maka")}
         {scope === "campaign" && (
           <InfoTip label={t("Fasa pembelajaran")}
-            text={t("Kempen baharu masih belajar dalam 3 hari pertama atau sebelum 50 pesanan. Elak jeda atau potong bajet dalam tempoh itu — tambah syarat Jam berjalan ≥ 72 atau Pesanan ≥ 50 untuk tindakan agresif.")} />
+            text={t("Kempen baharu masih belajar dalam 3 hari pertama atau sebelum 50 pesanan. Elak henti sementara atau potong bajet dalam tempoh itu — tambah syarat Jam berjalan ≥ 72 atau Pesanan ≥ 50 untuk tindakan agresif.")} />
         )}
       </p>
       <div className="space-y-2">
@@ -1804,7 +1804,7 @@ export function RulesModeRow() {
     if (next) {
       const ok = await confirmDialog({
         title: t("Hidupkan Auto penuh untuk Peraturan Auto?"),
-        text: t("Peraturan yang hidup akan bertindak sendiri (jeda, ubah bajet/ROI, boost) tanpa menunggu kelulusan anda. Setiap tindakan tetap direkod dalam Tugasan & Log. Matikan untuk kembali ke mod Cadangan."),
+        text: t("Peraturan yang hidup akan bertindak sendiri (henti sementara, ubah bajet/ROI, boost) tanpa menunggu kelulusan anda. Setiap tindakan tetap direkod dalam Tugasan & Log. Matikan untuk kembali ke mod Cadangan."),
         confirmText: t("Hidupkan"), cancelText: t("Batal"),
       });
       if (!ok) return;

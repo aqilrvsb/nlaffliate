@@ -30,7 +30,7 @@ export const HELP: Record<HelpKey, { title: string; text: string }> = {
   },
   roi_protection: {
     title: "ROI protection",
-    text: "Jika ROI sehari jatuh bawah 90% daripada ROI target (dan lebih 20 pesanan), TikTok pulangkan kredit iklan. Contoh: target 4, dapat 3 → mungkin dapat kredit. Hilang jika ROI target diubah terlalu kerap atau kempen dijeda.",
+    text: "Jika ROI sehari jatuh bawah 90% daripada ROI target (dan lebih 20 pesanan), TikTok pulangkan kredit iklan. Contoh: target 4, dapat 3 → mungkin dapat kredit. Hilang jika ROI target diubah terlalu kerap atau kempen dihentikan sementara.",
   },
   break_even: {
     title: "Pulang modal",

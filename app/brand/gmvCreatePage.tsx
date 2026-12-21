@@ -563,7 +563,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                 <Choice name="status-after" value={statusAfter} onChange={setStatusAfter}
                   options={[
                     { key: "ENABLE", label: t("Aktif"), hint: t("Kempen mula berbelanja mengikut jadual.") },
-                    { key: "DISABLE", label: t("Dijeda"), hint: t("Kempen dicipta, kemudian dijeda serta-merta. Aktifkan bila sedia.") },
+                    { key: "DISABLE", label: t("Berhenti"), hint: t("Kempen dicipta, kemudian dihentikan sementara serta-merta. Aktifkan bila sedia.") },
                   ]} />
               </fieldset>
             </div>
@@ -943,7 +943,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                   )}
                   {done.pause && (
                     <p className="text-xs text-muted-fg">
-                      {t("Langkah jeda")}: <b className="text-ink">{done.pause.status === "success" ? t("Kempen dijeda.") : done.pause.error ?? done.pause.status}</b>
+                      {t("Langkah henti sementara")}: <b className="text-ink">{done.pause.status === "success" ? t("Kempen dihentikan sementara.") : done.pause.error ?? done.pause.status}</b>
                     </p>
                   )}
                   {done.result.requestId && <p className="text-xs text-muted-fg">request_id: <span className="font-mono">{done.result.requestId}</span></p>}

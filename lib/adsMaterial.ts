@@ -50,7 +50,7 @@ const read = (bid: number, tok: string, path: string, query: Record<string, unkn
 
 export async function materialMeta(bid: number): Promise<{ demo: boolean; gate: Gate; accounts: { advertiser_id: string; advertiser_name: string }[]; limits: typeof MATERIAL_LIMITS }> {
   const { demo } = await conn(bid);
-  const gate = await writeGate(bid, "smart_plus");
+  const gate = await writeGate(bid, "smart_plus", "aset:material");
   const accounts = (await smartAccounts(bid, demo)).map((a) => ({ advertiser_id: a.advertiser_id, advertiser_name: a.advertiser_name }));
   return { demo, gate, accounts, limits: MATERIAL_LIMITS };
 }
@@ -137,7 +137,7 @@ export async function planMaterial(bid: number, raw: any): Promise<MaterialPlan>
   }
   if (!items) throw new Error("Semua video sudah disalin ke akaun sasaran ini sebelum ini — tiada apa untuk disalin.");
   if (items > MATERIAL_LIMITS.total) throw new Error(`Terlalu banyak salinan (${items}) — maksimum ${MATERIAL_LIMITS.total} sekali gus. Kurangkan akaun sasaran.`);
-  const live = (await writeGate(bid, "smart_plus")).mode === "live" && !demo;
+  const live = (await writeGate(bid, "smart_plus", "aset:material")).mode === "live" && !demo;
   return {
     source: { advertiser_id: srcAdv, name: srcName }, content, src, targets, items,
     config: {
@@ -157,7 +157,7 @@ export async function runMaterialItem(
 ): Promise<ItemOut> {
   const cfg = job.config as MaterialConfig | null;
   if (!cfg?.material_copy) throw new Error("Tugasan ini bukan Salin Bahan.");
-  const g = await writeGate(bid, "smart_plus");
+  const g = await writeGate(bid, "smart_plus", "aset:material");
   const live = g.mode === "live" && !g.demo;
   // The whole task runs in one mode: a rehearsal never half-turns into live writes.
   if (live !== !!cfg.live) throw new Error("Mod kawalan iklan berubah semasa tugasan ini — mulakan semula dari Salin Bahan.");

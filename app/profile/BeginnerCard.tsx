@@ -67,7 +67,7 @@ export default function BeginnerCard() {
             <GraduationCap className="h-4 w-4 text-primary" aria-hidden="true" />Mod pemula
           </h2>
           <p className="text-sm text-muted-fg">
-            Tab Kempen GMV Max dan Kempen TTAM jadi lebih ringkas: butang utama sahaja (Hidup/Jeda, Bajet &amp; ROI, Kempen baharu,
+            Tab Kempen GMV Max dan Kempen TTAM jadi lebih ringkas: butang utama sahaja (Hidup/Henti sementara, Bajet &amp; ROI, Kempen baharu,
             &quot;Apa patut saya buat?&quot;), yang lain di bawah &quot;Tetapan lanjutan&quot;. Ada senarai &quot;Langkah seterusnya&quot;,
             ikon (?) yang lebih besar dan tanda &quot;Saya faham&quot; sebelum ROI target bawah pulang modal disahkan.
             Mati = paparan penuh seperti biasa. Tiada apa yang dihantar ke TikTok kerana tetapan ini.

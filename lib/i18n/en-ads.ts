@@ -3,7 +3,7 @@ export const EN_ADS: Record<string, string> = {
   "Kempen GMV Max": "GMV Max Campaigns",
   // Status / labels
   "Aktif": "Active",
-  "Dijeda": "Paused",
+  "Berhenti": "Paused",
   "Dipadam": "Deleted",
   "Baki ≈ — hari": "Balance ≈ — days",
   "Baki < 1 hari": "Balance < 1 day",
@@ -19,7 +19,7 @@ export const EN_ADS: Record<string, string> = {
   "Auto bajet": "Auto budget",
   "Suis kawalan iklan": "Ads control switch",
   "ROI diubah {n}× hari ini": "ROI changed {n}× today",
-  "Jeda": "Pause",
+  "Henti sementara": "Pause",
   "Aktifkan": "Enable",
   "Bajet harian": "Daily budget",
   "ROI target": "ROI target",
@@ -48,7 +48,7 @@ export const EN_ADS: Record<string, string> = {
   // Modal
   "Gagal menyemak perubahan.": "Couldn't check the change.",
   "Gagal menghantar perubahan.": "Couldn't send the change.",
-  "Jeda kempen": "Pause campaign",
+  "Henti sementara kempen": "Pause campaign",
   "Aktifkan kempen": "Enable campaign",
   "Membaca kempen…": "Reading campaign…",
   "Bajet harian sekarang": "Current daily budget",
@@ -148,15 +148,15 @@ export const EN_ADS: Record<string, string> = {
   "Jualan ÷ belanja iklan. Contoh: belanja iklan RM100, jualan RM400 → ROI 4. Lebih tinggi = setiap RM1 iklan bawa lebih banyak jualan.": "Sales ÷ ad spend. Example: RM100 ad spend, RM400 sales → ROI 4. Higher = each RM1 of ads brings more sales.",
   "Sasaran yang TikTok cuba capai. Contoh: ROI target 4 → TikTok cuba dapat RM4 jualan untuk setiap RM1 iklan. Target lebih tinggi = belanja lebih perlahan.": "The goal TikTok aims for. Example: ROI target 4 → TikTok tries to get RM4 of sales for every RM1 of ads. A higher target = slower spending.",
   "Tiada ROI target: TikTok cuba habiskan bajet untuk dapat seberapa banyak jualan. Contoh: bajet RM200 sehari → TikTok cuba belanja RM200 walaupun ROI rendah.": "No ROI target: TikTok tries to spend the budget to get as many sales as possible. Example: RM200 a day → TikTok tries to spend RM200 even if ROI is low.",
-  "Jika ROI sehari jatuh bawah 90% daripada ROI target (dan lebih 20 pesanan), TikTok pulangkan kredit iklan. Contoh: target 4, dapat 3 → mungkin dapat kredit. Hilang jika ROI target diubah terlalu kerap atau kempen dijeda.": "If a day's ROI falls below 90% of the ROI target (with more than 20 orders), TikTok gives back ad credit. Example: target 4, got 3 → you may get credit. Lost if the ROI target is changed too often or the campaign is paused.",
+  "Jika ROI sehari jatuh bawah 90% daripada ROI target (dan lebih 20 pesanan), TikTok pulangkan kredit iklan. Contoh: target 4, dapat 3 → mungkin dapat kredit. Hilang jika ROI target diubah terlalu kerap atau kempen dihentikan sementara.": "If a day's ROI falls below 90% of the ROI target (with more than 20 orders), TikTok gives back ad credit. Example: target 4, got 3 → you may get credit. Lost if the ROI target is changed too often or the campaign is paused.",
   "ROI paling rendah sebelum iklan mula rugi, selepas kos produk & yuran TikTok. Contoh: margin 70%, pesanan RM100 → pulang modal ≈ 1.9; ROI 1.5 bermakna rugi.": "The lowest ROI before ads start losing money, after product cost & TikTok fees. Example: 70% margin, RM100 order → break-even ≈ 1.9; ROI 1.5 means a loss.",
   "Belanja iklan GMV Max ÷ GMV kedai. Contoh: iklan RM500, jualan kedai RM10,000 → kadar iklan 5%.": "GMV Max ad spend ÷ shop GMV. Example: RM500 of ads, RM10,000 shop sales → 5% take rate.",
   "Selepas kempen baharu atau ROI/bajet diubah, TikTok perlukan ~3 hari untuk belajar semula. Elak ubah lagi dalam tempoh ini — prestasi naik turun adalah biasa.": "After a new campaign or an ROI/budget change, TikTok needs ~3 days to re-learn. Avoid more changes in that time — ups and downs are normal.",
   "Hari jualan besar (cth. 12.12): TikTok boleh naikkan bajet dan longgarkan ROI target secara automatik. Contoh: bajet RM200 + 50% → RM300 pada hari itu.": "Big sale days (e.g. 12.12): TikTok can raise the budget and relax the ROI target automatically. Example: RM200 budget + 50% → RM300 on that day.",
   "Kempen dalam fasa belajar sehingga {d} MYT. Biarkan dulu — elak ubah ROI atau bajet.": "Campaign is in its learning phase until {d} MYT. Leave it — avoid changing ROI or budget.",
   "Tetapi ROI target {t} bawah pulang modal ≈ {b}. Jika mahu ubah, naikkan terus ke {s} sekali sahaja.": "But the ROI target {t} is below break-even ≈ {b}. If you change it, raise it straight to {s}, once.",
-  "Kempen dijeda, tetapi ROI 7 hari {r} capai target {t}. Boleh aktifkan semula.": "Campaign is paused, but its 7-day ROI {r} met the target {t}. You can turn it back on.",
-  "Kempen dijeda. Aktifkan bila produk atau LIVE sudah sedia.": "Campaign is paused. Turn it on when the product or LIVE is ready.",
+  "Kempen dihentikan sementara, tetapi ROI 7 hari {r} capai target {t}. Boleh aktifkan semula.": "Campaign is paused, but its 7-day ROI {r} met the target {t}. You can turn it back on.",
+  "Kempen dihentikan sementara. Aktifkan bila produk atau LIVE sudah sedia.": "Campaign is paused. Turn it on when the product or LIVE is ready.",
   "Margin anda tidak cukup untuk tampung yuran TikTok — kempen ini dijangka rugi pada apa-apa ROI.": "Your margin can't cover TikTok's fees — this campaign is expected to lose money at any ROI.",
   "ROI target {t} bawah pulang modal ≈ {b}. Naikkan ROI target ke sekurang-kurangnya {s} supaya tidak rugi.": "ROI target {t} is below break-even ≈ {b}. Raise the ROI target to at least {s} to avoid a loss.",
   "Belanja {s} hari ini tanpa jualan. Semak video / LIVE kempen ini; jika berterusan sehingga esok, naikkan ROI target sedikit.": "Spent {s} today with no sales. Check this campaign's videos / LIVE; if it carries on until tomorrow, raise the ROI target a little.",
@@ -203,9 +203,9 @@ export const EN_ADS: Record<string, string> = {
   "Matikan": "Turn off",
   "Hidupkan": "Turn on",
   "Aktifkan ad group": "Enable ad group",
-  "Jeda ad group": "Pause ad group",
+  "Henti sementara ad group": "Pause ad group",
   "Aktifkan iklan": "Enable ad",
-  "Jeda iklan": "Pause ad",
+  "Henti sementara iklan": "Pause ad",
   "Hidupkan kreatif": "Turn on creative",
   "Matikan kreatif": "Turn off creative",
   "Rayu iklan yang ditolak": "Appeal a rejected ad",
@@ -237,12 +237,12 @@ export const EN_ADS: Record<string, string> = {
   "Token TikTok ini belum ada kebenaran Smart+ — sila sambung semula akaun iklan TikTok.": "This TikTok token has no Smart+ permission yet — please reconnect the TikTok ad account.",
   "Objek ini sudah dipadam.": "This has already been deleted.",
   "Kempen ini sudah aktif.": "This campaign is already active.",
-  "Kempen ini sudah dijeda.": "This campaign is already paused.",
+  "Kempen ini sudah dihentikan sementara.": "This campaign is already paused.",
   "Ad group ini sudah aktif.": "This ad group is already active.",
-  "Ad group ini sudah dijeda.": "This ad group is already paused.",
+  "Ad group ini sudah dihentikan sementara.": "This ad group is already paused.",
   "Iklan ini sudah aktif.": "This ad is already active.",
-  "Iklan ini sudah dijeda.": "This ad is already paused.",
-  "Semua iklan di bawahnya berhenti dihantar selagi ia dijeda.": "All ads under it stop delivering while it is paused.",
+  "Iklan ini sudah dihentikan sementara.": "This ad is already paused.",
+  "Semua iklan di bawahnya berhenti dihantar selagi ia dihentikan sementara.": "All ads under it stop delivering while it is paused.",
   "Nama iklan Smart+ belum boleh diubah di sini — guna TikTok Ads Manager.": "Smart+ ad names can't be changed here yet — use TikTok Ads Manager.",
   "Nama tidak boleh kosong.": "Name can't be empty.",
   "Nama terlalu panjang (maksimum 512 aksara).": "Name is too long (max 512 characters).",
@@ -305,7 +305,7 @@ export const EN_ADS: Record<string, string> = {
   "Belum diketahui": "Not known yet",
   "Status akan muncul selepas kemas kini seterusnya.": "The status appears after the next update.",
   "Baki akaun iklan cukup untuk ~{d} hari sahaja → tambah baki supaya iklan tidak berhenti.": "The ad account balance lasts only ~{d} days → top up so your ads don't stop.",
-  "Kempen dijeda — tiada perbelanjaan. Aktifkan jika mahu jualan dari kempen ini.": "Campaign paused — no spend. Turn it on if you want sales from this campaign.",
+  "Kempen dihentikan sementara — tiada perbelanjaan. Aktifkan jika mahu jualan dari kempen ini.": "Campaign paused — no spend. Turn it on if you want sales from this campaign.",
   "Tiada perbelanjaan 7 hari walaupun aktif → ROI target {r} mungkin terlalu tinggi. Pertimbang turunkan 0.3–0.5, sekali sahaja hari ini.": "No spend in 7 days although it's on → the ROI target {r} may be too high. Consider lowering it by 0.3–0.5, once only today.",
   "Tiada perbelanjaan 7 hari walaupun aktif → semak video dan produk kempen ini.": "No spend in 7 days although it's on → check this campaign's videos and products.",
   "ROAS 7 hari {r} jauh di bawah ROI target {t} → jangan naikkan bajet. Buang video yang rugi (senarai di bawah) dan tunggu 3 hari sebelum ubah ROI.": "7-day ROAS {r} is well below the ROI target {t} → don't raise the budget. Remove losing videos (list below) and wait 3 days before changing the ROI.",
@@ -349,14 +349,14 @@ export const EN_ADS: Record<string, string> = {
   "TikTok ambil kira-kira 20 minit sebelum status video dikemas kini.": "TikTok takes about 20 minutes to update the video's status.",
   "Hanya kempen Product yang memilih video secara automatik boleh buang / pulihkan video — jika tidak, TikTok akan menolak.": "Only Product campaigns that pick videos automatically can remove / restore videos — otherwise TikTok will refuse.",
   "Kempen dipadam hari ini.": "Campaign deleted today.",
-  "Kempen dijeda hari ini.": "Campaign paused today.",
+  "Kempen dihentikan sementara hari ini.": "Campaign paused today.",
   "ROI target dinaikkan hari ini.": "ROI target raised today.",
   "ROI target diturunkan lebih sekali hari ini.": "ROI target lowered more than once today.",
   "ROI target diubah lebih 2 kali hari ini.": "ROI target changed more than 2 times today.",
   "Menaikkan ROI target kempen Product menggugurkan ROI protection hari ini.": "Raising a Product campaign's ROI target ends today's ROI protection.",
   "Ini penurunan ROI kali kedua hari ini — kempen Product hanya boleh turun sekali sehari.": "This is the second ROI cut today — a Product campaign may only be lowered once a day.",
   "Ini perubahan ROI kali ketiga hari ini — kempen LIVE hanya boleh ubah 2 kali sehari.": "This is the third ROI change today — a LIVE campaign may only be changed 2 times a day.",
-  "Menjeda kempen menggugurkan ROI protection untuk hari ini.": "Pausing the campaign ends ROI protection for today.",
+  "Menghentikan sementara kempen menggugurkan ROI protection untuk hari ini.": "Pausing the campaign ends ROI protection for today.",
   "Memadam kempen menggugurkan ROI protection untuk hari ini.": "Deleting the campaign ends ROI protection for today.",
   "Jangan naikkan ROI target hari ini. Turunkan dibenarkan sekali sahaja.": "Don't raise the ROI target today. Lowering it is allowed once.",
   "ROI sudah diturunkan sekali hari ini — sebarang perubahan ROI lagi hari ini menggugurkan ROI protection.": "ROI was already lowered once today — any further ROI change today ends ROI protection.",
@@ -376,7 +376,7 @@ export const EN_ADS: Record<string, string> = {
   "Jika ROI hari ini jatuh bawah 90% target, TikTok tidak akan beri kredit untuk hari ini.": "If today's ROI falls below 90% of the target, TikTok won't give credit for today.",
   "Saya faham dan mahu teruskan": "I understand and want to continue",
   "ROI protection hari ini sudah hilang (sebab di bawah) → ia bermula semula esok. Elak ubah ROI berulang kali supaya TikTok sempat belajar.": "Today's ROI protection is gone (reason below) → it starts again tomorrow. Avoid changing the ROI repeatedly so TikTok has time to learn.",
-  "ROI hari ini di bawah 90% target dengan lebih 20 pesanan → kempen mungkin layak kredit ROI protection (anggaran {v}). Jangan ubah ROI atau jeda kempen hari ini.": "Today's ROI is below 90% of the target with more than 20 orders → the campaign may qualify for ROI-protection credit (estimate {v}). Don't change the ROI or pause the campaign today.",
+  "ROI hari ini di bawah 90% target dengan lebih 20 pesanan → kempen mungkin layak kredit ROI protection (anggaran {v}). Jangan ubah ROI atau henti sementara kempen hari ini.": "Today's ROI is below 90% of the target with more than 20 orders → the campaign may qualify for ROI-protection credit (estimate {v}). Don't change the ROI or pause the campaign today.",
   "ROI sudah diubah sekali hari ini → boleh ubah sekali lagi sahaja hari ini (had LIVE: 2 kali sehari).": "ROI was changed once today → you can change it only once more today (LIVE limit: 2 times a day).",
   "ROI sudah diubah 2 kali hari ini → jangan ubah lagi hari ini supaya ROI protection kekal.": "ROI was changed 2 times today → don't change it again today, so ROI protection stays.",
   "ROI sudah diturunkan sekali hari ini → jangan ubah ROI lagi hari ini supaya ROI protection kekal.": "ROI was lowered once today → don't change the ROI again today, so ROI protection stays.",
@@ -391,7 +391,7 @@ export const EN_ADS: Record<string, string> = {
   "Peraturan TikTok": "TikTok's rules",
   "Product: jangan naikkan ROI target; turunkan maksimum sekali sehari.": "Product: don't raise the ROI target; lower it at most once a day.",
   "LIVE: ubah ROI target maksimum 2 kali sehari.": "LIVE: change the ROI target at most 2 times a day.",
-  "Jeda atau padam kempen = tiada perlindungan untuk hari itu.": "Pausing or deleting the campaign = no protection for that day.",
+  "Henti sementara atau padam kempen = tiada perlindungan untuk hari itu.": "Pausing or deleting the campaign = no protection for that day.",
   "Kredit hanya jika ROI hari itu di bawah 90% target dan lebih 20 pesanan.": "Credit only when that day's ROI is below 90% of the target with more than 20 orders.",
   "Max Delivery, Creative Boost dan Viewer Boost tidak dilindungi.": "Max Delivery, Creative Boost and Viewer Boost aren't covered.",
   "Hari dikira ikut zon waktu akaun iklan ({tz}).": "Days follow the ad account's time zone ({tz}).",
@@ -781,7 +781,7 @@ export const EN_ADS: Record<string, string> = {
   // Changed outside this app (lib/adsSelfChange.ts)
   "Bajet naik +{p}%": "Budget up +{p}%",
   "Bajet naik": "Budget up",
-  "{n} kempen manual dijeda serentak": "{n} manual campaigns paused at once",
+  "{n} kempen manual dihentikan sementara serentak": "{n} manual campaigns paused at once",
   "Diubah di luar app ini": "Changed outside this app",
   "{n} perubahan dibuat di luar app ini (24 jam lepas)": "{n} changes made outside this app (last 24 hours)",
   "Log TikTok: {r}": "TikTok log: {r}",
@@ -790,13 +790,13 @@ export const EN_ADS: Record<string, string> = {
   "Kemungkinan auto bajet — TikTok menaikkan bajet apabila kempen berprestasi baik.": "Likely auto budget — TikTok raises the budget when the campaign performs well.",
   "Diubah oleh TikTok sendiri — bukan dari app ini. Semak Hari promosi dan auto bajet kempen ini.": "Changed by TikTok itself — not from this app. Check this campaign's Promotion days and auto budget.",
   "Diubah terus di TikTok Ads Manager oleh {op} — bukan dari app ini.": "Changed directly in TikTok Ads Manager by {op} — not from this app.",
-  "Dijeda terus di TikTok Ads Manager oleh {op} — bukan dari app ini.": "Paused directly in TikTok Ads Manager by {op} — not from this app.",
-  "Dijeda oleh TikTok sendiri — biasanya baki akaun habis, produk / kedai tidak layak, atau iklan ditolak semakan.": "Paused by TikTok itself — usually the account balance ran out, the product / shop isn't eligible, or an ad failed review.",
-  "Dijeda serentak di TikTok Ads Manager oleh {op}.": "Paused together in TikTok Ads Manager by {op}.",
-  "Kemungkinan Growth Reinvestment — TikTok menjeda kempen manual yang bersaing dengan GMV Max untuk produk yang sama. Semak di TikTok Ads Manager.": "Likely Growth Reinvestment — TikTok paused manual campaigns competing with GMV Max for the same products. Check in TikTok Ads Manager.",
+  "Dihentikan sementara terus di TikTok Ads Manager oleh {op} — bukan dari app ini.": "Paused directly in TikTok Ads Manager by {op} — not from this app.",
+  "Dihenti sementara oleh TikTok sendiri — biasanya baki akaun habis, produk / kedai tidak layak, atau iklan ditolak semakan.": "Paused by TikTok itself — usually the account balance ran out, the product / shop isn't eligible, or an ad failed review.",
+  "Dihentikan sementara serentak di TikTok Ads Manager oleh {op}.": "Paused together in TikTok Ads Manager by {op}.",
+  "Kemungkinan Growth Reinvestment — TikTok menghentikan sementara kempen manual yang bersaing dengan GMV Max untuk produk yang sama. Semak di TikTok Ads Manager.": "Likely Growth Reinvestment — TikTok paused manual campaigns competing with GMV Max for the same products. Check in TikTok Ads Manager.",
   // M7 program pauses
-  "{n} kempen GMV Max dijeda pada hari yang sama": "{n} GMV Max campaigns paused on the same day",
-  "Kemungkinan Growth Reinvestment — TikTok menjeda kempen GMV Max yang anda cipta apabila kedai dimasukkan ke program ini. Lihat Radar Growth Reinvestment di tab Overall untuk cara keluar.":
+  "{n} kempen GMV Max dihentikan sementara pada hari yang sama": "{n} GMV Max campaigns paused on the same day",
+  "Kemungkinan Growth Reinvestment — TikTok menghentikan sementara kempen GMV Max yang anda cipta apabila kedai dimasukkan ke program ini. Lihat Radar Growth Reinvestment di tab Overall untuk cara keluar.":
     "Possibly Growth Reinvestment — TikTok pauses the GMV Max campaigns you created when a shop is enrolled in this program. See the Growth Reinvestment radar in the Overall tab for how to opt out.",
   // H6 "Kenapa tak spend?"
   "Kenapa tak spend?":
@@ -805,7 +805,7 @@ export const EN_ADS: Record<string, string> = {
     "Spend is far below the budget — check why.",
   "Status kempen":
     "Campaign status",
-  "Jeda oleh TikTok":
+  "Dihentikan sementara oleh TikTok":
     "Paused by TikTok",
   "LIVE sedang berjalan?":
     "LIVE on air?",
@@ -841,7 +841,7 @@ export const EN_ADS: Record<string, string> = {
     "Fixed-rule check (not AI) — nothing was changed.",
   "Tidak dapat menyemak kempen sekarang. Cuba lagi sebentar.":
     "Can't check the campaign right now. Try again shortly.",
-  "Kempen dijeda — iklan tak akan spend sehingga diaktifkan.":
+  "Kempen dihentikan sementara — iklan tak akan spend sehingga diaktifkan.":
     "The campaign is paused — it won't spend until enabled.",
   "Kempen belum bermula — dijadual mula {d} MYT.":
     "The campaign hasn't started — scheduled to start {d} MYT.",
@@ -861,13 +861,13 @@ export const EN_ADS: Record<string, string> = {
     "automatic budget",
   "sistem TikTok (cth. Growth Reinvestment)":
     "a TikTok system (e.g. Growth Reinvestment)",
-  "TikTok sendiri menjeda kempen ini hari ini pada {t} ({w}).":
+  "TikTok sendiri menghentikan sementara kempen ini hari ini pada {t} ({w}).":
     "TikTok itself paused this campaign today at {t} ({w}).",
-  "TikTok menjeda kempen ini hari ini pada {t} ({w}) — kini aktif semula, jadi spend hari ini lebih rendah.":
+  "TikTok menghentikan sementara kempen ini hari ini pada {t} ({w}) — kini aktif semula, jadi spend hari ini lebih rendah.":
     "TikTok paused this campaign today at {t} ({w}) — it's active again, so today's spend is lower.",
-  "TikTok menjeda {n} kempen lain brand ini hari ini — kempen ini tidak terlibat.":
+  "TikTok menghentikan sementara {n} kempen lain brand ini hari ini — kempen ini tidak terlibat.":
     "TikTok paused {n} other campaigns of this brand today — this campaign wasn't affected.",
-  "Tiada jeda oleh TikTok hari ini.":
+  "Tiada henti sementara oleh TikTok hari ini.":
     "No pause by TikTok today.",
   "Tak dapat semak — akaun TikTok kempen ini belum diketahui.":
     "Can't check — this campaign's TikTok account isn't known yet.",
@@ -943,10 +943,10 @@ export const EN_ADS: Record<string, string> = {
   "Kawalan iklan": "Ads control",
   "Kawalan iklan GMV Max": "GMV Max ads control",
   "Kawalan iklan TTAM": "TTAM ads control",
-  "Tab Kempen GMV Max — jeda/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.": "GMV Max Campaigns tab — pause/enable, budget & ROI, auto budget, Promotion days, boost, name, delete.",
-  "Tab Kempen TTAM — jeda/aktifkan, bajet, nama.": "TTAM Campaigns tab — pause/enable, budget, name.",
-  "Anda boleh jeda / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Kempen GMV Max. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change budget & ROI target, auto budget, Promotion days, boost, rename and delete GMV Max campaigns from the GMV Max Campaigns tab. Every action needs a confirmation and is logged.",
-  "Anda boleh jeda / aktifkan, ubah bajet dan tukar nama kempen dari tab Kempen TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change the budget and rename campaigns from the TTAM Campaigns tab. Every action needs a confirmation and is logged.",
+  "Tab Kempen GMV Max — henti sementara/aktifkan, bajet & ROI, auto bajet, Hari promosi, boost, nama, padam.": "GMV Max Campaigns tab — pause/enable, budget & ROI, auto budget, Promotion days, boost, name, delete.",
+  "Tab Kempen TTAM — henti sementara/aktifkan, bajet, nama.": "TTAM Campaigns tab — pause/enable, budget, name.",
+  "Anda boleh henti sementara / aktifkan, ubah bajet & ROI target, auto bajet, Hari promosi, boost, tukar nama dan padam kempen GMV Max dari tab Kempen GMV Max. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change budget & ROI target, auto budget, Promotion days, boost, rename and delete GMV Max campaigns from the GMV Max Campaigns tab. Every action needs a confirmation and is logged.",
+  "Anda boleh henti sementara / aktifkan, ubah bajet dan tukar nama kempen dari tab Kempen TTAM. Setiap tindakan perlu disahkan dan direkod dalam log.": "You can pause / enable, change the budget and rename campaigns from the TTAM Campaigns tab. Every action needs a confirmation and is logged.",
   "Hidupkan {n}?": "Turn on {n}?",
   "Tidak dapat memuatkan tetapan kawalan iklan.": "Can't load the ads control settings.",
   "Gagal menyimpan. Cuba lagi.": "Couldn't save. Try again.",

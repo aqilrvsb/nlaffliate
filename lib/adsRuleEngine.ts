@@ -563,7 +563,7 @@ async function logExec(e: ExecIn): Promise<number> {
 }
 
 /** Planner errors that mean "nothing to do" (logged as Skipped, not Failed). */
-const ALREADY_RX = /sama seperti sekarang|sudah aktif|sudah dijeda|sudah dibuang|Hanya video yang dibuang|sudah ada sesi|sudah dipadam|Tiada perubahan/i;
+const ALREADY_RX = /sama seperti sekarang|sudah aktif|sudah dihentikan sementara|sudah dibuang|Hanya video yang dibuang|sudah ada sesi|sudah dipadam|Tiada perubahan/i;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -586,7 +586,7 @@ async function toPlannerCall(r: RuleRow, ctx: DataCtx, o: Obj, a: Action, state:
   Promise<{ action: GmvAction; value: any; logCode?: string } | { skip: string }> {
   const code = a.code;
   if (code === "ENABLE") return state.status === "ENABLE" ? { skip: "Kempen sudah aktif." } : { action: "status", value: { operation_status: "ENABLE" } };
-  if (code === "DISABLE") return state.status !== "ENABLE" ? { skip: "Kempen sudah dijeda." } : { action: "status", value: { operation_status: "DISABLE" } };
+  if (code === "DISABLE") return state.status !== "ENABLE" ? { skip: "Kempen sudah dihentikan sementara." } : { action: "status", value: { operation_status: "DISABLE" } };
   if (code === "DELETE") return { action: "delete", value: { confirm_name: state.name } };
   if (code.startsWith("budget:")) {
     const b = r2(applyChange(code, state.budget, Number(a.value)));
@@ -600,7 +600,7 @@ async function toPlannerCall(r: RuleRow, ctx: DataCtx, o: Obj, a: Action, state:
     return { action: "budget_roi", value: { roas_bid: v } };
   }
   if (code === "creative:remove" || code === "creative:add_back") {
-    if (state.status !== "ENABLE") return { skip: "Kempen dijeda — tindakan kreatif hanya untuk kempen aktif." };
+    if (state.status !== "ENABLE") return { skip: "Kempen dihentikan sementara — tindakan kreatif hanya untuk kempen aktif." };
     const st = String(o.attrs.creative_delivery_status ?? "");
     if (code === "creative:remove" && st === "EXCLUDED") return { skip: "Video ini sudah dibuang dari kempen." };
     if (code === "creative:add_back") {
@@ -628,7 +628,7 @@ async function toPlannerCall(r: RuleRow, ctx: DataCtx, o: Obj, a: Action, state:
     return { action: "session_update", value: { session_id: s.session_id, budget: a.budget ?? 50, end_local: endLocal(a, ctx.tz) } };
   }
   if (code.startsWith("creative_session:")) {
-    if (state.status !== "ENABLE") return { skip: "Kempen dijeda — tindakan kreatif hanya untuk kempen aktif." };
+    if (state.status !== "ENABLE") return { skip: "Kempen dihentikan sementara — tindakan kreatif hanya untuk kempen aktif." };
     // A video this rule removed in the last 2 h: its heating is left alone (no start, top-up or end).
     const removed = await db
       .prepare(
@@ -836,7 +836,7 @@ export async function runRule(rule: RuleRow, acted: Map<string, number> = new Ma
               const pause = await planGmvAction(bid, ctx.adv, o.campaign_id, "status", { operation_status: "DISABLE" }, state);
               if (pause.protection.loses) {
                 roiSkips.push(state.name);
-                await logExec({ ...base, result: "skipped", reason: pause.protection.reason ?? "Menjeda kempen menggugurkan ROI protection untuk hari ini." });
+                await logExec({ ...base, result: "skipped", reason: pause.protection.reason ?? "Menghentikan sementara kempen menggugurkan ROI protection untuk hari ini." });
                 continue;
               }
             }

@@ -34,6 +34,7 @@ import { StartHere } from "./startHere";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
 import type { Pacing } from "@/lib/livePacing";
+import { LiveAdInline, type LiveGate } from "./liveAdInline";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -709,7 +710,7 @@ function useTick(ms: number) {
 function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
   const t = useT();
   const today = todayMY();
-  const ads = useJson<RoomsResp & { pulled_at?: string | null; pacing?: Pacing[]; ads_gate?: { allowed: boolean; mode: string; demo: boolean } | null }>("/api/brand/data?view=live");
+  const ads = useJson<RoomsResp & { pulled_at?: string | null; pacing?: Pacing[]; ads_gate?: LiveGate }>("/api/brand/data?view=live");
   /** "Kawal iklan" on a card: the GMV Max campaign dialog for that LIVE's campaign. */
   const [ctl, setCtl] = useState<{ adv: string; cid: string } | null>(null);
   const shopRes = useShop<LivesResp>("lives", today, today);
@@ -916,8 +917,9 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
           {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} acts={cardActs(c)}
             pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)}
             ctl={withAds && c.room?.campaign_id && !c.leaving ? {
-              p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed,
+              p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed, gate: data?.ads_gate ?? null,
               onOpen: () => setCtl({ adv: c.room!.advertiser_id, cid: c.room!.campaign_id }),
+              onDone: () => void reloadAds(),
             } : undefined} />)}
         </div>
       )}
@@ -954,8 +956,8 @@ const AD_IDLE_MS = 10 * 60_000;
 /** One LIVE on the wall. */
 function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
   c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
-  /** A LIVE with a GMV Max campaign: budget / ROI summary + "Kawal iklan" (opens the campaign dialog). */
-  ctl?: { p: Pacing | undefined; locked: boolean; onOpen: () => void };
+  /** A LIVE with a GMV Max campaign: on/off, budget and ROI right on the card; "Lagi" opens the full dialog. */
+  ctl?: { p: Pacing | undefined; locked: boolean; gate: LiveGate; onOpen: () => void; onDone: () => void };
 }) {
   const t = useT();
   const [tip, setTip] = useState<string | null>(null);
@@ -1068,31 +1070,19 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
       </dl>
       {withAds && r && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
-      {ctl && r && (() => {
-        const p = ctl.p;
-        const used = p?.budget && p.budget > 0 ? Math.round((p.spend_today / p.budget) * 100) : null;
-        const maxDel = p?.bid_type === "NO_BID";
-        const roiLow = !!p?.target && p.target > 0 && r.cost > 0 && r.roi < p.target;
-        return (
-          <div className="mt-2 space-y-0.5 rounded-lg border border-line bg-white/70 p-1.5 text-xs">
-            <p className="flex justify-between gap-1"><span className="text-muted-fg">{t("Bajet harian")}</span>
-              <span className="truncate font-semibold tabular-nums">{p?.budget != null ? fmtRM(p.budget) : "—"}
-                {used != null && <span className={used >= 80 ? " text-red-700" : " text-muted-fg"}> · {t("{n}% digunakan", { n: used })}</span>}</span></p>
-            <p className="flex justify-between gap-1"><span className="text-muted-fg">ROI</span>
-              <span className={`truncate font-semibold tabular-nums ${roiLow ? "text-red-700" : ""}`}>
-                {fmtRoas(r.roi)} / {maxDel ? t("Max Delivery") : p?.target ? `${t("sasaran")} ${fmtRoas(p.target)}` : "—"}</span></p>
-            {!maxDel && p?.roi_changes_today != null && (
-              <p className="flex justify-between gap-1"><span className="text-muted-fg">{t("Perubahan ROI hari ini")}</span>
-                <span className={`font-semibold tabular-nums ${p.roi_changes_today >= 2 ? "text-red-700" : ""}`}>{p.roi_changes_today}/2</span></p>
-            )}
-            <button type="button" onClick={ctl.onOpen} title={ctl.locked ? t("Kawalan iklan dikunci — buka untuk lihat sebabnya.") : undefined}
-              className="btn-ghost mt-1 w-full justify-center !py-1 text-xs">
-              {ctl.locked ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />}
-              {t("Kawal iklan")}
-            </button>
-          </div>
-        );
-      })()}
+      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
+      {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}
+      {ctl && r && !ctl.p && (
+        <div className="mt-2 space-y-0.5 rounded-lg border border-line bg-white/70 p-1.5 text-xs">
+          <p className="flex justify-between gap-1"><span className="text-muted-fg">ROI</span>
+            <span className="truncate font-semibold tabular-nums">{fmtRoas(r.roi)}</span></p>
+          <button type="button" onClick={ctl.onOpen} title={ctl.locked ? t("Kawalan iklan dikunci — buka untuk lihat sebabnya.") : undefined}
+            className="btn-ghost mt-1 w-full justify-center !py-1 text-xs">
+            {ctl.locked ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />}
+            {t("Kawal iklan")}
+          </button>
+        </div>
+      )}
       <div className="mt-auto flex items-center justify-between gap-1 pt-1">
         <p className="text-xs lg:text-[10px] text-muted-fg tabular-nums">{c.updated ? `${t("dikemas kini")} ${c.updated.slice(11, 19)}` : ""}</p>
         {c.username && !c.demo && (

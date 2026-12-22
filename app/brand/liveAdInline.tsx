@@ -1,0 +1,223 @@
+"use client";
+
+import { useState } from "react";
+import { AlertTriangle, CheckCircle2, FlaskConical, Loader2, Lock, Send, ShieldAlert, XCircle } from "lucide-react";
+import { useT, useText } from "@/lib/lang";
+import { fmtRM } from "@/lib/format";
+import type { Pacing } from "@/lib/livePacing";
+import { useAdsRole } from "./shellBits";
+import { fmtRoas } from "./kit";
+
+/**
+ * LIVE Sekarang — the GMV Max controls right on the card (owner 22-12-2026: "semua memang default under
+ * control"): on/off, daily budget and ROI target, always shown and filled with the current values.
+ * Touching nothing changes nothing. A change shows one confirm line on the card (old → new · Sahkan /
+ * Batal); only Sahkan sends it, through the same /api/brand/ads/gmv/action preview → commit as the full
+ * dialog (lib/adsWrite.ts gate, audit, read-back). A preview that ends ROI protection or carries
+ * warnings asks a second tap ("Faham, sahkan"). Kept out of tabsAds.tsx so the wall stays light.
+ */
+
+/** The wall's gate: may this brand change GMV Max campaigns now (status + budget/ROI), and if not, why. */
+export type LiveGate = { allowed: boolean; mode: string; demo: boolean; reasonKey?: string | null; reason?: string | null } | null;
+
+type Gate = { allowed: boolean; mode: string; demo: boolean; reason: string | null; reasonKey: string | null };
+type Plan = {
+  before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[]; gate: Gate; currency: string;
+  protection?: { loses: boolean; reason: string | null } | null; access?: { decision: string; reason: string | null } | null;
+};
+type Result = { status: "dry_run" | "ok" | "error" | "blocked" | "proposed"; code?: number | null; message?: string | null };
+type Act = "status" | "budget_roi";
+
+async function postAction(body: Record<string, unknown>) {
+  const r = await fetch("/api/brand/ads/gmv/action", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok, d };
+}
+
+/** "500" / "500.5" for an input (no RM, no thousands separator). */
+const plain = (n: number | null | undefined) => (n == null ? "" : String(Math.round(n * 100) / 100));
+const num = (s: string) => Number(s.replace(/,/g, ".").trim());
+const same = (a: number | null | undefined, b: number | null | undefined) => a != null && b != null && Math.round(a * 100) === Math.round(b * 100);
+
+export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
+  p: Pacing;
+  /** This LIVE's GMV Max ROI so far (TikTok's figure, what the target is judged against). */
+  roi: number;
+  gate: LiveGate;
+  /** After a change: re-read the wall (its pacing carries the read-back). */
+  onDone: () => void;
+  /** "Lagi": the full dialog (name, end time, videos, boost sessions). */
+  onMore: () => void;
+}) {
+  const t = useT();
+  const tx = useText();
+  const role = useAdsRole();
+  const maxDel = p.bid_type === "NO_BID";
+  const on = p.status === "ENABLE";
+  const changes = p.roi_changes_today ?? null;
+  const roiCap = !maxDel && changes != null && changes >= 2;
+  const locked = !gate?.allowed;
+  const testMode = !!gate && (gate.mode !== "live" || gate.demo);
+  // null = untouched (the field shows the current value and follows the wall's refresh).
+  const [budget, setBudget] = useState<string | null>(null);
+  const [roiT, setRoiT] = useState<string | null>(null);
+  const [flip, setFlip] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<Plan | null>(null); // a preview waiting for the second tap
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState<{ tone: "ok" | "test" | "sent" | "bad"; text: string } | null>(null);
+
+  const lockText = (key: string | null | undefined, reason: string | null | undefined) => {
+    if (role === "marketer") {
+      if (key === "toggle") return t("Brand belum menghidupkan kawalan iklan untuk tab ini (tab Sambungan brand).");
+      if (key === "scope") return t("Akaun iklan TikTok brand perlu disambung semula oleh brand.");
+      if (key === "no_account") return t("Brand belum memadankan akaun iklan di tab Sambungan.");
+      if (key === "no_conn") return t("Brand belum menyambung akaun iklan TikTok.");
+    }
+    return reason ? tx(reason) : t("Kawalan iklan dikunci");
+  };
+
+  const bVal = budget == null ? null : num(budget);
+  const rVal = roiT == null ? null : num(roiT);
+  const bBad = budget != null && budget.trim() !== "" && !(bVal! > 0);
+  const rBad = roiT != null && roiT.trim() !== "" && !(rVal! > 0 && rVal! <= 100);
+  const bDirty = budget != null && budget.trim() !== "" && !bBad && !same(bVal, p.budget);
+  const rDirty = !maxDel && roiT != null && roiT.trim() !== "" && !rBad && !same(rVal, p.target);
+  const act: Act | null = flip ? "status" : bDirty || rDirty ? "budget_roi" : null;
+  const used = p.budget && p.budget > 0 ? Math.round((p.spend_today / p.budget) * 100) : null;
+  const roiLow = !maxDel && !!p.target && p.target > 0 && roi > 0 && roi < p.target;
+
+  const reset = () => { setBudget(null); setRoiT(null); setFlip(false); setPlan(null); setErr(""); };
+  const edited = () => { setPlan(null); setErr(""); setDone(null); };
+
+  const value = (a: Act) => a === "status"
+    ? { operation_status: on ? "DISABLE" : "ENABLE" }
+    : { budget: bDirty ? bVal : null, roas_bid: rDirty ? rVal : null };
+
+  async function confirm() {
+    if (!act || busy) return;
+    const ids = { advertiser_id: p.advertiser_id, campaign_id: p.campaign_id, action: act };
+    setBusy(true); setErr("");
+    try {
+      if (!plan) {
+        const { ok, d } = await postAction({ ...ids, step: "preview", value: value(act) });
+        if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menyemak perubahan."));
+        if (!d.gate?.allowed) { setErr(lockText(d.gate?.reasonKey, d.gate?.reason)); return; }
+        if (d.access?.decision === "deny") { setErr(d.access.reason ? tx(d.access.reason) : t("Kawalan iklan dikunci")); return; }
+        // Ends today's ROI protection, or TikTok/our checks have something to say: show it, ask again.
+        if (d.protection?.loses || (Array.isArray(d.warnings) && d.warnings.length)) { setPlan(d); return; }
+      }
+      const { d } = await postAction({ ...ids, step: "commit", value: value(act) });
+      const r: Result | undefined = d.result;
+      if (!r) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menghantar perubahan."));
+      setDone(
+        r.status === "ok" ? { tone: "ok", text: t("Berjaya dihantar ke TikTok.") }
+        : r.status === "dry_run" ? { tone: "test", text: t("Direkod dalam log (mod ujian). Tiada perubahan dihantar ke TikTok.") }
+        : r.status === "proposed" ? { tone: "sent", text: t("Cadangan dihantar kepada brand. Ia dijalankan hanya selepas brand meluluskannya — lihat \"Cadangan marketer\".") }
+        : r.status === "blocked" ? { tone: "bad", text: r.message ? tx(r.message) : t("Kawalan iklan dikunci") }
+        : { tone: "bad", text: `${t("TikTok menolak perubahan ini.")}${r.code != null ? ` (${r.code})` : ""}${r.message ? ` ${r.message}` : ""}` });
+      reset();
+      onDone();
+    } catch (e: any) {
+      setErr(e?.message || t("Gagal menghantar perubahan."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const disabled = locked || busy;
+  const input = "input !min-h-0 w-full !px-2 !py-1 text-sm font-semibold tabular-nums disabled:opacity-60";
+  const summary = act === "status"
+    ? (on ? t("Henti sementara kempen") : t("Aktifkan kempen"))
+    : [bDirty ? `${t("Bajet")} ${p.budget != null ? fmtRM(p.budget) : "—"} → ${fmtRM(bVal!)}` : "",
+       rDirty ? `ROI ${p.target != null ? fmtRoas(p.target) : "—"} → ${fmtRoas(rVal!)}` : ""].filter(Boolean).join(" · ");
+  const danger = act === "status" && on;
+
+  return (
+    <div className="mt-2 space-y-1.5 rounded-lg border border-line bg-white/70 p-1.5 text-xs">
+      {/* On / off + "Lagi" */}
+      <div className="flex items-center justify-between gap-1.5">
+        <button type="button" role="switch" aria-checked={on} disabled={disabled || flip}
+          onClick={() => { edited(); setBudget(null); setRoiT(null); setFlip(true); }}
+          title={locked ? lockText(gate?.reasonKey, gate?.reason) : on ? t("Henti sementara") : t("Aktifkan")}
+          className="flex min-w-0 items-center gap-1.5 rounded-md py-0.5 disabled:cursor-not-allowed">
+          <span className={`relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"} ${locked ? "opacity-60" : ""}`} aria-hidden="true">
+            <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${on ? "left-3.5" : "left-0.5"}`} />
+          </span>
+          <span className={`truncate font-semibold ${on ? "text-emerald-800" : "text-slate-600"}`}>{on ? t("Iklan berjalan") : t("Dihentikan sementara")}</span>
+        </button>
+        <button type="button" onClick={onMore} className="touch-link shrink-0 font-semibold text-primary hover:underline">
+          {locked && <Lock className="mr-0.5 inline h-3 w-3" aria-hidden="true" />}{t("Lagi")}
+        </button>
+      </div>
+
+      {/* Budget + ROI target, side by side */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="min-w-0">
+          <span className="block truncate text-[11px] text-muted-fg">{t("Bajet harian")}</span>
+          <span className="relative block">
+            <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-fg" aria-hidden="true">RM</span>
+            <input className={`${input} !pl-7`} inputMode="decimal" disabled={disabled || flip} aria-invalid={bBad || undefined}
+              value={budget ?? plain(p.budget)} onChange={(e) => { edited(); setBudget(e.target.value); }}
+              onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
+          </span>
+          {used != null && <span className={`block text-[11px] leading-tight ${used >= 80 ? "text-red-700" : "text-muted-fg"}`}>{t("{n}% digunakan", { n: used })}</span>}
+        </label>
+        <label className="min-w-0">
+          <span className="block truncate text-[11px] text-muted-fg">{t("Sasaran ROI")}</span>
+          {maxDel ? (
+            <span className="block rounded-lg border border-line bg-slate-50 px-2 py-1 text-sm font-semibold text-slate-600">{t("Max Delivery")}</span>
+          ) : (
+            <input className={input} inputMode="decimal" disabled={disabled || flip || roiCap} aria-invalid={rBad || undefined}
+              title={roiCap ? t("Had 2 perubahan ROI hari ini sudah dicapai.") : undefined}
+              value={roiT ?? plain(p.target)} onChange={(e) => { edited(); setRoiT(e.target.value); }}
+              onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
+          )}
+          <span className="block text-[11px] leading-tight tabular-nums text-muted-fg">
+            <span className={roiLow ? "text-red-700" : ""}>ROI {fmtRoas(roi)}</span>{!maxDel && changes != null && <span className={changes >= 2 ? "text-red-700" : ""}> · {changes}/2 {t("hari ini")}</span>}
+          </span>
+        </label>
+      </div>
+      {roiCap && <p className="text-[11px] text-red-700">{t("Had 2 perubahan ROI hari ini sudah dicapai.")}</p>}
+      {(bBad || rBad) && <p className="text-[11px] text-red-700">{rBad ? t("ROI target mesti 0.1–100.") : t("Bajet mesti lebih daripada 0.")}</p>}
+
+      {/* The one confirm line */}
+      {act && (
+        <div className={`space-y-1 rounded-md px-1.5 py-1 ${danger ? "bg-red-50" : "bg-sky-50"}`}>
+          <p className="break-words font-semibold text-ink">{summary}</p>
+          {plan?.protection?.loses && (
+            <p className="flex items-start gap-1 text-[11px] font-semibold text-red-800">
+              <ShieldAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("Perubahan ini akan menggugurkan ROI protection hari ini")}
+            </p>
+          )}
+          {plan?.warnings.filter((w) => w !== plan.protection?.reason).map((w) => (
+            <p key={w} className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{w}</p>
+          ))}
+          {testMode && <p className="flex items-start gap-1 text-[11px] text-amber-900"><FlaskConical className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("Mod ujian — tiada perubahan dihantar ke TikTok. Tindakan ini hanya direkod dalam log.")}</p>}
+          <div className="flex gap-1.5">
+            <button type="button" disabled={busy} onClick={() => void confirm()}
+              className={`btn flex-1 justify-center !min-h-0 !px-2 !py-1 text-xs ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`}>
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              {plan ? (plan.access?.decision === "proposal" ? t("Hantar cadangan") : t("Faham, sahkan")) : t("Sahkan")}
+            </button>
+            <button type="button" disabled={busy} onClick={reset} className="btn-ghost !min-h-0 !px-2 !py-1 text-xs">{t("Batal")}</button>
+          </div>
+        </div>
+      )}
+
+      {locked && <p className="flex items-start gap-1 text-[11px] text-slate-700"><Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{lockText(gate?.reasonKey, gate?.reason)}</p>}
+      {err && <p className="flex items-start gap-1 text-[11px] text-red-700"><XCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{err}</p>}
+      {done && !act && (
+        <p className={`flex items-start gap-1 text-[11px] ${done.tone === "ok" ? "text-emerald-800" : done.tone === "test" ? "text-amber-900" : done.tone === "sent" ? "text-sky-900" : "text-red-700"}`}>
+          {done.tone === "ok" ? <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+            : done.tone === "test" ? <FlaskConical className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+            : done.tone === "sent" ? <Send className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+            : <XCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />}
+          {done.text}
+        </p>
+      )}
+    </div>
+  );
+}

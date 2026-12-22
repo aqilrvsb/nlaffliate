@@ -38,6 +38,13 @@ export const EN_ADS: Record<string, string> = {
   "Brand demo: tindakan hanya direkod dalam log.": "Demo brand: actions are only recorded in the log.",
   "Tindakan disemak dan direkod dalam log seperti sebenar, tetapi tidak dihantar.": "Actions are checked and logged exactly as for real, but not sent.",
   "Kawalan iklan dikunci": "Ads control is locked",
+  // LIVE Sekarang card controls (liveAdInline.tsx)
+  "Lagi": "More",
+  "Dihentikan sementara": "Paused",
+  "Faham, sahkan": "Understood, confirm",
+  "Had 2 perubahan ROI hari ini sudah dicapai.": "The limit of 2 ROI target changes today has been reached.",
+  "ROI target mesti 0.1–100.": "ROI target must be 0.1–100.",
+  "hari ini": "today",
   "Kawalan iklan belum boleh digunakan": "Ads control isn't available yet",
   "Buka Sambungan": "Open Connections",
   "Buka Profil": "Open Profile",

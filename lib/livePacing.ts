@@ -33,10 +33,42 @@ export type Pacing = {
   roi_changes_today?: number;
 };
 
-/** LIVE Sekarang "Kawal iklan": may this brand change GMV Max campaigns now (database only, no TikTok call)? */
-export async function liveAdsGate(bid: number): Promise<{ allowed: boolean; mode: string; demo: boolean } | null> {
-  const g = await writeGate(bid, "gmv_max").catch(() => null);
-  return g ? { allowed: g.allowed, mode: g.mode, demo: g.demo } : null;
+/** LIVE Sekarang card controls: may this brand switch GMV Max campaigns on/off and change budget / ROI now,
+ *  and if not, why (database only, no TikTok call). */
+export async function liveAdsGate(bid: number): Promise<{ allowed: boolean; mode: string; demo: boolean; reasonKey: string | null; reason: string | null } | null> {
+  const g = await writeGate(bid, "gmv_max", ["gmv_max:campaign:status", "gmv_max:campaign:budget_roi"]).catch(() => null);
+  return g ? { allowed: g.allowed, mode: g.mode, demo: g.demo, reasonKey: g.reasonKey, reason: g.reason } : null;
+}
+
+/**
+ * After a change was sent and read back from TikTok (status, or budget / ROI target): copy the read-back onto
+ * the campaign's synced rows (today + yesterday), so the LIVE Sekarang card — which reads those rows — shows
+ * the new value at once instead of after the next sync. TikTok's own values only (never what was asked for);
+ * the next sync overwrites the rows with TikTok's numbers anyway. Our database only, no TikTok call.
+ */
+export async function applyReadBack(bid: number, adv: string, cid: string, action: string, verified: unknown): Promise<void> {
+  const v = verified && typeof verified === "object" ? (verified as Record<string, unknown>) : null;
+  if (!v) return;
+  const where = `brand_user_id = ? AND advertiser_id = ? AND campaign_id = ? AND NOT demo
+      AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1`;
+  if (action === "status") {
+    const s = v.operation_status;
+    if (s !== "ENABLE" && s !== "DISABLE") return;
+    await db.prepare(`UPDATE tiktok_gmv_campaign_daily SET operation_status = ? WHERE ${where} AND operation_status IS DISTINCT FROM ?`)
+      .run(s, bid, adv, cid, s);
+    return;
+  }
+  if (action !== "budget_roi") return;
+  const n = (x: unknown) => (typeof x === "number" || typeof x === "string") && Number(x) > 0 ? Number(x) : null;
+  const budget = n(v.budget), roas = n(v.roas_bid);
+  if (budget == null && roas == null) return;
+  await db.prepare(
+    `UPDATE tiktok_gmv_campaign_daily
+        SET roas_bid = COALESCE(?::numeric, roas_bid),
+            target_roi_budget = CASE WHEN bid_type = 'NO_BID' THEN target_roi_budget ELSE COALESCE(?::numeric, target_roi_budget) END,
+            max_delivery_budget = CASE WHEN bid_type = 'NO_BID' THEN COALESCE(?::numeric, max_delivery_budget) ELSE max_delivery_budget END
+      WHERE ${where}`
+  ).run(roas, budget, budget, bid, adv, cid);
 }
 
 const SCHED_TTL_MIN = 10;

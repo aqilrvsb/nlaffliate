@@ -9,6 +9,7 @@ import { dropCampaignCache } from "@/lib/adsControl";
 import { protectionDays } from "@/lib/roiProtection";
 import { NO_COUNTS } from "@/lib/roiProtectionRules";
 import { createProposal, decideAccess } from "@/lib/adsAccess";
+import { applyReadBack } from "@/lib/livePacing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -97,7 +98,11 @@ export async function POST(req: Request) {
     path: plan.path, body: plan.body,
     verify: (token) => verifyCampaign(token, adv, cid, action),
   });
-  if (result.status === "ok") await dropCampaignCache(bid, adv);
+  if (result.status === "ok") {
+    await dropCampaignCache(bid, adv);
+    // The LIVE Sekarang card reads the synced rows: show TikTok's read-back there now, not after the next sync.
+    await applyReadBack(bid, adv, cid, action, result.verified).catch(() => null);
+  }
   return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },
     { status: result.status === "error" ? 502 : 200 });
 }

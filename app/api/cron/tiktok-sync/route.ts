@@ -10,6 +10,7 @@ import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
 import { evaluateAlerts, pruneHealth, recordSync } from "@/lib/syncHealth";
 import { evaluateApiLimits, rollupUsage } from "@/lib/apiUsage";
 import { LEVELS, atLeast, currentLevel, pruneDbHealth, sampleDbHealth, type Level } from "@/lib/dbHealth";
+import { runRetention, type RetentionResult } from "@/lib/retention";
 import { ADS_CADENCE_SQL, waRetryOutcome, watchdogPass } from "@/lib/watchdog";
 
 export const runtime = "nodejs";
@@ -527,6 +528,10 @@ async function handle(req: Request) {
   const results = kind === "history" && !isWorker
     ? [...(atLeast(level, "amber") ? [] : await workRepair(t0)), ...(await workRecon(t0))]
     : [];
+  // Night clean-up of old creative rows (lib/retention.ts): 00:00–07:00 MYT, skips itself at amber or worse.
+  const retention: RetentionResult | null = kind === "history" && !isWorker
+    ? await runRetention(46_000 - (Date.now() - t0)).catch((e) => ({ retention: "error", error: String(e?.message || e).slice(0, 160) }))
+    : null;
   results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0, myJobs, light)));
   // black: no catch-up pass (pre-aggregates after each job still run).
   if (!isWorker && level !== "black") results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
@@ -539,7 +544,7 @@ async function handle(req: Request) {
   await sampled;
   if (waRetry.length) await waRetryOutcome(waRetry).catch(() => null);
   await flushApiCalls();
-  return NextResponse.json({ ok: true, kind, worker, level, workers: 1 + spawned.length, ms: Date.now() - t0, slot, watchdog, results, others });
+  return NextResponse.json({ ok: true, kind, worker, level, workers: 1 + spawned.length, ms: Date.now() - t0, slot, watchdog, retention, results, others });
 }
 
 export const GET = handle;

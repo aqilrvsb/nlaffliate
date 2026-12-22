@@ -22,6 +22,7 @@ import {
   BrandName, DemoOn, SpendGmvChart, SyncStamp, TtamOn, WindowBar, fmtRoas, inWindow, roas, shopMain, shopMode, sum, todayMY, useBrandName,
   useJson, useRange, useWindow, winLabel, type TimeWin, prefetchJson,
 } from "./kit";
+import { KEEP_DAYS } from "@/lib/retentionWindows";
 import type { Room, Action } from "./tabsInsight";
 import { AdsBalanceChips, AdsRoleCtx, BADGE, NotifBell, ReconnectAdsButton, tickAllFirst } from "./shellBits";
 import { BillingLinks, NoAdAccountGuide } from "./billingLinks";
@@ -113,6 +114,8 @@ function utcLabel(tz: string): string {
 type Cat = { id: number; name: string; own?: boolean };
 /** en: exact English label where the Malay key already means something else in the dictionary ("Kempen" → "Campaign"). */
 type TabDef = { key: string; label: string; icon: any; dated?: boolean; en?: string };
+/** Tabs built on creative rows (kept KEEP_DAYS.creative days, lib/retention.ts): the custom From stops there. */
+const CREATIVE_TABS = new Set(["product-card", "produk-video", "creator", "kedai-produk", "kedai-video", "affiliate-report"]);
 
 /* ── Navigation (same shape as the Marketer sidebar) ───────────── */
 
@@ -551,7 +554,13 @@ export default function BrandShell({
 
           {!mk && <StartHere goTab={goTab} here={active.key} />}
           {active.key !== "sambungan" && !mk && <SyncBanner goTab={goTab} />}
-          {active.dated && <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />} />}
+          {active.dated && (
+            <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />}
+              minFrom={CREATIVE_TABS.has(active.key) ? todayMY(-(KEEP_DAYS.creative - 1)) : undefined}
+              note={CREATIVE_TABS.has(active.key)
+                ? t("Data kreatif disimpan {n} hari", { n: KEEP_DAYS.creative })
+                : active.key === "data-quality" ? t("Sejarah status disimpan {n} hari", { n: KEEP_DAYS.status }) : undefined} />
+          )}
           {active.key === "live" && (
             <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">
               <AdsBalanceChips goTab={goTab} /><FreshnessTag live goTab={goTab} />

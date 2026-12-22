@@ -119,9 +119,13 @@ function presets(): [string, string, string][] {
   ];
 }
 
-/** Hari ini / Semalam / 7 hari / 30 hari / Bulan ini / Bulan lepas / custom. extra: shown at the end (freshness tag). */
-export function DateBar({ from, to, onChange, extra }: {
-  from: string; to: string; onChange: (f: string, t: string) => void; extra?: ReactNode;
+/**
+ * Hari ini / Semalam / 7 hari / 30 hari / Bulan ini / Bulan lepas / custom. extra: shown at the end (freshness tag).
+ * minFrom: the earliest From the custom picker allows (data kept N days, lib/retentionWindows.ts); note: shown
+ * beside the picker, amber when the range starts before minFrom.
+ */
+export function DateBar({ from, to, onChange, extra, minFrom, note }: {
+  from: string; to: string; onChange: (f: string, t: string) => void; extra?: ReactNode; minFrom?: string; note?: string;
 }) {
   const tr = useT();
   return (
@@ -138,12 +142,16 @@ export function DateBar({ from, to, onChange, extra }: {
         </button>
       ))}
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={from} max={to}
-          onChange={(e) => e.target.value && onChange(e.target.value, to)} aria-label={tr("Dari tarikh")} />
+        <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={from} min={minFrom} max={to}
+          onChange={(e) => e.target.value && onChange(minFrom && e.target.value < minFrom ? minFrom : e.target.value, to)}
+          aria-label={tr("Dari tarikh")} />
         <span className="text-xs text-muted-fg">–</span>
         <input type="date" className="input min-h-[40px] !w-[9.5rem] !py-1.5 text-xs" value={to} min={from}
           onChange={(e) => e.target.value && onChange(from, e.target.value)} aria-label={tr("Hingga tarikh")} />
       </span>
+      {note && (
+        <span className={`text-[11px] ${minFrom && from < minFrom ? "font-semibold text-amber-700" : "text-muted-fg"}`}>{note}</span>
+      )}
       {extra && <span className="ml-auto flex min-w-0 max-w-full justify-end">{extra}</span>}
     </div>
   );

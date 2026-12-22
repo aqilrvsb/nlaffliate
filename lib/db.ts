@@ -309,9 +309,31 @@ async function tx<T>(fn: (q: TxQuery) => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * One maintenance statement (plain VACUUM (ANALYZE) after the night clean-up, lib/retention.ts): inside the
+ * concurrency gate, ONE attempt, its own client-side limit. No retry and no back-pressure timeout note — a
+ * slow vacuum is expected work, not a sign of trouble; the server's statement_timeout still caps it.
+ */
+async function maintenance(query: string, timeoutMs: number): Promise<void> {
+  await acquireSlot();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      client().unsafe(query),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("db-timeout:maintenance")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    releaseSlot();
+  }
+}
+
 export const db = {
   prepare,
   tx,
+  maintenance,
   async exec(query: string): Promise<void> {
     await client().unsafe(query);
   },

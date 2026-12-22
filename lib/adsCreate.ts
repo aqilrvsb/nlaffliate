@@ -6,6 +6,7 @@ import { accountTz, localToDate } from "@/lib/adsSession";
 import { localParts } from "@/lib/roiProtection";
 import { buildPromoDays } from "@/lib/adsGmv";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
+import { DEMO_ONAIR_ELSEWHERE, demoPersona, personaHandle } from "@/lib/demoPersona";
 
 /**
  * "Kempen baharu" wizard for GMV Max (LIVE or Product). Reads what TikTok allows for one ad account
@@ -142,6 +143,15 @@ async function demoIdentities(bid: number): Promise<RawIdentity[]> {
       is_running_custom_shop_ads: r.u.endsWith("05"),
     });
   });
+  // QA fixture (LIVE Sekarang "elsewhere"): an on-air host TikTok lists as taken by a LIVE campaign that is
+  // not in the brand's synced data — see seedShopDemo.
+  const taken = personaHandle(await demoPersona(bid), DEMO_ONAIR_ELSEWHERE);
+  if (!out.some((i) => i.user_name === taken))
+    out.push({
+      identity_id: "DEMO-ID-X1", identity_type: "BC_AUTH_TT", identity_authorized_bc_id: "DEMO-BC-1",
+      user_name: taken, display_name: taken, product_gmv_max_available: true,
+      live_gmv_max_available: false, unavailable_reason: "OCCUPIED", is_running_custom_shop_ads: false,
+    });
   return out;
 }
 

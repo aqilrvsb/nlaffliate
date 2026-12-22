@@ -49,6 +49,14 @@ const SAMPLE_HANDLES: Record<string, string> = {
   kakmahshop: "sample_creator16",
 };
 
+/**
+ * LIVE Sekarang QA fixtures (demo only): Seller Center LIVEs on air with no GMV Max room, so the card's
+ * "Cipta kempen" block can be checked in practice mode. One host TikTok lists as taken by a LIVE campaign
+ * outside the brand's synced data ("elsewhere"), one with no identity at all ("belum dibenarkan").
+ */
+export const DEMO_ONAIR_ELSEWHERE = "mamareen.kiyora";
+export const DEMO_ONAIR_NO_IDENTITY = "beautybyaina";
+
 /** Demo video / post titles (Malay) → English for the sample persona. */
 const SAMPLE_PHRASES: [string, string][] = [
   ["Review jujur lepas 7 hari", "Honest review after 7 days"],
@@ -119,6 +127,11 @@ export function sampleRename(s: string): string {
   let out = s.replace(HANDLE_RE, (m) => SAMPLE_HANDLES[m] ?? m);
   for (const [from, to] of SAMPLE_PHRASES) out = out.split(from).join(to);
   return out;
+}
+
+/** One demo handle as the brand's persona shows it. */
+export function personaHandle(persona: DemoPersona, h: string): string {
+  return persona === "sample" ? sampleRename(h) : h;
 }
 
 /** Rename every string value of demo rows in place — identity for the kiyora persona. */

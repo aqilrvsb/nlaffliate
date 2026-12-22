@@ -3,7 +3,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
 import { recordSyncSample } from "@/lib/syncProgress";
-import { SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
+import { DEMO_ONAIR_ELSEWHERE, DEMO_ONAIR_NO_IDENTITY, SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
 import {
   amt, getLiveMinutes, getShopHourly, getShopLiveToday, getShopLives, getShopPerformance, getShopProducts,
@@ -796,6 +796,36 @@ export async function seedShopDemo(bid: number): Promise<number> {
     const ready = `${today} ${String(hNow).padStart(2, "0")}:${String(Math.floor(now.getUTCMinutes() / 5) * 5).padStart(2, "0")}:00`;
     split(today, { gmv: r2(avg("gmv") * k), items: Math.round(avg("items_sold") * k), customers: Math.round(avg("customers") * k),
       visitors: Math.round(avg("visitors") * Math.min(1, k * 1.2)) }, hNow, frac, ready);
+  }
+
+  // LIVE Sekarang QA fixtures: three affiliate LIVEs on air now with no GMV Max room, so the card's
+  // "Cipta kempen" block can be checked in practice mode — a host whose identity is free ("ok", same rule as
+  // demoIdentities), one TikTok lists as taken elsewhere, one with no identity ("belum dibenarkan").
+  {
+    const recent = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    const camps = await db
+      .prepare(
+        `SELECT DISTINCT ON (tt_account_name) tt_account_name AS u, stat_date::text AS d, operation_status AS s
+           FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND demo AND promotion_type = 'LIVE' AND tt_account_name IS NOT NULL
+          ORDER BY tt_account_name, stat_date DESC`
+      )
+      .all<{ u: string; d: string; s: string }>(bid);
+    const busy = new Set(
+      (await db
+        .prepare("SELECT lower(tt_account_name) AS u FROM tiktok_live_rooms WHERE brand_user_id = ? AND demo AND live_status = 'ONGOING'")
+        .all<{ u: string }>(bid)).map((x) => x.u)
+    );
+    const free = camps.find((c) => !(c.s === "ENABLE" && c.d >= recent) && !c.u.endsWith("10") && !busy.has(c.u.toLowerCase()))?.u ?? official;
+    [{ acc: free, mins: 35, gmv: 186 }, { acc: DEMO_ONAIR_ELSEWHERE, mins: 22, gmv: 64 }, { acc: DEMO_ONAIR_NO_IDENTITY, mins: 9, gmv: 0 }]
+      .forEach((f, i) => {
+        const rr = rng(`${bid}:onair:${i}`);
+        const start = ts(new Date(now.getTime() - f.mins * 60_000));
+        const row = demoLive(`DEMO-SL-ONAIR-${i + 1}`, today, "AFFILIATE_ACCOUNTS", f.acc, start, start, f.gmv,
+          f.gmv > 0 ? Math.max(1, Math.round(f.gmv / 62)) : 0, 60 + f.mins * 9, rr, false);
+        row.ended_at = null; // on air
+        lives.push(row);
+      });
   }
 
   // Per-minute curves of the last 30 days' official/marketing LIVEs (Reporting Sheet) — they add

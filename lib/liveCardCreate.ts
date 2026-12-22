@@ -36,6 +36,10 @@ const STORES_MIN = 30;
 const IDS_MIN = 3;
 const U_RX = /^[\w.-]{1,64}$/;
 const lc = (s: string | null | undefined) => String(s ?? "").trim().replace(/^@/, "").toLowerCase();
+/** A display name as GMV Max rows store it (tt_account_name), compared case-insensitively. */
+const nm = (s: string | null | undefined) => String(s ?? "").trim().toLowerCase();
+/** Postgres text[] literal (display names may hold quotes, commas or braces). */
+const pgArr = (xs: string[]) => `{${xs.map((x) => `"${x.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",")}}`;
 
 async function cacheGet<T>(bid: number, key: string, maxMin: number): Promise<T | null> {
   const r = await db
@@ -98,22 +102,51 @@ async function usablePairs(bid: number, fresh: { adv: string; store: string } | 
 type Known = { advertiser_id: string; campaign_id: string; name: string; status: string };
 
 /**
+ * GMV Max rows (campaigns, LIVE rooms) name a host by TikTok DISPLAY name ("Cikgu Alim"); the card goes by username
+ * ("cikgu_alim"). Names per username: itself, its GMV Max identity's display name, and the Seller Center nickname of
+ * its LIVEs (last 60 days). A name two hosts share is dropped (it can't tell them apart).
+ */
+async function hostNames(bid: number, demo: boolean, users: string[], pairs: Pair[]): Promise<Map<string, Set<string>>> {
+  const add: [string, string][] = [];
+  for (const p of pairs) for (const i of p.ids) if (users.includes(lc(i.user_name)) && nm(i.display_name)) add.push([lc(i.user_name), nm(i.display_name)]);
+  if (users.length) {
+    const rows = await db
+      .prepare(
+        `SELECT DISTINCT lower(ltrim(creator_username, '@')) AS u, creator_nickname AS n FROM tiktok_shop_lives
+          WHERE brand_user_id = ? AND demo = ? AND creator_nickname IS NOT NULL AND lower(ltrim(creator_username, '@')) = ANY(?::text[])
+            AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 60`
+      )
+      .all<{ u: string; n: string }>(bid, demo, pgArr(users));
+    for (const r of rows) if (nm(r.n)) add.push([lc(r.u), nm(r.n)]);
+  }
+  const by = new Map<string, Set<string>>();
+  for (const [u, n] of add) by.set(n, (by.get(n) ?? new Set()).add(u));
+  const out = new Map(users.map((u) => [u, new Set([u])]));
+  for (const [n, us] of by) if (us.size === 1) out.get([...us][0])?.add(n);
+  return out;
+}
+
+/**
  * The brand's own LIVE campaigns per host (lower-case username): synced rows of the last 30 days, plus
  * campaigns created through the app in the last 2 days (not synced yet). Deleted ones are left out.
  */
-async function knownCampaigns(bid: number, demo: boolean, users: string[]): Promise<Map<string, Known[]>> {
+async function knownCampaigns(bid: number, demo: boolean, names: Map<string, Set<string>>): Promise<Map<string, Known[]>> {
   const out = new Map<string, Known[]>();
-  if (!users.length) return out;
-  const arr = `{${users.map((u) => `"${u}"`).join(",")}}`;
-  const rows = await db
+  if (!names.size) return out;
+  const owner = new Map<string, string>();
+  for (const [u, set] of names) for (const n of set) owner.set(n, u);
+  // Every LIVE campaign of the last 30 days (latest row each), matched to a host in code: the row carries the
+  // host's display name, which only the alias map ties to a username.
+  const all = await db
     .prepare(
-      `SELECT DISTINCT ON (campaign_id) campaign_id, advertiser_id, campaign_name, operation_status, lower(tt_account_name) AS u
+      `SELECT DISTINCT ON (campaign_id) campaign_id, advertiser_id, campaign_name, operation_status, tt_account_name
          FROM tiktok_gmv_campaign_daily
-        WHERE brand_user_id = ? AND demo = ? AND promotion_type = 'LIVE' AND lower(tt_account_name) = ANY(?::text[])
+        WHERE brand_user_id = ? AND demo = ? AND promotion_type = 'LIVE' AND tt_account_name IS NOT NULL
           AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 30
         ORDER BY campaign_id, stat_date DESC`
     )
-    .all<{ campaign_id: string; advertiser_id: string; campaign_name: string | null; operation_status: string | null; u: string }>(bid, demo, arr);
+    .all<{ campaign_id: string; advertiser_id: string; campaign_name: string | null; operation_status: string | null; tt_account_name: string }>(bid, demo);
+  const rows = all.map((r) => ({ ...r, u: owner.get(nm(r.tt_account_name)) ?? "" })).filter((r) => r.u);
   const gone = new Set(
     (await db
       .prepare(`SELECT object_id FROM ads_write_audit WHERE brand_user_id = ? AND platform = 'gmv_max' AND action = 'delete' AND status = 'ok'
@@ -169,7 +202,9 @@ export async function cardCheck(bid: number, usernames: string[]): Promise<{ gat
   if (!users.length) return { gate, verdicts };
   const conn = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
   const demo = !!conn?.demo;
-  const [pairs, known, created] = [await usablePairs(bid), await knownCampaigns(bid, demo, users), demo ? new Map<string, Known>() : await recentCreates(bid)];
+  const pairs = await usablePairs(bid);
+  const known = await knownCampaigns(bid, demo, await hostNames(bid, demo, users, pairs));
+  const created = demo ? new Map<string, Known>() : await recentCreates(bid);
   for (const u of users) {
     const matches = pairs.flatMap((p) => p.ids.filter((i) => lc(i.user_name) === u).map((i) => ({ p, i })));
     const ok = matches.filter((m) => m.i.live_ok);
@@ -191,6 +226,9 @@ export async function cardCheck(bid: number, usernames: string[]): Promise<{ gat
       verdicts[u] = verdict("running", "Kempen LIVE akaun ini sudah aktif — belum ada belanja iklan dalam LIVE ini.", [], ref(on));
       continue;
     }
+    // TikTok says the account is taken and none of the brand's synced campaigns for it is on: the campaign that
+    // holds it is elsewhere (a paused one here could not be switched back on).
+    if (occupied && !ok.length) { verdicts[u] = verdict("elsewhere", "Akaun ini sudah ada kempen LIVE dalam akaun iklan lain."); continue; }
     const options = gate.allowed ? ok.map(({ p, i }) => ({
       advertiser_id: p.adv, advertiser_name: p.adv_name, store_id: p.store.store_id, identity_id: i.identity_id, currency: p.currency,
     })) : [];
@@ -243,25 +281,25 @@ export type CardDefaults = {
 };
 
 /** LIVE spend per MYT day (RM) of this host over the last 14 days, days with spend only. */
-async function hostDays(bid: number, demo: boolean, u: string): Promise<number[]> {
+async function hostDays(bid: number, demo: boolean, names: string[]): Promise<number[]> {
   const rows = await db
     .prepare(
       `SELECT (launched_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date AS d, SUM(cost)::float8 AS c FROM tiktok_live_rooms
-        WHERE brand_user_id = ? AND demo = ? AND lower(tt_account_name) = ? AND launched_at > now() - interval '14 days'
+        WHERE brand_user_id = ? AND demo = ? AND lower(tt_account_name) = ANY(?::text[]) AND launched_at > now() - interval '14 days'
         GROUP BY 1 HAVING SUM(cost) > 0`
     )
-    .all<{ d: string; c: number }>(bid, demo, u);
+    .all<{ d: string; c: number }>(bid, demo, pgArr(names));
   return rows.map((r) => Number(r.c)).filter((c) => c > 0);
 }
 
 /** The host's LIVE ROI over 7 days (GMV Max room gross ÷ room cost), or null. */
-async function hostRoi7(bid: number, demo: boolean, u: string): Promise<number | null> {
+async function hostRoi7(bid: number, demo: boolean, names: string[]): Promise<number | null> {
   const r = await db
     .prepare(
       `SELECT SUM(gross_revenue)::float8 AS g, SUM(cost)::float8 AS c FROM tiktok_live_rooms
-        WHERE brand_user_id = ? AND demo = ? AND lower(tt_account_name) = ? AND launched_at > now() - interval '7 days'`
+        WHERE brand_user_id = ? AND demo = ? AND lower(tt_account_name) = ANY(?::text[]) AND launched_at > now() - interval '7 days'`
     )
-    .get<{ g: number | null; c: number | null }>(bid, demo, u);
+    .get<{ g: number | null; c: number | null }>(bid, demo, pgArr(names));
   return r?.c && r.c > 0 && r.g && r.g > 0 ? r.g / r.c : null;
 }
 
@@ -281,7 +319,7 @@ async function brandMedianRoi(bid: number, demo: boolean): Promise<number | null
 }
 
 /** Campaign name: the brand's own pattern when 2+ recent LIVE campaigns share one, else "LIVE – host". */
-async function campaignName(bid: number, demo: boolean, host: string): Promise<string> {
+async function campaignName(bid: number, demo: boolean, host: string, fill: string = host): Promise<string> {
   const rows = await db
     .prepare(
       `SELECT DISTINCT ON (campaign_id) campaign_name, tt_account_name FROM tiktok_gmv_campaign_daily
@@ -303,7 +341,7 @@ async function campaignName(bid: number, demo: boolean, host: string): Promise<s
   if (!best) return `LIVE – ${host}`;
   const d = new Date(Date.now() + 8 * 3600_000);
   const ddmm = `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-  return best.replace("{host}", host).replace(/\{date\}/g, ddmm).slice(0, 512);
+  return best.replace("{host}", fill).replace(/\{date\}/g, ddmm).slice(0, 512);
 }
 
 /**
@@ -333,6 +371,7 @@ export async function cardDefaults(bid: number, adv: string, storeId: string, us
   const per = currency === HOME_CURRENCY ? 1 : (await rateMap(bid)).get(currency) ?? 0;
   if (!(per > 0)) throw new CardError("Tiada kadar tukaran untuk mata wang akaun iklan ini — tetapkan di tab Sambungan.");
 
+  const names = [...((await hostNames(bid, demo, [u], [pair])).get(u) ?? [u])];
   const rec = await recommendNew(bid, adv, got.conn, pair.store, "LIVE", idn.identity_id, []);
   const margin = await getMargin(bid);
   const be = margin ? breakEvenRoi(margin, await liveAov(bid)) : null;
@@ -344,7 +383,7 @@ export async function cardDefaults(bid: number, adv: string, storeId: string, us
     roi = round1(rec.roas_bid);
     roiSrc = "tiktok";
   } else {
-    const h = await hostRoi7(bid, demo, u);
+    const h = await hostRoi7(bid, demo, names);
     if (h) { roi = round1(h); roiSrc = "host7d"; }
     else {
       const m = await brandMedianRoi(bid, demo);
@@ -360,7 +399,7 @@ export async function cardDefaults(bid: number, adv: string, storeId: string, us
   if (roi != null && roi > 100) roi = 100;
 
   // Daily budget (account currency)
-  const days = await hostDays(bid, demo, u);
+  const days = await hostDays(bid, demo, names);
   let budget: number;
   let budgetSrc: CardDefaults["budget_src"];
   if (days.length >= 3) {
@@ -384,7 +423,7 @@ export async function cardDefaults(bid: number, adv: string, storeId: string, us
 
   return {
     advertiser_id: adv, advertiser_name: pair.adv_name, store_id: storeId, identity_id: idn.identity_id, username: idn.user_name ?? username,
-    currency, per_myr: per, name: await campaignName(bid, demo, idn.user_name ?? username), request_id: newRequestId(),
+    currency, per_myr: per, name: await campaignName(bid, demo, idn.user_name ?? username, idn.display_name?.trim() || idn.user_name || username), request_id: newRequestId(),
     budget, budget_src: budgetSrc, roi, roi_src: roiSrc, recommend: rec,
     break_even: be && !opts.marketer ? Math.round(be * 100) / 100 : null, promo_on: roi != null && cardPromoOn(roi, be),
     balance_rm: bal?.b ?? null, shop_ads: idn.shop_ads,

@@ -10,6 +10,7 @@ import { DAILY_PAUSE_CODE, DAILY_PAUSE_MESSAGE, withTtContext, type TtLane } fro
 import { getSetting, setSetting } from "@/lib/settings";
 import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
+import { markBrandMonthsDirty, markCreativeMonthsDirty } from "@/lib/creativeMonthly";
 import {
   TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
   listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, ttFetch, windows, ymd,
@@ -193,10 +194,14 @@ const SKIP_SAME: Partial<Record<TKey, string>> = {
 const SKIP_EMPTY: Partial<Record<TKey, string[]>> = {
   cre: ["cost", "orders", "gross_revenue", "roi", "product_impressions", "product_clicks", ...CRE_RATES],
 };
-export const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
-  bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo,
+export const put = async (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") => {
+  const r = await bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo,
     MONEY[T[t].table] ? rows.map((r) => (r.currency ? r : { ...r, currency: HOME_CURRENCY, raw: null })) : rows, mode,
     SKIP_SAME[t], SKIP_EMPTY[t]);
+  // Creative rows of a closed month changed: its monthly roll-up must be redone (lib/creativeMonthly.ts).
+  if (t === "cre" && rows.length) await markCreativeMonthsDirty(bid, demo, rows.map((x) => String(x.stat_date ?? "")));
+  return r;
+};
 /** Real sync: rows of ONE ad account, converted to RM when it bills in another currency. */
 const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);
@@ -1713,6 +1718,7 @@ export async function syncBrand(
 
 const DATA_TABLES = [
   "tiktok_live_rooms", "tiktok_gmv_campaign_daily", "tiktok_gmv_product_daily", "tiktok_gmv_creative_daily",
+  "tiktok_gmv_creative_monthly", "tiktok_gmv_creative_monthly_state",
   "tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily", "tiktok_gmv_creative_status_daily",
   "tiktok_gmv_posts", "tiktok_gmv_post_daily", "tiktok_gmv_hourly", "tiktok_live_room_snaps",
 ];
@@ -1729,6 +1735,8 @@ export async function purgePair(brandUserId: number, advertiserId: string, store
     "tiktok_gmv_posts", "tiktok_gmv_post_daily"]) {
     await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`).run(brandUserId, advertiserId, storeId);
   }
+  // Daily creative rows of closed months went: every monthly roll-up of the brand is redone from what is left.
+  await markBrandMonthsDirty(brandUserId);
   // Advertiser-level tables: only when no other ticked store uses that ad account.
   const other = await db
     .prepare(`SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND (selected OR ttam_linked) LIMIT 1`)
@@ -2346,6 +2354,7 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
     for (const t of ["tiktok_gmv_campaign_daily", "tiktok_gmv_product_daily", "tiktok_gmv_creative_daily", "tiktok_ttam_daily"]) {
       await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND demo AND stat_date >= ?::date`).run(brandUserId, since);
     }
+    await markBrandMonthsDirty(brandUserId);
     await db.prepare(`DELETE FROM tiktok_live_hourly WHERE brand_user_id = ? AND demo AND stat_hour >= ?::date`).run(brandUserId, since);
     await db.prepare(`DELETE FROM tiktok_gmv_hourly WHERE brand_user_id = ? AND demo AND stat_hour >= ?::date`).run(brandUserId, since);
     await db.prepare(`DELETE FROM tiktok_live_room_snaps WHERE brand_user_id = ? AND demo AND captured_at >= ?::date - 2`).run(brandUserId, since);

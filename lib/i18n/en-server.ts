@@ -213,13 +213,22 @@ export const EN_SERVER: Record<string, string> = {
     "After approval, an affiliate account opens when a marketer activates it.",
   "ID Staff telah dihantar melalui WhatsApp.": "Your Staff ID was sent on WhatsApp.",
   "WhatsApp tidak dihantar — sila simpan ID Staff di atas.": "WhatsApp was not sent — please keep the Staff ID above.",
-  "WhatsApp akan dihantar sebentar lagi — sila simpan ID Staff di atas.":
-    "The WhatsApp will be sent shortly — please keep the Staff ID above.",
+  "WhatsApp dalam giliran — sila simpan ID Staff di atas.": "The WhatsApp is queued — please keep the Staff ID above.",
 
   // ── Account WhatsApp outbox (lib/waOutbox.ts, lib/waAccount.ts; admin approvals + WhatsApp card) ──
   "dihantar ke WhatsApp": "sent to WhatsApp",
   "dalam giliran": "queued",
   "dalam giliran (dihantar dari 08:00)": "queued (sent from 08:00)",
+  "dalam giliran (had harian — akan dihantar esok)": "queued (daily limit — will be sent tomorrow)",
+  "dalam giliran (had harian keseluruhan)": "queued (overall daily limit)",
+  "had harian dicapai 3 hari": "daily limit reached for 3 days",
+  "tidak dihantar — had harian dicapai 3 hari": "not sent — daily limit reached for 3 days",
+  "had harian keseluruhan dicapai": "overall daily limit reached",
+  "WhatsApp akaun": "Account WhatsApp",
+  "Had WhatsApp harian": "Daily WhatsApp limit",
+  "Had harian keseluruhan WhatsApp akaun dicapai ({total}/{limit})": "Overall daily account-WhatsApp limit reached ({total}/{limit})",
+  "Cron wa-outbox tidak berjalan — {n} mesej WhatsApp akaun menunggu": "The wa-outbox cron is not running — {n} account WhatsApp messages waiting",
+  "Cron wa-outbox gagal": "The wa-outbox cron failed",
   "sedang dihantar": "sending",
   "tidak dihantar — had harian dicapai": "not sent — daily limit reached",
   "tidak dihantar — {why}": "not sent — {why}",
@@ -244,11 +253,34 @@ export const EN_SERVER: Record<string, string> = {
   "Pendaftaran diluluskan · WhatsApp kelulusan dihantar ke WhatsApp": "Registration approved · approval WhatsApp sent to WhatsApp",
   "WhatsApp kelulusan akan dihantar ke {phone} (antara 08:00–22:00).":
     "The approval WhatsApp will be sent to {phone} (between 08:00–22:00).",
-  "WhatsApp butiran login (ID Staff + password): {s}. Jika tidak sampai, beri ID Staff secara manual (password = ID Staff).":
-    "Login-details WhatsApp (Staff ID + password): {s}. If it does not arrive, give the Staff ID manually (password = Staff ID).",
+  "tidak dihantar": "not sent",
+  "WhatsApp pendaftaran: {s}.": "Sign-up WhatsApp: {s}.",
+  "Password pertama: sama dengan ID Staff": "First password: the same as the Staff ID",
+  "Tiada WhatsApp dihantar — sila berikan butiran log masuk kepada mereka sendiri.":
+    "No WhatsApp is sent — please give them their login details yourself.",
+  "Tiada WhatsApp butiran log masuk dihantar — sila berikan butiran log masuk kepada mereka sendiri.":
+    "No login-details WhatsApp is sent — please give them their login details yourself.",
+  "Tiada WhatsApp dihantar — berikan butiran log masuk kepada mereka sendiri.":
+    "No WhatsApp is sent — give them their login details yourself.",
+  "Tiada WhatsApp dihantar — berikan butiran log masuk kepada affiliate sendiri.":
+    "No WhatsApp is sent — give the affiliate their login details yourself.",
+  "ID Staff ({id}) dijana automatik; password pertama sama dengan ID Staff.":
+    "The Staff ID ({id}) is generated automatically; the first password is the same as the Staff ID.",
+  "{label} boleh login serta-merta dan tukar password kemudian.": "{label} can log in at once and change the password later.",
+  "Akaun belum aktif. Sediakan link TikTok mereka, kemudian tekan \"Aktifkan\" untuk buka dashboard.":
+    "The account is not active yet. Set up their TikTok links, then press \"Aktifkan\" to open the dashboard.",
+  "Affiliate belum aktif — sediakan link TikTok mereka, kemudian tekan \"Aktifkan\" untuk buka dashboard.":
+    "The affiliate is not active yet — set up their TikTok links, then press \"Aktifkan\" to open the dashboard.",
+  "Dashboard mereka akan terbuka. Tiada WhatsApp dihantar — maklumkan affiliate sendiri. Pastikan link TikTok sudah disediakan.":
+    "Their dashboard will open. No WhatsApp is sent — tell the affiliate yourself. Make sure the TikTok links are set up.",
+  "Sebaik sahaja ia siap, dashboard akan terbuka secara automatik.": "As soon as it is ready, the dashboard opens automatically.",
+  "Klik Add Affiliate untuk daftar affiliate baharu. Mereka terus boleh login dengan ID Staff (password pertama sama dengan ID Staff). Tiada WhatsApp dihantar — berikan butiran log masuk kepada mereka sendiri.":
+    "Click Add Affiliate to register a new affiliate. They can log in at once with their Staff ID (the first password is the same as the Staff ID). No WhatsApp is sent — give them their login details yourself.",
+  "Masukkan Device ID sahaja. Hanya empat mesej akaun dihantar: pengesahan pendaftaran kepada pendaftar, amaran pendaftaran baharu kepada nombor admin, notis kelulusan kepada pendaftar, dan mesej ujian admin. Butiran log masuk tidak pernah dihantar melalui WhatsApp.":
+    "Enter the Device ID only. Only four account messages are sent: the sign-up confirmation to the registrant, the new-registration alert to the admin numbers, the approval notice to the registrant, and the admin's test message. Login details are never sent on WhatsApp.",
   "Notifikasi WhatsApp akaun gagal: {why}": "Account WhatsApp notification failed: {why}",
-  "Perlindungan nombor: maksimum {n} nombor baharu sehari, jarak 20–60 saat antara nombor baharu, notis dihantar 08:00–22:00 sahaja. Nombor admin di bawah dikecualikan.":
-    "Number protection: at most {n} new numbers a day, 20–60 s between new numbers, notices sent 08:00–22:00 only. The admin numbers below are exempt.",
+  "Perlindungan nombor: maksimum {n} nombor baharu sehari, maksimum {total} mesej akaun sehari (selain amaran admin), jarak 20–60 saat antara nombor baharu, notis kelulusan dihantar 08:00–22:00 sahaja. Nombor admin di bawah dikecualikan.":
+    "Number protection: at most {n} new numbers a day, at most {total} account messages a day (admin alerts not counted), 20–60 s between new numbers, approval notices sent 08:00–22:00 only. The admin numbers below are exempt.",
   "Device bersambung": "Device connected",
   "Device tidak sedia:": "Device not ready:",
   "Dihantar ke WhatsApp.": "Sent to WhatsApp.",

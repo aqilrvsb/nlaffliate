@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
-import { sampleShippedMessage } from "@/lib/whatsapp";
-import { waQueue, waReply } from "@/lib/waOutbox";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -111,43 +109,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           WHERE id = ?`
       ).run(tracking, courier || null, id);
 
-    // Tell the affiliate their parcel is on the way, with what is in it and
-    // how to track it. Best-effort: a failed message must not fail the ship.
-    // A held notice (the affiliate did not just act): outbox, 08:00–22:00 MYT.
-    const info = await db.prepare(
-        `SELECT u.id AS user_id, u.phone, b.name AS brand
-           FROM sample_requests s
-           JOIN users u ON u.id = s.user_id
-           LEFT JOIN brands b ON b.id = s.brand_id
-          WHERE s.id = ?`
-      ).get<{ user_id: number; phone: string | null; brand: string | null }>(id);
-    const items = (await db.prepare(
-        `SELECT p.name, p.product_url
-           FROM sample_request_items i
-           JOIN products p ON p.id = i.product_id
-          WHERE i.request_id = ? ORDER BY p.name`
-      ).all(id)) as { name: string; product_url: string | null }[];
-
-    let notified: boolean | null = null;
-    let notify_note: string | null = null;
-    let wa_status: string | null = null;
-    if (info) {
-      const wa = await waQueue(
-        "sample_shipped",
-        info.phone,
-        sampleShippedMessage({
-          brand: info.brand,
-          products: items.map((x) => x.name),
-          courier: courier || null,
-          tracking,
-          link: items.find((x) => x.product_url)?.product_url ?? null,
-        }),
-        { refUserId: Number(info.user_id) || null }
-      );
-      ({ notified, notify_note, wa_status } = waReply(wa));
-    }
-
-    return NextResponse.json({ ok: true, status: "shipped", notified, notify_note, wa_status });
+    // No WhatsApp to the affiliate (owner decision 22 Dec 2026: the sample-shipped message was removed).
+    return NextResponse.json({ ok: true, status: "shipped" });
   }
 
   // Clear the courier/tracking. A parcel with no tracking cannot be "shipped",

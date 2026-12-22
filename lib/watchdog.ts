@@ -2,6 +2,7 @@ import db from "@/lib/db";
 import { addIncident } from "@/lib/dbHealth";
 import { waPending } from "@/lib/liveWaReport";
 import { reportDayState } from "@/lib/ttLimit";
+import { outboxStallCheck } from "@/lib/waOutbox";
 
 /**
  * Self-healing (22 Dec 2026), run by the full-sync dispatcher (app/api/cron/tiktok-sync) at minutes 6, 16, 26…
@@ -12,7 +13,10 @@ import { reportDayState } from "@/lib/ttLimit";
  *  - stuck sync: a connection more than WATCHDOG.STUCK_LATE_MIN behind its schedule ("Lewat dari jadual",
  *    = time since its last sync − its cadence) and not locked goes to the front of this run's jobs;
  *  - missed WhatsApp slot: a report time still unclaimed WATCHDOG.WA_LATE_S after it, inside its window, gets
- *    one extra run of the WhatsApp cron (its last_slot claim keeps it to one send) — once per slot.
+ *    one extra run of the WhatsApp cron (its last_slot claim keeps it to one send) — once per slot;
+ *  - account WhatsApp outbox cron (/api/cron/wa-outbox): a message due ≥ 15 min ago (or stuck in 'sending')
+ *    while its cron_heartbeat ('outbox:…') is ≥ 5 min old → red 'heal_fail' incident, at most hourly
+ *    (lib/waOutbox.ts outboxStallCheck). No extra run: the incident is the signal.
  */
 export const WATCHDOG = {
   STUCK_LATE_MIN: 15,
@@ -141,12 +145,15 @@ async function missedWaSlots(): Promise<{ id: number; slot: string; late_s: numb
   return out;
 }
 
-/** One watchdog pass: stale locks, stuck syncs (returned to run first) and missed WhatsApp slots (retry wanted). */
-export async function watchdogPass(onAirMin: number): Promise<{ released: number; requeue: { src: "ads" | "shop"; bid: number }[]; wa: number[] }> {
+/** One watchdog pass: stale locks, stuck syncs (returned to run first), missed WhatsApp slots (retry wanted), the outbox cron. */
+export async function watchdogPass(
+  onAirMin: number
+): Promise<{ released: number; requeue: { src: "ads" | "shop"; bid: number }[]; wa: number[]; outbox: { stalled: boolean; waiting: number; stuck: number } | null }> {
   const released = await releaseStaleLocks().catch(() => 0);
   const requeue = await stuckJobs(onAirMin).catch(() => []);
   const wa = await missedWaSlots().catch(() => []);
-  return { released, requeue, wa: [...new Set(wa.map((w) => w.id))] };
+  const outbox = await outboxStallCheck().catch(() => null);
+  return { released, requeue, wa: [...new Set(wa.map((w) => w.id))], outbox };
 }
 
 /** After the extra WhatsApp run: did each retried slot get claimed? (incident with the outcome) */

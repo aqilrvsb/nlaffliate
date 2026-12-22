@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
-import { liveSummary, notifyScheduleToOwnerOrManagers } from "@/lib/notify";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -94,10 +93,6 @@ export async function POST(req: Request) {
     .run(user.id, profile_id, brandId, live_date, start_time, end_time, note || null, ownerId);
 
   const id = Number(info.lastInsertRowid);
-  // A new live is news for the marketers planning budgets around it. When
-  // pending, EVERY managing marketer is told (any can grab it); once owned,
-  // only the owner. Best-effort — a failed message must not fail the booking.
-  await notifyScheduleToOwnerOrManagers("created", await liveSummary(id), ownerId);
-
+  // No WhatsApp to the marketers (owner decision 22 Dec 2026: schedule alerts were removed).
   return NextResponse.json({ id });
 }

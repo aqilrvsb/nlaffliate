@@ -406,14 +406,7 @@ function TrackingModal({
     const data = await res.json();
     setSaving(false);
     if (!res.ok) return setError(data.error || "Could not save.");
-    // The affiliate is told their parcel shipped by WhatsApp — if that failed,
-    // they have no idea it is on the way, so surface it rather than swallow it.
-    if (data.notified === false && data.notify_note) {
-      await alertDialog({
-        title: "Marked as shipped, but the WhatsApp was not sent",
-        text: data.notify_note, variant: "warning",
-      });
-    }
+    // No WhatsApp to the affiliate any more (owner decision 22 Dec 2026).
     onClose(); onSaved();
   }
 

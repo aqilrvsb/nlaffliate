@@ -18,8 +18,13 @@ import { safeWaText, waGateway } from "@/lib/waGateway";
  * through lib/waOutbox.ts (daily new-number cap, spacing, 08:00–22:00, one retry, the log).
  *
  * Every send is best-effort: a notification failing must never break the action that triggered
- * it. Approving an affiliate or shipping a sample is the real work — the message is a courtesy
- * on top. The device id and the full number never appear in a result or a log line.
+ * it. Registering or approving is the real work — the message is a courtesy on top. The device
+ * id and the full number never appear in a result or a log line.
+ *
+ * Owner decision (22 Dec 2026, "hapuskan"): only four account messages remain — the sign-up
+ * confirmation, the admin "Pendaftaran … Baharu" alert, the approval notice, the admin's test.
+ * Login details, "sistem sedia", assignment, sample-shipped and schedule / results alerts were
+ * removed (no template, no send).
  */
 
 /** The gateway may hold a send ~25 s while a device reconnects. */
@@ -157,43 +162,11 @@ export async function deviceStatus(deviceId?: string): Promise<DeviceStatus> {
  * glance that it came from the system rather than from a person.
  */
 const HEADER = "Notification NLAffliateArmy";
-const LOGIN_URL = "https://www.nlaffliatearmy.com/login";
 
 function compose(...blocks: (string | string[])[]) {
   const lines: string[] = [HEADER, ""];
   for (const b of blocks) lines.push(...(Array.isArray(b) ? b : [b]));
   return lines.join("\n");
-}
-
-export function welcomeMessage(name: string) {
-  return compose([
-    `Selamat Datang ${name}`,
-    "",
-    "Anda Sudah Boleh Akses kepada Sistem",
-    "",
-    LOGIN_URL,
-  ]);
-}
-
-/**
- * Sent when an account is provisioned. The staff member never chose a Staff ID
- * or a password, so the account is unusable unless we hand both over.
- */
-export function accountCreatedMessage(opts: {
-  name: string; staffId: string; password: string;
-}) {
-  return compose([
-    `Selamat Datang ${opts.name}`,
-    "",
-    "Akaun anda sudah dibuka. Butiran log masuk:",
-    "",
-    `ID Staff: ${opts.staffId}`,
-    `Password: ${opts.password}`,
-    "",
-    `Link login: ${LOGIN_URL}`,
-    "",
-    "Sila tukar password anda selepas log masuk.",
-  ]);
 }
 
 /* ── Admin alerts ──────────────────────────────────────── */
@@ -233,114 +206,4 @@ export function newRegistrationMessage(opts: {
     "",
     "Sila semak di Admin Console.",
   ]);
-}
-
-/* ── Marketer alerts ───────────────────────────────────── */
-
-/** Tell a marketer that admin just handed them a new affiliate to set up. */
-export function affiliateAssignedMessage(opts: {
-  affiliateName: string; affiliateStaffId?: string | null;
-}) {
-  return compose([
-    "Affiliate Baharu Ditugaskan",
-    "",
-    `Anda baru sahaja diberikan affiliate:`,
-    `${opts.affiliateName}${opts.affiliateStaffId ? ` (${opts.affiliateStaffId})` : ""}`,
-    "",
-    "Sila set up akaun mereka dan tekan Activate supaya mereka boleh log masuk.",
-    "",
-    LOGIN_URL,
-  ]);
-}
-
-/**
- * The marketer's phone, looked up from any affiliate of theirs.
- *
- * Returned as null when unassigned or when the marketer has no number on
- * file, so callers can skip quietly rather than guess.
- */
-export async function marketerContact(affiliateId: number) {
-  const { default: db } = await import("@/lib/db");
-  return db
-    .prepare(
-      `SELECT m.id AS marketer_id, m.name AS marketer_name, m.phone AS marketer_phone, a.name AS affiliate_name
-         FROM users a JOIN users m ON m.id = a.marketer_id
-        WHERE a.id = ?`
-    )
-    .get<{ marketer_id: number; marketer_name: string; marketer_phone: string | null; affiliate_name: string }>(
-      affiliateId
-    );
-}
-
-export type LiveSummary = {
-  affiliate: string;
-  brand?: string | null;
-  profile?: string | null;
-  date: string;
-  start?: string | null;
-  end?: string | null;
-  note?: string | null;
-};
-
-function summaryLines(s: LiveSummary): string[] {
-  const lines = [`Affiliate: ${s.affiliate}`];
-  if (s.brand) lines.push(`Brand: ${s.brand}`);
-  if (s.profile) lines.push(`Profile: ${s.profile}`);
-  lines.push(`Tarikh: ${s.date}`);
-  if (s.start) lines.push(`Masa: ${s.start}${s.end ? ` - ${s.end}` : ""}`);
-  if (s.note) lines.push(`Nota: ${s.note}`);
-  return lines;
-}
-
-/** Told to the marketer when an affiliate books, changes or drops a live. */
-export function scheduleAlert(
-  kind: "created" | "updated" | "deleted",
-  s: LiveSummary
-) {
-  const head = {
-    created: "Jadual Live Baru",
-    updated: "Jadual Live Dikemaskini",
-    deleted: "Jadual Live Dipadam",
-  }[kind];
-  return compose([head, "", ...summaryLines(s)]);
-}
-
-/** Told to the marketer when results land, with the figures that arrived. */
-export function resultsAlert(
-  s: LiveSummary,
-  r: {
-    gmv?: number | null;
-    viewers?: number | null;
-    items_sold?: number | null;
-    duration?: string | null;
-    title?: string | null;
-  }
-) {
-  const lines = [HEADER, "", "Screenshot Live Dimuat Naik", ""];
-  if (r.title) lines.push(`Live: ${r.title}`);
-  lines.push(...summaryLines(s), "");
-  lines.push(`GMV: ${r.gmv != null ? `RM${r.gmv}` : "-"}`);
-  lines.push(`Viewers: ${r.viewers ?? "-"}`);
-  lines.push(`Items Sold: ${r.items_sold ?? "-"}`);
-  lines.push(`Duration: ${r.duration || "-"}`);
-  return lines.join("\n");
-}
-
-export function sampleShippedMessage(opts: {
-  brand?: string | null;
-  products: string[];
-  courier?: string | null;
-  tracking?: string | null;
-  link?: string | null;
-}) {
-  const lines = [HEADER, "", "Request Sample Anda Sudah Dihantar", ""];
-  if (opts.brand) lines.push(`Brand: ${opts.brand}`);
-  if (opts.products.length)
-    lines.push(`Produk: ${opts.products.join(", ")}`);
-  if (opts.tracking)
-    lines.push(
-      `Tracking: ${opts.courier ? `${opts.courier} — ` : ""}${opts.tracking}`
-    );
-  if (opts.link) lines.push(`Link: ${opts.link}`);
-  return lines.join("\n");
 }

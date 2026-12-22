@@ -23,6 +23,7 @@ const LEVEL: Record<Level, { label: string; cls: string; does: string }> = {
 };
 const KIND: Record<string, string> = {
   level: "Tahap DB", gap: "Jurang semakan", heal: "Pulih sendiri", heal_fail: "Perlu semakan", wa_retry: "Report WhatsApp", retention: "Retention",
+  wa_fail: "WhatsApp akaun", wa_fuse: "Had WhatsApp harian",
 };
 const n1 = (v: number | null | undefined, unit = "") => (v == null ? "—" : `${v}${unit}`);
 

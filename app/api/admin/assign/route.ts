@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
-import { affiliateAssignedMessage } from "@/lib/whatsapp";
-import { waQueue, waReply } from "@/lib/waOutbox";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -49,31 +47,6 @@ export async function POST(req: Request) {
     await db.prepare("DELETE FROM affiliate_marketers WHERE affiliate_id = ?").run(affiliate_id);
   }
 
-  // The affiliate is told they can log in only when the marketer presses
-  // Activate. But alert the MARKETER now, so they know a new affiliate landed
-  // in their list and can go set it up. Best-effort; a held notice (the marketer did not just
-  // act): queued in the outbox, sent 08:00–22:00 MYT (notified null = dalam giliran).
-  let notified: boolean | null = null;
-  let notify_note: string | null = null;
-  let wa_status: string | null = null;
-  if (mid) {
-    const info = await db
-      .prepare(
-        `SELECT m.phone AS marketer_phone, a.name AS aff_name, a.staff_id AS aff_staff
-           FROM users m JOIN users a ON a.id = ?
-          WHERE m.id = ?`
-      )
-      .get<{ marketer_phone: string | null; aff_name: string; aff_staff: string | null }>(affiliate_id, mid);
-    if (info) {
-      const wa = await waQueue(
-        "assigned",
-        info.marketer_phone,
-        affiliateAssignedMessage({ affiliateName: info.aff_name, affiliateStaffId: info.aff_staff }),
-        { refUserId: mid }
-      );
-      ({ notified, notify_note, wa_status } = waReply(wa));
-    }
-  }
-
-  return NextResponse.json({ ok: true, notified, notify_note, wa_status });
+  // No WhatsApp to the marketer (owner decision 22 Dec 2026: the assignment alert was removed).
+  return NextResponse.json({ ok: true });
 }

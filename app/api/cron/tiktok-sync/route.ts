@@ -466,7 +466,7 @@ async function handle(req: Request) {
   let waRetry: number[] = [];
   let slot: { calls: number; budget?: SlotBudget } | null = null;
   // This run's watchdog pass, in the answer (pg_net keeps it): proof it ran, also when there was nothing to heal.
-  let watchdog: { released: number; requeue: string[]; wa: number[] } | "error" | null = null;
+  let watchdog: { released: number; requeue: string[]; wa: number[]; outbox: { stalled: boolean; waiting: number; stuck: number } | null } | "error" | null = null;
   if (!isWorker) {
     // black: the full sync skips this slot (housekeeping, alerts and the watchdog still run).
     const plan = kind === "full"
@@ -480,7 +480,7 @@ async function handle(req: Request) {
     // Watchdog (lib/watchdog.ts) at minutes 6, 16, 26…: stale locks, stuck syncs first in line, missed WhatsApp slots.
     if (kind === "full" && new Date().getUTCMinutes() % 10 === 6) {
       const wd = await watchdogPass(await onAirMinutes()).catch(() => null);
-      watchdog = wd ? { released: wd.released, requeue: wd.requeue.map((j) => `${j.src}:${j.bid}`), wa: wd.wa } : "error";
+      watchdog = wd ? { released: wd.released, requeue: wd.requeue.map((j) => `${j.src}:${j.bid}`), wa: wd.wa, outbox: wd.outbox } : "error";
       if (wd && level !== "black") {
         const planned = new Set((plan?.jobs ?? []).flat().map(jobKey));
         const extra = wd.requeue.filter((j) => !planned.has(jobKey(j)))

@@ -4,14 +4,15 @@ import { addIncident } from "@/lib/dbHealth";
 import type { WaKind, WaResult } from "@/lib/waOutbox";
 
 /**
- * Account messages (sign-up received, approval, login details, notices) go through the PeningBot
+ * Account messages (sign-up received, admin alert, approval, the admin's test) go through the PeningBot
  * gateway via lib/waOutbox.ts, which is best-effort: a failed send never undoes anything, so on
  * its own a dead WhatsApp device would fail silently. The outbox reports every final gateway
  * outcome here (recordWaHealth): the latest one is kept (setting wa_account_health) so the admin
  * approvals tab can say "notifications are not working", and a failure opens a "wa_fail" incident
  * in Kesihatan sistem — at most one every 6 hours, so a dead device does not flood it.
  *
- * A daily-cap skip is NOT a gateway failure: it shows in the approvals tab, never here.
+ * A daily-cap skip / wait or the daily total fuse is NOT a gateway failure: it shows in the
+ * approvals tab (and the fuse as its own 'wa_fuse' incident), never here.
  */
 
 const KEY = "wa_account_health";
@@ -21,6 +22,8 @@ export type WaHealth = { ok: boolean; at: string; reason: string | null };
 
 /** Plain-words reasons, in this order (an outbox detail is "<reason> · <gateway words>"). */
 const REASONS: [RegExp, string][] = [
+  [/dicapai 3 hari/i, "had harian dicapai 3 hari"],
+  [/keseluruhan/i, "had harian keseluruhan dicapai"],
   [/had harian|\bcap\b/i, "had harian nombor baru dicapai"],
   [/disekat|\b403\b|forbidden/i, "nombor disekat (403)"],
   [/timeout|timed out/i, "dihantar tetapi hasil tidak diketahui (timeout)"],

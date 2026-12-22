@@ -11,6 +11,13 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const DEFAULT_CAP = 20;
+const DEFAULT_FUSE = 200;
+
+async function numSetting(key: string, dflt: number): Promise<number> {
+  const raw = ((await getSetting(key)) ?? "").trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
+}
 
 /**
  * Admin reads/sets the account WhatsApp device (WhatsApp (PeningBot) admin device; setting
@@ -25,14 +32,13 @@ export async function GET() {
 
   const saved = await getSetting("whacenter_device");
   const device = saved || process.env.WHACENTER_DEVICE_ID || "";
-  const capRaw = ((await getSetting("wa_new_number_cap")) ?? "").trim();
-  const cap = capRaw ? Number(capRaw) : NaN;
   return NextResponse.json({
     device_set: !!device,
     device_hint: device ? `****${device.slice(-6)}` : "",
     source: saved ? "admin" : device ? "env" : "none",
     admin_notify: (await getSetting("admin_notify")) || "",
-    new_number_cap: Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : DEFAULT_CAP,
+    new_number_cap: await numSetting("wa_new_number_cap", DEFAULT_CAP),
+    daily_total_cap: await numSetting("wa_daily_total_cap", DEFAULT_FUSE),
   });
 }
 

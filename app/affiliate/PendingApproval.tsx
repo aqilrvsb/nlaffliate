@@ -19,8 +19,7 @@ export default function PendingApproval({ userName }: { userName: string }) {
         </h1>
         <p className="mx-auto mt-3 max-w-md leading-relaxed text-muted-fg">
           Pendaftaran anda sudah diterima. Marketer anda sedang menyediakan akaun
-          anda. Sebaik sahaja ia siap, anda akan terima notifikasi WhatsApp dan
-          dashboard akan terbuka secara automatik.
+          anda. Sebaik sahaja ia siap, dashboard akan terbuka secara automatik.
         </p>
 
         <div className="mt-6 space-y-2 text-left">

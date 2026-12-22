@@ -107,7 +107,7 @@ export default function RegisterForm({ role }: { role: Role }) {
             {done.notified
               ? t("ID Staff telah dihantar melalui WhatsApp.")
               : done.queued
-                ? t("WhatsApp akan dihantar sebentar lagi — sila simpan ID Staff di atas.")
+                ? t("WhatsApp dalam giliran — sila simpan ID Staff di atas.")
                 : t("WhatsApp tidak dihantar — sila simpan ID Staff di atas.")}
           </p>
 

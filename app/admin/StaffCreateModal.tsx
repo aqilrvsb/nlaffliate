@@ -10,9 +10,9 @@ import { alertDialog } from "@/lib/swal";
  * Admin provisions a marketer or a leader marketer.
  *
  * No email, no chosen password — the Staff ID (MNL-### / LMNL-###) and its
- * matching first password are generated server-side and handed over by
- * WhatsApp. Admin sees them on screen too, so a failed message never leaves the
- * account unusable.
+ * matching first password are generated server-side and shown on screen. No
+ * WhatsApp carries login details (owner decision 22 Dec 2026): the admin hands
+ * them over in person.
  *
  * Leaders aren't self-service, so they go through an admin-only endpoint;
  * marketers reuse the public register route.
@@ -52,17 +52,15 @@ export default function StaffCreateModal({
     setSaving(false);
     if (!res.ok) return setError(data.error || "Gagal.");
 
-    // notified true = dihantar ke WhatsApp; wa_status 'queued' = in the outbox (sent 08:00–22:00).
-    const queued = data.wa_status === "queued";
-    const sent = data.notified
-      ? `Butiran login (ID Staff + password) telah dihantar ke WhatsApp ${label.toLowerCase()}.`
-      : queued
-        ? `WhatsApp butiran login (ID Staff + password): ${data.notify_note || "dalam giliran"}. Jika tidak sampai, beri ID Staff secara manual (password = ID Staff).`
-        : `WhatsApp TIDAK dihantar${data.notify_note ? `: ${data.notify_note}` : ""}. Sila beri ID Staff kepada ${label.toLowerCase()} secara manual (password = ID Staff).`;
+    // Login details never go by WhatsApp. A leader gets no WhatsApp at all; a marketer made through
+    // the register route gets only its sign-up confirmation (no password), reported honestly.
+    const signup = isLeader
+      ? ""
+      : `WhatsApp pendaftaran: ${data.notified ? "dihantar ke WhatsApp" : data.notify_note || (data.wa_status === "queued" ? "dalam giliran" : "tidak dihantar")}.\n`;
     await alertDialog({
       title: `${label} dibuka`,
-      text: `ID Staff: ${data.staff_id}\n\n${sent}`,
-      variant: data.notified || queued ? "success" : "warning",
+      text: `ID Staff: ${data.staff_id}\nPassword pertama: sama dengan ID Staff\n\n${signup}Tiada WhatsApp butiran log masuk dihantar — sila berikan butiran log masuk kepada mereka sendiri.`,
+      variant: "success",
     });
     onClose();
     router.refresh();
@@ -90,8 +88,9 @@ export default function StaffCreateModal({
         </div>
 
         <p className="rounded-xl bg-primary/5 px-3 py-2 text-xs text-muted-fg">
-          ID Staff ({idHint}) dan password dijana automatik dan dihantar melalui
-          WhatsApp. {label} boleh login serta-merta dan tukar password kemudian.
+          ID Staff ({idHint}) dijana automatik; password pertama sama dengan ID Staff.
+          Tiada WhatsApp dihantar — berikan butiran log masuk kepada mereka sendiri.
+          {label} boleh login serta-merta dan tukar password kemudian.
         </p>
 
         {error && (

@@ -198,16 +198,9 @@ export default function AdminDashboard({
         marketer_id: marketerId ? Number(marketerId) : null,
       }),
     });
-    const data = await res.json().catch(() => ({}));
+    await res.json().catch(() => ({}));
     setSavingId(null);
-    // Assigning is what unlocks the account, and the affiliate only learns
-    // that from the welcome message — so say so when it did not send.
-    if (data.notified === false && data.notify_note) {
-      await alertDialog({
-        title: "Assigned — but the marketer's WhatsApp alert was not sent",
-        text: data.notify_note, variant: "warning",
-      });
-    }
+    // No WhatsApp to the marketer any more (owner decision 22 Dec 2026).
     router.refresh();
   }
 
@@ -1384,12 +1377,14 @@ function WhatsAppCard() {
         <h2 className="font-bold text-ink">Account Notification — WhatsApp (PeningBot)</h2>
       </div>
       <p className="mb-1 text-xs text-muted-fg">
-        Masukkan Device ID sahaja. Affiliate akan dapat notifikasi bila akaun
-        diluluskan dan bila sample dihantar.
+        Masukkan Device ID sahaja. Hanya empat mesej akaun dihantar: pengesahan pendaftaran kepada
+        pendaftar, amaran pendaftaran baharu kepada nombor admin, notis kelulusan kepada pendaftar, dan
+        mesej ujian admin. Butiran log masuk tidak pernah dihantar melalui WhatsApp.
       </p>
       <p className="mb-4 text-xs text-muted-fg">
-        Perlindungan nombor: maksimum {cfg?.new_number_cap ?? 20} nombor baharu sehari, jarak 20–60 saat
-        antara nombor baharu, notis dihantar 08:00–22:00 sahaja. Nombor admin di bawah dikecualikan.
+        Perlindungan nombor: maksimum {cfg?.new_number_cap ?? 20} nombor baharu sehari, maksimum{" "}
+        {cfg?.daily_total_cap ?? 200} mesej akaun sehari (selain amaran admin), jarak 20–60 saat antara nombor
+        baharu, notis kelulusan dihantar 08:00–22:00 sahaja. Nombor admin di bawah dikecualikan.
       </p>
 
       <div className="grid gap-3 sm:grid-cols-2">

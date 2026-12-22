@@ -12,10 +12,10 @@ export type ManagedAffiliate = {
 };
 
 /**
- * Registering an affiliate here assigns them to this marketer immediately and
- * sends their login details by WhatsApp (message #1). The account is still
- * frozen until the marketer presses Aktifkan, which opens the dashboard and
- * sends the "system ready" WhatsApp (message #2).
+ * Registering an affiliate here assigns them to this marketer immediately. No
+ * WhatsApp is sent (owner decision 22 Dec 2026): the marketer hands the login
+ * details (ID Staff = first password) over in person. The account is still
+ * frozen until the marketer presses Aktifkan, which opens the dashboard.
  */
 export function AffiliateModal({
   open, affiliate, onClose,
@@ -66,21 +66,13 @@ export function AffiliateModal({
     setSaving(false);
     if (!res.ok) return setError(data.error || "Save failed.");
 
-    // Login details (WhatsApp #1) are sent at create. The account is still
-    // frozen: point the marketer at setting up TikTok links then pressing
-    // Aktifkan, and say plainly if the message did not go out.
+    // No WhatsApp carries login details: say so plainly, with the details to hand over. The
+    // account is still frozen: point the marketer at the TikTok links, then Aktifkan.
     if (!affiliate && data.staff_id) {
-      // notified true = dihantar ke WhatsApp; wa_status 'queued' = in the outbox (sent 08:00–22:00).
-      const queued = data.wa_status === "queued";
-      const sent = data.notified
-        ? `Butiran login (ID Staff + password) telah dihantar ke WhatsApp affiliate.`
-        : queued
-          ? `WhatsApp butiran login (ID Staff + password): ${data.notify_note || "dalam giliran"}. Jika tidak sampai, beri ID Staff secara manual (password = ID Staff).`
-          : `WhatsApp TIDAK dihantar${data.notify_note ? `: ${data.notify_note}` : ""}. Sila beri ID Staff kepada affiliate secara manual (password = ID Staff).`;
       await alertDialog({
         title: "Affiliate didaftarkan",
-        text: `ID Staff: ${data.staff_id}\n\n${sent}\n\nAkaun belum aktif. Sediakan link TikTok mereka, kemudian tekan "Aktifkan" untuk buka dashboard dan hantar notifikasi kedua "sistem sedia".`,
-        variant: data.notified || queued ? "success" : "warning",
+        text: `ID Staff: ${data.staff_id}\nPassword pertama: sama dengan ID Staff\n\nTiada WhatsApp dihantar — sila berikan butiran log masuk kepada mereka sendiri.\n\nAkaun belum aktif. Sediakan link TikTok mereka, kemudian tekan "Aktifkan" untuk buka dashboard.`,
+        variant: "success",
       });
     }
     onClose();
@@ -120,10 +112,10 @@ export function AffiliateModal({
 
         {!affiliate && (
           <p className="rounded-xl bg-primary/5 px-3 py-2 text-xs text-muted-fg">
-            ID Staff (AFL-###) dijana automatik dan butiran login dihantar terus
-            melalui WhatsApp. Affiliate belum aktif — sediakan link TikTok mereka,
-            kemudian tekan "Aktifkan" untuk buka dashboard dan hantar notifikasi
-            "sistem sedia".
+            ID Staff (AFL-###) dijana automatik; password pertama sama dengan ID Staff.
+            Tiada WhatsApp dihantar — berikan butiran log masuk kepada affiliate sendiri.
+            Affiliate belum aktif — sediakan link TikTok mereka, kemudian tekan
+            "Aktifkan" untuk buka dashboard.
           </p>
         )}
 
@@ -208,11 +200,10 @@ export function AffiliateActions({
 /**
  * The one-time Activate button.
  *
- * An affiliate is created frozen; pressing this opens their dashboard and
- * sends their login details by WhatsApp. Set up their TikTok links first, then
- * activate — that is the moment they are told they can log in. Once active it
- * becomes a plain "Aktif" badge with no way back, since re-notifying would
- * only confuse.
+ * An affiliate is created frozen; pressing this opens their dashboard (no
+ * WhatsApp — owner decision 22 Dec 2026; the marketer tells them). Set up their
+ * TikTok links first, then activate. Once active it becomes a plain "Aktif"
+ * badge with no way back.
  */
 export function ActivateAffiliate({
   id, activated, name,
@@ -231,7 +222,7 @@ export function ActivateAffiliate({
   async function activate() {
     const ok = await confirmDialog({
       title: `Aktifkan ${name}?`,
-      text: "Dashboard mereka akan terbuka dan notifikasi \"sistem sedia\" dihantar melalui WhatsApp. Pastikan link TikTok sudah disediakan.",
+      text: "Dashboard mereka akan terbuka. Tiada WhatsApp dihantar — maklumkan affiliate sendiri. Pastikan link TikTok sudah disediakan.",
       confirmText: "Aktifkan",
     });
     if (!ok) return;
@@ -245,13 +236,6 @@ export function ActivateAffiliate({
     setBusy(false);
     if (!res.ok) {
       return alertDialog({ title: "Tidak boleh aktifkan", text: d.error, variant: "error" });
-    }
-    if (d.notified === false) {
-      await alertDialog({
-        title: "Diaktifkan",
-        text: `Akaun sudah aktif, tetapi notifikasi "sistem sedia" tidak dihantar${d.notify_note ? `: ${d.notify_note}` : ""}. Affiliate masih boleh log masuk — butiran login sudah dihantar semasa pendaftaran.`,
-        variant: "warning",
-      });
     }
     router.refresh();
   }

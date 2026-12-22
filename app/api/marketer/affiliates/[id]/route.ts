@@ -3,8 +3,7 @@ import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { affiliateHeld } from "@/lib/approval";
-import { normalisePhone, welcomeMessage } from "@/lib/whatsapp";
-import { waQueue, waReply } from "@/lib/waOutbox";
+import { normalisePhone } from "@/lib/whatsapp";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -30,10 +29,9 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   const body = await req.json().catch(() => ({}));
 
   /**
-   * Activate — the one-time button. The affiliate already has their login
-   * (WhatsApp #1, sent at create); this opens their frozen dashboard and sends
-   * the "system ready, you can log in now" WhatsApp #2. Idempotent: activating
-   * an already-active account is a no-op, not a second notification.
+   * Activate — the one-time button: opens their frozen dashboard. No WhatsApp (owner decision
+   * 22 Dec 2026: the "sistem sedia" message was removed). Idempotent: activating an already-active
+   * account is a no-op.
    */
   if (body.activate === true) {
     const held = affiliateHeld(hit.row.approval_status);
@@ -42,13 +40,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ ok: true, already: true });
     }
     await db.prepare("UPDATE users SET activated = true WHERE id = ?").run(id);
-    // The affiliate did not just act: a held notice (outbox, 08:00–22:00 MYT).
-    const wa = await waQueue("welcome", hit.row.phone, welcomeMessage(hit.row.name), { refUserId: id });
-    return NextResponse.json({
-      ok: true,
-      activated: true,
-      ...waReply(wa),
-    });
+    return NextResponse.json({ ok: true, activated: true });
   }
 
   const sets: string[] = [];

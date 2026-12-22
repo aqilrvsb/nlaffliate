@@ -3,8 +3,7 @@ import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { nextStaffId } from "@/lib/staff";
-import { accountCreatedMessage, normalisePhone } from "@/lib/whatsapp";
-import { waQueue, waReply } from "@/lib/waOutbox";
+import { normalisePhone } from "@/lib/whatsapp";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
@@ -17,7 +16,8 @@ export const dynamic = "force-dynamic";
  * Admin provisions a Leader Marketer (LMNL-###). Leaders aren't self-service,
  * so this is admin-only — unlike /api/auth/register which is public and only
  * mints marketers/affiliates. Staff ID + first password (the Staff ID itself)
- * are generated and sent by WhatsApp; the leader is usable at once.
+ * are generated and shown to the admin (no WhatsApp: login details are never sent — owner
+ * decision 22 Dec 2026); the leader is usable at once.
  */
 export async function POST(req: Request) {
   const user = await getSession();
@@ -48,14 +48,12 @@ export async function POST(req: Request) {
     )
     .run(name, phone, address || null, hash, staffId);
 
-  const newId = Number(info.lastInsertRowid);
-  // The leader did not just act: a held notice, queued in the outbox and sent 08:00–22:00 MYT.
-  const wa = await waQueue("account_created", phone, accountCreatedMessage({ name, staffId, password: staffId }), { refUserId: newId });
-
+  // No WhatsApp (owner decision 22 Dec 2026: login details are never sent): the admin hands the
+  // ID Staff (= first password) over in person; the screen says so.
   return NextResponse.json({
     ok: true,
-    id: newId,
+    id: Number(info.lastInsertRowid),
     staff_id: staffId,
-    ...waReply(wa),
+    whatsapp: false,
   });
 }

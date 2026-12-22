@@ -160,7 +160,7 @@ export const MARKETER_SOP: Record<string, Sop> = {
       "Semua affiliate di bawah anda, link TikTok mereka, brand pada setiap link " +
       "dan kadar komisyen setiap brand.",
     steps: [
-      "Klik Add Affiliate untuk daftar affiliate baharu. Mereka terus boleh login dan akan terima butiran login melalui WhatsApp.",
+      "Klik Add Affiliate untuk daftar affiliate baharu. Mereka terus boleh login dengan ID Staff (password pertama sama dengan ID Staff). Tiada WhatsApp dihantar — berikan butiran log masuk kepada mereka sendiri.",
       "Untuk tambah link TikTok, tampal URL profile mereka pada kotak di bawah kad, kemudian klik Add.",
       "Klik dropdown Brand, tandakan brand yang link itu jalankan, kemudian klik Save.",
       "Klik label brand pada link untuk tetapkan komisyen brand tersebut — Percent atau Hour.",

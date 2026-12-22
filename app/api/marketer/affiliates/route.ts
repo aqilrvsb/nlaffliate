@@ -3,8 +3,8 @@ import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { nextStaffId } from "@/lib/staff";
-import { normalisePhone, accountCreatedMessage, newRegistrationMessage } from "@/lib/whatsapp";
-import { notifyAdmins, waQueue, waReply } from "@/lib/waOutbox";
+import { normalisePhone, newRegistrationMessage } from "@/lib/whatsapp";
+import { notifyAdmins } from "@/lib/waOutbox";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
@@ -46,10 +46,9 @@ export async function POST(req: Request) {
   const staffId = await nextStaffId("affiliate");
   const hash = bcrypt.hashSync(staffId, 10);
 
-  // Created inactive but notified at once: the affiliate gets their login
-  // details (WhatsApp #1) immediately, so they can sign in — they just land on
-  // a frozen page until this marketer presses Activate, which opens the
-  // dashboard and sends the "system ready" WhatsApp #2.
+  // Created inactive: the affiliate can sign in with the ID Staff (= first password) the marketer
+  // hands over in person — no WhatsApp carries login details (owner decision 22 Dec 2026). They
+  // land on a frozen page until this marketer presses Activate, which opens the dashboard.
   const info = await db.prepare(
       `INSERT INTO users (name, phone, address, password_hash, role, marketer_id, staff_id, activated)
        VALUES (?, ?, ?, ?, 'affiliate', ?, ?, false) RETURNING id`
@@ -60,12 +59,6 @@ export async function POST(req: Request) {
   await db.prepare("INSERT INTO affiliate_marketers (marketer_id, affiliate_id) VALUES (?, ?) ON CONFLICT DO NOTHING")
     .run(user.id, newId);
 
-  // Best-effort: a failed message must not undo a created account. The first
-  // password is the Staff ID itself, so nobody is locked out either way.
-  // The affiliate did not just act (their marketer did): a held notice, queued
-  // in the outbox and sent 08:00–22:00 MYT.
-  const wa = await waQueue("account_created", phone, accountCreatedMessage({ name, staffId, password: staffId }), { refUserId: newId });
-
   // Alert HQ that this marketer just registered a new affiliate (immediate).
   await notifyAdmins(newRegistrationMessage({
     role: "affiliate", name, staffId, phone, via: `didaftar oleh ${user.name}`,
@@ -75,6 +68,6 @@ export async function POST(req: Request) {
     ok: true,
     id: newId,
     staff_id: staffId,
-    ...waReply(wa),
+    whatsapp: false,
   });
 }

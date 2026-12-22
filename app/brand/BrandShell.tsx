@@ -1063,7 +1063,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
         {cell(t("Pesanan"), fmtNum(c.orders), c.orders)}
         {cell(t("Item"), c.items == null ? "—" : fmtNum(c.items), c.items)}
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
-        {withAds && cell("ROAS", r ? fmtRoas(r.roi) : "—", r?.roi)}
+        {/* Same ROAS as the WhatsApp report: this card's sales ÷ its spend (the GMV Max ROI is in the Kawal iklan block). */}
+        {withAds && cell("ROAS", r ? fmtRoas(salesRoas(c.gmv, r.cost)) : "—", r ? salesRoas(c.gmv, r.cost) : null)}
       </dl>
       {withAds && r && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
@@ -1116,6 +1117,12 @@ function slotLabel(h: number, t: TFn): string {
   return t("{h} MALAM", { h: h - 12 });
 }
 const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
+/** ROAS as the WhatsApp reports print it (owner 22-12-2026): sales (Seller Center) ÷ spend, both at the cents shown;
+ *  no spend or no sales → 0. Same rule as lib/liveWaReport.ts roasFmt. */
+const salesRoas = (sales: number, spend: number) => {
+  const g = Math.round(sales * 100) / 100, s = Math.round(spend * 100) / 100;
+  return s > 0 && g > 0 ? g / s : 0;
+};
 
 /**
  * One LIVE in the report — the marketer's "Reporting Affiliate" columns. Seller Center is the main
@@ -1193,7 +1200,7 @@ function repCols(t: TFn, brand: string): Col<RepRow>[] {
 /**
  * Group finished LIVEs by the hour they ended (rounded to the nearest hour) into the owner's
  * WhatsApp format, one block per account. GMV = Total Sales (Seller Center) when the shop is
- * connected; ROAS = ROI (GMV Max Gross ÷ Spend).
+ * connected; ROAS = that GMV ÷ Spend (salesRoas; "—" only when the LIVE has no ad data, like its Spend line).
  */
 function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
   const groups = new Map<string, { key: string; title: string; rows: RepRow[] }>();
@@ -1222,7 +1229,6 @@ function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
       text: [
         g.title,
         ...g.rows.map((r) => {
-          const roi = repRoi(r);
           return [
             "",
             `${t("Produk")}: ${r.product}`,
@@ -1230,7 +1236,7 @@ function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
             `View : ${Math.round(r.views)}`,
             `Spend: ${r.spend == null ? "—" : `RM${r.spend.toFixed(2)}`}`,
             `GMV: ${waMoney(r.sales ?? r.gross ?? 0)}`,
-            `ROAS: ${roi == null ? "—" : fmtRoas(roi)}`,
+            `ROAS: ${r.spend == null ? "—" : fmtRoas(salesRoas(r.sales ?? r.gross ?? 0, r.spend))}`,
           ].join("\n");
         }),
       ].join("\n"),

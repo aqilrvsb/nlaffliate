@@ -19,7 +19,8 @@ import { freshenLiveRooms, type RoomTarget } from "@/lib/tiktokSync";
  *     majority, don't wait for a host who runs over). See decide().
  *   - One block per account (a restarted LIVE is summed). Numbers are per LIVE, from its start.
  *   - Same figures as Report LIVE / LIVE Sekarang: View = GMV Max LIVE views when the LIVE has an
- *     ad match, else Seller Center views; Spend / ROAS = matched GMV Max (ROAS = Gross ÷ Spend);
+ *     ad match, else Seller Center views; Spend = matched GMV Max; ROAS = the printed GMV ÷ the
+ *     printed Spend (owner 22-12-2026: "Rekod Jualan / Spend", Spend 0 → 0);
  *     GMV = Seller Center Total Sales, on air too (= TikTok LIVE Dashboard "Attributed GMV"; GMV Max
  *     Gross is pre-discount and only used for a LIVE Seller Center has no row for yet).
  * mode: off | preview (built + logged, nothing sent) | send.
@@ -93,15 +94,14 @@ const viewsFmt = (n: number) => {
   return `${(v / 1000).toFixed(2).replace(/\.?0+$/, "")}K`;
 };
 /**
- * No spend = no ROAS: "—" when the LIVE still sold (a "0" read as "the ads lost money"), as the dashboard's WhatsApp
- * copy shows it; "0" when nothing moved at all (the owner's template).
+ * ROAS = the block's own GMV line ÷ its Spend line (owner 22-12-2026: "Rekod Jualan / Spend; if Spend 0,
+ * ROAS is 0"), both at the cents they print, so the reader can check it by hand. Spend RM0 → "0" (the
+ * line above already carries SPEND X JALAN); no sales → "0". Exported for the dashboard's copy text.
  */
-/** ROAS = GMV Max gross ÷ spend. On air with spend and shop sales but no ad gross yet: TikTok has not
- *  attributed the sale to the ad yet — say so instead of a bare 0 next to the GMV. */
-const roasFmt = (gross: number, spend: number, gmv: number, onAir = false) =>
-  spend > 0
-    ? gross > 0 ? (gross / spend).toFixed(2) : onAir && gmv > 0 ? "0 (jualan iklan belum masuk)" : "0"
-    : gmv > 0 ? "—" : "0";
+export const roasFmt = (gmv: number, spend: number) => {
+  const g = Math.round(gmv * 100) / 100, s = Math.round(spend * 100) / 100;
+  return s > 0 && g > 0 ? (g / s).toFixed(2) : "0";
+};
 /** The gateway turns "[BUTTON:" / "[LINK:" into WhatsApp buttons — never let data produce them. */
 /** "2j 15m" / "45m" (EN "2h 15m"): the LIVE's duration, whole minutes. */
 export const durFmt = (secs: number) => {
@@ -151,7 +151,7 @@ export function reportText(slotMs: number, items: Item[], final = false): string
       `Tempoh: ${durFmt(i.secs)}`,
       `Spend: ${spendFmt(i.spend)}`,
       `GMV: ${money(i.gmv)}`,
-      `ROAS: ${roasFmt(i.gross, i.spend, i.gmv, i.onAir)}`,
+      `ROAS: ${roasFmt(i.gmv, i.spend)}`,
     ].join("\n")
   );
   return safe([title, ...blocks].join("\n\n"));

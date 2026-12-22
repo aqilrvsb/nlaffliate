@@ -19,6 +19,7 @@ import {
 import { CreatorAvatar } from "./avatar";
 import { type PlayableVideo, VideoModal, VideoStats, VideoThumb, ttUrl } from "./videoPlayer";
 import type { TFn } from "@/lib/i18n";
+import { PERF } from "@/lib/perfRules";
 
 const ICONS = { spend: Wallet, gmv: TrendingUp, roas: Gauge, orders: ShoppingBag };
 const roasTotal = <T,>(gmv: (r: T) => number, cost: (r: T) => number) => (rows: T[]) => roas(sum(rows, gmv), sum(rows, cost));
@@ -576,6 +577,11 @@ type CreativeAgg = {
   /** Stored cover (lib/videoCovers.ts), if one was kept already. */
   thumb?: string | null;
 };
+/** view=products totals over ALL creatives of the range (the lists are capped at creative_cap). */
+type CreativeTotals = {
+  creatives: number; spend: number; gmv: number; orders: number;
+  weak: number; weak_spend: number; weak_gmv: number; weak_orders: number;
+};
 
 /* ── GMV Max creatives as playable videos (same player as Video Kedai) ── */
 
@@ -651,7 +657,9 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const en = useLang() === "en";
   const { from, to } = useRange();
-  const res = useJson<Base & { products: ProductAgg[]; creatives: CreativeAgg[] }>(`/api/brand/stats?view=products&from=${from}&to=${to}`);
+  const res = useJson<Base & {
+    products: ProductAgg[]; creatives: CreativeAgg[]; weak_creatives?: CreativeAgg[]; creative_totals?: CreativeTotals; creative_cap?: number;
+  }>(`/api/brand/stats?view=products&from=${from}&to=${to}`);
   const [weakOnly, setWeakOnly] = useState(false);
   const [openC, setOpenC] = useState<CreativeAgg | null>(null);
   const closeC = useCallback(() => setOpenC(null), []);
@@ -660,13 +668,23 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
       {(d) => {
         const products = d.products ?? [];
         const creatives = d.creatives ?? [];
-        const bestP = new Set([...products].sort((a, b) => b.gmv - a.gmv).filter((p) => p.gmv > 0).slice(0, 3).map((p) => p.item_group_id));
-        const pKind = (p: ProductAgg) => (bestP.has(p.item_group_id) ? "best" : p.cost >= 50 && roas(p.gmv, p.cost) < 1 ? "weak" : null);
-        const bestC = new Set([...creatives].sort((a, b) => b.gmv - a.gmv).filter((c) => c.gmv > 0).slice(0, 5).map((c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`));
-        const cKind = (c: CreativeAgg) => (bestC.has(`${c.campaign_id}:${c.item_group_id}:${c.item_id}`) ? "best" : c.cost >= 30 && roas(c.gmv, c.cost) < 1 ? "weak" : null);
+        const bestP = new Set([...products].sort((a, b) => b.gmv - a.gmv).filter((p) => p.gmv > 0).slice(0, PERF.best.product).map((p) => p.item_group_id));
+        const pKind = (p: ProductAgg) => (bestP.has(p.item_group_id) ? "best" : p.cost >= PERF.weakMinSpend.product && roas(p.gmv, p.cost) < 1 ? "weak" : null);
+        // The server's list is the best by GMV (cut at creative_cap), so its top 5 are the brand's top 5.
+        const bestC = new Set([...creatives].sort((a, b) => b.gmv - a.gmv).filter((c) => c.gmv > 0).slice(0, PERF.best.creative).map((c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`));
+        const cKind = (c: CreativeAgg) => (bestC.has(`${c.campaign_id}:${c.item_group_id}:${c.item_id}`) ? "best" : c.cost >= PERF.weakMinSpend.creative && roas(c.gmv, c.cost) < 1 ? "weak" : null);
         const demo = !!d.connection?.demo;
         const pRows = weakOnly ? products.filter((p) => pKind(p) === "weak") : products;
-        const cRows = weakOnly ? creatives.filter((c) => cKind(c) === "weak") : creatives;
+        // Weak-only: the server's own list of "Lemah" creatives (most spend first), not a filter of the GMV list.
+        const ct = d.creative_totals ?? null;
+        const cRows = weakOnly ? (d.weak_creatives ?? creatives.filter((c) => cKind(c) === "weak")) : creatives;
+        const cAll = ct ? (weakOnly ? ct.weak : ct.creatives) : cRows.length;
+        const cTot = ct
+          ? weakOnly
+            ? { cost: ct.weak_spend, gmv: ct.weak_gmv, roas: roas(ct.weak_gmv, ct.weak_spend), orders: ct.weak_orders }
+            : { cost: ct.spend, gmv: ct.gmv, roas: roas(ct.gmv, ct.spend), orders: ct.orders }
+          : undefined;
+        const weakN = products.filter((p) => pKind(p) === "weak").length + (ct ? ct.weak : creatives.filter((c) => cKind(c) === "weak").length);
 
         const pCols: Col<ProductAgg>[] = [
           { key: "label", label: t("Prestasi"), get: (p) => pKind(p), render: (p) => <PerfChip kind={pKind(p)} /> },
@@ -699,9 +717,9 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
           <>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Kpi Icon={Package} label={en ? "Products" : "Produk"} value={fmtNum(products.length)} />
-              <Kpi Icon={Film} label={t("Video berbelanja")} value={fmtNum(creatives.length)} />
+              <Kpi Icon={Film} label={t("Video berbelanja")} value={fmtNum(ct ? ct.creatives : creatives.length)} />
               <Kpi Icon={TrendingUp} label={t("GMV produk")} value={fmtRM(sum(products, (p) => p.gmv))} />
-              <Kpi Icon={AlertTriangle} label={t("Lemah (perlu semak)")} value={fmtNum(products.filter((p) => pKind(p) === "weak").length + creatives.filter((c) => cKind(c) === "weak").length)} />
+              <Kpi Icon={AlertTriangle} label={t("Lemah (perlu semak)")} value={fmtNum(weakN)} />
             </div>
             <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-ink">
               <input type="checkbox" checked={weakOnly} onChange={(e) => setWeakOnly(e.target.checked)} />{t("Tunjuk yang lemah sahaja")}
@@ -709,6 +727,12 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
             <DataTable title={t("Produk terbaik (ikut GMV)")} rows={pRows} cols={pCols} csvName={`produk-terbaik-${from}_${to}.csv`}
               minWidth={820} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(p) => p.item_group_id} />
             <DataTable title={t("Video terbaik (ikut GMV)")} rows={cRows} cols={cCols} csvName={`video-terbaik-${from}_${to}.csv`}
+              totals={cTot}
+              subtitle={cRows.length < cAll
+                ? weakOnly
+                  ? t("{a} teratas (ikut spend) daripada {b} yang lemah; jumlah dikira dari semua.", { a: fmtNum(cRows.length), b: fmtNum(cAll) })
+                  : t("{a} teratas (ikut GMV) daripada {b}; jumlah dikira dari semua.", { a: fmtNum(cRows.length), b: fmtNum(cAll) })
+                : undefined}
               minWidth={1400} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`} />
             <VideoModal v={ov} onClose={closeC}>
               {openC && (

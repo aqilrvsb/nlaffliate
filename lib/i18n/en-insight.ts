@@ -72,6 +72,8 @@ export const EN_INSIGHT: Record<string, string> = {
   "Tunjuk yang lemah sahaja": "Show weak only",
   "Produk terbaik (ikut GMV)": "Top products (by GMV)",
   "Video terbaik (ikut GMV)": "Top videos (by GMV)",
+  "{a} teratas (ikut GMV) daripada {b}; jumlah dikira dari semua.": "Top {a} (by GMV) of {b}; totals are counted from all.",
+  "{a} teratas (ikut spend) daripada {b} yang lemah; jumlah dikira dari semua.": "Top {a} (by spend) of {b} weak ones; totals are counted from all.",
   "Sumber: TikTok GMV Max peringkat produk (item_group_id, product_name) dan kreatif (item_id, title, tt_account_name, creative_delivery_status).":
     "Source: TikTok GMV Max at product level (item_group_id, product_name) and creative level (item_id, title, tt_account_name, creative_delivery_status).",
   "= 3 produk / 5 video teratas ikut GMV.": "= top 3 products / top 5 videos by GMV.",

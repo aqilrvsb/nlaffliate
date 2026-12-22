@@ -9,6 +9,7 @@ import { brandCached, memoBrand } from "@/lib/brandCache";
 import type { TFn } from "@/lib/i18n";
 import { netCostSql } from "@/lib/adsReport";
 import { creativeCte, creativePlan, planNote } from "@/lib/creativeSource";
+import { PERF } from "@/lib/perfRules";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,6 +55,16 @@ type Totals = { spend: number; gmv: number; orders: number };
 const CAMP_ROW_CAP = 5000;
 type CampListTotals = Totals & {
   views: number; views_all: number; campaigns: number; campaigns_all: number; rows_full: number; rows_all: number;
+};
+/** view=products creative list cap (best by GMV; the weak-only list has its own cap of the same size). */
+const CREATIVE_LIST_CAP = 500;
+type CreativeOut = {
+  campaign_id: string; campaign_name: string | null; item_group_id: string; product_name: string | null; item_id: string;
+  title: string | null; tt_account_name: string | null; authorization_type: string | null; delivery_status: string | null;
+  thumb: string | null; cost: number; gmv: number; orders: number; impressions: number; clicks: number;
+  list: "top" | "weak"; pos: number;
+  t_n: number; t_cost: number; t_gmv: number; t_orders: number;
+  t_weak: number; t_weak_cost: number; t_weak_gmv: number; t_weak_orders: number;
 };
 
 async function campTotals(bid: number, type: string, from: string, to: string): Promise<Totals> {
@@ -337,25 +348,65 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       // Creative rows: daily, or whole months + daily (data diet step 4, lib/creativeSource.ts).
       const cplan = await creativePlan(bid, !!base.connection.demo, from, to);
       const cx = creativeCte("cx", cplan, bid);
-      const creatives = await db
+      // A brand can have tens of thousands of creatives in a range (120: 94,467 in 1-21 Dec), so the list
+      // is capped: the best CREATIVE_LIST_CAP by GMV, plus the CREATIVE_LIST_CAP "Lemah" ones with the most
+      // spend (the weak-only view). Totals, the creative count and the "Lemah" count are over ALL creatives,
+      // never sums of the list. Aggregate once (g), take top-N without a full sort, and look up names /
+      // status / covers only for the rows returned.
+      const ORD = "COALESCE(gmv, 0) DESC, COALESCE(cost, 0) DESC, campaign_id, item_group_id, item_id";
+      const WORD = "COALESCE(cost, 0) DESC, COALESCE(gmv, 0) DESC, campaign_id, item_group_id, item_id";
+      const rowsOut = await db
         .prepare(
-          `WITH ${CN}, ${PN}, ${cx.sql}
-           SELECT c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
+          `WITH ${CN}, ${PN}, ${cx.sql},
+           g AS MATERIALIZED (
+             SELECT c.campaign_id, c.item_group_id, c.item_id, MAX(c.advertiser_id) AS advertiser_id,
+                    SUM(c.cost) AS cost, SUM(c.gross_revenue) AS gmv, SUM(c.orders) AS orders,
+                    SUM(c.product_impressions) AS impressions, SUM(c.product_clicks) AS clicks
+               FROM cx c WHERE c.item_id <> '-1'
+              GROUP BY c.campaign_id, c.item_group_id, c.item_id),
+           top AS (SELECT * FROM g ORDER BY ${ORD} LIMIT ?),
+           best AS (SELECT * FROM top WHERE COALESCE(gmv, 0) > 0 ORDER BY ${ORD} LIMIT ?),
+           wk AS (
+             SELECT g.* FROM g
+              WHERE COALESCE(g.cost, 0) >= ? AND COALESCE(g.gmv, 0) < g.cost
+                AND NOT EXISTS (SELECT 1 FROM best b WHERE b.campaign_id = g.campaign_id
+                                   AND b.item_group_id = g.item_group_id AND b.item_id = g.item_id)),
+           wtop AS (SELECT * FROM wk ORDER BY ${WORD} LIMIT ?),
+           tot AS (SELECT COUNT(*) AS n, SUM(cost) AS cost, SUM(gmv) AS gmv, SUM(orders) AS orders FROM g),
+           wtot AS (SELECT COUNT(*) AS n, SUM(cost) AS cost, SUM(gmv) AS gmv, SUM(orders) AS orders FROM wk),
+           pick AS (
+             SELECT 'top'::text AS list, ROW_NUMBER() OVER (ORDER BY ${ORD}) AS pos, top.* FROM top
+             UNION ALL
+             SELECT 'weak'::text, ROW_NUMBER() OVER (ORDER BY ${WORD}), wtop.* FROM wtop)
+           SELECT p.list, p.pos::int AS pos, p.campaign_id, cn.campaign_name, p.item_group_id, pn.product_name, p.item_id,
                   a.title, a.tt_account_name, a.authorization_type, a.delivery_status, vc.url AS thumb,
-                  SUM(c.cost)::float8 AS cost, SUM(c.gross_revenue)::float8 AS gmv, SUM(c.orders)::int AS orders,
-                  SUM(c.product_impressions)::float8 AS impressions, SUM(c.product_clicks)::float8 AS clicks
-             FROM cx c
-             LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
-                  AND a.campaign_id = c.campaign_id AND a.item_group_id = c.item_group_id AND a.item_id = c.item_id
-             LEFT JOIN cn ON cn.campaign_id = c.campaign_id LEFT JOIN pn ON pn.item_group_id = c.item_group_id
-             LEFT JOIN tiktok_video_covers vc ON vc.video_id = c.item_id
-            WHERE c.item_id <> '-1'
-            GROUP BY c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
-                     a.title, a.tt_account_name, a.authorization_type, a.delivery_status, vc.url
-            ORDER BY SUM(c.gross_revenue) DESC LIMIT 500`
+                  p.cost::float8 AS cost, p.gmv::float8 AS gmv, p.orders::int AS orders,
+                  p.impressions::float8 AS impressions, p.clicks::float8 AS clicks,
+                  tot.n::int AS t_n, COALESCE(tot.cost, 0)::float8 AS t_cost, COALESCE(tot.gmv, 0)::float8 AS t_gmv,
+                  COALESCE(tot.orders, 0)::int AS t_orders, wtot.n::int AS t_weak, COALESCE(wtot.cost, 0)::float8 AS t_weak_cost,
+                  COALESCE(wtot.gmv, 0)::float8 AS t_weak_gmv, COALESCE(wtot.orders, 0)::int AS t_weak_orders
+             FROM pick p CROSS JOIN tot CROSS JOIN wtot
+             LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = ? AND a.advertiser_id = p.advertiser_id
+                  AND a.campaign_id = p.campaign_id AND a.item_group_id = p.item_group_id AND a.item_id = p.item_id
+             LEFT JOIN cn ON cn.campaign_id = p.campaign_id LEFT JOIN pn ON pn.item_group_id = p.item_group_id
+             LEFT JOIN tiktok_video_covers vc ON vc.video_id = p.item_id
+            ORDER BY p.list, p.pos`
         )
-        .all(bid, bid, ...cx.params);
-      return out({ products, creatives, creative_range: planNote(cplan) });
+        .all<CreativeOut>(bid, bid, ...cx.params, CREATIVE_LIST_CAP, PERF.best.creative, PERF.weakMinSpend.creative, CREATIVE_LIST_CAP, bid);
+      const t0 = rowsOut[0];
+      const creative_totals = {
+        creatives: t0?.t_n ?? 0, spend: t0?.t_cost ?? 0, gmv: t0?.t_gmv ?? 0, orders: t0?.t_orders ?? 0,
+        weak: t0?.t_weak ?? 0, weak_spend: t0?.t_weak_cost ?? 0, weak_gmv: t0?.t_weak_gmv ?? 0, weak_orders: t0?.t_weak_orders ?? 0,
+      };
+      const strip = (r: CreativeOut) => ({
+        campaign_id: r.campaign_id, campaign_name: r.campaign_name, item_group_id: r.item_group_id, product_name: r.product_name,
+        item_id: r.item_id, title: r.title, tt_account_name: r.tt_account_name, authorization_type: r.authorization_type,
+        delivery_status: r.delivery_status, thumb: r.thumb, cost: r.cost, gmv: r.gmv, orders: r.orders,
+        impressions: r.impressions, clicks: r.clicks,
+      });
+      const creatives = rowsOut.filter((r) => r.list === "top").map(strip);
+      const weak_creatives = rowsOut.filter((r) => r.list === "weak").map(strip);
+      return out({ products, creatives, weak_creatives, creative_totals, creative_cap: CREATIVE_LIST_CAP, creative_range: planNote(cplan) });
     }
 
     case "quality": {

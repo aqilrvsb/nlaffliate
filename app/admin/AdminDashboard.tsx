@@ -21,6 +21,7 @@ import { EditProfileLink } from "@/components/AddProfileLink";
 import ProductsTab from "./ProductsTab";
 import AdminBrandsTab from "./BrandsTab";
 import BrandUsersTab from "./BrandUsersTab";
+import ApprovalsTab from "./ApprovalsTab";
 import SamplesTab from "./SamplesTab";
 import DataCheckTab from "./DataCheckTab";
 import AdsControlTab from "./AdsControlTab";
@@ -60,6 +61,7 @@ type Row = {
 
 const ADMIN_TABS = [
   { key: "overview",  label: "Overview",           icon: LayoutDashboard },
+  { key: "approvals", label: "Menunggu kelulusan", icon: UserCheck },
   { key: "marketer",  label: "List Marketer",      icon: UserRound },
   { key: "leader",    label: "List Leader",        icon: Crown },
   { key: "affiliate", label: "List Affiliate",     icon: Users },
@@ -115,6 +117,19 @@ export default function AdminDashboard({
       fetch("/api/admin/data-check?count=1", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && setCheckBadge({ count: Number(d.count) || 0, alerts: Number(d.alerts) || 0, spend: Number(d.spend) || 0, incidents: Number(d.incidents) || 0 }))
+        .catch(() => null);
+    read();
+    const id = setInterval(read, 120_000);
+    return () => clearInterval(id);
+  }, []);
+  // Red badge on "Menunggu kelulusan": self-registrations waiting for an admin. Re-read every
+  // 2 minutes; the tab itself pushes the fresh count after each load and decision.
+  const [approvalCount, setApprovalCount] = useState(0);
+  useEffect(() => {
+    const read = () =>
+      fetch("/api/admin/approvals?count=1", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setApprovalCount(Number(d.count) || 0))
         .catch(() => null);
     read();
     const id = setInterval(read, 120_000);
@@ -281,6 +296,12 @@ export default function AdminDashboard({
                       {checkBadge.count > 99 ? "99+" : checkBadge.count}
                     </span>
                   )}
+                  {t.key === "approvals" && approvalCount > 0 && (
+                    <span className="rounded-full bg-danger px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
+                      title={`${approvalCount} pendaftaran menunggu kelulusan`}>
+                      {approvalCount > 99 ? "99+" : approvalCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -335,6 +356,7 @@ export default function AdminDashboard({
 
       {tab === "brand" && <AdminBrandsTab />}
       {tab === "brandacc" && <BrandUsersTab />}
+      {tab === "approvals" && <ApprovalsTab onCount={setApprovalCount} />}
       {tab === "product" && <ProductsTab />}
       {tab === "sample" && <SamplesTab />}
       {tab === "datacheck" && <DataCheckTab />}

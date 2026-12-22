@@ -14,6 +14,7 @@ const ONE_SHOP_HINT =
   "1 login = 1 akaun Seller Center (1 kedai TikTok). Boleh tanda banyak akaun iklan GMV Max di bawah kedai yang sama.";
 type BrandUser = {
   id: number; name: string; staff_id: string | null; phone: string | null; activated: boolean;
+  signup_source: string | null; approval_status: string | null;
   catalogue: Cat[];
   tt_connected: boolean; tt_demo: boolean | null; tt_last_sync: string | null;
   tt_ok: boolean | null; tt_error: string | null; tt_accounts: number; tt_rooms: number;
@@ -190,7 +191,16 @@ export default function BrandUsersTab() {
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-600 text-xs font-bold text-white">
                       {u.name.charAt(0).toUpperCase()}
                     </span>
-                    <span className="font-semibold text-ink">{u.name}</span>
+                    <div className="min-w-0">
+                      <span className="font-semibold text-ink">{u.name}</span>
+                      {(u.signup_source === "self" || u.approval_status === "pending" || u.approval_status === "rejected") && (
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {u.signup_source === "self" && <span className="chip bg-muted text-ink">Daftar sendiri</span>}
+                          {u.approval_status === "pending" && <span className="chip bg-amber-100 text-amber-900">Menunggu kelulusan</span>}
+                          {u.approval_status === "rejected" && <span className="chip bg-danger/10 text-danger">Ditolak</span>}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </td>
                 <td className="px-4 py-3 font-mono text-muted-fg">{u.staff_id}</td>

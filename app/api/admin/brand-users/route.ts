@@ -20,7 +20,7 @@ export async function GET() {
 
   const brands = await db
     .prepare(
-      `SELECT u.id, u.name, u.staff_id, u.phone, u.activated,
+      `SELECT u.id, u.name, u.staff_id, u.phone, u.activated, u.signup_source, u.approval_status,
               COALESCE((SELECT json_agg(json_build_object('id', b.id, 'name', b.name) ORDER BY b.name)
                           FROM brand_user_brands ub JOIN brands b ON b.id = ub.brand_id
                          WHERE ub.brand_user_id = u.id), '[]'::json) AS catalogue,

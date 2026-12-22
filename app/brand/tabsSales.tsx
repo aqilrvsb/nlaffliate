@@ -7,7 +7,7 @@ import { Help, type HelpKey } from "./help";
 import type { GrowthRadar } from "@/lib/growthRadar";
 import { useT } from "@/lib/lang";
 import {
-  type Base, type Col, type Prev, type TimeWin, Approx, DataTable, Frame, Kpi, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
+  type Base, type Col, type CutData, type Prev, type TimeWin, Approx, CutWarn, DataTable, Frame, Kpi, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
   TtamOn, fmtRoas, hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
 } from "./kit";
 import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
@@ -112,6 +112,7 @@ export function SalesDailyTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab
         const spend = sum(rows, (r) => r.cost), gmv = sum(rows, (r) => r.gmv), orders = sum(rows, (r) => r.orders);
         return (
           <>
+            {byHour && <CutWarn data={hres.data as CutData} />}
             <KpiRow spend={spend} gmv={gmv} orders={orders} prev={byHour ? null : d.prev} icons={ICONS}
               extra={live ? [{ Icon: Eye, label: "LIVE views", value: fmtNum(sum(rows, (r) => r.live_views)) }] : [{ Icon: Layers, label: t("Hari berdata"), value: fmtNum(rows.length) }]} />
             <SpendGmvChart title={t("Spend & GMV harian — {type} GMV Max (RM)", { type: live ? "LIVE" : "Product" })}
@@ -201,6 +202,7 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
         const shown = showEmpty ? raw.length : listFull, inRange = tot ? (showEmpty ? tot.rows_all : tot.rows_full) : shown;
         return (
           <>
+            {byHour && <CutWarn data={hres.data as CutData} />}
             <KpiRow spend={spend} gmv={gmv} orders={orders}
               prev={needle || byHour ? null : d.prev} icons={ICONS}
               extra={[{ Icon: Layers, label: t("Kempen"), value: fmtNum(camps) }]} />
@@ -214,6 +216,7 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
               subtitle={shown < inRange
                 ? t("{a} baris teratas daripada {b} dipaparkan; jumlah dikira dari semua baris.", { a: fmtNum(shown), b: fmtNum(inRange) })
                 : undefined}
+              csvNote
               totals={useTot ? { cost: spend, orders, cpo: cpo(spend, orders), gmv, roi: roas(gmv, spend), views } : undefined}
               csvName={`sales-${live ? "live" : "product"}-campaign-${from}_${to}.csv`} minWidth={live ? 1120 : 1020}
               rowKey={(r) => `${r.advertiser_id}:${r.campaign_id}:${r.date}`} />
@@ -514,6 +517,7 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
           subtitle={nAll > products.length
             ? t("{a} teratas (ikut GMV Max) daripada {b} produk; jumlah dikira dari semua produk.", { a: products.length, b: nAll })
             : undefined}
+          csvNote
           totals={tot ? {
             max: tot.gmv_max, shop: tot.shop_gmv, mo: tot.max_orders, so: tot.shop_orders, spend: tot.spend,
             roas: roas(tot.gmv_max, tot.spend),

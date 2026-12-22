@@ -665,6 +665,7 @@ export function Frame<T extends Base>({
       </div>
       <RangeNotes base={data} from={from} to={to} />
       <FxNote fx={data.fx} />
+      <CutWarn data={data as CutData} />
       <Approx.Provider value={fxTip(data.fx, t)}>{s.blocked ? null : children(data)}</Approx.Provider>
     </div>
   );
@@ -675,6 +676,22 @@ const fxRates = (fx: NonNullable<Base["fx"]>) =>
 function fxTip(fx: Base["fx"], t: ReturnType<typeof useT>): string | null {
   if (!fx?.in_range || !fx.converted.length) return null;
   return t("Termasuk akaun iklan yang ditukar ke RM pada kadar tetap ({rates})", { rates: fxRates(fx) });
+}
+
+export type CutData = { rows?: unknown[] | null; rows_all?: number | null } | null | undefined;
+/**
+ * Guard for a capped list no brand reaches today (card, hourly, creators, account videos): when the server says
+ * the list was cut (rows_all > rows), say so, because this page's figures are then sums of the listed rows only.
+ */
+export function CutWarn({ data }: { data: CutData }) {
+  const t = useT();
+  const shown = data?.rows?.length ?? 0, all = Number(data?.rows_all ?? 0);
+  if (!data || all <= shown) return null;
+  return (
+    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900" role="note">
+      {t("Senarai dipotong: {a} baris teratas daripada {b}. Angka di halaman ini hanya untuk baris yang dipaparkan — pilih julat tarikh yang lebih pendek.", { a: fmtNum(shown), b: fmtNum(all) })}
+    </p>
+  );
 }
 
 /** Converted / not-counted ad accounts in another currency (Profile → Tukaran Mata Wang). */
@@ -812,7 +829,7 @@ export function downloadCsv(name: string, head: string[], lines: (string | numbe
 
 export function DataTable<T>({
   title, subtitle, rows, cols: colsIn, csvName, minWidth = 760, empty: emptyProp,
-  defaultSort, rowKey, rowClass, dropEmpty, totals,
+  defaultSort, rowKey, rowClass, dropEmpty, totals, csvNote,
 }: {
   title?: string; subtitle?: ReactNode; rows: T[]; cols: Col<T>[]; csvName?: string; minWidth?: number;
   empty?: string; defaultSort?: { key: string; dir: 1 | -1 }; rowKey?: (r: T, i: number) => string;
@@ -824,6 +841,8 @@ export function DataTable<T>({
    * list is capped (or may be): a column listed here shows this value instead of the sum of the rows.
    */
   totals?: Partial<Record<string, number | null>>;
+  /** A last line for the CSV when the list is cut ("500 teratas daripada N"); `true` = the subtitle, when it is text. */
+  csvNote?: string | true;
 }) {
   const cols = useMemo(
     () => (dropEmpty?.length && rows.length ? colsIn.filter((c) => !dropEmpty.includes(c.key) || rows.some((r) => c.get(r) != null)) : colsIn),
@@ -850,13 +869,15 @@ export function DataTable<T>({
 
   function exportCsv() {
     const out = cols.filter((c) => c.csv !== false);
-    downloadCsv(csvName || "brand.csv", out.map((c) => c.label), sorted.map((r, i) => out.map((c) => {
+    const note = csvNote === true ? (typeof subtitle === "string" ? subtitle : "") : csvNote ?? "";
+    const lines: (string | number | null | undefined)[][] = sorted.map((r, i) => out.map((c) => {
       if (c.fmt === "no") return i + 1;
       const v = c.get(r);
       if (typeof v === "number" && c.fmt === "dur") return Math.round(v / 36) / 100; // seconds → hours, 2dp
       if (typeof v === "string" && c.fmt === "date") return fmtDate(v); // DD-MM-YYYY, as on screen
       return typeof v === "number" ? (c.fmt === "num" ? Math.round(v) : Math.round(v * 100) / 100) : v ?? "";
-    })));
+    }));
+    downloadCsv(csvName || "brand.csv", out.map((c) => c.label), note ? [...lines, [], [note]] : lines);
   }
 
   return (

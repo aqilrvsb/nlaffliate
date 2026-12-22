@@ -15,7 +15,7 @@ import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import { PrivacyToggle } from "@/lib/privacy";
 import { creativeBoundary } from "@/lib/creativeWindow";
-import { DateBar, ErrorBox, Kpi, Loading, Note, fmtRoas, roas, sum, todayMY, useJson } from "../kit";
+import { type CutData, CutWarn, DateBar, ErrorBox, Kpi, Loading, Note, fmtRoas, roas, sum, todayMY, useJson } from "../kit";
 import { AccLabel, CreatorAvatar } from "../avatar";
 import { type ShopBase, accLabel } from "../tabsShop";
 import { type PlayableVideo, VideoCard, VideoModal, VideoStats, mmss, useMore } from "../videoPlayer";
@@ -123,6 +123,7 @@ export default function AccVideos({ acc: acc0, from: from0, to: to0, creativeMon
           </a>
         </div>
       </header>
+      <CutWarn data={d as CutData} />
 
       <DateBar from={from} to={to} onChange={changeRange} snapBefore={creativeMonthly ? creativeBoundary(today) : undefined} />
 

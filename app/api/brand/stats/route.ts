@@ -56,6 +56,15 @@ const CAMP_ROW_CAP = 5000;
 type CampListTotals = Totals & {
   views: number; views_all: number; campaigns: number; campaigns_all: number; rows_full: number; rows_all: number;
 };
+/** Caps no brand reaches today (card < 2,000 rows, hourly < 5,000). The page warns when one is hit (rows_all). */
+const CARD_ROW_CAP = 5000;
+const HOURLY_ROW_CAP = 20000;
+/** Rows without the t_rows column, plus rows_all = every row of the range (the guard for a capped list). */
+function guardRows<T extends Record<string, unknown>>(raw: T[]) {
+  const rows_all = raw.length ? Number(raw[0].t_rows ?? raw.length) : 0;
+  return { rows: raw.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "t_rows"))), rows_all };
+}
+const r2 = (x: number) => Math.round(x * 100) / 100;
 /** view=gmvshop product list cap (top by GMV Max). KPIs and the table total row come from `totals`. */
 const GS_LIST_CAP = 200;
 type GsTotals = {
@@ -189,6 +198,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             WHERE d.brand_user_id = ? AND d.promotion_type = ? AND d.stat_date BETWEEN ?::date AND ?::date`
         )
         .get<CampListTotals>(bid, type, from, to);
+      if (totals) for (const k of ["spend", "gmv", "views", "views_all"] as const) totals[k] = r2(totals[k]);
       return out({ rows, totals, cap: CAMP_ROW_CAP, prev: await campTotals(bid, type, pf, pt) });
     }
 
@@ -198,13 +208,13 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
           `WITH ${CN}, ${PN}
            SELECT to_char(c.stat_date, 'YYYY-MM-DD') AS date, c.campaign_id, cn.campaign_name,
                   c.item_group_id, pn.product_name, c.cost::float8 AS cost, c.orders,
-                  c.gross_revenue::float8 AS gmv, c.roi::float8 AS roi
+                  c.gross_revenue::float8 AS gmv, c.roi::float8 AS roi, COUNT(*) OVER ()::int AS t_rows
              FROM tiktok_gmv_creative_daily c
              LEFT JOIN cn USING (campaign_id) LEFT JOIN pn USING (item_group_id)
             WHERE c.brand_user_id = ? AND c.item_id = '-1' AND c.stat_date BETWEEN ?::date AND ?::date
-            ORDER BY c.stat_date DESC, c.cost DESC LIMIT 5000`
+            ORDER BY c.stat_date DESC, c.cost DESC NULLS LAST, c.campaign_id, c.item_group_id LIMIT ${CARD_ROW_CAP}`
         ).all<{ cost: number; gmv: number; orders: number }>(bid, bid, bid, f, t);
-      const rows = await q(from, to);
+      const rows = guardRows(await q(from, to));
       // The previous period is summed in SQL over all its product-card rows, never from the capped list.
       const prev = await db
         .prepare(
@@ -214,7 +224,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             WHERE brand_user_id = ? AND item_id = '-1' AND stat_date BETWEEN ?::date AND ?::date`
         )
         .get<Totals>(bid, pf, pt);
-      return out({ rows, prev: prev ?? { spend: 0, gmv: 0, orders: 0 } });
+      return out({ ...rows, cap: CARD_ROW_CAP, prev: prev ?? { spend: 0, gmv: 0, orders: 0 } });
     }
 
     case "ttam": {
@@ -328,7 +338,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                   cn.roas_bid::float8 AS target
              FROM c JOIN cn USING (campaign_id)
             WHERE c.cost >= ? AND cn.roas_bid > 0 AND c.gmv / c.cost > cn.roas_bid * 1.2
-            ORDER BY c.gmv / c.cost / cn.roas_bid DESC LIMIT 20`
+            ORDER BY c.gmv / c.cost / cn.roas_bid DESC, c.campaign_id LIMIT 20`
         )
         .all(bid, bid, from, to, FLAG_MIN_SPEND);
       return out({
@@ -343,12 +353,12 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
           `WITH ${CN}
            SELECT to_char(h.stat_hour, 'YYYY-MM-DD"T"HH24:MI:SS') AS hour, h.campaign_id, cn.campaign_name,
                   cn.tt_account_name, h.cost::float8 AS cost, h.gross_revenue::float8 AS gmv, h.orders,
-                  h.live_views::float8 AS views
+                  h.live_views::float8 AS views, COUNT(*) OVER ()::int AS t_rows
              FROM tiktok_live_hourly h LEFT JOIN cn USING (campaign_id)
             WHERE h.brand_user_id = ? AND h.stat_hour >= ?::date AND h.stat_hour < (?::date + 1)
-            ORDER BY h.stat_hour DESC, h.cost DESC LIMIT 20000`
+            ORDER BY h.stat_hour DESC, h.cost DESC NULLS LAST, h.campaign_id LIMIT ${HOURLY_ROW_CAP}`
         )
-        .all(bid, bid, from, to);
+        .all<Record<string, unknown>>(bid, bid, from, to);
       const prev = await db
         .prepare(
           `SELECT COALESCE(SUM(cost), 0)::float8 AS spend, COALESCE(SUM(gross_revenue), 0)::float8 AS gmv,
@@ -356,7 +366,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
              FROM tiktok_live_hourly WHERE brand_user_id = ? AND stat_hour >= ?::date AND stat_hour < (?::date + 1)`
         )
         .get(bid, pf, pt);
-      return out({ rows, prev });
+      return out({ ...guardRows(rows), cap: HOURLY_ROW_CAP, prev });
     }
 
     case "products": {
@@ -422,8 +432,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
         .all<CreativeOut>(bid, bid, ...cx.params, CREATIVE_LIST_CAP, PERF.best.creative, PERF.weakMinSpend.creative, CREATIVE_LIST_CAP, bid);
       const t0 = rowsOut[0];
       const creative_totals = {
-        creatives: t0?.t_n ?? 0, spend: t0?.t_cost ?? 0, gmv: t0?.t_gmv ?? 0, orders: t0?.t_orders ?? 0,
-        weak: t0?.t_weak ?? 0, weak_spend: t0?.t_weak_cost ?? 0, weak_gmv: t0?.t_weak_gmv ?? 0, weak_orders: t0?.t_weak_orders ?? 0,
+        creatives: t0?.t_n ?? 0, spend: r2(t0?.t_cost ?? 0), gmv: r2(t0?.t_gmv ?? 0), orders: t0?.t_orders ?? 0,
+        weak: t0?.t_weak ?? 0, weak_spend: r2(t0?.t_weak_cost ?? 0), weak_gmv: r2(t0?.t_weak_gmv ?? 0), weak_orders: t0?.t_weak_orders ?? 0,
       };
       const strip = (r: CreativeOut) => ({
         campaign_id: r.campaign_id, campaign_name: r.campaign_name, item_group_id: r.item_group_id, product_name: r.product_name,

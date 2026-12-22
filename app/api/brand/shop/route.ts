@@ -27,6 +27,9 @@ const VIDEO_TOTALS_SQL = ([["all", "TRUE"], ["ads", "COALESCE(a.cost, 0) > 0"], 
   ].join(", "))
   .join(",\n                  ");
 type VideoTotals = { n: number; ad_cost: number } & Record<(typeof VIDEO_SUMS)[number], number>;
+/** Caps no brand reaches today (creators max 1,337; one account max 486 videos in 30 days). The page warns on a hit. */
+const CREATOR_ROW_CAP = 2000;
+const ACC_VIDEO_CAP = 500;
 /** view=products list cap (top by shop GMV). KPIs, counts, the total row and `prev` come from `totals`. */
 const PRODUCT_LIST_CAP = 500;
 const PRODUCT_SUMS = ["gmv", "orders", "items_sold", "impressions", "clicks", "ad_cost", "ad_gmv", "ad_orders", "org"] as const;
@@ -35,8 +38,9 @@ type ProductTotals = { n: number; sold: number } & Record<(typeof PRODUCT_SUMS)[
 function splitVideoTotals(raw: Record<string, unknown>[]) {
   const first = raw[0] ?? {};
   const pick = (g: string): VideoTotals => {
-    const o: Record<string, number> = { n: Number(first[`t_${g}_n`] ?? 0), ad_cost: Number(first[`t_${g}_ad_cost`] ?? 0) };
-    for (const k of VIDEO_SUMS) o[k] = Number(first[`t_${g}_${k}`] ?? 0);
+    const r2 = (x: unknown) => Math.round(Number(x ?? 0) * 100) / 100;
+    const o: Record<string, number> = { n: Number(first[`t_${g}_n`] ?? 0), ad_cost: r2(first[`t_${g}_ad_cost`]) };
+    for (const k of VIDEO_SUMS) o[k] = r2(first[`t_${g}_${k}`]);
     return o as VideoTotals;
   };
   const rows = raw.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("t_"))));
@@ -183,15 +187,22 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                   COALESCE(l.items_sold, 0) AS items_sold, COALESCE(l.orders, 0) AS orders,
                   COALESCE(l.viewers, 0) AS viewers, COALESCE(l.views, 0) AS views,
                   COALESCE(v.posts, 0) AS posts, COALESCE(v.video_gmv, 0) AS video_gmv, COALESCE(v.video_views, 0) AS video_views,
-                  COALESCE(a.spend, 0) AS spend, COALESCE(a.ad_gmv, 0) AS ad_gmv
+                  COALESCE(a.spend, 0) AS spend, COALESCE(a.ad_gmv, 0) AS ad_gmv, COUNT(*) OVER ()::int AS t_rows
              FROM l FULL JOIN v ON v.k = l.k
              LEFT JOIN a ON a.k = COALESCE(l.k, v.k)
-            ORDER BY COALESCE(l.gmv, 0) + COALESCE(v.video_gmv, 0) DESC
-            LIMIT 2000`
+            ORDER BY COALESCE(l.gmv, 0) + COALESCE(v.video_gmv, 0) DESC, COALESCE(l.k, v.k)
+            LIMIT ${CREATOR_ROW_CAP}`
         )
-        .all<{ username: string; nickname: string | null }>(bid, shop, from, to, bid, shop, from, to, bid, from, to);
+        .all<{ username: string; nickname: string | null; t_rows?: number }>(bid, shop, from, to, bid, shop, from, to, bid, from, to);
       const tags = rows.length ? await affiliateTags() : new Map<string, string>();
-      return out({ rows: rows.map((r) => ({ ...r, aff: affTag(tags, r.username, r.nickname) })) });
+      // Guard (no brand reaches the cap today; max 1,337 creators): rows_all = every creator of the range.
+      const rows_all = rows.length ? Number(rows[0].t_rows ?? rows.length) : 0;
+      return out({
+        rows: rows.map((r) => ({
+          ...Object.fromEntries(Object.entries(r).filter(([k]) => k !== "t_rows")), aff: affTag(tags, r.username, r.nickname),
+        })),
+        rows_all, cap: CREATOR_ROW_CAP,
+      });
     }
 
     case "sheet": {
@@ -452,11 +463,11 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                   v.items_sold::int AS items_sold, v.views::float8 AS views, v.clicks::float8 AS clicks,
                   v.likes::float8 AS likes, COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv,
                   EXISTS (SELECT 1 FROM tiktok_gmv_posts p WHERE p.brand_user_id = ? AND p.item_id = v.video_id AND NOT p.demo) AS playable,
-                  c.url AS thumb
+                  c.url AS thumb, COUNT(*) OVER ()::int AS t_rows
              FROM v LEFT JOIN a ON a.item_id = v.video_id LEFT JOIN tiktok_video_covers c ON c.video_id = v.video_id
-            ORDER BY v.gmv DESC, v.views DESC, v.posted_at DESC NULLS LAST LIMIT 500`
+            ORDER BY v.gmv DESC, v.views DESC, v.posted_at DESC NULLS LAST, v.video_id LIMIT ${ACC_VIDEO_CAP}`
         )
-        .all<{ creator: string | null; author_type: string | null }>(
+        .all<{ creator: string | null; author_type: string | null; t_rows?: number }>(
           bid, shop, acc, rf, rt, rf, rt,
           rf, rt,
           rf, rt, rf, rt, rf, rt, rf, rt, rf, rt, rf, rt,
@@ -469,7 +480,10 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       return out({
         data_to: await lastDay("tiktok_shop_video_daily"),
         acc: { username, aff: affTag(tags, username), types },
-        rows, creative_range: planNote(cplan),
+        // Guard (one account had at most 486 videos in 30 days): rows_all = every video of the range.
+        rows: rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "t_rows"))),
+        rows_all: rows.length ? Number(rows[0].t_rows ?? rows.length) : 0, cap: ACC_VIDEO_CAP,
+        creative_range: planNote(cplan),
       });
     }
 

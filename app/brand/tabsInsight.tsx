@@ -733,6 +733,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
                   ? t("{a} teratas (ikut spend) daripada {b} yang lemah; jumlah dikira dari semua.", { a: fmtNum(cRows.length), b: fmtNum(cAll) })
                   : t("{a} teratas (ikut GMV) daripada {b}; jumlah dikira dari semua.", { a: fmtNum(cRows.length), b: fmtNum(cAll) })
                 : undefined}
+              csvNote
               minWidth={1400} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(c) => `${c.campaign_id}:${c.item_group_id}:${c.item_id}`} />
             <VideoModal v={ov} onClose={closeC}>
               {openC && (

@@ -12,7 +12,7 @@ import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import {
-  type AdsLink, type Col, AdsHint, AdsLinked, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, labelEvery, roas, sum, todayMY, useWidth,
+  type AdsLink, type Col, type CutData, AdsHint, AdsLinked, CutWarn, DataTable, ErrorBox, Kpi, Loading, Note, SpendGmvChart, daysIn, dayLabel, fmtRoas, labelEvery, roas, sum, todayMY, useWidth,
   TtamOn, addDays, downloadCsv, inWindow, spanInWindow, useBrandName, useJson, useRange, useWindow, type TimeWin,
 } from "./kit";
 import { SyncBars, useSyncProgress } from "./syncProgress";
@@ -325,6 +325,7 @@ function ShopSection<T extends ShopBase>({
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
       </div>
       <ShopStamp shop={data!.shop!} uses={uses} />
+      <CutWarn data={data as CutData} />
       <AdsLinked.Provider value={shopAdsLink(data!)}>
         {!realtime && t1Pending(data!.shop!, from)
           ? <T1Pending shop={data!.shop!} live={live} spend={spend?.(data!)} />
@@ -395,6 +396,7 @@ export function ShopFrame<T extends ShopBase>({
           </span>
         </p>
       )}
+      {!blocked && !pending && <CutWarn data={data as CutData} />}
       <AdsLinked.Provider value={shopAdsLink(data!)}>{blocked ? null : pending ? <T1Pending shop={shop} /> : children(data!)}</AdsLinked.Provider>
     </div>
   );
@@ -1538,6 +1540,7 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
               subtitle={nAll > rows.length
                 ? t("{a} teratas (ikut GMV) daripada {b} produk; jumlah dikira dari semua produk.", { a: rows.length, b: nAll })
                 : undefined}
+              csvNote
               totals={tot ? {
                 gmv: tot.gmv, orders: tot.orders, items: tot.items_sold, imp: tot.impressions, clk: tot.clicks,
                 ac: tot.ad_cost, ag: tot.ad_gmv, org: tot.org,
@@ -1668,6 +1671,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
                 title={t("Video — seluruh kedai")} subtitle={cutNote} />
             ) : (
               <DataTable title={t("Video — seluruh kedai")} subtitle={cut ? `${cutNote} · ${t("klik ▶ untuk main")}` : t("{n} video · klik ▶ untuk main", { n: rows.length })}
+                csvNote={cutNote}
                 rows={rows} cols={keepCols(cols, off)}
                 totals={sel ? { gmv: sel.gmv, sku: sel.sku_orders, views: sel.views, clk: sel.clicks, likes: sel.likes, comments: sel.comments, shares: sel.shares, ac: sel.ad_cost } : undefined}
                 csvName={`kedai-video-${from}_${to}.csv`} minWidth={off ? 1200 : 1420} rowKey={(r) => r.video_id}

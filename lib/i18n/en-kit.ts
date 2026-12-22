@@ -46,6 +46,7 @@ export const EN_KIT: Record<string, string> = {
 
   // DataTable
   "Tiada data dalam julat tarikh ini.": "No data in this date range.",
+  "Senarai dipotong: {a} baris teratas daripada {b}. Angka di halaman ini hanya untuk baris yang dipaparkan — pilih julat tarikh yang lebih pendek.": "List cut: top {a} rows of {b}. The figures on this page cover only the listed rows — pick a shorter date range.",
   "Jumlah": "Total",
   "Termasuk akaun iklan yang ditukar ke RM pada kadar tetap ({rates})": "Includes ad accounts converted to RM at a fixed rate ({rates})",
   "≈ Angka iklan dalam RM termasuk akaun bermata wang lain yang ditukar pada kadar tetap: {rates}.": "≈ RM ad figures include accounts in another currency, converted at a fixed rate: {rates}.",

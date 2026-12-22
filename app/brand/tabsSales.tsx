@@ -7,7 +7,7 @@ import { Help, type HelpKey } from "./help";
 import type { GrowthRadar } from "@/lib/growthRadar";
 import { useT } from "@/lib/lang";
 import {
-  type Base, type Col, type CutData, type Prev, type TimeWin, Approx, CutWarn, DataTable, Frame, Kpi, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
+  type Base, type Col, type CutData, type Prev, type TimeWin, Approx, CutWarn, DataTable, Frame, Kpi, dataFromOf, KpiRow, Loading, Note, SpendGmvChart, dayLabel, daysIn,
   TtamOn, fmtRoas, hourInWindow, roas, sum, useBrandName, useJson, useRange, useWindow,
 } from "./kit";
 import { ShopCardSection, ShopOverallSection, ShopSalesDaily } from "./tabsShop";
@@ -266,7 +266,7 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
     { key: "roi", label: "ROI", get: (r) => roas(r.gmv, r.cost), fmt: "roas", right: true, total: roasTotal((r) => r.gmv, (r) => r.cost) },
   ];
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopCardSection goTab={goTab} />}>
+    <Frame res={res} from={from} to={to} goTab={goTab} src="creative" shop={() => <ShopCardSection goTab={goTab} />}>
       {(d) => {
         const raw = d.rows ?? [];
         const empties = raw.filter(isEmpty).length;
@@ -276,7 +276,7 @@ export function ProductCardTab({ goTab }: { goTab: (k: string) => void }) {
             <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={d.prev} icons={ICONS}
               extra={[{ Icon: Layers, label: t("Produk"), value: fmtNum(new Set(rows.map((r) => r.item_group_id)).size) }]} />
             <SpendGmvChart title={t("Product Card — Spend & GMV harian (RM)")}
-              periods={dailyPeriods(rows, from, to, d.data_from, (r) => r.cost, (r) => r.gmv)} />
+              periods={dailyPeriods(rows, from, to, dataFromOf(d, "creative"), (r) => r.cost, (r) => r.gmv)} />
             <EmptyToggle n={empties} on={showEmpty} set={setShowEmpty} />
             <DataTable title={t("Product Card — ikut kempen, produk & hari")} rows={rows} cols={cols}
               csvName={`product-card-${from}_${to}.csv`} minWidth={1240}

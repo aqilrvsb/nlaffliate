@@ -25,6 +25,8 @@ export type Connection = {
 };
 export type Base = {
   configured: boolean; demo_allowed?: boolean; connection: Connection | null; data_from?: string | null;
+  /** First day of the creative / LIVE-by-hour / status tables (data_from = the campaign table's). */
+  data_from_by?: { creative: string | null; hourly: string | null; status: string | null } | null;
   /** An active TikTok Shop connection with a shop picked (with or without GMV Max). */
   shop_active?: boolean;
   /** GMV Max has data to show (demo, or an ad account picked + synced). */
@@ -591,17 +593,22 @@ export function SyncStamp({ c }: { c: Connection | null }) {
  * `blocked` when the whole range is before the first synced day, so the tab
  * shows the notice instead of zeros.
  */
-export function rangeState(base: Base | null, from: string, to: string) {
-  const dataFrom = base?.data_from ?? null;
+/** Which table a page reads, for its "Data bermula" (none = the campaign table). */
+export type DataSrc = "creative" | "hourly" | "status";
+/** First day a page holds: its own table's when it has rows, else the campaign table's. */
+export const dataFromOf = (base: Base | null | undefined, src?: DataSrc) =>
+  (src ? base?.data_from_by?.[src] : null) ?? base?.data_from ?? null;
+export function rangeState(base: Base | null, from: string, to: string, src?: DataSrc) {
+  const dataFrom = dataFromOf(base, src);
   const real = !!base?.connection && !base.connection.demo;
   // A real connection with no ad account ticked (or none found) has nothing to sync.
   const noLinks = real && (base!.connection!.links_selected ?? 0) === 0 && (base!.connection!.links_ttam ?? 0) === 0;
   const backfilling = real && !noLinks && base!.connection!.history_status !== "done";
   return { dataFrom, backfilling, noLinks, blocked: !!dataFrom && to < dataFrom, partial: !!dataFrom && from < dataFrom && to >= dataFrom };
 }
-export function RangeNotes({ base, from, to }: { base: Base | null; from: string; to: string }) {
+export function RangeNotes({ base, from, to, src }: { base: Base | null; from: string; to: string; src?: DataSrc }) {
   const t = useT();
-  const s = rangeState(base, from, to);
+  const s = rangeState(base, from, to, src);
   // The page-wide progress banner (Sambungan bars) replaces the generic note once it has numbers.
   const syncKnown = !!useSyncProgress()?.data;
   return (
@@ -637,12 +644,14 @@ export function RangeNotes({ base, from, to }: { base: Base | null; from: string
  * range-before-data, then the tab body.
  */
 export function Frame<T extends Base>({
-  res, from, to, goTab, children, shop,
+  res, from, to, goTab, children, shop, src,
 }: {
   res: { data: T | null; loading: boolean; error: string; reload: () => void };
   from: string; to: string; goTab: (k: string) => void; children: (d: T) => ReactNode;
   /** Shop-data version of the tab when GMV Max is not connected but TikTok Shop is; none = an ads-only tab. */
   shop?: (d: T) => ReactNode;
+  /** The table this tab reads, for "Data bermula" (none = campaigns). */
+  src?: DataSrc;
 }) {
   const t = useT();
   const { data, loading, error, reload } = res;
@@ -656,14 +665,14 @@ export function Frame<T extends Base>({
       </div>
     );
   if (!data?.connection) return <NotConnected goTab={goTab} pending={!data?.configured && !data?.demo_allowed} />;
-  const s = rangeState(data, from, to);
+  const s = rangeState(data, from, to, src);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SyncStamp c={data.connection} />
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-fg" aria-label={t("Memuatkan")} />}
       </div>
-      <RangeNotes base={data} from={from} to={to} />
+      <RangeNotes base={data} from={from} to={to} src={src} />
       <FxNote fx={data.fx} />
       <CutWarn data={data as CutData} />
       <Approx.Provider value={fxTip(data.fx, t)}>{s.blocked ? null : children(data)}</Approx.Provider>

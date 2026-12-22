@@ -330,7 +330,7 @@ export function BestTimeTab({ goTab }: { goTab: (k: string) => void }) {
   const [hover, setHover] = useState<{ d: number; h: number } | null>(null);
   return (
     <div className="space-y-4">
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <><ShopHeatmap /><ShopHourSection goTab={goTab} /></>}>
+    <Frame res={res} from={from} to={to} goTab={goTab} src="hourly" shop={() => <><ShopHeatmap /><ShopHourSection goTab={goTab} /></>}>
       {(d) => {
         const rows = d.rows ?? [];
         const grid: Cell[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ gmv: 0, cost: 0, orders: 0, views: 0, days: new Set<string>() })));
@@ -547,7 +547,7 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
   return (
     <div className="space-y-4">
     {!shopMode(res.data) && <ShopSheetSection goTab={goTab} />}
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopSheetSection goTab={goTab} />}>
+    <Frame res={res} from={from} to={to} goTab={goTab} src="hourly" shop={() => <ShopSheetSection goTab={goTab} />}>
       {(d) => {
         const rows = (d.rows ?? []).filter((r) => hourInWindow(win, r.hour));
         return (
@@ -664,7 +664,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const [openC, setOpenC] = useState<CreativeAgg | null>(null);
   const closeC = useCallback(() => setOpenC(null), []);
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopTopPV goTab={goTab} />}>
+    <Frame res={res} from={from} to={to} goTab={goTab} src="creative" shop={() => <ShopTopPV goTab={goTab} />}>
       {(d) => {
         const products = d.products ?? [];
         const creatives = d.creatives ?? [];
@@ -725,6 +725,7 @@ export function ProductsVideosTab({ goTab }: { goTab: (k: string) => void }) {
               <input type="checkbox" checked={weakOnly} onChange={(e) => setWeakOnly(e.target.checked)} />{t("Tunjuk yang lemah sahaja")}
             </label>
             <DataTable title={t("Produk terbaik (ikut GMV)")} rows={pRows} cols={pCols} csvName={`produk-terbaik-${from}_${to}.csv`}
+              subtitle={t("Laporan peringkat produk TikTok mengira spend sedikit kurang daripada laporan kempen (biasanya bawah 1%). Angka kempen ialah rujukan.")} csvNote
               minWidth={820} defaultSort={{ key: "gmv", dir: -1 }} rowKey={(p) => p.item_group_id} />
             <DataTable title={t("Video terbaik (ikut GMV)")} rows={cRows} cols={cCols} csvName={`video-terbaik-${from}_${to}.csv`}
               totals={cTot}
@@ -779,7 +780,7 @@ export function DataQualityTab({ goTab }: { goTab: (k: string) => void }) {
   const [openQ, setOpenQ] = useState<QualityRow | null>(null);
   const closeQ = useCallback(() => setOpenQ(null), []);
   return (
-    <Frame res={res} from={from} to={to} goTab={goTab}>
+    <Frame res={res} from={from} to={to} goTab={goTab} src="status">
       {(d) => {
         const rows = d.rows ?? [];
         const demo = !!d.connection?.demo;
@@ -1052,7 +1053,7 @@ export function CreatorsTab({ goTab }: { goTab: (k: string) => void }) {
   ];
   return (
     <div className="space-y-4">
-    <Frame res={res} from={from} to={to} goTab={goTab} shop={() => <ShopCreatorRanking goTab={goTab} counts />}>
+    <Frame res={res} from={from} to={to} goTab={goTab} src="creative" shop={() => <ShopCreatorRanking goTab={goTab} counts />}>
       {(d) => {
         const days = d.rows ?? [];
         const creators = d.creators ?? [];

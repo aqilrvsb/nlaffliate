@@ -71,6 +71,7 @@ export const EN_INSIGHT: Record<string, string> = {
   "Lemah (perlu semak)": "Weak (needs review)",
   "Tunjuk yang lemah sahaja": "Show weak only",
   "Produk terbaik (ikut GMV)": "Top products (by GMV)",
+  "Laporan peringkat produk TikTok mengira spend sedikit kurang daripada laporan kempen (biasanya bawah 1%). Angka kempen ialah rujukan.": "TikTok's product-level report attributes slightly less spend than its campaign report (usually under 1%). The campaign figure is the reference.",
   "Video terbaik (ikut GMV)": "Top videos (by GMV)",
   "{a} teratas (ikut GMV) daripada {b}; jumlah dikira dari semua.": "Top {a} (by GMV) of {b}; totals are counted from all.",
   "{a} teratas (ikut spend) daripada {b} yang lemah; jumlah dikira dari semua.": "Top {a} (by spend) of {b} weak ones; totals are counted from all.",

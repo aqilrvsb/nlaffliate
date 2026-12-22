@@ -5,7 +5,7 @@ import { getSetting } from "@/lib/settings";
 import { TikTokError, decryptToken, getGmvMaxIdentities, integratedAll, listAdvertisers, listGmvMaxStores, reportAll, ttFetchMeta } from "@/lib/tiktokAds";
 import { bcAccounts, bcList } from "@/lib/adsBc";
 import { withTtContext } from "@/lib/ttLimit";
-import { freshenForRule, type FreshNeed } from "@/lib/tiktokSync";
+import { freshenForRule, gapDryRun, type FreshNeed } from "@/lib/tiktokSync";
 import { createContext, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
 import { bcExtras } from "@/lib/adsAccounts";
@@ -74,6 +74,14 @@ export async function GET(req: Request) {
       return null;
     }
   };
+
+  // ?set=gapdry: one gap re-pull chunk of this brand with NOTHING written (rows counted per table), then the same
+  // chunk with the campaign step made to fail, to show the cursor stays (lib/tiktokSync gapDryRun). READ only.
+  if (url.searchParams.get("set") === "gapdry") {
+    const res = await withTtContext(bid, "history", 56_000, () => gapDryRun(bid, token, 50_000))
+      .catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
+    return NextResponse.json(res);
+  }
 
   // ?set=advscan[&since=YYYY-MM-DD&kw=regex]: which ad accounts the token can see vs the Business Centers' ad accounts,
   // each authorized account's GMV Max shops, and its LIVE GMV Max campaigns created since <since> or named <kw>

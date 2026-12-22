@@ -8,6 +8,7 @@ import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours
 import { durationToSeconds } from "@/lib/format";
 import { DAILY_PAUSE_CODE, DAILY_PAUSE_MESSAGE, withTtContext, type TtLane } from "@/lib/ttLimit";
 import { getSetting, setSetting } from "@/lib/settings";
+import { atLeast, currentLevel } from "@/lib/dbHealth";
 import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
 import { markBrandMonthsDirty, markCreativeMonthsDirty } from "@/lib/creativeMonthly";
@@ -230,8 +231,10 @@ export function meaningfulChange(a: ChangeTotals, b: ChangeTotals): boolean {
 }
 
 /** Real sync: rows of ONE ad account, converted to RM when it bills in another currency. */
-const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
-  put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);
+const putFx = async (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") => {
+  if (c.dry) { c.dry[t] = (c.dry[t] ?? 0) + rows.length; return rows.length; }
+  return put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);
+};
 
 /* ── Real sync ─────────────────────────────────────────────────────── */
 
@@ -248,6 +251,12 @@ type SyncCtx = {
   fx: Map<string, { currency: string; per_myr: number }>;
   /** Ad account → its UTC offset (report hours are in the account's own timezone). */
   tz: Map<string, number>;
+  /** A history / gap window's campaign step failed (any error, not only rate): its cursor must stay. */
+  campFail?: boolean;
+  /** Dry run (admin gap probe): rows counted per table, nothing written. */
+  dry?: Record<string, number>;
+  /** Dry run only: the campaign step fails, to prove the cursor stays. */
+  failCamp?: boolean;
 };
 
 const left = (c: SyncCtx) => c.deadline - Date.now();
@@ -286,6 +295,7 @@ const tsOrNull = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2} \
 
 /** Campaign level per day — attribute metrics are allowed at campaign level. */
 async function pullCampaigns(c: SyncCtx, l: Link, type: "LIVE" | "PRODUCT", from: string, to: string): Promise<Row[]> {
+  if (c.failCamp) throw new Error("dry run: campaign step made to fail");
   const rows: Row[] = [];
   for (const [s, e] of windows(from, to, 30)) {
     const list = await reportAll(c.token, {
@@ -406,7 +416,7 @@ async function pullRooms(
   }
   c.rooms += await putFx(c, "rooms", l.advertiser_id, rows.filter((_, i) => whole[i]), "update");
   c.rooms += await putFx(c, "rooms", l.advertiser_id, rows.filter((_, i) => !whole[i]), "keepmax");
-  await snapRooms(c.bid, l.advertiser_id, cid).catch(() => null);
+  if (!c.dry) await snapRooms(c.bid, l.advertiser_id, cid).catch(() => null);
 }
 
 /**
@@ -1019,6 +1029,8 @@ type PullOpts = {
   /** Products of many campaigns per call (pullProductsMulti) in a one-off window (day-7 re-pull, history),
    *  keeping rows of products not named yet. The regular pass (earlyStop) always reads them that way. */
   prodMulti?: boolean;
+  /** Gap re-pull: products are read, creatives are not (they come later, in their own day slices). */
+  noCreatives?: boolean;
 };
 
 /** Pull one date window for every ticked pair. Returns false if time ran out or a call was refused for rate. */
@@ -1027,8 +1039,11 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
   for (const l of links) {
     if (c.limited || left(c) < 6000) return false;
     advertisers.add(l.advertiser_id);
-    const live = (await step(c, "Kempen LIVE", () => pullCampaigns(c, l, "LIVE", from, to))) ?? [];
-    const prod = o.liveOnly ? [] : (await step(c, "Kempen Product", () => pullCampaigns(c, l, "PRODUCT", from, to))) ?? [];
+    const live0 = await step(c, "Kempen LIVE", () => pullCampaigns(c, l, "LIVE", from, to));
+    const prod0 = o.liveOnly ? [] : await step(c, "Kempen Product", () => pullCampaigns(c, l, "PRODUCT", from, to));
+    // Any error, not only a rate refusal: a history / gap window without its campaign rows is not done.
+    if (live0 === null || prod0 === null) c.campFail = true;
+    const live = live0 ?? [], prod = prod0 ?? [];
 
     if (o.rooms) {
       const info = new Map<string, { name: string | null; acc: string | null; active: boolean }>();
@@ -1076,7 +1091,7 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
         const rows = (await step(c, "Produk", () => pullProducts(c, l, cid, from, to))) ?? [];
         for (const r of rows) if (num(r.cost) > 0 || num(r.gross_revenue) > 0) gids.add(String(r.item_group_id));
       }
-      if (activeCamps.length && gids.size) {
+      if (!o.noCreatives && activeCamps.length && gids.size) {
         if (c.limited || left(c) < 4000) return false;
         await step(c, "Kreatif", () => pullCreatives(c, l, activeCamps, [...gids], from, to));
       }
@@ -1337,6 +1352,8 @@ async function syncReal(
   // It also checks creative status / attributes first (pairs not checked today, capped at ~18 s):
   // after the regular pass over many ad accounts there is rarely time left for them.
   if (mode === "history") {
+    // Gap re-pull first (00:00–07:00 MYT, one brand at a time): it needs this run's time more than the extras below.
+    if (links.length) await pullGap(c, links, today).catch((e) => { c.errors.push(`Tarik semula jurang: ${String(e?.message || e).slice(0, 120)}`); });
     // Avatars first: ~2 calls a day, and this slot has time once the backfill is done.
     if (links.length) await syncAvatars(c, links).catch(() => null);
     // Base ROI target / promotion days of enabled Target-ROI campaigns (lib/campInfo.ts), slowly.
@@ -1531,6 +1548,8 @@ async function pullHistory(
     db.prepare(`UPDATE tiktok_ads_links SET ${sql} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?`)
       .run(...args, c.bid, h.advertiser_id, h.store_id);
   let open = 0;
+  // A pair whose campaign step failed waits for the next run (not retried pass after pass in this one).
+  const campFailed = new Set<string>();
   // Passes over the open links (one chunk each) while time is left.
   for (let pass = 0; pass < 30; pass++) {
   const todo = await db
@@ -1548,6 +1567,7 @@ async function pullHistory(
   for (const h of todo) {
     const l = links.find((x) => x.advertiser_id === h.advertiser_id && x.store_id === h.store_id);
     if (!l) continue; // e.g. its currency has no rate any more
+    if (campFailed.has(`${h.advertiser_id}:${h.store_id}`)) continue;
     if (left(c) < 12000) break;
     const end = h.cursor ? addDays(h.cursor, -1) : addDays(today, -2);
     if (end < target) { await upd(h, "history_done = true"); open--; continue; }
@@ -1555,10 +1575,18 @@ async function pullHistory(
     const start = addDays(end, -(chunk - 1)) < target ? target : addDays(end, -(chunk - 1));
     const hourly: string[] = [];
     for (let d = end; d >= start; d = addDays(d, -1)) if (d >= hourFloor) hourly.push(d);
+    c.campFail = false;
     const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true, prodMulti: true });
     // Refused for rate (TikTok, or no turn in the shared budget): keep this chunk as it is and stop;
     // it is pulled again next run. (Before, the cursor moved on and the chunk stayed incomplete.)
     if (c.limited) break;
+    // Campaign rows not read (any other error): the chunk stays too, next run reads it again. Before
+    // 23-12-2026 the cursor moved on and the window was marked done with nothing stored.
+    if (c.campFail) {
+      campFailed.add(`${h.advertiser_id}:${h.store_id}`);
+      c.errors.push(`Sejarah ${l.advertiser_name ?? l.advertiser_id} ${start}: kempen tidak dibaca, cuba semula`);
+      continue;
+    }
     if (ok || (chunk === 1 && h.history_fails >= 2)) {
       if (!ok) c.errors.push(`Sejarah ${l.advertiser_name ?? l.advertiser_id} ${start}: sebahagian sahaja (masa tamat)`);
       const done = start <= target;
@@ -1571,8 +1599,187 @@ async function pullHistory(
     }
   }
   if (c.limited || left(c) < 12000) break;
+  if (campFailed.size && todo.every((h) => campFailed.has(`${h.advertiser_id}:${h.store_id}`))) break;
   }
   await set("history_status = ?", open > 0 ? "running" : "done");
+}
+
+/* ── Gap re-pull (23-12-2026) ─────────────────────────────────────────
+ * Brands connected on 15-12-2026 had their 90-day history marked done with nothing before their first
+ * chunk: that code counted a window TikTok refused for rate as done (fixed 17-12-2026, 6112623).
+ * Brands listed in settings `gap_repull_queue` (comma list, in order) are read again, ONE brand at a
+ * time (the first unfinished one): from the oldest held day of every ticked pair back to history_from —
+ * campaigns, rooms, LIVE by hour (last 30 days), products and TTAM, never creatives (they follow in their
+ * own day slices). History lane only, 00:00–07:00 MYT, never at database level amber or worse.
+ * State per brand in `gap_repull:<bid>` (a cursor per pair), saved after every chunk: a brand cut off
+ * at 07:00 or by amber goes on the next night. Every write is an upsert on the table key, so a chunk
+ * read twice leaves no duplicate.
+ */
+const GAP_QUEUE_KEY = "gap_repull_queue";
+const gapKey = (bid: number) => `gap_repull:${bid}`;
+const GAP_CHUNK = 7;
+/** A day that timed out this many times at a 1-day chunk is given up (listed in `partial`, never hidden). */
+const GAP_MAX_FAILS = 3;
+export type GapPair = { cursor: string | null; chunk: number; fails: number; done: boolean };
+export type GapState = {
+  from: string; pairs: Record<string, GapPair>; partial: string[]; chunks: number;
+  started_at: string; finished_at: string | null; last: string | null;
+};
+const gapHourMYT = () => new Date(Date.now() + 8 * 3_600_000).getUTCHours();
+
+async function readGap(bid: number): Promise<GapState | null> {
+  try {
+    const raw = await getSetting(gapKey(bid));
+    return raw ? (JSON.parse(raw) as GapState) : null;
+  } catch {
+    return null;
+  }
+}
+const saveGap = (bid: number, s: GapState) => setSetting(gapKey(bid), JSON.stringify(s));
+
+/** The brand whose gap is read now: the first in the queue that has not finished. */
+export async function gapActiveBrand(): Promise<number | null> {
+  const q = ((await getSetting(GAP_QUEUE_KEY).catch(() => null)) ?? "")
+    .split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);
+  for (const bid of q) {
+    const s = await readGap(bid);
+    if (!s?.finished_at) return bid;
+  }
+  return null;
+}
+
+/** First run of a brand: each ticked pair starts at its oldest held campaign day (the brand's when it has none). */
+async function initGap(bid: number, links: Link[]): Promise<GapState | null> {
+  const conn = await db
+    .prepare("SELECT to_char(history_from, 'YYYY-MM-DD') AS f FROM tiktok_ads_connections WHERE brand_user_id = ? AND NOT demo")
+    .get<{ f: string | null }>(bid);
+  const first = await db
+    .prepare(
+      `SELECT advertiser_id, store_id, to_char(MIN(stat_date), 'YYYY-MM-DD') AS d FROM tiktok_gmv_campaign_daily
+        WHERE brand_user_id = ? AND NOT demo GROUP BY advertiser_id, store_id`
+    )
+    .all<{ advertiser_id: string; store_id: string; d: string }>(bid);
+  const brandFirst = first.map((r) => r.d).sort()[0] ?? null;
+  if (!conn?.f || !brandFirst) return null;
+  const pairs: Record<string, GapPair> = {};
+  for (const l of links) {
+    const own = first.find((r) => r.advertiser_id === l.advertiser_id && r.store_id === l.store_id)?.d ?? brandFirst;
+    pairs[`${l.advertiser_id}:${l.store_id}`] = { cursor: own, chunk: GAP_CHUNK, fails: 0, done: own <= conn.f };
+  }
+  return { from: conn.f, pairs, partial: [], chunks: 0, started_at: new Date().toISOString(), finished_at: null, last: null };
+}
+
+type GapStep = "done" | "ok" | "limited" | "campfail" | "time";
+/** One chunk of one pair, ending the day before its cursor (never a day already held). The caller saves. */
+async function gapChunk(c: SyncCtx, l: Link, p: GapPair, from: string, today: string): Promise<{ r: GapStep; start?: string; end?: string }> {
+  if (!p.cursor) { p.done = true; return { r: "done" }; }
+  const end = addDays(p.cursor, -1);
+  if (end < from) { p.done = true; return { r: "done" }; }
+  const chunk = Math.min(GAP_CHUNK, Math.max(1, Number(p.chunk) || GAP_CHUNK));
+  const start = addDays(end, -(chunk - 1)) < from ? from : addDays(end, -(chunk - 1));
+  const hourFloor = addDays(today, -HOURLY_HISTORY_DAYS);
+  const hourly: string[] = [];
+  for (let d = end; d >= start; d = addDays(d, -1)) if (d >= hourFloor) hourly.push(d);
+  c.campFail = false;
+  const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true, prodMulti: true, noCreatives: true });
+  if (c.limited) return { r: "limited", start, end };
+  if (c.campFail) return { r: "campfail", start, end };
+  if (ok) {
+    p.cursor = start; p.fails = 0;
+    if (start <= from) p.done = true;
+    return { r: "ok", start, end };
+  }
+  if (chunk > 1) p.chunk = Math.floor(chunk / 2);
+  else p.fails++;
+  return { r: "time", start, end };
+}
+
+/** The gap re-pull's share of a history run (see above). Returns true when it ran a chunk. */
+async function pullGap(c: SyncCtx, links: Link[], today: string): Promise<boolean> {
+  if (gapHourMYT() >= 7) return false;
+  if ((await gapActiveBrand()) !== c.bid) return false;
+  if (atLeast(await currentLevel(), "amber")) return false;
+  let s = await readGap(c.bid);
+  if (!s?.pairs) {
+    s = await initGap(c.bid, links);
+    if (!s) return false;
+    await saveGap(c.bid, s);
+  }
+  let ran = false;
+  const campFailed = new Set<string>();
+  for (let pass = 0; pass < 30; pass++) {
+    let moved = false;
+    for (const l of links) {
+      const k = `${l.advertiser_id}:${l.store_id}`;
+      const p = s.pairs[k];
+      if (!p || p.done || campFailed.has(k)) continue; // a pair ticked after the start is the normal history's job
+      if (c.limited || left(c) < 12000 || gapHourMYT() >= 7) break;
+      if (atLeast(await currentLevel(), "amber")) { await saveGap(c.bid, s); return ran; }
+      const x = await gapChunk(c, l, p, s.from, today);
+      ran = true;
+      if (x.r === "limited") { await saveGap(c.bid, s); return ran; }
+      if (x.r === "campfail") campFailed.add(k);
+      if (x.r === "campfail") c.errors.push(`Tarik semula jurang ${l.advertiser_name ?? l.advertiser_id} ${x.start}: kempen tidak dibaca, cuba semula`);
+      if (x.r === "time" && p.chunk <= 1 && p.fails >= GAP_MAX_FAILS && p.cursor) {
+        // One day that never fits the run's time: say so, and go on (campaign rows are read first, so they are in).
+        const day = addDays(p.cursor, -1);
+        s.partial.push(`${k} ${day}`);
+        c.errors.push(`Tarik semula jurang ${l.advertiser_name ?? l.advertiser_id} ${day}: sebahagian sahaja (masa tamat)`);
+        p.cursor = day; p.fails = 0;
+        if (day <= s.from) p.done = true;
+      }
+      if (x.r === "ok") { s.chunks++; s.last = `${k} ${x.start}..${x.end}`; moved = true; }
+      await saveGap(c.bid, s);
+    }
+    if (!moved || c.limited || left(c) < 12000) break;
+  }
+  if (!s.finished_at && Object.values(s.pairs).every((p) => p.done)) {
+    s.finished_at = new Date().toISOString();
+    await saveGap(c.bid, s);
+  }
+  return ran;
+}
+
+/**
+ * Admin probe: one gap chunk of the first open pair with NOTHING written (rows counted per table), then the
+ * same chunk with the campaign step made to fail. The state is read (or built) but never saved.
+ */
+export async function gapDryRun(bid: number, token: string, budgetMs = 45_000) {
+  const links = await db
+    .prepare(
+      `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
+        WHERE brand_user_id = ? AND selected AND store_id <> '' ORDER BY gmv_max_available DESC, advertiser_name`
+    )
+    .all<Link>(bid);
+  const rates = await rateMap(bid);
+  const ctx = (): SyncCtx => {
+    const c: SyncCtx = { bid, token, deadline: Date.now() + budgetMs / 2, errors: [], codes: [], rooms: 0, limited: false, fx: new Map(), tz: new Map(), dry: {} };
+    for (const l of links) {
+      c.tz.set(l.advertiser_id, tzOffsetHours(l.timezone));
+      if (l.currency && l.currency !== HOME_CURRENCY && rates.has(l.currency)) c.fx.set(l.advertiser_id, { currency: l.currency, per_myr: rates.get(l.currency)! });
+    }
+    return c;
+  };
+  const saved = await readGap(bid);
+  const s = saved?.pairs ? saved : await initGap(bid, links);
+  if (!s) return { error: "Tiada data kempen disimpan untuk brand ini." };
+  const today = ymd(nowMYT());
+  const l = links.find((x) => s.pairs[`${x.advertiser_id}:${x.store_id}`] && !s.pairs[`${x.advertiser_id}:${x.store_id}`].done);
+  if (!l) return { from: s.from, state_saved: !!saved?.pairs, open_pairs: 0, pairs: s.pairs };
+  const k = `${l.advertiser_id}:${l.store_id}`;
+  const held = await db
+    .prepare("SELECT to_char(MIN(stat_date), 'YYYY-MM-DD') AS d FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND NOT demo")
+    .get<{ d: string | null }>(bid, l.advertiser_id, l.store_id);
+  const p1 = { ...s.pairs[k] }, c1 = ctx();
+  const r1 = await gapChunk(c1, l, p1, s.from, today);
+  const p2 = { ...s.pairs[k] }, c2 = { ...ctx(), failCamp: true };
+  const r2 = await gapChunk(c2, l, p2, s.from, today);
+  return {
+    from: s.from, state_saved: !!saved?.pairs, pair: k, first_held_day: held?.d ?? null,
+    cursor_before: s.pairs[k].cursor, window: { start: r1.start ?? null, end: r1.end ?? null },
+    run: { result: r1.r, cursor_after: p1.cursor, rows_would_write: c1.dry, limited: c1.limited, errors: c1.errors },
+    forced_campaign_failure: { result: r2.r, cursor_after: p2.cursor, rows_would_write: c2.dry, errors: c2.errors },
+  };
 }
 
 /**

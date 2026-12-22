@@ -38,6 +38,7 @@ export const EN_SHOP: Record<string, string> = {
     "Counted within the selected date range only — not the video's lifetime total on TikTok.",
   "Likes, Komen & Share (dalam tempoh) = dikira dalam julat tarikh dipilih sahaja, bukan jumlah sepanjang hayat video di TikTok.":
     "Likes, Comments & Shares (in range) = counted within the selected date range only, not the video's lifetime total on TikTok.",
+  "\"Spend GMV Max\" = spend video yang ada aktiviti kedai dalam julat ini sahaja; jumlah spend semua video ada di Produk & Video Terbaik.": "\"Spend GMV Max\" = spend on videos that had shop activity in this range only; total spend on all videos is on Top Products & Videos.",
   "Dipos": "Posted",
   "Pesanan": "Orders",
   "Pesanan SKU": "SKU orders",

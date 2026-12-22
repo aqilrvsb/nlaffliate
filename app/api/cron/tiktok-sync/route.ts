@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { flushApiCalls, groupConfig, pruneRateTables, recoverFuse, reportDayState } from "@/lib/ttLimit";
 import { getSetting } from "@/lib/settings";
-import { repairDue, syncBrand } from "@/lib/tiktokSync";
+import { gapActiveBrand, repairDue, syncBrand } from "@/lib/tiktokSync";
 import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
@@ -273,7 +273,10 @@ async function historyTodo(): Promise<number[]> {
         ORDER BY history_status IN ('pending', 'running') DESC, brand_user_id`
     )
     .all<{ brand_user_id: number }>();
-  return rows.map((r) => Number(r.brand_user_id));
+  const ids = rows.map((r) => Number(r.brand_user_id));
+  // The brand whose gap is re-read tonight (lib/tiktokSync pullGap) goes first, so its run gets the slot's time.
+  const gap = await gapActiveBrand().catch(() => null);
+  return gap && ids.includes(gap) ? [gap, ...ids.filter((b) => b !== gap)] : ids;
 }
 
 async function countDue(kind: Kind): Promise<number> {

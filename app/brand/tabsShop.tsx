@@ -1681,6 +1681,7 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
             <Note>
               {t("Video dari TikTok Shop Analytics (Get Shop Video Performance List, semua jenis akaun termasuk affiliate — top 200 sehari). \"Iklan\" = video yang sama ada spend dalam laporan kreatif GMV Max pada julat ini.")}
               {" "}{t("Likes, Komen & Share (dalam tempoh) = dikira dalam julat tarikh dipilih sahaja, bukan jumlah sepanjang hayat video di TikTok.")}
+              {" "}{t("\"Spend GMV Max\" = spend video yang ada aktiviti kedai dalam julat ini sahaja; jumlah spend semua video ada di Produk & Video Terbaik.")}
             </Note>
           </>
         );

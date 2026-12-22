@@ -43,6 +43,10 @@ const CONN_SQL = `
          to_char(COALESCE(history_cursor,
            (SELECT MIN(stat_date) FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id)),
            'YYYY-MM-DD') AS data_from,
+         -- Pages on another table start where THAT table starts (a gap re-pull may fill campaigns, not creatives).
+         (SELECT to_char(MIN(stat_date), 'YYYY-MM-DD') FROM tiktok_gmv_creative_daily d WHERE d.brand_user_id = c.brand_user_id) AS creative_from,
+         (SELECT to_char(MIN(stat_hour), 'YYYY-MM-DD') FROM tiktok_live_hourly d WHERE d.brand_user_id = c.brand_user_id) AS hourly_from,
+         (SELECT to_char(MIN(snap_date), 'YYYY-MM-DD') FROM tiktok_gmv_creative_status_daily d WHERE d.brand_user_id = c.brand_user_id) AS status_from,
          (SELECT COUNT(*)::int FROM tiktok_ads_links l WHERE l.brand_user_id = c.brand_user_id) AS links_total,
          (SELECT COUNT(*)::int FROM tiktok_ads_links l
            WHERE l.brand_user_id = c.brand_user_id AND l.selected AND l.store_id <> '') AS links_selected,
@@ -52,7 +56,10 @@ const CONN_SQL = `
          (connected_at < '${SCOPES_APPROVED_AT}'::timestamptz) AS before_approval,
          EXISTS (SELECT 1 FROM ads_scope_checks k WHERE k.brand_user_id = c.brand_user_id AND NOT k.ok) AS scope_refused
     FROM tiktok_ads_connections c WHERE brand_user_id = ?`;
-type ConnRow = BrandConn & { stale: boolean; data_from: string | null; before_approval: boolean; scope_refused: boolean };
+type ConnRow = BrandConn & {
+  stale: boolean; data_from: string | null; before_approval: boolean; scope_refused: boolean;
+  creative_from: string | null; hourly_from: string | null; status_from: string | null;
+};
 
 export async function loadBrandBase(bid: number, range?: { from: string; to: string }) {
   let conn = await db.prepare(CONN_SQL).get<ConnRow>(bid);
@@ -88,6 +95,8 @@ export async function loadBrandBase(bid: number, range?: { from: string; to: str
     // Ad accounts billing in another currency: converted at the brand's fixed rate (≈), or not counted (no rate).
     fx: conn && !conn.demo ? await fxInfo(bid, range) : null,
     data_from: conn?.data_from ?? null,
+    // First day per source table: creative pages (Produk & Video, Creators, Product Card), LIVE by hour, Data Quality.
+    data_from_by: conn ? { creative: conn.creative_from ?? null, hourly: conn.hourly_from ?? null, status: conn.status_from ?? null } : null,
     connection: conn
       ? {
           demo: !!conn.demo, scope: conn.scope, connected_at: conn.connected_at,

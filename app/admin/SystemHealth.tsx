@@ -11,7 +11,7 @@ type Reading = {
 type Incident = { id: number; kind: string; level: Level | null; title: string; detail: string | null; at: string };
 type Late = { src: "ads" | "shop"; bid: number; brand: string; late_min: number; locked: boolean; last_sync: string | null };
 type Data = {
-  state: { level: Level; at: string | null; changed_at: string | null; reading: (Reading & { why?: string[] }) | null } | null;
+  state: { level: Level; at: string | null; changed_at: string | null; reading: (Reading & { why?: string[]; cpu_used?: number | null; cpu_stale?: boolean }) | null } | null;
   readings: Reading[]; incidents: Incident[]; late: Late[];
 };
 
@@ -92,7 +92,7 @@ export default function SystemHealthSection() {
           <span className="text-sm text-ink">{LEVEL[lvl].does}</span>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
-          <Stat k="CPU" v={n1(r?.cpu, "%")} />
+          <Stat k="CPU" v={r?.cpu == null && r?.cpu_stale ? `${n1(r.cpu_used, "%")} (bacaan lepas)` : n1(r?.cpu, "%")} />
           <Stat k="I/O wait" v={n1(r?.iowait, "%")} />
           <Stat k="Memori bebas" v={n1(r?.mem_free_mb, " MB")} />
           <Stat k="Query aktif" v={n1(r?.active)} />

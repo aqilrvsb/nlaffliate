@@ -71,7 +71,8 @@ export async function lateness(onAirMin: number): Promise<Late[]> {
 }
 
 /** Release sync locks that reach further ahead than any job holds them. */
-async function releaseStaleLocks(): Promise<void> {
+async function releaseStaleLocks(): Promise<number> {
+  let n = 0;
   for (const t of ["tiktok_ads_connections", "tiktok_shop_connections"] as const) {
     const rows = await db
       .prepare(
@@ -80,11 +81,13 @@ async function releaseStaleLocks(): Promise<void> {
       )
       .all<{ brand_user_id: number }>(WATCHDOG.STALE_LOCK_MIN)
       .catch(() => []);
+    n += rows.length;
     if (rows.length)
       await addIncident("heal", `Kunci sync basi dilepaskan (${t === "tiktok_ads_connections" ? "GMV Max" : "Seller Center"})`, {
         detail: `Brand ${rows.map((r) => r.brand_user_id).join(", ")}`, data: { table: t, brands: rows.map((r) => Number(r.brand_user_id)) },
       });
   }
+  return n;
 }
 
 /** Seen recently (dedupes repeated incidents for one brand / slot). */
@@ -139,11 +142,11 @@ async function missedWaSlots(): Promise<{ id: number; slot: string; late_s: numb
 }
 
 /** One watchdog pass: stale locks, stuck syncs (returned to run first) and missed WhatsApp slots (retry wanted). */
-export async function watchdogPass(onAirMin: number): Promise<{ requeue: { src: "ads" | "shop"; bid: number }[]; wa: number[] }> {
-  await releaseStaleLocks().catch(() => null);
+export async function watchdogPass(onAirMin: number): Promise<{ released: number; requeue: { src: "ads" | "shop"; bid: number }[]; wa: number[] }> {
+  const released = await releaseStaleLocks().catch(() => 0);
   const requeue = await stuckJobs(onAirMin).catch(() => []);
   const wa = await missedWaSlots().catch(() => []);
-  return { requeue, wa: [...new Set(wa.map((w) => w.id))] };
+  return { released, requeue, wa: [...new Set(wa.map((w) => w.id))] };
 }
 
 /** After the extra WhatsApp run: did each retried slot get claimed? (incident with the outcome) */

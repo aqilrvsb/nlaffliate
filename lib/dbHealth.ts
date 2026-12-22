@@ -51,7 +51,7 @@ export type Reading = {
 type Counters = { busy: number; all: number; iow: number; t: number };
 type StateRow = {
   level: Level; raw_prev: Level | null; ok_streak: number; hot_streak: number;
-  counters: Counters | null; at: Date | null; fresh: boolean;
+  counters: Counters | null; at: Date | null; fresh: boolean; last_cpu: number | null;
 };
 
 let cache: { at: number; level: Level } | null = null;
@@ -135,7 +135,8 @@ export async function sampleDbHealth(): Promise<Level> {
         `WITH prev AS (SELECT at FROM db_health_state WHERE id = 1)
          UPDATE db_health_state SET claimed_at = now()
           WHERE id = 1 AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => ?))
-         RETURNING level, raw_prev, ok_streak, hot_streak, counters, (SELECT at FROM prev) AS at, true AS fresh`
+         RETURNING level, raw_prev, ok_streak, hot_streak, counters, (SELECT at FROM prev) AS at, true AS fresh,
+                   (reading->>'cpu_used')::float8 AS last_cpu`
       )
       .get<StateRow>(HEALTH.SAMPLE_S);
     if (!st) return currentLevel();
@@ -157,24 +158,18 @@ export async function sampleDbHealth(): Promise<Level> {
       cpu = Math.round((1000 * (m.c.busy - prev.busy)) / d) / 10;
       iowait = Math.round((1000 * (m.c.iow - prev.iow)) / d) / 10;
     }
+    // Supabase refreshes the CPU counters every ~61 s, not on our minute: now and then two readings in a row see
+    // the same counters. Such a reading has no new CPU figure — the level uses the last measured one, and it
+    // neither extends nor resets the hot streak, nor counts as a healthy reading for stepping down.
+    const stale = cpu == null && !!m && !!prev && m.c.all === prev.all && st.last_cpu != null;
+    const cpuUsed = stale ? st.last_cpu : cpu;
     const base = {
       cpu, iowait, mem_free_mb: m && Number.isFinite(m.memFreeMb) ? m.memFreeMb : null,
       active: Number(act?.active ?? 0), oldest_s: Number(act?.oldest_s ?? 0), timeouts_5m: Number(act?.timeouts_5m ?? 0),
       metrics_ok: !!m,
     };
-    const hot = cpu != null && cpu >= H.AMBER_CPU ? (st.hot_streak || 0) + 1 : 0;
-    const { raw, why } = rawLevel(base, hot);
     const cur: Level = LEVELS.includes(st.level) ? st.level : "green";
-    let level = cur, okStreak = 0;
-    if (rank(raw) > rank(cur)) level = raw;
-    else if (rank(raw) < rank(cur)) {
-      okStreak = (st.ok_streak || 0) + 1;
-      if (okStreak >= H.STEP_DOWN_READINGS) {
-        const p = st.raw_prev && LEVELS.includes(st.raw_prev) ? st.raw_prev : raw;
-        level = rank(p) > rank(raw) ? p : raw;
-        okStreak = 0;
-      }
-    }
+    const { level, raw, why, okStreak, hot } = nextLevel(st, { ...base, cpu: cpuUsed }, stale);
     await db
       .prepare(
         `UPDATE db_health_state
@@ -182,7 +177,7 @@ export async function sampleDbHealth(): Promise<Level> {
                 changed_at = CASE WHEN level <> ? THEN now() ELSE changed_at END
           WHERE id = 1`
       )
-      .run(level, raw, okStreak, hot, JSON.stringify(m?.c ?? prev ?? null), JSON.stringify({ ...base, raw, why }), level);
+      .run(level, raw, okStreak, hot, JSON.stringify(m?.c ?? prev ?? null), JSON.stringify({ ...base, cpu_used: cpuUsed, cpu_stale: stale, raw, why }), level);
     await db
       .prepare(
         `INSERT INTO db_health_readings (level, raw, cpu, iowait, mem_free_mb, active, oldest_s, timeouts_5m, metrics_ok)
@@ -203,6 +198,33 @@ export async function sampleDbHealth(): Promise<Level> {
   } catch {
     return cache?.level ?? "green";
   }
+}
+
+/**
+ * The level after one reading (pure, exported for tests). Up at once; down only after STEP_DOWN_READINGS healthy
+ * readings in a row, and then to max(this raw, the one before). stale = no new CPU figure this reading (r.cpu is the
+ * last measured one): it can still raise the level but neither moves the hot streak nor counts as healthy.
+ */
+export function nextLevel(
+  st: { level: Level; raw_prev: Level | null; ok_streak: number; hot_streak: number },
+  r: Omit<Reading, "level" | "raw" | "why" | "at">,
+  stale: boolean
+): { level: Level; raw: Level; why: string[]; okStreak: number; hot: number } {
+  const H = HEALTH;
+  const hot = stale ? st.hot_streak || 0 : r.cpu != null && r.cpu >= H.AMBER_CPU ? (st.hot_streak || 0) + 1 : 0;
+  const { raw, why } = rawLevel(r, hot);
+  const cur: Level = LEVELS.includes(st.level) ? st.level : "green";
+  let level = cur, okStreak = stale ? st.ok_streak || 0 : 0;
+  if (rank(raw) > rank(cur)) { level = raw; okStreak = 0; }
+  else if (rank(raw) < rank(cur) && !stale) {
+    okStreak = (st.ok_streak || 0) + 1;
+    if (okStreak >= H.STEP_DOWN_READINGS) {
+      const p = st.raw_prev && LEVELS.includes(st.raw_prev) ? st.raw_prev : raw;
+      level = rank(p) > rank(raw) ? p : raw;
+      okStreak = 0;
+    }
+  }
+  return { level, raw, why, okStreak, hot };
 }
 
 /** Housekeeping (every 10 min): old readings, timeouts and incidents. */

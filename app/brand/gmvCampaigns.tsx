@@ -336,7 +336,8 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
                           </td>
                           <td className="px-3 py-3" title={lockTip}><StatusSwitch c={c} disabled={off} onClick={() => setModal({ c, a: "status" })} /></td>
                           <td className="px-3 py-3"><Budget c={c} /></td>
-                          <td className="px-3 py-3 tabular-nums">{c.bid_type === "NO_BID" ? <span className="text-muted-fg">{t("Max Delivery")}</span> : c.roas_bid ?? "—"}</td>
+                          <td className="px-3 py-3 tabular-nums">{c.bid_type === "NO_BID" ? <span className="text-muted-fg">{t("Max Delivery")}</span> : c.roas_bid ?? "—"}
+                            {c.bid_type !== "NO_BID" && c.promo_roas != null && <span className="block whitespace-nowrap text-[11px] text-amber-800">{t("Hari promosi: {x} hari ini", { x: String(Math.round(c.promo_roas * 100) / 100) })}</span>}</td>
                           <td className="px-3 py-3 text-right tabular-nums">{fmtRM(s.spend)}</td>
                           <td className="px-3 py-3 text-right tabular-nums">{fmtNum(s.orders)}</td>
                           <td className="px-3 py-3 text-right tabular-nums">{fmtRM(s.gmv)}</td>

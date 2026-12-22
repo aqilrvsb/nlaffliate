@@ -3,6 +3,7 @@ import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { protectionDays } from "@/lib/roiProtection";
 import { writeGate } from "@/lib/adsWrite";
+import { type CampInfo, getInfos, putInfo, readInfo, splitTarget } from "@/lib/campInfo";
 
 /**
  * M8 — LIVE pacing data for the LIVE Sekarang wall (notify only, never acts).
@@ -89,27 +90,6 @@ export async function applyReadBack(bid: number, adv: string, cid: string, actio
   ).run(base, adj, oldBase, oldBase, adj, base, budget, budget, bid, adv, cid);
 }
 
-/** What the card needs from /campaign/gmv_max/info/ (or a write's read-back of it). */
-type CampInfo = { no_end: boolean | null; base: number | null; promo: boolean };
-function readInfo(d: any): CampInfo {
-  const type = typeof d?.schedule_type === "string" ? d.schedule_type : null;
-  const base = Number(d?.roas_bid);
-  return {
-    no_end: type === "SCHEDULE_FROM_NOW" ? true : type === "SCHEDULE_START_END" ? !d?.schedule_end_time : null,
-    base: Number.isFinite(base) && base > 0 ? base : null,
-    promo: !!d?.promotion_days?.is_enabled,
-  };
-}
-const infoKey = (adv: string, cid: string) => `${adv}:cinfo:${cid}`;
-async function putInfo(bid: number, adv: string, cid: string, info: CampInfo) {
-  await db
-    .prepare(
-      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
-       ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
-    )
-    .run(bid, infoKey(adv, cid), JSON.stringify(info));
-}
-
 const SCHED_TTL_MIN = 10;
 
 export async function livePacing(bid: number): Promise<Pacing[]> {
@@ -153,10 +133,9 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
       const i = info.get(p.campaign_id);
       if (!i) continue;
       if (p.bid_type === "NO_BID") { p.no_end = i.no_end; continue; }
-      if (i.base == null) continue;
-      const rep = p.target;
-      p.target = i.base;
-      p.promo_target = i.promo && rep != null && rep > 0 && Math.abs(rep - i.base) > 0.005 ? rep : null;
+      const sp = splitTarget(p.target, i);
+      p.target = sp.target;
+      p.promo_target = sp.promo;
     }
   }
   return out;
@@ -164,17 +143,8 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
 
 /** On-air campaigns → their /campaign/gmv_max/info/ facts, from a 10-minute cache or TikTok (≤10 reads a call). */
 async function campaignInfo(bid: number, list: { campaign_id: string; advertiser_id: string }[]): Promise<Map<string, CampInfo>> {
-  const out = new Map<string, CampInfo>();
-  const keys = list.map((p) => infoKey(p.advertiser_id, p.campaign_id));
-  const cached = await db
-    .prepare(
-      `SELECT advertiser_id AS k, data FROM ads_account_cache
-        WHERE brand_user_id = ? AND advertiser_id = ANY(?::text[]) AND fetched_at > now() - make_interval(mins => ?)`
-    )
-    .all<{ k: string; data: any }>(bid, `{${keys.map((k) => `"${k}"`).join(",")}}`, SCHED_TTL_MIN);
-  const hit = new Map(cached.map((c) => [c.k, (typeof c.data === "string" ? JSON.parse(c.data) : c.data) as CampInfo]));
-  for (const p of list) { const h = hit.get(infoKey(p.advertiser_id, p.campaign_id)); if (h) out.set(p.campaign_id, h); }
-  const need = list.filter((p) => !hit.has(infoKey(p.advertiser_id, p.campaign_id)));
+  const out = await getInfos(bid, list, SCHED_TTL_MIN);
+  const need = list.filter((p) => !out.has(p.campaign_id));
   if (!need.length) return out;
 
   const conn = await db

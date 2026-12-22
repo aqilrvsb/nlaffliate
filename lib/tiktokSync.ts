@@ -1,3 +1,4 @@
+import { putInfo, readInfo } from "@/lib/campInfo";
 import db from "@/lib/db";
 import { CRE_RATES } from "@/lib/adsRules";
 import { recordSyncSample } from "@/lib/syncProgress";
@@ -11,7 +12,7 @@ import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
 import {
   TikTokError, VIDEO_IDENTITY_TYPES, addDays, decryptToken, getGmvMaxIdentities, getGmvMaxVideosPage, identityRef, integratedAll,
-  listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, windows, ymd,
+  listGmvMaxStores, nowMYT, num, parseWall, reportAll, tiktokConfigured, ts, ttFetch, windows, ymd,
 } from "@/lib/tiktokAds";
 
 /**
@@ -1284,6 +1285,8 @@ async function syncReal(
   if (mode === "history") {
     // Avatars first: ~2 calls a day, and this slot has time once the backfill is done.
     if (links.length) await syncAvatars(c, links).catch(() => null);
+    // Base ROI target / promotion days of enabled Target-ROI campaigns (lib/campInfo.ts), slowly.
+    await refreshCampInfo(c).catch(() => null);
     if (links.length) await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
     if (ttam.some((a) => !a.history_done)) await pullTtamOnly(c, ttam.filter((a) => !a.history_done), today, { recent: () => false, week: false });
     if (st.history_status !== "done" && st.history_now) await pullHistory(c, links, st, today, set);
@@ -1372,6 +1375,39 @@ async function syncReal(
  * 40 h whatever the hour (3 h after an error).
  * One store/list + one identity/get per shop — every ad account of a shop sees the same list.
  */
+/**
+ * The GMV Max report gives a campaign's roas_bid as TikTok's promotion-days ADJUSTED target on a promotion day;
+ * the lists and the LIVE wall show / edit the base one (lib/campInfo.ts). Read /campaign/gmv_max/info/ for
+ * enabled Target-ROI campaigns whose entry is missing or older than 12 h: ≤20 a run, most stale first
+ * (≈2 reads per campaign a day; the wall, the settings dialog and our own writes refresh it in between).
+ */
+async function refreshCampInfo(c: SyncCtx) {
+  const due = await db
+    .prepare(
+      `SELECT x.advertiser_id, x.campaign_id FROM (
+         SELECT DISTINCT ON (campaign_id) campaign_id, advertiser_id, operation_status, bid_type
+           FROM tiktok_gmv_campaign_daily
+          WHERE brand_user_id = ? AND NOT demo AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 2
+          ORDER BY campaign_id, stat_date DESC) x
+         LEFT JOIN ads_account_cache k
+           ON k.brand_user_id = ? AND k.advertiser_id = x.advertiser_id || ':cinfo:' || x.campaign_id
+        WHERE x.operation_status = 'ENABLE' AND x.bid_type IS DISTINCT FROM 'NO_BID'
+          AND (k.fetched_at IS NULL OR k.fetched_at < now() - interval '12 hours')
+        ORDER BY k.fetched_at NULLS FIRST
+        LIMIT 20`
+    )
+    .all<{ advertiser_id: string; campaign_id: string }>(c.bid, c.bid);
+  for (const r of due) {
+    if (left(c) < 6000) break;
+    try {
+      const d = await ttFetch("/campaign/gmv_max/info/", { token: c.token, bigIntSafe: true, query: { advertiser_id: r.advertiser_id, campaign_id: r.campaign_id } });
+      await putInfo(c.bid, r.advertiser_id, r.campaign_id, readInfo(d));
+    } catch (e) {
+      if (isRateErr(e)) { c.limited = true; break; }
+    }
+  }
+}
+
 async function syncAvatars(c: SyncCtx, links: Link[]) {
   const st = await db
     .prepare(

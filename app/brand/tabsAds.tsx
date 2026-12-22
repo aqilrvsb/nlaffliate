@@ -395,6 +395,7 @@ export function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, 
           <p className="flex items-center gap-1 tabular-nums text-ink">
             {c.bid_type === "NO_BID" ? <>{t("Max Delivery")}<Help k="max_delivery" /></> : roi1(c.roas_bid)}
           </p>
+          {c.bid_type !== "NO_BID" && c.promo_roas != null && <p className="text-[11px] tabular-nums text-amber-800">{t("Hari promosi: {x} hari ini", { x: roi1(c.promo_roas) })}</p>}
           {mg && (
             <p className={`flex items-center gap-1 tabular-nums ${mg.under ? "font-semibold text-red-700" : "text-muted-fg"}`}>
               {mg.be == null ? t("Tiada ROI pulang modal") : t("Pulang modal ≈ {v}", { v: roi1(mg.be) })}<Help k="break_even" />

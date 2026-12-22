@@ -1,3 +1,4 @@
+import { getInfos, splitTarget } from "@/lib/campInfo";
 import type { Margin } from "@/lib/margin";
 import db from "@/lib/db";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
@@ -30,7 +31,10 @@ export type Metric = { spend: number; gmv: number; roas: number | null };
 export type GmvCampaign = {
   advertiser_id: string; store_id: string; campaign_id: string; name: string;
   type: "LIVE" | "PRODUCT"; status: string; secondary_status: string | null;
+  /** ROI target a change replaces (the base one — campaign info when known, else the synced report value). */
   bid_type: string | null; roas_bid: number | null;
+  /** Promotion days on and today's synced row shows TikTok's lowered target: that target (else null/absent). */
+  promo_roas?: number | null;
   budget: number | null; budget_rm: number | null; currency: string;
   tt_account_name: string | null; last_seen: string;
   today: Metric; yesterday: Metric; d7: Metric;
@@ -412,6 +416,18 @@ export async function loadGmvControl(bid: number, opts: { quick?: boolean } = {}
       if (!c) continue;
       if (c.budget == null && r.budget != null) { c.budget = r.budget; if (c.currency === "MYR") c.budget_rm = r.budget; }
       if (c.roas_bid == null && r.roas_bid != null) c.roas_bid = r.roas_bid;
+    }
+  }
+
+  // Promotion days: the synced roas_bid is TikTok's adjusted target on a promotion day. Show the base one
+  // (lib/campInfo.ts, any entry up to a week old) and keep today's adjusted one beside it.
+  if (!demo) {
+    const custom = [...byCamp.values()].filter((c) => c.bid_type !== "NO_BID");
+    const infos = await getInfos(bid, custom, 7 * 24 * 60).catch(() => new Map());
+    for (const c of custom) {
+      const sp = splitTarget(c.roas_bid, infos.get(c.campaign_id));
+      c.roas_bid = sp.target;
+      c.promo_roas = c.last_seen === today ? sp.promo : null;
     }
   }
 

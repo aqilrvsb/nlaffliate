@@ -1,3 +1,4 @@
+import { putInfo, readInfo } from "@/lib/campInfo";
 import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
@@ -190,6 +191,8 @@ export async function campaignState(bid: number, adv: string, cid: string, keep?
       return info();
     });
     if (keep) keep.raw = d;
+    // Base ROI target / promotion days for the lists and the LIVE wall (lib/campInfo.ts).
+    void putInfo(bid, adv, cid, readInfo(d)).catch(() => null);
     const ab = d.auto_budget ?? null;
     return {
       campaign_id: cid, advertiser_id: adv, store_id: d.store_id ? String(d.store_id) : synced?.store_id ?? null,

@@ -228,7 +228,7 @@ async function runQuery(q: string, params: any[]): Promise<any> {
       // The server cancelled it (statement_timeout): the query is genuinely slow — running it
       // again doubles the load on a database that is already struggling.
       if (e?.code === "57014") {
-        noteTimeout("57014");
+        noteTimeout("57014", q);
         throw e;
       }
       discard(first);
@@ -238,7 +238,7 @@ async function runQuery(q: string, params: any[]): Promise<any> {
       try {
         return await withTimeout(second.unsafe(q, params), "2");
       } catch (e2: any) {
-        if (e2?.code === "57014" || String(e2?.message || "").startsWith("db-timeout")) noteTimeout(e2?.code === "57014" ? "57014" : "client");
+        if (e2?.code === "57014" || String(e2?.message || "").startsWith("db-timeout")) noteTimeout(e2?.code === "57014" ? "57014" : "client", q);
         throw e2;
       }
     }
@@ -248,22 +248,38 @@ async function runQuery(q: string, params: any[]): Promise<any> {
 }
 
 /**
- * Query timeouts for the back-pressure watch (lib/dbHealth.ts reads db_timeouts): batched per instance,
- * at most one insert per 5 s, fire-and-forget — it never waits on or fails the caller.
+ * Which statement timed out, as "<first table>#<hash>" (e.g. "tiktok_gmv_creative_daily#3fa2"): the same SQL text
+ * always gives the same tag, whatever its parameters. lib/dbHealth.ts uses it to tell one slow statement repeating
+ * (an incident naming it, the lanes keep running) from timeouts across the database (the level goes up).
  */
-let timeoutPending = 0;
-let timeoutLabel = "";
+export function statementTag(q: string): string {
+  const flat = q.replace(/\s+/g, " ").trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < flat.length; i++) h = Math.imul(h ^ flat.charCodeAt(i), 0x01000193) >>> 0;
+  const table = /\b(?:FROM|UPDATE|INTO|JOIN)\s+([a-z_][a-z0-9_.]*)/i.exec(flat)?.[1] ?? "sql";
+  return `${table.toLowerCase()}#${(h & 0xffff).toString(16).padStart(4, "0")}`;
+}
+
+/**
+ * Query timeouts for the back-pressure watch (lib/dbHealth.ts reads db_timeouts): batched per instance,
+ * at most one flush per 5 s (one row per statement), fire-and-forget — it never waits on or fails the caller.
+ * Label "<kind>:<statement tag>", kind = "client" (our 18 s timer) or "57014" (the server's statement_timeout).
+ * DB_TIMEOUT_LOG=off (test servers pointed at the production database only): nothing is recorded, so test
+ * traffic can never move the production level.
+ */
+const timeoutPending = new Map<string, number>();
 let timeoutFlushAt = 0;
-function noteTimeout(label: string) {
-  timeoutPending++;
-  timeoutLabel = label;
+function noteTimeout(kind: string, q: string) {
+  if (process.env.DB_TIMEOUT_LOG === "off") return;
+  const label = `${kind}:${statementTag(q)}`.slice(0, 120);
+  timeoutPending.set(label, (timeoutPending.get(label) ?? 0) + 1);
   if (Date.now() < timeoutFlushAt) return;
   timeoutFlushAt = Date.now() + 5_000;
   setTimeout(() => {
-    const n = timeoutPending;
-    timeoutPending = 0;
-    if (n > 0)
-      runQuery("INSERT INTO db_timeouts (n, label) VALUES ($1, $2)", [n, timeoutLabel]).catch(() => {});
+    const rows = [...timeoutPending.entries()];
+    timeoutPending.clear();
+    for (const [l, n] of rows)
+      runQuery("INSERT INTO db_timeouts (n, label) VALUES ($1, $2)", [n, l]).catch(() => {});
   }, 5_000).unref?.();
 }
 

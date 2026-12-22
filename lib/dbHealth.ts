@@ -15,6 +15,13 @@ import db from "@/lib/db";
  * A level steps up at once and down after 2 healthy readings. Each change is an incident
  * (admin → Semakan Data → Kesihatan sistem); so is a gap with no reading.
  *
+ * One slow statement never moves the level (22 Dec 2026: eight timeouts of a single page query from one caller
+ * took the sync lanes to black). A statement that runs into a timeout is itself the old, CPU-heavy active query,
+ * so its timeouts and its age count only with breadth behind them: timeouts from ≥ 2 different statements
+ * (lib/db.ts tags each one), ≥ 3 active queries, or CPU ≥ 60% for 2 readings. Without that, repeated timeouts
+ * of one statement raise a "Query perlahan" incident naming it, and the lanes carry on. Page reads never give
+ * way, and one slow page cannot make the syncs give way.
+ *
  * Signals: Supabase's privileged metrics endpoint (CPU, iowait, free memory), pg_stat_activity, and
  * the query timeouts lib/db.ts records (db_timeouts).
  */
@@ -28,6 +35,12 @@ export const HEALTH = {
   AMBER_CPU: 60, AMBER_CPU_READINGS: 2, AMBER_ACTIVE: 6, AMBER_OLDEST_S: 10,
   RED_CPU: 80, RED_ACTIVE: 8, RED_TIMEOUTS_5M: 2, RED_FREE_MB: 200,
   BLACK_CPU: 95, BLACK_TIMEOUTS_5M: 5,
+  /** Timeouts / an old query count toward the level only with breadth: this many different statements timing out, */
+  TIMEOUT_STMTS: 2,
+  /** or this many active queries (or the CPU hot streak). */
+  BROAD_ACTIVE: 3,
+  /** One "Query perlahan" incident per statement per this many minutes. */
+  SLOW_DEDUPE_MIN: 30,
   /** Healthy readings before a level steps down. */
   STEP_DOWN_READINGS: 2,
   /** One reading per this many seconds at most (two crons a minute share it). */
@@ -45,6 +58,8 @@ export type Reading = {
   at: string; level: Level; raw: Level;
   cpu: number | null; iowait: number | null; mem_free_mb: number | null;
   active: number; oldest_s: number; timeouts_5m: number; metrics_ok: boolean;
+  /** Different statements among the timeouts (lib/db.ts statementTag), and the one with the most. */
+  timeout_stmts_5m: number; timeout_top: string | null;
   why: string[];
 };
 
@@ -106,22 +121,28 @@ export async function addIncident(kind: string, title: string, opts: { level?: L
 }
 
 /** The level one reading alone points to (exported for tests). */
-export function rawLevel(r: Omit<Reading, "level" | "raw" | "why" | "at">, hot: number): { raw: Level; why: string[] } {
+export function rawLevel(
+  r: Omit<Reading, "level" | "raw" | "why" | "at">, hot: number
+): { raw: Level; why: string[]; slow: string | null } {
   const H = HEALTH;
   const why: string[] = [];
   const cpu = r.cpu ?? 0;
+  // Breadth: more going on than the one slow statement (see the header).
+  const broad = (r.timeout_stmts_5m ?? 0) >= H.TIMEOUT_STMTS || r.active >= H.BROAD_ACTIVE || hot >= H.AMBER_CPU_READINGS;
+  const timeouts = broad ? r.timeouts_5m : 0;
+  const slow = !broad && r.timeouts_5m >= H.RED_TIMEOUTS_5M ? r.timeout_top || "?" : null;
   if (cpu >= H.BLACK_CPU) why.push(`CPU ${cpu}% ≥ ${H.BLACK_CPU}%`);
-  if (r.timeouts_5m >= H.BLACK_TIMEOUTS_5M) why.push(`${r.timeouts_5m} query timeout dalam 5 minit`);
-  if (why.length) return { raw: "black", why };
+  if (timeouts >= H.BLACK_TIMEOUTS_5M) why.push(`${timeouts} query timeout dalam 5 minit (${r.timeout_stmts_5m} statement)`);
+  if (why.length) return { raw: "black", why, slow };
   if (cpu >= H.RED_CPU) why.push(`CPU ${cpu}% ≥ ${H.RED_CPU}%`);
   if (r.active >= H.RED_ACTIVE) why.push(`${r.active} query aktif ≥ ${H.RED_ACTIVE}`);
-  if (r.timeouts_5m >= H.RED_TIMEOUTS_5M) why.push(`${r.timeouts_5m} query timeout dalam 5 minit`);
+  if (timeouts >= H.RED_TIMEOUTS_5M) why.push(`${timeouts} query timeout dalam 5 minit (${r.timeout_stmts_5m} statement)`);
   if (r.mem_free_mb != null && r.mem_free_mb < H.RED_FREE_MB) why.push(`memori bebas ${r.mem_free_mb} MB < ${H.RED_FREE_MB} MB`);
-  if (why.length) return { raw: "red", why };
+  if (why.length) return { raw: "red", why, slow };
   if (hot >= H.AMBER_CPU_READINGS) why.push(`CPU ≥ ${H.AMBER_CPU}% untuk ${hot} bacaan`);
   if (r.active >= H.AMBER_ACTIVE) why.push(`${r.active} query aktif ≥ ${H.AMBER_ACTIVE}`);
-  if (r.oldest_s >= H.AMBER_OLDEST_S) why.push(`query paling lama ${r.oldest_s} s ≥ ${H.AMBER_OLDEST_S} s`);
-  return { raw: why.length ? "amber" : "green", why };
+  if (r.oldest_s >= H.AMBER_OLDEST_S && r.active >= H.BROAD_ACTIVE) why.push(`query paling lama ${r.oldest_s} s ≥ ${H.AMBER_OLDEST_S} s`);
+  return { raw: why.length ? "amber" : "green", why, slow };
 }
 
 /**
@@ -146,11 +167,14 @@ export async function sampleDbHealth(): Promise<Level> {
       .prepare(
         `SELECT COUNT(*) FILTER (WHERE state = 'active')::int AS active,
                 COALESCE(MAX(EXTRACT(EPOCH FROM clock_timestamp() - query_start)) FILTER (WHERE state = 'active'), 0)::int AS oldest_s,
-                (SELECT COALESCE(SUM(n), 0)::int FROM db_timeouts WHERE at > now() - interval '5 minutes') AS timeouts_5m
+                (SELECT COALESCE(SUM(n), 0)::int FROM db_timeouts WHERE at > now() - interval '5 minutes') AS timeouts_5m,
+                (SELECT COUNT(DISTINCT label)::int FROM db_timeouts WHERE at > now() - interval '5 minutes') AS timeout_stmts_5m,
+                (SELECT label FROM db_timeouts WHERE at > now() - interval '5 minutes'
+                  GROUP BY label ORDER BY SUM(n) DESC, label LIMIT 1) AS timeout_top
            FROM pg_stat_activity
           WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`
       )
-      .get<{ active: number; oldest_s: number; timeouts_5m: number }>();
+      .get<{ active: number; oldest_s: number; timeouts_5m: number; timeout_stmts_5m: number; timeout_top: string | null }>();
     const prev = st.counters;
     let cpu: number | null = null, iowait: number | null = null;
     if (m && prev && m.c.t - prev.t < 5 * 60_000 && m.c.all > prev.all) {
@@ -166,10 +190,11 @@ export async function sampleDbHealth(): Promise<Level> {
     const base = {
       cpu, iowait, mem_free_mb: m && Number.isFinite(m.memFreeMb) ? m.memFreeMb : null,
       active: Number(act?.active ?? 0), oldest_s: Number(act?.oldest_s ?? 0), timeouts_5m: Number(act?.timeouts_5m ?? 0),
+      timeout_stmts_5m: Number(act?.timeout_stmts_5m ?? 0), timeout_top: act?.timeout_top ?? null,
       metrics_ok: !!m,
     };
     const cur: Level = LEVELS.includes(st.level) ? st.level : "green";
-    const { level, raw, why, okStreak, hot } = nextLevel(st, { ...base, cpu: cpuUsed }, stale);
+    const { level, raw, why, okStreak, hot, slow } = nextLevel(st, { ...base, cpu: cpuUsed }, stale);
     await db
       .prepare(
         `UPDATE db_health_state
@@ -193,11 +218,26 @@ export async function sampleDbHealth(): Promise<Level> {
       await addIncident("level", `Tahap DB: ${LEVEL_LABEL[cur]} → ${LEVEL_LABEL[level]}`, {
         level, detail: rank(level) > rank(cur) ? why.join(" · ") : `${H.STEP_DOWN_READINGS} bacaan sihat berturut-turut`, data: base,
       });
+    if (slow) await slowQueryIncident(slow, base.timeouts_5m);
     cache = { at: Date.now(), level };
     return level;
   } catch {
     return cache?.level ?? "green";
   }
+}
+
+/** One slow statement timing out again and again: name it for the admin, once per SLOW_DEDUPE_MIN. Lanes untouched. */
+async function slowQueryIncident(label: string, n: number) {
+  const seen = await db
+    .prepare(`SELECT 1 AS x FROM system_incidents WHERE kind = 'slow_query' AND data->>'key' = ? AND at > now() - make_interval(mins => ?) LIMIT 1`)
+    .get<{ x: number }>(label, HEALTH.SLOW_DEDUPE_MIN)
+    .catch(() => ({ x: 1 }));
+  if (seen) return;
+  await addIncident("slow_query", `Query perlahan: ${label} (${n} timeout dalam 5 minit)`, {
+    detail: "Satu statement sahaja yang timeout berulang kali; tahap DB tidak dinaikkan dan sync berjalan seperti biasa. "
+      + "Semak halaman / query yang membaca jadual ini (index atau had baris).",
+    data: { key: label, n },
+  });
 }
 
 /**
@@ -209,10 +249,10 @@ export function nextLevel(
   st: { level: Level; raw_prev: Level | null; ok_streak: number; hot_streak: number },
   r: Omit<Reading, "level" | "raw" | "why" | "at">,
   stale: boolean
-): { level: Level; raw: Level; why: string[]; okStreak: number; hot: number } {
+): { level: Level; raw: Level; why: string[]; okStreak: number; hot: number; slow: string | null } {
   const H = HEALTH;
   const hot = stale ? st.hot_streak || 0 : r.cpu != null && r.cpu >= H.AMBER_CPU ? (st.hot_streak || 0) + 1 : 0;
-  const { raw, why } = rawLevel(r, hot);
+  const { raw, why, slow } = rawLevel(r, hot);
   const cur: Level = LEVELS.includes(st.level) ? st.level : "green";
   let level = cur, okStreak = stale ? st.ok_streak || 0 : 0;
   if (rank(raw) > rank(cur)) { level = raw; okStreak = 0; }
@@ -224,7 +264,7 @@ export function nextLevel(
       okStreak = 0;
     }
   }
-  return { level, raw, why, okStreak, hot };
+  return { level, raw, why, okStreak, hot, slow };
 }
 
 /** Housekeeping (every 10 min): old readings, timeouts and incidents. */
@@ -240,7 +280,7 @@ export async function openIncidentCount(): Promise<number> {
     .prepare(
       `SELECT COUNT(*)::int AS n FROM system_incidents
         WHERE NOT cleared AND at > now() - interval '24 hours'
-          AND (level IN ('red', 'black') OR kind IN ('gap', 'wa_retry', 'heal_fail', 'wa_fail'))`
+          AND (level IN ('red', 'black') OR kind IN ('gap', 'wa_retry', 'heal_fail', 'wa_fail', 'slow_query'))`
     )
     .get<{ n: number }>()
     .catch(() => null);

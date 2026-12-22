@@ -1,6 +1,7 @@
 import db from "@/lib/db";
 import { getSession, type SessionUser } from "@/lib/session";
-import { sendAccountWa, waFailReason, waHealth } from "@/lib/waAccount";
+import { sendAccountWa, waHealth } from "@/lib/waAccount";
+import { waReply, waStatesFor, type WaStatus, type WaTone } from "@/lib/waOutbox";
 import { APPROVAL_OK_SQL, BRAND_TESTED_CAPACITY, approvedWa } from "@/lib/approval";
 
 /**
@@ -27,6 +28,14 @@ export type QueueRow = {
   /** The deciding admin's login ID (e.g. ADMINHQ): stays meaningful with several admins. */
   approved_by_staff: string | null;
 };
+
+/**
+ * A queue row plus the registrant's latest WhatsApp notice from the outbox (lib/waOutbox):
+ * wa_kind 'signup' (pendaftaran) or 'approved' (kelulusan); wa_label in the admin's words
+ * ("dihantar ke WhatsApp", "dalam giliran (dihantar dari 08:00)", "tidak dihantar — …");
+ * all null when the outbox has no row for it (e.g. registered before the outbox).
+ */
+export type QueueRowWa = QueueRow & { wa_kind: string | null; wa_label: string | null; wa_tone: WaTone | null };
 
 /** The pending list shows at most this many (oldest first); the badge count is always the full total. */
 const PENDING_LIMIT = 200;
@@ -84,10 +93,15 @@ export async function approvalQueue() {
     )
     .get<{ n: number }>();
   const total = pending.length < PENDING_LIMIT ? pending.length : await pendingCount();
+  const states = await waStatesFor([...pending, ...recent].map((r) => Number(r.id)));
+  const withWa = (r: QueueRow): QueueRowWa => {
+    const s = states.get(Number(r.id));
+    return { ...r, wa_kind: s?.kind ?? null, wa_label: s?.label ?? null, wa_tone: s?.tone ?? null };
+  };
   return {
-    pending,
+    pending: pending.map(withWa),
     pending_total: total,
-    recent,
+    recent: recent.map(withWa),
     brands_active: Number(brands?.n) || 0,
     tested_capacity: BRAND_TESTED_CAPACITY,
     wa: await waHealth(),
@@ -95,7 +109,13 @@ export async function approvalQueue() {
 }
 
 export type Decision =
-  | { ok: true; status: "approved"; notified: boolean; notify_note: string | null }
+  /**
+   * The approval notice is a held kind (lib/waOutbox): normally queued, sent by the drain within a
+   * minute between 08:00 and 22:00 MYT, else from 08:00. wa_status says which: 'queued' (notified
+   * null, notify_note "dalam giliran…"), 'skipped' / 'failed' (notified false, notify_note = why),
+   * 'sent' (notified true).
+   */
+  | { ok: true; status: "approved"; notified: boolean | null; notify_note: string | null; wa_status: WaStatus | null }
   | { ok: true; status: "rejected" }
   | { ok: false; httpStatus: number; error: string };
 
@@ -113,7 +133,8 @@ async function notUpdated(id: number): Promise<Decision> {
  * Lulus. Marketer and brand become usable at once (activated = true). An
  * affiliate keeps activated as it is: it still waits for a marketer to claim
  * and activate it, exactly as before the approval rule. The WhatsApp to the
- * registrant is best-effort and never undoes the approval.
+ * registrant is best-effort and never undoes the approval: it is queued in the
+ * outbox (they did not just act), and the result says so honestly.
  */
 export async function approveRegistration(id: number, adminId: number): Promise<Decision> {
   const row = await db
@@ -130,19 +151,12 @@ export async function approveRegistration(id: number, adminId: number): Promise<
     .get<{ id: number; role: string; name: string; staff_id: string | null; phone: string | null }>(adminId, id);
   if (!row) return notUpdated(id);
 
-  let notified = false;
-  let notify_note: string | null = null;
-  try {
-    const wa = await sendAccountWa(
-      row.phone,
-      approvedWa({ name: row.name, loginId: row.staff_id ?? "", role: row.role })
-    );
-    notified = wa.ok;
-    notify_note = wa.ok ? null : waFailReason(wa.skipped || wa.error);
-  } catch (e: any) {
-    notify_note = waFailReason(String(e?.message || e || ""));
-  }
-  return { ok: true, status: "approved", notified, notify_note };
+  const wa = await sendAccountWa(
+    row.phone,
+    approvedWa({ name: row.name, loginId: row.staff_id ?? "", role: row.role }),
+    { kind: "approved", refUserId: Number(row.id), held: true }
+  ); // never throws (lib/waOutbox)
+  return { ok: true, status: "approved", ...waReply(wa) };
 }
 
 /** Validated rejection reason, or an error message. */

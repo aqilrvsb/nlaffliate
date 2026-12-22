@@ -3,7 +3,8 @@ import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { nextStaffId } from "@/lib/staff";
-import { normalisePhone, sendWhatsApp, accountCreatedMessage, notifyAdmins, newRegistrationMessage } from "@/lib/whatsapp";
+import { normalisePhone, accountCreatedMessage, newRegistrationMessage } from "@/lib/whatsapp";
+import { notifyAdmins, waQueue, waReply } from "@/lib/waOutbox";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
@@ -61,18 +62,19 @@ export async function POST(req: Request) {
 
   // Best-effort: a failed message must not undo a created account. The first
   // password is the Staff ID itself, so nobody is locked out either way.
-  const wa = await sendWhatsApp(phone, accountCreatedMessage({ name, staffId, password: staffId }));
+  // The affiliate did not just act (their marketer did): a held notice, queued
+  // in the outbox and sent 08:00–22:00 MYT.
+  const wa = await waQueue("account_created", phone, accountCreatedMessage({ name, staffId, password: staffId }), { refUserId: newId });
 
-  // Alert HQ that this marketer just registered a new affiliate.
+  // Alert HQ that this marketer just registered a new affiliate (immediate).
   await notifyAdmins(newRegistrationMessage({
     role: "affiliate", name, staffId, phone, via: `didaftar oleh ${user.name}`,
   }));
 
   return NextResponse.json({
     ok: true,
-    id: Number(info.lastInsertRowid),
+    id: newId,
     staff_id: staffId,
-    notified: wa.ok,
-    notify_note: wa.skipped || wa.error || null,
+    ...waReply(wa),
   });
 }

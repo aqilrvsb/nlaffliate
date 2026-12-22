@@ -3,7 +3,8 @@ import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { affiliateHeld } from "@/lib/approval";
-import { normalisePhone, sendWhatsApp, welcomeMessage } from "@/lib/whatsapp";
+import { normalisePhone, welcomeMessage } from "@/lib/whatsapp";
+import { waQueue, waReply } from "@/lib/waOutbox";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -41,12 +42,12 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ ok: true, already: true });
     }
     await db.prepare("UPDATE users SET activated = true WHERE id = ?").run(id);
-    const wa = await sendWhatsApp(hit.row.phone, welcomeMessage(hit.row.name));
+    // The affiliate did not just act: a held notice (outbox, 08:00–22:00 MYT).
+    const wa = await waQueue("welcome", hit.row.phone, welcomeMessage(hit.row.name), { refUserId: id });
     return NextResponse.json({
       ok: true,
       activated: true,
-      notified: wa.ok,
-      notify_note: wa.skipped || wa.error || null,
+      ...waReply(wa),
     });
   }
 

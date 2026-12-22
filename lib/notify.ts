@@ -1,7 +1,8 @@
 import db from "@/lib/db";
 import {
-  sendWhatsApp, marketerContact, scheduleAlert, resultsAlert, type LiveSummary,
+  marketerContact, scheduleAlert, resultsAlert, type LiveSummary,
 } from "@/lib/whatsapp";
+import { waQueue, type WaKind } from "@/lib/waOutbox";
 import { fmtDate } from "@/lib/format";
 import { profileName } from "@/lib/tiktok";
 
@@ -12,6 +13,10 @@ import { profileName } from "@/lib/tiktok";
  * appearing, moving or vanishing is news they need. Every send is
  * best-effort and never blocks the action that triggered it — the booking is
  * the real work, the message is a courtesy on top.
+ *
+ * The marketer did not just act, so these are held notices: queued in the
+ * outbox (lib/waOutbox) and sent by its drain between 08:00 and 22:00 MYT,
+ * with the daily new-number cap and spacing applied.
  */
 
 type Row = {
@@ -55,25 +60,25 @@ export async function liveSummary(bookingId: number | string) {
   return { affiliateId: r.affiliate_id, summary };
 }
 
-async function toMarketer(affiliateId: number, message: string) {
+async function toMarketer(affiliateId: number, kind: WaKind, message: string) {
   try {
     const c = await marketerContact(affiliateId);
     if (!c?.marketer_phone) return;
-    const res = await sendWhatsApp(c.marketer_phone, message);
-    if (!res.ok) console.error("[whatsapp] marketer alert failed:", res.skipped || res.error);
+    // Queued, never throws; the outcome is logged in wa_outbox.
+    await waQueue(kind, c.marketer_phone, message, { refUserId: Number(c.marketer_id) || null });
   } catch (e: any) {
     console.error("[whatsapp] marketer alert threw:", e?.message);
   }
 }
 
-/** Phones of a specific set of marketers (skips those without a number). */
-async function marketerPhones(ids: number[]): Promise<string[]> {
+/** Ids + phones of a specific set of marketers (skips those without a number). */
+async function marketerPhones(ids: number[]): Promise<{ id: number; phone: string }[]> {
   const clean = [...new Set(ids.filter((n) => Number.isFinite(n)))];
   if (!clean.length) return [];
   const rows = await db
-    .prepare(`SELECT phone FROM users WHERE id IN (${clean.join(",")}) AND phone IS NOT NULL`)
-    .all<{ phone: string }>();
-  return rows.map((r) => r.phone).filter(Boolean);
+    .prepare(`SELECT id, phone FROM users WHERE id IN (${clean.join(",")}) AND phone IS NOT NULL`)
+    .all<{ id: number; phone: string }>();
+  return rows.filter((r) => r.phone);
 }
 
 /** Affiliate booked, changed or removed a live. */
@@ -82,7 +87,7 @@ export async function notifyScheduleChange(
   snapshot: { affiliateId: number; summary: LiveSummary } | null
 ) {
   if (!snapshot) return;
-  await toMarketer(snapshot.affiliateId, scheduleAlert(kind, snapshot.summary));
+  await toMarketer(snapshot.affiliateId, "schedule", scheduleAlert(kind, snapshot.summary));
 }
 
 /**
@@ -104,7 +109,7 @@ export async function notifyScheduleToOwnerOrManagers(
   const phones = await marketerPhones(ids);
   const msg = scheduleAlert(kind, snapshot.summary);
   for (const p of phones) {
-    try { await sendWhatsApp(p, msg); } catch { /* best-effort */ }
+    try { await waQueue("schedule", p.phone, msg, { refUserId: Number(p.id) || null }); } catch { /* best-effort */ }
   }
 }
 
@@ -118,5 +123,5 @@ export async function notifyResults(
 ) {
   const snap = await liveSummary(bookingId);
   if (!snap) return;
-  await toMarketer(snap.affiliateId, resultsAlert(snap.summary, figures));
+  await toMarketer(snap.affiliateId, "results", resultsAlert(snap.summary, figures));
 }

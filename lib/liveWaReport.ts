@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { brandCatalogue } from "@/lib/brand";
 import { joinedLives } from "@/lib/brandAgg";
 import { accKey } from "@/lib/affiliateLabels";
-import { getSetting } from "@/lib/settings";
+import { WA_GATEWAY_DEFAULT, waGateway } from "@/lib/waGateway";
 import { decryptToken } from "@/lib/tiktokAds";
 import { freshenLiveRooms, type RoomTarget } from "@/lib/tiktokSync";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
@@ -32,7 +32,8 @@ import { liveRoas, liveRoasText } from "@/lib/liveRoas";
  * AES-GCM; set by the brand in Profile, shown only to that brand); never logged.
  */
 
-export const WA_GATEWAY_DEFAULT = "https://dev-muse-automaton-production.up.railway.app";
+/** Gateway base URL (lib/waGateway.ts, shared with the account messages); re-exported unchanged. */
+export { WA_GATEWAY_DEFAULT, waGateway };
 const SLOT_MS = 30 * 60_000;
 /** A retryable group send is tried again on a later tick, up to this long after the first try. */
 const RETRY_WINDOW_MS = 10 * 60_000;
@@ -274,11 +275,7 @@ export async function reportTargets(bid: number, items: Item[]): Promise<RoomTar
 /** Room pull right before a report is built: never longer than this; on timeout it sends what it has. */
 const FRESH_BUDGET_MS = 20_000;
 
-/* ── Gateway ─────────────────────────────────────────────────────── */
-
-export async function waGateway(): Promise<string> {
-  return ((await getSetting("peningbot_wa_url")) || process.env.PENINGBOT_WA_URL || WA_GATEWAY_DEFAULT).replace(/\/+$/, "");
-}
+/* ── Gateway (base URL: waGateway() from lib/waGateway.ts) ─────────── */
 
 /** The PeningBot instance a report sends from (null = not set / unreadable). */
 export function cfgDevice(c: Pick<WaReportCfg, "device_enc">): string | null {

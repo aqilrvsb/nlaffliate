@@ -4,5 +4,8 @@
   "buildCommand": "next build",
   "installCommand": "npm install",
   "regions": ["sin1"],
-  "crons": [{ "path": "/api/cron/live-wa-report", "schedule": "* * * * *" }]
+  "crons": [
+    { "path": "/api/cron/live-wa-report", "schedule": "* * * * *" },
+    { "path": "/api/cron/wa-outbox", "schedule": "* * * * *" }
+  ]
 }

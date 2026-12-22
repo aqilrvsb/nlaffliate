@@ -70,13 +70,17 @@ export function AffiliateModal({
     // frozen: point the marketer at setting up TikTok links then pressing
     // Aktifkan, and say plainly if the message did not go out.
     if (!affiliate && data.staff_id) {
+      // notified true = dihantar ke WhatsApp; wa_status 'queued' = in the outbox (sent 08:00–22:00).
+      const queued = data.wa_status === "queued";
       const sent = data.notified
-        ? `Butiran login (ID Staff + password) telah dihantar kepada affiliate melalui WhatsApp.`
-        : `WhatsApp TIDAK dihantar${data.notify_note ? `: ${data.notify_note}` : ""}. Sila beri ID Staff kepada affiliate secara manual (password = ID Staff).`;
+        ? `Butiran login (ID Staff + password) telah dihantar ke WhatsApp affiliate.`
+        : queued
+          ? `WhatsApp butiran login (ID Staff + password): ${data.notify_note || "dalam giliran"}. Jika tidak sampai, beri ID Staff secara manual (password = ID Staff).`
+          : `WhatsApp TIDAK dihantar${data.notify_note ? `: ${data.notify_note}` : ""}. Sila beri ID Staff kepada affiliate secara manual (password = ID Staff).`;
       await alertDialog({
         title: "Affiliate didaftarkan",
         text: `ID Staff: ${data.staff_id}\n\n${sent}\n\nAkaun belum aktif. Sediakan link TikTok mereka, kemudian tekan "Aktifkan" untuk buka dashboard dan hantar notifikasi kedua "sistem sedia".`,
-        variant: data.notified ? "success" : "warning",
+        variant: data.notified || queued ? "success" : "warning",
       });
     }
     onClose();

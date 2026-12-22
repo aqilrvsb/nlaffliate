@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, AlertTriangle, Check, Loader2, Phone, RefreshCw, UserCheck, UserX, Clock } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, Loader2, MessageCircle, Phone, RefreshCw, UserCheck, UserX, Clock } from "lucide-react";
 import Modal from "@/components/Modal";
 import { alertDialog, toast } from "@/lib/swal";
 
@@ -18,6 +18,10 @@ type Row = {
   approval_reason: string | null;
   approved_by_name: string | null;
   approved_by_staff: string | null;
+  /** The registrant's latest WhatsApp notice (lib/waOutbox): 'signup' or 'approved', in plain words. */
+  wa_kind: string | null;
+  wa_label: string | null;
+  wa_tone: "ok" | "wait" | "bad" | null;
 };
 type Queue = {
   pending: Row[]; pending_total: number; recent: Row[];
@@ -54,6 +58,24 @@ function fmtMyt(iso: string | null | undefined): string {
 }
 
 const SELF_BADGE = "chip bg-muted text-ink";
+
+const WA_TONE: Record<string, string> = {
+  ok: "text-emerald-700",
+  wait: "text-amber-800",
+  bad: "text-danger",
+};
+
+/** "WhatsApp pendaftaran: dihantar ke WhatsApp" — the registrant's notice, from the outbox. */
+function WaNotice({ row }: { row: Row }) {
+  if (!row.wa_label) return null;
+  const which = row.wa_kind === "approved" ? "WhatsApp kelulusan" : "WhatsApp pendaftaran";
+  return (
+    <p className={`flex items-start gap-1 text-xs ${WA_TONE[row.wa_tone ?? ""] ?? "text-muted-fg"}`}>
+      <MessageCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+      <span className="break-words">{which}: {row.wa_label}</span>
+    </p>
+  );
+}
 const DANGER_OUTLINE =
   "inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-danger/40 bg-white px-4 py-2.5 text-sm font-semibold text-danger transition-all duration-200 hover:bg-danger/5 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50";
 const DANGER_SOLID =
@@ -165,6 +187,7 @@ export default function ApprovalsTab({ onCount }: { onCount?: (n: number) => voi
                         <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />{fmtMyt(r.created_at)}
                       </span>
                     </div>
+                    <WaNotice row={r} />
                   </div>
                   <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
                     <button type="button" className="btn" onClick={() => setDecide({ row: r, action: "approve" })}>
@@ -214,6 +237,7 @@ export default function ApprovalsTab({ onCount }: { onCount?: (n: number) => voi
                       ? `Diluluskan oleh ${by} · ${fmtMyt(r.approval_at)}`
                       : `Ditolak oleh ${by} · ${fmtMyt(r.approval_at)} · ${r.approval_reason ?? ""}`}
                   </p>
+                  <WaNotice row={r} />
                 </li>
               );
             })}
@@ -269,14 +293,24 @@ function DecisionModal({ target, brandsActive, capacity, onClose, onDone }: {
       }
       if (!res.ok) { setError(d.error || "Ralat."); return; }
       onDone();
-      if (approve && d.notified === false) {
+      // The approval WhatsApp is queued in the outbox (sent 08:00–22:00 MYT), so say exactly that:
+      // queued / sent / not sent (why) — never "received".
+      if (!approve) {
+        toast("Pendaftaran ditolak");
+      } else if (d.wa_status === "queued") {
+        await alertDialog({
+          title: "Pendaftaran diluluskan",
+          text: `WhatsApp kelulusan ${d.notify_note || "dalam giliran"}. Status terkini dipaparkan dalam Keputusan terkini.`,
+          variant: "success",
+        });
+      } else if (d.notified === false) {
         await alertDialog({
           title: "Diluluskan — WhatsApp tidak dihantar",
           text: `Diluluskan — WhatsApp tidak dihantar (${d.notify_note || "gagal dihantar"}). Maklumkan pendaftar secara manual.`,
           variant: "warning",
         });
       } else {
-        toast(approve ? "Pendaftaran diluluskan" : "Pendaftaran ditolak");
+        toast(d.notified ? "Pendaftaran diluluskan · WhatsApp kelulusan dihantar ke WhatsApp" : "Pendaftaran diluluskan");
       }
     } catch {
       setError("Ralat rangkaian. Cuba lagi.");
@@ -318,7 +352,7 @@ function DecisionModal({ target, brandsActive, capacity, onClose, onDone }: {
                 <p className="text-muted-fg">Akaun akan diaktifkan dan boleh log masuk serta-merta.</p>
               )}
               <p className="text-xs text-muted-fg">
-                {row.phone ? `WhatsApp kelulusan akan dihantar ke ${row.phone}.` : "Tiada nombor telefon — WhatsApp kelulusan tidak dapat dihantar."}
+                {row.phone ? `WhatsApp kelulusan akan dihantar ke ${row.phone} (antara 08:00–22:00).` : "Tiada nombor telefon — WhatsApp kelulusan tidak dapat dihantar."}
               </p>
             </div>
           ) : (

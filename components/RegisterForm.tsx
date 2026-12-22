@@ -53,7 +53,7 @@ export default function RegisterForm({ role }: { role: Role }) {
   const [loading, setLoading] = useState(false);
   // Once created, we show the generated ID and the pending notice.
   const [done, setDone] = useState<{
-    staff_id: string; notified: boolean; notify_note: string | null;
+    staff_id: string; notified: boolean; queued: boolean; notify_note: string | null;
   } | null>(null);
 
   async function submit(e: React.FormEvent) {
@@ -70,7 +70,10 @@ export default function RegisterForm({ role }: { role: Role }) {
     const data = res ? await res.json().catch(() => ({})) : {};
     setLoading(false);
     if (!res || !res.ok) return setError(translateText(lang, data.error) || t("Pendaftaran gagal."));
-    setDone({ staff_id: data.staff_id, notified: !!data.notified, notify_note: data.notify_note ?? null });
+    setDone({
+      staff_id: data.staff_id, notified: !!data.notified, queued: data.wa_status === "queued",
+      notify_note: data.notify_note ?? null,
+    });
   }
 
   if (done) {
@@ -103,7 +106,9 @@ export default function RegisterForm({ role }: { role: Role }) {
             <MessageCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             {done.notified
               ? t("ID Staff telah dihantar melalui WhatsApp.")
-              : t("WhatsApp tidak dihantar — sila simpan ID Staff di atas.")}
+              : done.queued
+                ? t("WhatsApp akan dihantar sebentar lagi — sila simpan ID Staff di atas.")
+                : t("WhatsApp tidak dihantar — sila simpan ID Staff di atas.")}
           </p>
 
           <Link href="/login" className="btn w-full">{t("Ke halaman log masuk")}</Link>

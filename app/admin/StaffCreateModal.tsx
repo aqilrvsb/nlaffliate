@@ -52,13 +52,17 @@ export default function StaffCreateModal({
     setSaving(false);
     if (!res.ok) return setError(data.error || "Gagal.");
 
+    // notified true = dihantar ke WhatsApp; wa_status 'queued' = in the outbox (sent 08:00–22:00).
+    const queued = data.wa_status === "queued";
     const sent = data.notified
-      ? `Butiran login (ID Staff + password) telah dihantar kepada ${label.toLowerCase()} melalui WhatsApp.`
-      : `WhatsApp TIDAK dihantar${data.notify_note ? `: ${data.notify_note}` : ""}. Sila beri ID Staff kepada ${label.toLowerCase()} secara manual (password = ID Staff).`;
+      ? `Butiran login (ID Staff + password) telah dihantar ke WhatsApp ${label.toLowerCase()}.`
+      : queued
+        ? `WhatsApp butiran login (ID Staff + password): ${data.notify_note || "dalam giliran"}. Jika tidak sampai, beri ID Staff secara manual (password = ID Staff).`
+        : `WhatsApp TIDAK dihantar${data.notify_note ? `: ${data.notify_note}` : ""}. Sila beri ID Staff kepada ${label.toLowerCase()} secara manual (password = ID Staff).`;
     await alertDialog({
       title: `${label} dibuka`,
       text: `ID Staff: ${data.staff_id}\n\n${sent}`,
-      variant: data.notified ? "success" : "warning",
+      variant: data.notified || queued ? "success" : "warning",
     });
     onClose();
     router.refresh();

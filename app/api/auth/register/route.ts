@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { nextStaffId } from "@/lib/staff";
-import { normalisePhone, notifyAdmins, newRegistrationMessage } from "@/lib/whatsapp";
+import { normalisePhone, newRegistrationMessage } from "@/lib/whatsapp";
 import { sendAccountWa } from "@/lib/waAccount";
+import { notifyAdmins, waReply } from "@/lib/waOutbox";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 import { registeredPendingWa } from "@/lib/approval";
 import { passwordProblem, SIGNUP_PASSWORD_MIN } from "@/lib/passwordRule";
@@ -75,24 +76,25 @@ export async function POST(req: Request) {
     .run(name, phone, address || null, hash, role, staffId);
   await recordHits(rules);
 
-  // Tell the registrant their ID and that an admin must approve first.
-  // Best-effort: a failed message must not undo a created account (the page
-  // shows the ID too).
-  const wa = await sendAccountWa(phone, registeredPendingWa({ name, loginId: staffId }));
-
-  // Alert HQ: a registration is waiting in the approval queue.
-  await notifyAdmins(newRegistrationMessage({
-    role: role as "marketer" | "affiliate",
-    name, staffId, phone, via: "daftar sendiri di website — menunggu kelulusan admin",
-  }));
+  const newId = Number(info.lastInsertRowid);
+  // Tell the registrant their ID and that an admin must approve first (immediate: they just
+  // acted), and alert HQ that a registration is waiting — side by side, so two 30 s gateway
+  // timeouts can never stack past the route budget. Best-effort: a failed message must not undo
+  // a created account (the page shows the ID too).
+  const [wa] = await Promise.all([
+    sendAccountWa(phone, registeredPendingWa({ name, loginId: staffId }), { kind: "signup", refUserId: newId }),
+    notifyAdmins(newRegistrationMessage({
+      role: role as "marketer" | "affiliate",
+      name, staffId, phone, via: "daftar sendiri di website — menunggu kelulusan admin",
+    })),
+  ]);
 
   return NextResponse.json({
     ok: true,
-    id: Number(info.lastInsertRowid),
+    id: newId,
     staff_id: staffId,
     activated: false,
     pending: true,
-    notified: wa.ok,
-    notify_note: wa.skipped || wa.error || null,
+    ...waReply(wa),
   });
 }

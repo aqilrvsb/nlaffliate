@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { normaliseStaffId } from "@/lib/staff";
-import { normalisePhone, notifyAdmins } from "@/lib/whatsapp";
+import { normalisePhone } from "@/lib/whatsapp";
 import { sendAccountWa } from "@/lib/waAccount";
+import { notifyAdmins } from "@/lib/waOutbox";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 import { registeredPendingWa } from "@/lib/approval";
 import { passwordProblem, SIGNUP_PASSWORD_MIN } from "@/lib/passwordRule";
@@ -67,14 +68,16 @@ export async function POST(req: Request) {
   if (clash) return fail(phoneClashError(clash), 409);
 
   const hash = await bcrypt.hash(password, 10);
+  let newId: number | null = null;
   try {
-    await db
+    const info = await db
       .prepare(
         `INSERT INTO users (name, phone, password_hash, role, staff_id, activated,
                             signup_source, approval_status, brand_demo, brand_group, leader_id)
          VALUES (?, ?, ?, 'brand', ?, false, 'self', 'pending', false, NULL, NULL) RETURNING id`
       )
       .run(company, phone, hash, loginId);
+    newId = info.lastInsertRowid;
   } catch (e: any) {
     // Two sign-ups racing for the same ID: users_staff_id_key decides.
     if (String(e?.code) === "23505") return fail(BRAND_SIGNUP_MSG.loginIdTaken, 409);
@@ -87,17 +90,12 @@ export async function POST(req: Request) {
   } catch (e: any) {
     console.error("register-brand: recordHits failed:", e?.message || e);
   }
-  let notified = false;
-  try {
-    notified = (await sendAccountWa(phone, registeredPendingWa({ name: company, loginId }))).ok;
-  } catch (e: any) {
-    console.error("register-brand: registrant WhatsApp failed:", e?.message || e);
-  }
-  try {
-    await notifyAdmins(newBrandSignupMessage({ name: company, loginId, phone }));
-  } catch (e: any) {
-    console.error("register-brand: admin WhatsApp failed:", e?.message || e);
-  }
+  // The registrant (immediate: they just acted) and HQ side by side, so two 30 s gateway
+  // timeouts can never stack past the route budget. Neither throws (lib/waOutbox).
+  const [wa] = await Promise.all([
+    sendAccountWa(phone, registeredPendingWa({ name: company, loginId }), { kind: "signup", refUserId: newId }),
+    notifyAdmins(newBrandSignupMessage({ name: company, loginId, phone })),
+  ]);
 
-  return NextResponse.json({ ok: true, login_id: loginId, pending: true, notified });
+  return NextResponse.json({ ok: true, login_id: loginId, pending: true, notified: wa.ok, wa_status: wa.status });
 }

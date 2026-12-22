@@ -1234,11 +1234,11 @@ function EditUserModal({
 }
 
 /**
- * WhaCenter device for outbound notifications.
+ * WhatsApp (PeningBot) admin device for outbound account notifications.
  *
  * One field: the Device ID. Everything else (welcome on approval, sample
- * shipped) fires automatically once it is set, and a test send proves the
- * device can actually deliver before anyone relies on it.
+ * shipped) goes through the outbox automatically once it is set (lib/waOutbox),
+ * and a test send proves the device can actually deliver before anyone relies on it.
  */
 /**
  * Telegram group notifications — bot token + group chat_id. Once set, a full
@@ -1381,18 +1381,22 @@ function WhatsAppCard() {
         <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
           <MessageCircle className="h-4 w-4" aria-hidden="true" />
         </span>
-        <h2 className="font-bold text-ink">WhatsApp Notification — WhaCenter</h2>
+        <h2 className="font-bold text-ink">Account Notification — WhatsApp (PeningBot)</h2>
       </div>
-      <p className="mb-4 text-xs text-muted-fg">
+      <p className="mb-1 text-xs text-muted-fg">
         Masukkan Device ID sahaja. Affiliate akan dapat notifikasi bila akaun
         diluluskan dan bila sample dihantar.
+      </p>
+      <p className="mb-4 text-xs text-muted-fg">
+        Perlindungan nombor: maksimum {cfg?.new_number_cap ?? 20} nombor baharu sehari, jarak 20–60 saat
+        antara nombor baharu, notis dihantar 08:00–22:00 sahaja. Nombor admin di bawah dikecualikan.
       </p>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor="wa-device">Device ID</label>
           <input id="wa-device" className="input" autoComplete="off"
-            placeholder={cfg?.device_set ? `Saved (${cfg.device_hint}) — blank to keep` : "Paste WhaCenter Device ID"}
+            placeholder={cfg?.device_set ? `Saved (${cfg.device_hint}) — blank to keep` : "Paste WhatsApp (PeningBot) Device ID"}
             value={device} onChange={(e) => setDevice(e.target.value)} />
           {cfg && (
             <p className="mt-1.5 flex items-center gap-1.5 text-[11px]">
@@ -1461,13 +1465,25 @@ function WhatsAppCard() {
       </div>
 
       {result && (
-        <div className={`mt-3 rounded-xl border px-3 py-2 text-sm ${
-          result.sent?.ok ? "border-emerald-200 bg-emerald-50/60 text-emerald-800"
-                          : "border-danger/30 bg-danger/5 text-danger"
+        <div className={`mt-3 space-y-1 rounded-xl border px-3 py-2 text-sm ${
+          (result.sent ? result.sent.ok : result.status?.ok)
+            ? "border-emerald-200 bg-emerald-50/60 text-emerald-800"
+            : "border-danger/30 bg-danger/5 text-danger"
         }`}>
-          {result.sent?.ok
-            ? <><b>Sent.</b> Check {result.to} on WhatsApp.</>
-            : <><b>Not sent.</b> {result.sent?.skipped || result.sent?.error || "Device status: " + JSON.stringify(result.status?.data ?? result.status).slice(0, 160)}</>}
+          <p>
+            {result.status?.ok
+              ? <><b>Device bersambung</b> (WhatsApp (PeningBot){result.status.status ? ` · ${result.status.status}` : ""}{result.status.number_tail ? ` · …${result.status.number_tail}` : ""}).</>
+              : <><b>Device tidak sedia:</b> {result.status?.error || result.error || "tiada jawapan"}.</>}
+          </p>
+          {result.sent && (
+            <p>
+              {result.sent.ok
+                ? <><b>Dihantar ke WhatsApp.</b> Semak {result.to} di WhatsApp.</>
+                : result.sent.status === "queued"
+                  ? <><b>Dalam giliran:</b> {result.sent.note}.</>
+                  : <><b>Tidak dihantar:</b> {result.sent.note || "gagal dihantar"}.</>}
+            </p>
+          )}
         </div>
       )}
     </section>

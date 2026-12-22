@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { approveRegistration, cleanReason, realAdmin, rejectRegistration } from "@/lib/approvalQueue";
 
-// lib/db can retry a stalled query (2 × 18 s), plus a WhatsApp send (8 s cap): keep the budget above that.
+// lib/db can retry a stalled query (2 × 18 s): keep the budget above that. The approval WhatsApp is
+// only queued here (lib/waOutbox); the cron wa-outbox sends it.
 export const maxDuration = 60;
 
 export const runtime = "nodejs";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Decide one pending self-registration. Body: { action: 'approve' | 'reject', reason? }.
- * approve → { ok, status: 'approved', notified, notify_note }; reject (reason 3–300 chars) →
+ * approve → { ok, status: 'approved', notified, notify_note, wa_status }; reject (reason 3–300 chars) →
  * { ok, status: 'rejected' }. 409 when another admin already decided it.
  */
 export async function POST(req: Request, { params }: { params: { id: string } }) {

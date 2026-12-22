@@ -1,18 +1,29 @@
 import { getSetting } from "@/lib/settings";
+import { safeWaText, waGateway } from "@/lib/waGateway";
 
 /**
- * WhatsApp notifications via WhaCenter.
+ * Account WhatsApp messages through the PeningBot gateway (Baileys), the same gateway the LIVE
+ * group reports use (base URL: lib/waGateway.ts). api.whacenter.com is gone (expired, 401).
  *
- * Admin pastes one Device ID; everything else is derived. The API is a plain
- * form POST to /api/send with device_id, number and message.
+ * The device is the `whacenter_device` setting (name kept): the PeningBot admin device.
+ * POST {base}/api/send, form device_id + number (digits with country code, no "+") + message;
+ * no api_key. Success = HTTP 200 {"status":true,"data":{"id":…}}. Failures are mostly HTTP 200
+ * with status:false ("device not connected (…)", "device is starting — retry …", "send failed: …",
+ * "number required"); HTTP 404 "unknown device_id" = wrong id. So we branch on `status`, never on
+ * the HTTP code. A true result means "accepted by the WhatsApp gateway" (dihantar ke WhatsApp),
+ * not "delivered".
  *
- * Every send is best-effort: a notification failing must never break the
- * action that triggered it. Approving an affiliate or shipping a sample is
- * the real work — the message is a courtesy on top, so failures are logged
- * and swallowed rather than surfaced as an error the operator can't fix.
+ * sendWhatsApp() is the raw transport: ONE attempt, no retry (a send is not idempotent — a
+ * timeout has an unknown outcome). Callers must not use it directly: every account message goes
+ * through lib/waOutbox.ts (daily new-number cap, spacing, 08:00–22:00, one retry, the log).
+ *
+ * Every send is best-effort: a notification failing must never break the action that triggered
+ * it. Approving an affiliate or shipping a sample is the real work — the message is a courtesy
+ * on top. The device id and the full number never appear in a result or a log line.
  */
 
-const API = "https://api.whacenter.com";
+/** The gateway may hold a send ~25 s while a device reconnects. */
+export const SEND_TIMEOUT_MS = 30_000;
 
 export async function whatsappDeviceId(): Promise<string> {
   return (
@@ -23,7 +34,7 @@ export async function whatsappDeviceId(): Promise<string> {
 }
 
 /**
- * Normalise a Malaysian number to WhaCenter's expected form.
+ * Normalise a Malaysian number to the gateway's expected form (digits, country code, no "+").
  * "0123456789" -> "60123456789"; "+60 12-345 6789" -> "60123456789".
  */
 export function normalisePhone(raw?: string | null): string {
@@ -35,58 +46,107 @@ export function normalisePhone(raw?: string | null): string {
   return n;
 }
 
-export type SendResult = { ok: boolean; skipped?: string; error?: string };
+/** A number as it may appear in a log line or a stored note: the last 4 digits only. */
+export function phoneTail(n: string | null | undefined): string {
+  const d = String(n ?? "").replace(/\D/g, "");
+  return d ? `…${d.slice(-4)}` : "-";
+}
 
+/**
+ * How one gateway attempt ended:
+ *   sent           accepted by the WhatsApp gateway (msgId = its message id)
+ *   retry          "device not connected" / "device is starting" — nothing was sent; may retry once
+ *   timeout        no answer in time — the outcome is UNKNOWN, never retried
+ *   blocked        WhatsApp 403 / forbidden for this number — stop messaging it
+ *   unknown_device the gateway does not know the device id (HTTP 404 / old-WhaCenter fall-through)
+ *   unreachable    the gateway could not be reached / answered with an HTTP error page
+ *   no_device      no device id set;  no_phone: no number;  failed: any other status:false
+ */
+export type SendOutcome =
+  | "sent" | "retry" | "timeout" | "blocked" | "unknown_device" | "unreachable"
+  | "no_device" | "no_phone" | "failed";
+
+export type SendResult = {
+  ok: boolean;
+  outcome: SendOutcome;
+  msgId?: string | null;
+  /** Not attempted (no device / no number). */
+  skipped?: string;
+  /** The gateway's own words, device id and number masked. */
+  error?: string;
+};
+
+/** One send through PeningBot. Never throws. Raw transport — use lib/waOutbox.ts instead. */
 export async function sendWhatsApp(
   phone: string | null | undefined,
   message: string
 ): Promise<SendResult> {
   const device = await whatsappDeviceId();
-  if (!device) return { ok: false, skipped: "No WhatsApp device configured." };
+  if (!device) return { ok: false, outcome: "no_device", skipped: "No WhatsApp device configured." };
 
   const number = normalisePhone(phone);
-  if (!number) return { ok: false, skipped: "No phone number on this account." };
+  if (!number) return { ok: false, outcome: "no_phone", skipped: "No phone number on this account." };
 
+  const mask = (s: string) => s.replaceAll(device, "****").replaceAll(number, phoneTail(number));
   try {
-    const form = new URLSearchParams();
-    form.append("device_id", device);
-    form.append("number", number);
-    form.append("message", message);
-
-    // A courtesy message must never hold a request open. Without a deadline
-    // an unresponsive provider keeps the whole serverless invocation alive
-    // until the platform kills it.
-    const res = await fetch(`${API}/api/send`, {
+    const res = await fetch(`${await waGateway()}/api/send`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-      signal: AbortSignal.timeout(8000),
+      body: new URLSearchParams({ device_id: device, number, message: safeWaText(message) }).toString(),
+      // A courtesy message must never hold a request open forever.
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      cache: "no-store",
     });
-    if (!res.ok) {
-      const t = await res.text().catch(() => "");
-      return { ok: false, error: `${res.status} ${t.slice(0, 160)}` };
+    const j = (await res.json().catch(() => null)) as { status?: boolean; message?: string; data?: { id?: unknown } } | null;
+    if (j?.status === true) {
+      const id = j.data?.id;
+      return { ok: true, outcome: "sent", msgId: id == null ? null : String(id).slice(0, 120) };
     }
-    return { ok: true };
+    const msg = mask(String(j?.message ?? `HTTP ${res.status}`)).slice(0, 200);
+    if (res.status === 404 || /unknown device|invalid api key|expired/i.test(msg))
+      return { ok: false, outcome: "unknown_device", error: msg };
+    if (/not connected|is starting/i.test(msg)) return { ok: false, outcome: "retry", error: msg };
+    if (/\b403\b|forbidden/i.test(msg)) return { ok: false, outcome: "blocked", error: msg };
+    if (!j) return { ok: false, outcome: "unreachable", error: msg };
+    return { ok: false, outcome: "failed", error: msg };
   } catch (e: any) {
-    return { ok: false, error: e?.message || "Send failed" };
+    // A timeout may still have been delivered — never retried (the gateway send is not idempotent).
+    const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+    return timeout
+      ? { ok: false, outcome: "timeout", error: "timeout (tidak diulang)" }
+      : { ok: false, outcome: "unreachable", error: "network error" };
   }
 }
 
-/** Is the configured device actually connected? Used by the admin test. */
-export async function deviceStatus(deviceId?: string) {
+export type DeviceStatus = {
+  ok: boolean;
+  /** false = the gateway does not know this device id. */
+  known: boolean;
+  status?: string;
+  /** Last 4 digits of the device's WhatsApp number. */
+  number_tail?: string;
+  error?: string;
+};
+
+/**
+ * Gateway status of the account device (read-only, sends nothing): GET {base}/api/statusDevice,
+ * same reading as lib/liveWaReport.ts deviceStatus. Used by the admin WhatsApp test.
+ */
+export async function deviceStatus(deviceId?: string): Promise<DeviceStatus> {
   const device = deviceId || (await whatsappDeviceId());
-  if (!device) return { ok: false, error: "No device ID set." };
+  if (!device) return { ok: false, known: false, error: "Device ID belum ditetapkan" };
   try {
-    const res = await fetch(
-      `${API}/api/statusDevice?device_id=${encodeURIComponent(device)}`,
-      { signal: AbortSignal.timeout(8000) }
-    );
-    const text = await res.text();
-    let data: any = null;
-    try { data = JSON.parse(text); } catch { /* provider may return prose */ }
-    return { ok: res.ok, status: res.status, data: data ?? text.slice(0, 200) };
-  } catch (e: any) {
-    return { ok: false, error: e?.message || "Status check failed" };
+    const q = new URLSearchParams({ device_id: device });
+    const res = await fetch(`${await waGateway()}/api/statusDevice?${q}`, { signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    const j = (await res.json().catch(() => null)) as any;
+    const msg = String(j?.message ?? `HTTP ${res.status}`).replaceAll(device, "****").slice(0, 160);
+    if (res.status === 404 || /invalid api key|expired|unknown device/i.test(msg))
+      return { ok: false, known: false, error: "device ID tidak dikenali oleh PeningBot" };
+    if (!j?.status) return { ok: false, known: true, error: msg };
+    const nomor = String(j.data?.nomor ?? "").replace(/\D/g, "");
+    return { ok: true, known: true, status: String(j.data?.status ?? ""), number_tail: nomor ? nomor.slice(-4) : undefined };
+  } catch {
+    return { ok: false, known: true, error: "PeningBot tidak dapat dihubungi" };
   }
 }
 
@@ -152,12 +212,7 @@ export async function adminNotifyNumbers(): Promise<string[]> {
   return [...seen];
 }
 
-/** Send an alert to every configured admin number. Best-effort, in parallel. */
-export async function notifyAdmins(message: string): Promise<void> {
-  const nums = await adminNotifyNumbers();
-  if (nums.length === 0) return;
-  await Promise.allSettled(nums.map((n) => sendWhatsApp(n, message)));
-}
+// notifyAdmins() lives in lib/waOutbox.ts (immediate, logged, exempt from the cap and the hours).
 
 /** Alert HQ that a new account exists, and how it was created. */
 export function newRegistrationMessage(opts: {
@@ -208,11 +263,11 @@ export async function marketerContact(affiliateId: number) {
   const { default: db } = await import("@/lib/db");
   return db
     .prepare(
-      `SELECT m.name AS marketer_name, m.phone AS marketer_phone, a.name AS affiliate_name
+      `SELECT m.id AS marketer_id, m.name AS marketer_name, m.phone AS marketer_phone, a.name AS affiliate_name
          FROM users a JOIN users m ON m.id = a.marketer_id
         WHERE a.id = ?`
     )
-    .get<{ marketer_name: string; marketer_phone: string | null; affiliate_name: string }>(
+    .get<{ marketer_id: number; marketer_name: string; marketer_phone: string | null; affiliate_name: string }>(
       affiliateId
     );
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
-import { sendWhatsApp, sampleShippedMessage } from "@/lib/whatsapp";
+import { sampleShippedMessage } from "@/lib/whatsapp";
+import { waQueue, waReply } from "@/lib/waOutbox";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -112,13 +113,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
     // Tell the affiliate their parcel is on the way, with what is in it and
     // how to track it. Best-effort: a failed message must not fail the ship.
+    // A held notice (the affiliate did not just act): outbox, 08:00–22:00 MYT.
     const info = await db.prepare(
-        `SELECT u.phone, b.name AS brand
+        `SELECT u.id AS user_id, u.phone, b.name AS brand
            FROM sample_requests s
            JOIN users u ON u.id = s.user_id
            LEFT JOIN brands b ON b.id = s.brand_id
           WHERE s.id = ?`
-      ).get<{ phone: string | null; brand: string | null }>(id);
+      ).get<{ user_id: number; phone: string | null; brand: string | null }>(id);
     const items = (await db.prepare(
         `SELECT p.name, p.product_url
            FROM sample_request_items i
@@ -128,8 +130,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
     let notified: boolean | null = null;
     let notify_note: string | null = null;
+    let wa_status: string | null = null;
     if (info) {
-      const wa = await sendWhatsApp(
+      const wa = await waQueue(
+        "sample_shipped",
         info.phone,
         sampleShippedMessage({
           brand: info.brand,
@@ -137,14 +141,13 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           courier: courier || null,
           tracking,
           link: items.find((x) => x.product_url)?.product_url ?? null,
-        })
+        }),
+        { refUserId: Number(info.user_id) || null }
       );
-      notified = wa.ok;
-      notify_note = wa.skipped || wa.error || null;
-      if (!wa.ok) console.error("[whatsapp] sample-shipped failed:", notify_note);
+      ({ notified, notify_note, wa_status } = waReply(wa));
     }
 
-    return NextResponse.json({ ok: true, status: "shipped", notified, notify_note });
+    return NextResponse.json({ ok: true, status: "shipped", notified, notify_note, wa_status });
   }
 
   // Clear the courier/tracking. A parcel with no tracking cannot be "shipped",

@@ -3,7 +3,8 @@ import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { nextStaffId } from "@/lib/staff";
-import { sendWhatsApp, accountCreatedMessage, normalisePhone } from "@/lib/whatsapp";
+import { accountCreatedMessage, normalisePhone } from "@/lib/whatsapp";
+import { waQueue, waReply } from "@/lib/waOutbox";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
@@ -47,13 +48,14 @@ export async function POST(req: Request) {
     )
     .run(name, phone, address || null, hash, staffId);
 
-  const wa = await sendWhatsApp(phone, accountCreatedMessage({ name, staffId, password: staffId }));
+  const newId = Number(info.lastInsertRowid);
+  // The leader did not just act: a held notice, queued in the outbox and sent 08:00–22:00 MYT.
+  const wa = await waQueue("account_created", phone, accountCreatedMessage({ name, staffId, password: staffId }), { refUserId: newId });
 
   return NextResponse.json({
     ok: true,
-    id: Number(info.lastInsertRowid),
+    id: newId,
     staff_id: staffId,
-    notified: wa.ok,
-    notify_note: wa.skipped || wa.error || null,
+    ...waReply(wa),
   });
 }

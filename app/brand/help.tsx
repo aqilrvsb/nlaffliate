@@ -42,7 +42,7 @@ export const HELP: Record<HelpKey, { title: string; text: string }> = {
   },
   learning: {
     title: "Fasa belajar",
-    text: "Selepas kempen baharu atau ROI/bajet diubah, TikTok perlukan ~3 hari untuk belajar semula. Elak ubah lagi dalam tempoh ini — prestasi naik turun adalah biasa.",
+    text: "Selepas kempen baharu atau ROI target diubah, TikTok perlukan ~3 hari untuk belajar semula. Elak ubah ROI lagi dalam tempoh ini — prestasi naik turun adalah biasa.",
   },
   promotion_days: {
     title: "Hari promosi",

@@ -610,7 +610,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string; m
 
   const recommend = await recommendNew(bid, adv, conn, store, type, identityForRec, spus, !!memo);
   if (recommend?.budget && budget < recommend.budget * 0.5)
-    warnings.push("Bajet jauh lebih rendah daripada cadangan TikTok — kempen mungkin lambat belajar.");
+    warnings.push("Bajet jauh lebih rendah daripada cadangan TikTok — kempen mungkin tidak berbelanja penuh.");
   if (recommend?.roas_bid && roas > recommend.roas_bid * 1.5)
     warnings.push("ROI target jauh lebih tinggi daripada cadangan TikTok — kempen mungkin sukar berbelanja.");
   if (pauseAfter)

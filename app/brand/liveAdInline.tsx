@@ -205,6 +205,18 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
           {rDirty && act === "budget_roi" && mult != null && (
             <p className="text-[11px] text-amber-900">{t("Hari promosi: TikTok guna ROI {y} hari ini ({m}% daripada sasaran).", { y: fmtRoas(Math.round(rVal! * mult) / 100), m: mult })}</p>
           )}
+          {danger && (
+            <p className="flex items-start gap-1 text-[11px] font-semibold text-red-800"><ShieldAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("Henti sementara membatalkan perlindungan ROI TikTok untuk hari ini. Iklan LIVE berhenti sendiri bila host tamat LIVE.")}</p>
+          )}
+          {rDirty && act === "budget_roi" && changes === 0 && (
+            <p className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("TikTok syorkan paling banyak 1 perubahan ROI sehari.")}</p>
+          )}
+          {rDirty && act === "budget_roi" && changes === 1 && (
+            <p className="flex items-start gap-1 text-[11px] font-semibold text-red-800"><ShieldAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("Ini perubahan ke-2 hari ini. Perubahan ke-3 membatalkan perlindungan ROI hari ini.")}</p>
+          )}
+          {rDirty && act === "budget_roi" && p.target != null && rVal != null && rVal < p.target && (
+            <p className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("Menurunkan ROI juga merendahkan sasaran yang dilindungi hari ini.")}</p>
+          )}
           {rDirty && act === "budget_roi" && !plan && (
             <p className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{tx(ROI_NOTE)}</p>
           )}

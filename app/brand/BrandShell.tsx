@@ -984,10 +984,13 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
       : { on: true, label: t("Iklan berjalan"), cls: "bg-emerald-100 text-emerald-800",
           tip: t("Spend masih naik — kali terakhir berubah {time}.", { time: at }) };
   })();
-  const cell = (label: string, value: string, n?: number | null) => (
+  const cell = (label: string, value: string, n?: number | null, note?: string) => (
     <div className="min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{label}</dt>
-      <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd></div>
+      <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd>
+      {note && <dd className="text-[11px] lg:text-[10px] leading-tight text-amber-800">{note}</dd>}</div>
   );
+  // First hour of a LIVE: TikTok's ad spend arrives ~30 min late, so the card ROAS is provisional.
+  const earlyRoas = secs < 3600;
   return (
     <div className={`glass flex min-w-0 flex-col rounded-2xl p-3 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
       <div className="flex items-start justify-between gap-1.5">
@@ -1068,9 +1071,10 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
         {cell(t("Item"), c.items == null ? "—" : fmtNum(c.items), c.items)}
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
         {/* Same ROAS as the WhatsApp report: this card's sales ÷ its spend (the GMV Max ROI is in the Kawal iklan block). */}
-        {withAds && cell("ROAS", r ? fmtRoas(salesRoas(c.gmv, r.cost)) : "—", r ? salesRoas(c.gmv, r.cost) : null)}
+        {withAds && cell("ROAS", r ? fmtRoas(salesRoas(c.gmv, r.cost)) : "—", r ? salesRoas(c.gmv, r.cost) : null,
+          r && earlyRoas ? t("sementara — belanja iklan lewat ~30 min") : undefined)}
       </dl>
-      {withAds && r && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
+      {withAds && r && !earlyRoas && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}

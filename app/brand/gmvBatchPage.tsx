@@ -768,7 +768,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
                 {r === null && <p className="mt-1 text-xs text-muted-fg">{t("Tiada cadangan TikTok untuk pilihan ini — isi sendiri.")}</p>}
                 {(low || high) && (
                   <p className="mt-1 text-xs text-amber-900">
-                    {low ? t("Bajet jauh lebih rendah daripada cadangan TikTok — kempen mungkin lambat belajar.") : t("ROI target jauh lebih tinggi daripada cadangan TikTok — kempen mungkin sukar berbelanja.")}
+                    {low ? t("Bajet jauh lebih rendah daripada cadangan TikTok — kempen mungkin tidak berbelanja penuh.") : t("ROI target jauh lebih tinggi daripada cadangan TikTok — kempen mungkin sukar berbelanja.")}
                   </p>
                 )}
               </li>

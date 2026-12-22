@@ -1062,7 +1062,7 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
                     )}
                     {rec.state.budget != null && rec.state.budget > 0 && budget.trim() !== "" && Number(budget) > rec.state.budget * 1.5 && (
                       <span className="mt-1.5 block rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                        {t("Naik sedikit demi sedikit (≤30% sehari) supaya TikTok tak ulang fasa belajar.")}
+                        {t("Naik sedikit demi sedikit (≤30% sehari).")}
                       </span>
                     )}
                   </label>

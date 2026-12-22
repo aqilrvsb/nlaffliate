@@ -6,6 +6,7 @@ import { NO_COUNTS, type ProtCounts } from "@/lib/roiProtectionRules";
 import { writeGate } from "@/lib/adsWrite";
 import { type CampInfo, getInfos, putInfo, readInfo, splitTarget } from "@/lib/campInfo";
 import { demoOnAirCard } from "@/lib/demoPersona";
+import { CARD_AUTO, CARD_PROMO, cardMaxToday } from "@/lib/liveCardSpec";
 
 /**
  * M8 — LIVE pacing data for the LIVE Sekarang wall (notify only, never acts).
@@ -182,7 +183,17 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
   for (const p of out) {
     if (!p.demo || !p.on_air) continue;
     const fx = demoOnAirCard(p.account);
-    if (fx?.roi_protection != null) p.roi_protection = fx.roi_protection;
+    if (!fx) continue;
+    if (fx.roi_protection != null) p.roi_protection = fx.roi_protection;
+    // Auto budget as the card's own one-tap sets it (CARD_AUTO, +50% × 3); its ceiling only where the fixture says
+    // TikTok's answer carries maximum_budget (base × 2.5, the most +50% × 3 can reach).
+    if (fx.auto) {
+      p.auto_budget = fx.auto.enabled ? { enabled: true, pct: CARD_AUTO.pct, limit: CARD_AUTO.limit } : { enabled: false, pct: null, limit: null };
+      p.max_budget = fx.auto.enabled && fx.auto.max && p.budget != null ? cardMaxToday(p.budget) : null;
+    }
+    if (fx.promo != null && p.bid_type !== "NO_BID")
+      p.promo_days = { enabled: fx.promo, auto_schedule: fx.promo, multiplier: fx.promo ? CARD_PROMO.mult : null,
+        budget_pct: fx.promo ? CARD_PROMO.pct : null, limit: fx.promo ? CARD_PROMO.limit : null, adjusted_roas_bid: null };
   }
   return out;
 }

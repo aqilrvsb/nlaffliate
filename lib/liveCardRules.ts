@@ -2,9 +2,10 @@ import { lostReasons, protectionHint, type ProtCounts } from "@/lib/roiProtectio
 
 /**
  * LIVE Sekarang card rules (owner 22-12-2026): every threshold the card's top-up buttons, ROI-protection
- * strip and first-hour note use, in one place. Pure (no DB) — the card (browser) runs them on the wall's
- * pacing data. They only decide what the card SHOWS: a top-up just fills the Bajet harian field; the change
- * still goes through Sahkan → /api/brand/ads/gmv/action (preview, then commit) like any typed budget.
+ * strip, first-hour note and (Deploy B) "Apa yang menghadkan sekarang" label and auto-budget chips use, in one
+ * place. Pure (no DB) — the card (browser) runs them on the wall's pacing data. They only decide what the card
+ * SHOWS: a top-up just fills the Bajet harian field, "Hidupkan auto bajet" just stages the existing auto_budget
+ * action; either change still goes through Sahkan → /api/brand/ads/gmv/action (preview, then commit).
  *
  * Reasons and states come back as codes; the card turns them into fixed BM sentences (i18n keys).
  */
@@ -155,3 +156,94 @@ export function protStrip(i: {
 
 /** "awal — belanja iklan masih menyusul" under the ROAS: the LIVE is young or its ad spend is still small. */
 export const earlyRoas = (ageMin: number, spend: number) => ageMin < EARLY_MAX_MIN || spend < EARLY_MIN_SPEND;
+
+/* ── "Apa yang menghadkan sekarang" (Deploy B, owner 22-12-2026) ──────────────────── */
+
+/** No limiter label while the LIVE is younger than this many minutes (first hour: spend and ROI still settle). */
+export const LIMIT_MIN_AGE_MIN = 60;
+/** "Bajet": this LIVE's TikTok ROI above this share of today's ROI target … */
+export const LIMIT_BUDGET_ROI_SHARE = 1.2;
+/** … and today's budget used above this % (the same figure as the "Hari ini" line). */
+export const LIMIT_BUDGET_USED_PCT = 90;
+/** "Tidak dihantar": the LIVE's ad spend unchanged this many minutes (also the card's "Iklan berhenti" chip). */
+export const SPEND_STALL_MIN = 10;
+/** Spend is judged only on a LIVE pull made in the last this-many minutes (an older one may just be a slow sync). */
+export const SPEND_FRESH_MIN = 8;
+/** Today's budget used this much (%) = spent out: a halt is then the budget, not delivery, so no "Tidak dihantar". */
+export const LIMIT_SPENT_OUT_PCT = 100;
+/** "Bilik": spend flowing and this LIVE's TikTok ROI below this share of today's ROI target. */
+export const LIMIT_ROOM_ROI_SHARE = 0.9;
+/** "Sasaran ROI": today's budget used under this % while the LIVE sells at ≥ LIMIT_ROOM_ROI_SHARE of the target. */
+export const LIMIT_UNDERUSED_PCT = 60;
+
+/**
+ * Minutes this LIVE's ad spend has not moved, judged on the room's last pull; null = unknown (no pull, the pull
+ * is older than SPEND_FRESH_MIN, the LIVE ended, or spend > 0 with no change time). All inputs in ms.
+ *  - changedMs: tiktok_live_rooms.cost_changed_at (a DB trigger sets it when a pull raises the spend, and on insert).
+ *  - a room with no change time and no spend yet counts from the LIVE's start.
+ */
+export function stallMinutes(i: {
+  nowMs: number; syncedMs: number | null; changedMs: number | null; startedMs: number; cost: number; ended: boolean;
+}): number | null {
+  if (i.ended || i.syncedMs == null || !Number.isFinite(i.syncedMs) || i.nowMs - i.syncedMs > SPEND_FRESH_MIN * 60_000) return null;
+  if (i.changedMs != null && Number.isFinite(i.changedMs)) return Math.max(0, i.syncedMs - i.changedMs) / 60_000;
+  return i.cost > 0 ? null : Math.max(0, i.syncedMs - i.startedMs) / 60_000;
+}
+
+/** What limits this LIVE now: Bajet / Tidak dihantar / Bilik / Sasaran ROI. */
+export type Limiter = "budget" | "stall" | "room" | "target";
+
+/**
+ * The one limiter label for an on-air LIVE card, or null (nothing to say). Checked in this order, first match wins:
+ *  1. budget — TikTok ROI > LIMIT_BUDGET_ROI_SHARE × target AND budget used > LIMIT_BUDGET_USED_PCT %.
+ *  2. stall  — spend unchanged ≥ SPEND_STALL_MIN min (campaign on, LIVE on air), budget not spent out.
+ *  3. room   — spend flowing AND TikTok ROI < LIMIT_ROOM_ROI_SHARE × target.
+ *  4. target — spend flowing, the LIVE selling, TikTok ROI ≥ LIMIT_ROOM_ROI_SHARE × target, budget used < LIMIT_UNDERUSED_PCT %.
+ * null in the LIVE's first LIMIT_MIN_AGE_MIN minutes and when the campaign is not on. Max Delivery (no ROI target)
+ * can only get "stall". ROI rules use TikTok's own ROI (roiKnown), never the sales ÷ spend estimate.
+ *  - used: today's budget used, % (budgetLine's pct); null = no budget.
+ *  - target: today's ROI target (promotion days' adjusted one when it applies).
+ *  - roiKnown: TikTok's ROI is in, or there is nothing to estimate (no gross, no sales → ROI 0 is real).
+ *  - liveSpend: this LIVE's own ad spend; stallMin: stallMinutes() (null = unknown → judged as flowing when it spends).
+ *  - selling: the LIVE has sales or orders (Seller Center, else GMV Max).
+ */
+export function limiter(i: {
+  ageMin: number; status: string | null; maxDel: boolean; used: number | null; target: number | null;
+  roi: number; roiKnown: boolean; liveSpend: number | null; stallMin: number | null; selling: boolean;
+}): Limiter | null {
+  if (!(i.ageMin >= LIMIT_MIN_AGE_MIN) || i.status !== "ENABLE") return null;
+  const tg = !i.maxDel && i.target != null && i.target > 0 ? i.target : null;
+  const roiOk = tg != null && i.roiKnown;
+  if (roiOk && i.used != null && i.roi > tg * LIMIT_BUDGET_ROI_SHARE && i.used > LIMIT_BUDGET_USED_PCT) return "budget";
+  const stalled = i.stallMin != null && i.stallMin >= SPEND_STALL_MIN;
+  if (stalled && !(i.used != null && i.used >= LIMIT_SPENT_OUT_PCT)) return "stall";
+  const flowing = !stalled && (i.liveSpend ?? 0) > 0;
+  if (flowing && roiOk && i.roi < tg * LIMIT_ROOM_ROI_SHARE) return "room";
+  if (flowing && roiOk && i.selling && i.used != null && i.used < LIMIT_UNDERUSED_PCT) return "target";
+  return null;
+}
+
+/* ── Auto bajet / Hari promosi chips ──────────────────────────────────────────────── */
+
+export type AutoChips = {
+  /** Auto budget on / off; null = unknown (campaign info not read) → no chip. */
+  auto: { on: boolean; pct: number | null; limit: number | null } | null;
+  /** Promotion days on / off; null = unknown or Max Delivery (TikTok has none there) → no chip. */
+  promo: boolean | null;
+  /** "boleh naik hingga RMx hari ini": TikTok's maximum_budget while auto budget is on; null = not in the info → hidden. */
+  max: number | null;
+  /** "Hidupkan auto bajet" (CARD_AUTO, 50% × 3): only when TikTok's info says auto budget is off. */
+  offerAuto: boolean;
+};
+
+/** The chips from the campaign info the wall already reads (lib/campInfo.ts); never guessed. */
+export function autoChips(i: {
+  maxDel: boolean;
+  auto: { enabled: boolean; pct: number | null; limit: number | null } | null | undefined;
+  promo: { enabled: boolean } | null | undefined;
+  maxBudget: number | null | undefined;
+}): AutoChips {
+  const auto = i.auto ? { on: !!i.auto.enabled, pct: i.auto.pct, limit: i.auto.limit } : null;
+  const max = auto?.on && i.maxBudget != null && i.maxBudget > 0 ? i.maxBudget : null;
+  return { auto, promo: i.maxDel || !i.promo ? null : !!i.promo.enabled, max, offerAuto: auto != null && !auto.on };
+}

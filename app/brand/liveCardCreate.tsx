@@ -244,7 +244,12 @@ export function LiveCardCreate({ username, v, gate, onOpen, onDone }: {
           : r.status === "pending" ? { tone: "sent", text: t("Kempen sedang dicipta — semak Tugasan & Log.") }
           : { tone: "bad", text: t("Kempen tidak dicipta: {m}", { m: r.message ? tx(r.message) : t("Gagal menghantar perubahan.") }) };
         if (create.tone === "bad") create.retry = () => { setDone(null); void commit(newRequestId()); };
-        setDone({ create, auto: null, promo: null, campaign: null, readback: null });
+        // Practice: say what a real Sahkan does next, so the whole chain is seen (the follow-ups are not rehearsed).
+        const next: Part | null = r.status !== "dry_run" ? null : {
+          tone: "test", text: promoOn ? t("Dalam mod sebenar: kempen dicipta, kemudian auto bajet dan hari promosi dipasang.")
+            : t("Dalam mod sebenar: kempen dicipta, kemudian auto bajet dipasang (hari promosi kekal tutup — ROI hari promosi di bawah pulang modal)."),
+        };
+        setDone({ create, auto: next, promo: null, campaign: null, readback: null });
         return;
       }
       const cid = String(r.verified?.campaign_id ?? r.verified?.id ?? "");

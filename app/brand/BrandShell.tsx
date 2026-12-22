@@ -39,7 +39,7 @@ import { LiveAdInline, type LiveGate } from "./liveAdInline";
 import { LiveCardCreate, useCardCheck } from "./liveCardCreate";
 import type { CardVerdict } from "@/lib/liveCardCreate";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
-import { earlyRoas } from "@/lib/liveCardRules";
+import { SPEND_FRESH_MIN, SPEND_STALL_MIN, earlyRoas, stallMinutes } from "@/lib/liveCardRules";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -981,8 +981,8 @@ function Flash({ value, children }: { value: number | null | undefined; children
   return <span className={cls}>{children}</span>;
 }
 
-/** Spend unchanged this long while on air = the LIVE's ads have stopped. */
-const AD_IDLE_MS = 10 * 60_000;
+/** Spend unchanged this long while on air = the LIVE's ads have stopped (lib/liveCardRules.ts, also the card's "Tidak dihantar"). */
+const AD_IDLE_MS = SPEND_STALL_MIN * 60_000;
 
 /** This LIVE's own ad spend under one campaign (its matched room rows for that campaign; the merged room when only one). */
 const liveSpendOf = (c: WallCard, campaignId: string): number | null => {
@@ -1013,7 +1013,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
   const ad = (() => {
     if (!withAds || !r?.cost_changed_at || !r.synced_at || r.ended_at) return null;
     const now = wallMs(nowWall());
-    if (now - wallMs(r.synced_at) > 8 * 60_000) return null;
+    if (now - wallMs(r.synced_at) > SPEND_FRESH_MIN * 60_000) return null;
     const idle = Math.max(0, wallMs(r.synced_at) - wallMs(r.cost_changed_at));
     const at = fmtTime(r.cost_changed_at.slice(11, 16));
     return idle >= AD_IDLE_MS
@@ -1032,6 +1032,11 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
   const ro = r ? liveRoas(r.gross_revenue, c.gmv, r.cost) : null;
   // First hour / small spend: the ROAS still moves a lot while the ad spend catches up (lib/liveCardRules.ts).
   const early = !!r && earlyRoas(secs / 60, r.cost);
+  // Minutes the ad spend has not moved (fresh pulls only; null = unknown) — the card's "Tidak dihantar" label.
+  const stallMin = r ? stallMinutes({
+    nowMs: wallMs(nowWall()), syncedMs: r.synced_at ? wallMs(r.synced_at) : null,
+    changedMs: r.cost_changed_at ? wallMs(r.cost_changed_at) : null, startedMs: wallMs(c.started), cost: r.cost, ended: !!r.ended_at,
+  }) : null;
   return (
     <div className={`glass flex min-w-0 flex-col rounded-2xl p-3 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
       <div className="flex items-start justify-between gap-1.5">
@@ -1118,7 +1123,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       </dl>
       {withAds && r && !ro?.est && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
-      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} roiIn={!!ro && !ro.est && ro.v > 0} liveSpend={liveSpendOf(c, ctl.p.campaign_id)}
+      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} roiIn={!!ro && !ro.est && ro.v > 0} roiKnown={!!ro && !ro.est}
+        liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0}
         gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}

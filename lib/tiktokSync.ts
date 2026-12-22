@@ -1943,10 +1943,16 @@ function buildDemo(bid: number, T: DemoText, now: Date): DemoSet {
       room({ acc: s.acc, id: `DEMO-20261212-5PM-${i + 1}`, status: "END", launched, secs, views: s.views, cost: s.cost, gmv: s.gmv, roi: s.roi, orders: s.orders });
     });
   }
-  [{ acc: "lovelyn.shop1", mins: 47 }, { acc: "zacyani", mins: 92 }, { acc: "sharingbyheza", mins: 18 }].forEach((l, i) => {
+  // On air now. The last three: LIVE Sekarang card limiter QA (lib/demoPersona.ts DEMO_ONAIR_CARD), each past
+  // its first hour with a set spend and ROI ("Bajet" / "Tidak dihantar" / "Sasaran ROI"; zacyani shows "Bilik").
+  [
+    { acc: "lovelyn.shop1", mins: 47, roi: 4.12 }, { acc: "zacyani", mins: 92, roi: 2.86 }, { acc: "sharingbyheza", mins: 18, roi: 0 },
+    { acc: "acuuushopp_", mins: 75, roi: 4.2, cost: 120 }, { acc: "mieza777", mins: 110, roi: 4.6, cost: 95 },
+    { acc: "smiledanger77", mins: 130, roi: 4.4, cost: 60 },
+  ].forEach((l: { acc: string; mins: number; roi: number; cost?: number }, i) => {
     const f = l.mins / 60;
-    const cost = 22 * f + i * 3.4;
-    const roi = [4.12, 2.86, 0][i];
+    const cost = l.cost ?? 22 * f + i * 3.4;
+    const roi = l.roi;
     room({
       acc: l.acc, id: `DEMO-LIVE-${i + 1}`, status: "ONGOING", launched: new Date(now.getTime() - l.mins * 60_000),
       secs: l.mins * 60, views: 180 * f + 40 * i, cost, gmv: Math.round(cost * roi), roi, orders: Math.round((cost * roi) / 80),
@@ -2333,6 +2339,17 @@ export async function seedDemo(brandUserId: number, mode: "full" | "light" = "fu
   }
 
   const rooms = await put("rooms", brandUserId, true, keep(recent(set.rooms, "launched_at")));
+  // LIVE Sekarang card QA (lib/demoPersona.ts stall_min): an on-air demo LIVE whose ad spend stopped moving a while
+  // ago ("Tidak dihantar" / "Iklan berhenti"). The insert above stamped cost_changed_at = now() (room trigger);
+  // this sets only cost_changed_at, which the trigger (BEFORE INSERT OR UPDATE OF cost) does not touch. Demo rows only.
+  for (const rm of set.rooms) {
+    const fx = rm.live_status === "ONGOING" ? demoOnAirCard(String(rm.tt_account_name ?? "")) : null;
+    if (!fx?.stall_min) continue;
+    await db
+      .prepare("UPDATE tiktok_live_rooms SET cost_changed_at = now() - make_interval(mins => ?) WHERE brand_user_id = ? AND demo AND room_id = ?")
+      .run(fx.stall_min, brandUserId, String(rm.room_id))
+      .catch(() => null);
+  }
   await put("camp", brandUserId, true, keep(recent(set.camp, "stat_date")));
   await put("prod", brandUserId, true, keep(recent(set.prod, "stat_date")));
   await put("cre", brandUserId, true, keep(recent(set.cre, "stat_date")));

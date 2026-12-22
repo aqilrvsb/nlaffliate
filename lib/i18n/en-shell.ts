@@ -379,4 +379,14 @@ export const EN_SHELL: Record<string, string> = {
   "{n} / {m} pesanan hari ini": "{n} / {m} orders today",
   "Kredit {v}": "Credit {v}",
   "awal — belanja iklan masih menyusul": "early — ad spend still catching up",
+  // LIVE card B: limiter label, auto-budget chips, practice result of "Cipta kempen"
+  "Apa yang menghadkan sekarang": "What's limiting now",
+  "Bilik": "Room",
+  "ROI melebihi {r}% sasaran dan bajet hari ini lebih {u}% digunakan — bajet yang menghadkan.": "ROI is above {r}% of target and over {u}% of today's budget is used — the budget is the limit.",
+  "Spend tidak bergerak {n} minit walaupun LIVE dan kempen hidup — iklan tidak dihantar.": "Spend hasn't moved for {n} min while the LIVE and the campaign are on — the ads aren't delivering.",
+  "Spend berjalan tetapi ROI di bawah {r}% sasaran — bilik LIVE yang menghadkan.": "Spend is flowing but ROI is under {r}% of target — the LIVE room is the limit.",
+  "LIVE sedang menjual tetapi bajet hari ini kurang {u}% digunakan — sasaran ROI mungkin terlalu tinggi.": "The LIVE is selling but under {u}% of today's budget is used — the ROI target may be too high.",
+  "boleh naik hingga {x} hari ini": "can rise to {x} today",
+  "Dalam mod sebenar: kempen dicipta, kemudian auto bajet dan hari promosi dipasang.": "In live mode: the campaign is created, then auto budget and promotion days are set.",
+  "Dalam mod sebenar: kempen dicipta, kemudian auto bajet dipasang (hari promosi kekal tutup — ROI hari promosi di bawah pulang modal).": "In live mode: the campaign is created, then auto budget is set (promotion days stay off — the promotion-day ROI is below break-even).",
 };

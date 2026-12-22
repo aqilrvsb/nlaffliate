@@ -61,17 +61,37 @@ export const DEMO_ONAIR_NO_IDENTITY = "beautybyaina";
  * LIVE Sekarang card QA fixtures (demo only) for the GMV Max LIVEs on air in the demo (lib/tiktokSync.ts
  * buildDemo): today's daily budget is set so `used` of it is spent (the +30% / +50% top-up needs ≥ 60%), and
  * the campaign info TikTok would return (lib/livePacing.ts; demo never calls TikTok).
- *  - lovelyn.shop1: ROI 4.12 vs target 4 → top-up buttons active; ROI protection on → "Dilindungi".
- *  - zacyani: ROI 2.86 vs target 4.5 → greyed "ROI di bawah sasaran"; ROI protection on, below target → credit estimate.
+ *  - lovelyn.shop1 (47 min): ROI 4.12 vs target 4 → top-up buttons active; ROI protection on → "Dilindungi";
+ *    auto budget on without a maximum_budget (the "boleh naik hingga" line stays hidden); no limiter (first hour).
+ *  - zacyani (92 min): ROI 2.86 vs target 4.5 → greyed "ROI di bawah sasaran"; ROI protection on, below target →
+ *    credit estimate; limiter "Bilik"; auto budget on with its ceiling, promotion days on.
  *  - sharingbyheza (not listed): 18-min LIVE on its usual RM600 budget → greyed "Bajet hari ini baru x% digunakan"; no info → no strip.
+ *  - acuuushopp_ (75 min): ROI 4.2 vs target 3, 93% used → limiter "Bajet", top-up active; auto budget and
+ *    promotion days off → "Hidupkan auto bajet".
+ *  - mieza777 (110 min): spend unchanged 25 min, 50% used → limiter "Tidak dihantar" (+ "Iklan berhenti"); no info → no chips.
+ *  - smiledanger77 (130 min): ROI 4.4 vs target 4, 30% used, selling → limiter "Sasaran ROI"; auto off, promotion days on.
  */
-const DEMO_ONAIR_CARD: Record<string, { used?: number; roi_protection?: boolean }> = {
-  "lovelyn.shop1": { used: 0.7, roi_protection: true },
-  zacyani: { used: 0.75, roi_protection: true },
+export type DemoOnAirCard = {
+  /** Share of today's daily budget spent (the budget is set from today's spend). */
+  used?: number;
+  roi_protection?: boolean;
+  /** Auto budget on / off (TikTok's +50% × 3 when on); `max`: the info carries maximum_budget (budget × 2.5). */
+  auto?: { enabled: boolean; max?: boolean };
+  /** Promotion days on / off. */
+  promo?: boolean;
+  /** The LIVE's ad spend last moved this many minutes ago (its room's cost_changed_at, set back after each seed). */
+  stall_min?: number;
+};
+const DEMO_ONAIR_CARD: Record<string, DemoOnAirCard> = {
+  "lovelyn.shop1": { used: 0.7, roi_protection: true, auto: { enabled: true }, promo: false },
+  zacyani: { used: 0.75, roi_protection: true, auto: { enabled: true, max: true }, promo: true },
+  acuuushopp_: { used: 0.93, auto: { enabled: false }, promo: false },
+  mieza777: { used: 0.5, stall_min: 25 },
+  smiledanger77: { used: 0.3, auto: { enabled: false }, promo: true },
 };
 
 /** The fixture for a demo on-air host (its KIYORA handle or the sample persona's name for it), else null. */
-export function demoOnAirCard(acc: string | null | undefined): { used?: number; roi_protection?: boolean } | null {
+export function demoOnAirCard(acc: string | null | undefined): DemoOnAirCard | null {
   const h = (acc ?? "").trim().replace(/^@/, "");
   if (!h) return null;
   const raw = DEMO_ONAIR_CARD[h] ? h : Object.keys(SAMPLE_HANDLES).find((k) => SAMPLE_HANDLES[k] === h) ?? h;

@@ -238,7 +238,7 @@ const PERF: RuleScope[] = ["campaign", "product", "creative", "live_room"];
 /** Rules read the synced tables only; these metrics are not stored by the sync yet. */
 export const NOT_SYNCED_TIP = "Metrik ini belum disimpan oleh segerak kami. Peraturan hanya membaca data yang sudah disegerak, jadi syarat ini belum boleh digunakan.";
 const CAMP_ROOM: RuleScope[] = ["campaign", "live_room"];
-const CRE_RATE_TIP = "Kadar harian dari TikTok; untuk tempoh beberapa hari, purata berwajaran ikut tera iklan produk.";
+const CRE_RATE_TIP = "Kadar harian dari TikTok; untuk tempoh beberapa hari, purata berwajaran ikut tera iklan produk. Video tanpa tayangan dalam tempoh ini tidak dinilai.";
 const LIVE_ONLY = ["LIVE"] as ("PRODUCT" | "LIVE")[];
 
 export const CREATIVE_STATUSES: { value: string; label: string }[] = [

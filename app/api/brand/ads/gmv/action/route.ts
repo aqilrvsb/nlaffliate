@@ -101,7 +101,7 @@ export async function POST(req: Request) {
   if (result.status === "ok") {
     await dropCampaignCache(bid, adv);
     // The LIVE Sekarang card reads the synced rows: show TikTok's read-back there now, not after the next sync.
-    await applyReadBack(bid, adv, cid, action, result.verified).catch(() => null);
+    await applyReadBack(bid, adv, cid, action, result.verified, plan.before as Record<string, unknown>, plan.after as Record<string, unknown>).catch(() => null);
   }
   return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },
     { status: result.status === "error" ? 502 : 200 });

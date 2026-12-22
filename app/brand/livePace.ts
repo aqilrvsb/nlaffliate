@@ -58,9 +58,14 @@ export function paceChips(c: PaceCard, idx: ReturnType<typeof paceIndex>, withAd
         out.push({ key: "budget", red: false, label: t("Bajet {p}%", { p: pct }),
           tip: t("Kempen \"{c}\" sudah guna {s} daripada bajet harian {b} ({p}%). Iklan berhenti bila bajet habis.", { c: camp, s: fmtRM(p.spend_today), b: fmtRM(p.budget), p: pct }) });
     }
-    if (p && p.bid_type !== "NO_BID" && p.target && p.target > 0 && r.cost >= ROI_MIN_SPEND && r.roi < p.target * 0.9)
-      out.push({ key: "roi", red: false, label: t("ROI {x} < sasaran {y}", { x: r.roi.toFixed(2), y: p.target.toFixed(2) }),
-        tip: t("ROI LIVE ini {x}, bawah 90% daripada sasaran {y} (spend {s}).", { x: r.roi.toFixed(2), y: p.target.toFixed(2), s: fmtRM(r.cost) }) });
+    // Judged against the target TikTok aims for today: the promotion-days one while it applies.
+    const aim = p?.promo_target ?? p?.target ?? null;
+    if (p && p.bid_type !== "NO_BID" && aim && aim > 0 && r.cost >= ROI_MIN_SPEND && r.roi < aim * 0.9)
+      out.push(p.promo_target
+        ? { key: "roi", red: false, label: t("ROI {x} < sasaran {y} (hari promosi)", { x: r.roi.toFixed(2), y: aim.toFixed(2) }),
+            tip: t("ROI LIVE ini {x}, bawah 90% daripada sasaran hari promosi {y} (sasaran asas {b}; spend {s}).", { x: r.roi.toFixed(2), y: aim.toFixed(2), b: (p.target ?? 0).toFixed(2), s: fmtRM(r.cost) }) }
+        : { key: "roi", red: false, label: t("ROI {x} < sasaran {y}", { x: r.roi.toFixed(2), y: aim.toFixed(2) }),
+            tip: t("ROI LIVE ini {x}, bawah 90% daripada sasaran {y} (spend {s}).", { x: r.roi.toFixed(2), y: aim.toFixed(2), s: fmtRM(r.cost) }) });
     if (p?.bid_type === "NO_BID" && p.no_end === true)
       out.push({ key: "maxdeliv", red: false, label: t("Max Delivery tanpa masa tamat"),
         tip: t("Kempen \"{c}\" guna Max Delivery tanpa masa tamat: ia terus belanja sehingga bajet habis. Tetapkan masa tamat di TikTok Ads Manager.", { c: camp }) });

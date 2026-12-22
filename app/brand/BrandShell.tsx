@@ -837,7 +837,9 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     // The ROI badges come from the account's campaigns today; on a card they must also hold for THIS
     // LIVE's own ad numbers: never on a RM0 card, and "scale" only while its ROAS meets the target.
     const r = c.room;
-    const target = r ? pace.byCamp.get(r.campaign_id)?.target ?? null : null;
+    // The target TikTok aims for today (promotion days lowers it) decides "scale".
+    const pc = r ? pace.byCamp.get(r.campaign_id) : undefined;
+    const target = pc ? pc.promo_target ?? pc.target ?? null : null;
     const spent = !!r && r.cost > 0;
     // "gap" (an earlier finished hour with no spend) is left to the actions list: the card shows the
     // live spend state instead (Iklan berjalan / Iklan berhenti, from the last 10 minutes).

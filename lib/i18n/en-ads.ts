@@ -988,4 +988,8 @@ export const EN_ADS: Record<string, string> = {
   "Tonton 6s (% mainan)": "Watched 6s (% of plays)",
   "Tonton habis (% mainan)": "Watched to end (% of plays)",
   "Hasil berbeza matlamat — lihat setiap ad group": "Results have different goals — see each ad group",
+  "Hari promosi: {x} hari ini": "Promotion days: {x} today",
+  "Hari promosi: TikTok guna ROI {y} hari ini ({m}% daripada sasaran).": "Promotion days: TikTok uses ROI {y} today ({m}% of the target).",
+  "ROI {x} < sasaran {y} (hari promosi)": "ROI {x} < target {y} (promotion days)",
+  "ROI LIVE ini {x}, bawah 90% daripada sasaran hari promosi {y} (sasaran asas {b}; spend {s}).": "This LIVE's ROI is {x}, below 90% of the promotion-days target {y} (base target {b}; spend {s}).",
 };

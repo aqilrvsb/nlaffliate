@@ -92,7 +92,12 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
   const rDirty = !maxDel && roiT != null && roiT.trim() !== "" && !rBad && !same(rVal, p.target);
   const act: Act | null = flip ? "status" : bDirty || rDirty ? "budget_roi" : null;
   const used = p.budget && p.budget > 0 ? Math.round((p.spend_today / p.budget) * 100) : null;
-  const roiLow = !maxDel && !!p.target && p.target > 0 && roi > 0 && roi < p.target;
+  // Promotion days: the field edits the base target; TikTok aims for the adjusted one today (a note, and
+  // what "ROI low" is judged against). mult = TikTok's multiplier (90 / 80 / 70 %), from the two targets.
+  const promo = !maxDel && p.promo_target != null && p.target != null && p.target > 0 ? p.promo_target : null;
+  const mult = promo != null ? Math.round((promo / p.target!) * 10) * 10 : null;
+  const aim = promo ?? p.target;
+  const roiLow = !maxDel && !!aim && aim > 0 && roi > 0 && roi < aim;
 
   const reset = () => { setBudget(null); setRoiT(null); setFlip(false); setPlan(null); setErr(""); };
   const edited = () => { setPlan(null); setErr(""); setDone(null); };
@@ -187,6 +192,7 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
           <span className="block text-[11px] leading-tight tabular-nums text-muted-fg">
             <span className={roiLow ? "text-red-700" : ""}>ROI {fmtRoas(roi)}</span>{!maxDel && changes != null && <span className={changes >= 2 ? "text-red-700" : ""}> · {changes}/2 {t("hari ini")}</span>}
           </span>
+          {promo != null && <span className="block text-[11px] leading-tight text-amber-800">{t("Hari promosi: {x} hari ini", { x: fmtRoas(promo) })}</span>}
         </label>
       </div>
       {roiCap && <p className="text-[11px] text-red-700">{t("Had 2 perubahan ROI hari ini sudah dicapai.")}</p>}
@@ -196,6 +202,9 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
       {act && (
         <div className={`space-y-1 rounded-md px-1.5 py-1 ${danger ? "bg-red-50" : "bg-sky-50"}`}>
           <p className="break-words font-semibold text-ink">{summary}</p>
+          {rDirty && act === "budget_roi" && mult != null && (
+            <p className="text-[11px] text-amber-900">{t("Hari promosi: TikTok guna ROI {y} hari ini ({m}% daripada sasaran).", { y: fmtRoas(Math.round(rVal! * mult) / 100), m: mult })}</p>
+          )}
           {rDirty && act === "budget_roi" && !plan && (
             <p className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{tx(ROI_NOTE)}</p>
           )}

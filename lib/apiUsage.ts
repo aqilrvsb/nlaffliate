@@ -8,10 +8,14 @@ import { GROUPS, TT_LIMITS, baseConfig, fuseOverrides, groupConfig, reportLimits
  *    minute, p95 minute (of minutes with calls), average per minute while LIVE pulls run, the
  *    official limit and our fuse, TikTok refusals (40100 / 429), fuse give-ups and minutes in
  *    which a call waited > 30 s. Rolled up from tiktok_api_calls + tt_rate_stats (14 days raw).
- *  - Owner alert (tt_limit_alerts, one open per group): "Had API TikTok hampir penuh — pertimbang
- *    mohon tahap Premium" when, in the last hour, a group had ≥ 5 minutes at ≥ 90% of TikTok's
- *    limit, any refusal from TikTok, or any call our fuse held > 30 s or gave up on. It closes by
- *    itself after 24 h without a new trigger.
+ *  - Owner alert (tt_limit_alerts, one open per group): "Had API TikTok hampir penuh" (+ "— pertimbang
+ *    mohon tahap Premium" while the rate tier is not premium) when, in the last hour, a group had ≥ 5
+ *    minutes at ≥ 90% of TikTok's limit, a refusal from TikTok in a BUSY minute (the group sent ≥ 50% of
+ *    its limit that minute), or a call our fuse held > 30 s or gave up on. A refusal in a quiet minute is
+ *    TikTok limiting one ad account / shop ("Request too frequent."), not the app's limit — the same test
+ *    lowerFuse uses (lib/ttLimit.ts) — so it is shown as an info line and never opens or refreshes the
+ *    alert. Shop has no known app-wide figure: its refusals are always per shop. limit_min follows the
+ *    current tier on every refresh. It closes by itself after 24 h without a new trigger.
  */
 
 export type UsageGroup = "ads:app" | "ads:report" | "shop";
@@ -128,6 +132,12 @@ export async function usageReport(): Promise<{ days: DayUsage[]; today: DayUsage
 export const LIMIT_ALERT_TITLE = "Had API TikTok hampir penuh — pertimbang mohon tahap Premium";
 const NEAR = 0.9;
 const NEAR_MINUTES = 5;
+/** A refusal counts toward the alert only in a minute in which the group sent at least this share of its limit. */
+const BUSY = 0.5;
+/** The alert title for the current rate tier. */
+export function limitAlertTitle(tier: string): string {
+  return tier === "premium" ? "Had API TikTok hampir penuh" : LIMIT_ALERT_TITLE;
+}
 
 async function windowStats(g: UsageGroup, sinceSql: string, limitMin: number | null) {
   const near = limitMin ? Math.ceil(limitMin * NEAR) : null;
@@ -137,13 +147,20 @@ async function windowStats(g: UsageGroup, sinceSql: string, limitMin: number | n
        SELECT COALESCE(MAX(n), 0)::int AS peak, COUNT(*) FILTER (WHERE ?::int IS NOT NULL AND n >= ?::int)::int AS m90 FROM m`
     )
     .get<{ peak: number; m90: number }>(near, near);
-  // Refusals: for the app group, the report endpoint's own refusals belong to its own alert.
+  // Refusals: for the app group, the report endpoint's own refusals belong to its own alert. "busy" = in a
+  // minute in which the whole group sent ≥ BUSY of its limit (the app limit is near); the rest = one account.
+  const own = g === "ads:app" ? `endpoint <> '${REPORT}'` : "true";
+  const busyAt = limitMin ? Math.ceil(limitMin * BUSY) : null;
   const ref = await db
     .prepare(
-      `SELECT COALESCE(SUM(limited), 0)::int AS n, string_agg(DISTINCT endpoint, ', ') FILTER (WHERE limited > 0) AS eps
-         FROM tiktok_api_calls WHERE ${callFilter(g)} ${g === "ads:app" ? `AND endpoint <> '${REPORT}'` : ""} AND minute >= ${sinceSql}`
+      `WITH m AS (SELECT minute, SUM(n)::int AS n, COALESCE(SUM(limited) FILTER (WHERE ${own}), 0)::int AS lim,
+                         string_agg(DISTINCT endpoint, ', ') FILTER (WHERE limited > 0 AND ${own}) AS eps
+                    FROM tiktok_api_calls WHERE ${callFilter(g)} AND minute >= ${sinceSql} GROUP BY minute)
+       SELECT COALESCE(SUM(lim) FILTER (WHERE ?::int IS NOT NULL AND n >= ?::int), 0)::int AS busy,
+              COALESCE(SUM(lim), 0)::int AS n, string_agg(eps, ', ') FILTER (WHERE lim > 0) AS eps FROM m`
     )
-    .get<{ n: number; eps: string | null }>();
+    .get<{ busy: number; n: number; eps: string | null }>(busyAt, busyAt);
+  const eps = ref?.eps ? [...new Set(ref.eps.split(", "))].sort().join(", ") : null;
   const fz = await db
     .prepare(
       // Live/UI + regular sync only (tier ≤ 1): history/repair work gives up by design when its time
@@ -152,7 +169,11 @@ async function windowStats(g: UsageGroup, sinceSql: string, limitMin: number | n
          FROM tt_rate_stats WHERE grp = ANY(?::text[]) AND tier <= 1 AND minute >= ${sinceSql}`
     )
     .get<{ n: number }>(g === "ads:app" ? ["ads:other", "ads:write"] : STAT_GROUPS[g]);
-  return { peak: Number(r?.peak) || 0, m90: Number(r?.m90) || 0, refusals: Number(ref?.n) || 0, endpoints: ref?.eps ?? null, fuse: Number(fz?.n) || 0 };
+  const busy = Number(ref?.busy) || 0;
+  return {
+    peak: Number(r?.peak) || 0, m90: Number(r?.m90) || 0, refusals: busy, acctRefusals: Math.max(0, (Number(ref?.n) || 0) - busy),
+    endpoints: eps, fuse: Number(fz?.n) || 0,
+  };
 }
 
 /** Every dispatcher run (~2 min): open / refresh / close the owner alert per group. Best-effort. */
@@ -184,11 +205,11 @@ export async function evaluateApiLimits(): Promise<void> {
       const all = await windowStats(grp, since.replace("?", `'${new Date(open.opened_at).toISOString()}'`), limitMin);
       await db
         .prepare(
-          `UPDATE tt_limit_alerts SET peak_min = ?, minutes_90 = ?, refusals = ?, fuse_events = ?, endpoints = COALESCE(?, endpoints),
+          `UPDATE tt_limit_alerts SET peak_min = ?, limit_min = ?, minutes_90 = ?, refusals = ?, fuse_events = ?, endpoints = COALESCE(?, endpoints),
                   last_seen_at = CASE WHEN ? THEN now() ELSE last_seen_at END
             WHERE id = ?`
         )
-        .run(all.peak, all.m90, all.refusals, all.fuse, all.endpoints, hit, open.id);
+        .run(all.peak, limitMin ?? 0, all.m90, all.refusals, all.fuse, all.endpoints, hit, open.id);
     }
   } catch {
     /* best-effort */
@@ -198,6 +219,10 @@ export async function evaluateApiLimits(): Promise<void> {
 export type LimitAlert = {
   id: number; grp: string; label: string; opened: string; last_seen: string; resolved: string | null;
   peak_min: number; limit_min: number; minutes_90: number; refusals: number; fuse_events: number; endpoints: string | null;
+  /** The title for the current rate tier (no "mohon Premium" once premium). */
+  title: string;
+  /** Open alerts: refusals since it opened in quiet minutes (one ad account / shop limited, not the app). */
+  acct_refusals: number;
 };
 export async function limitAlerts(days = 30): Promise<LimitAlert[]> {
   const rows = await db
@@ -209,9 +234,20 @@ export async function limitAlerts(days = 30): Promise<LimitAlert[]> {
          FROM tt_limit_alerts WHERE resolved_at IS NULL OR opened_at > now() - make_interval(days => ?)
         ORDER BY resolved_at IS NULL DESC, opened_at DESC LIMIT 50`
     )
-    .all<Omit<LimitAlert, "label">>(days)
-    .catch(() => [] as Omit<LimitAlert, "label">[]);
-  return rows.map((r) => ({ ...r, label: USAGE_GROUPS.find((g) => g.grp === r.grp)?.label ?? r.grp }));
+    .all<Omit<LimitAlert, "label" | "title" | "acct_refusals">>(days)
+    .catch(() => [] as Omit<LimitAlert, "label" | "title" | "acct_refusals">[]);
+  const title = limitAlertTitle((await reportLimits().catch(() => null))?.tier ?? "");
+  const out: LimitAlert[] = [];
+  for (const r of rows) {
+    const g = USAGE_GROUPS.find((x) => x.grp === r.grp);
+    let acct = 0;
+    if (!r.resolved && g) {
+      const since = `GREATEST('${new Date(`${r.opened.replace(" ", "T")}:00+08:00`).toISOString()}'::timestamptz - interval '60 minutes', now() - interval '7 days')`;
+      acct = (await windowStats(g.grp, since, await limitOf(g.grp, g.limitMin)).catch(() => null))?.acctRefusals ?? 0;
+    }
+    out.push({ ...r, label: g?.label ?? r.grp, title, acct_refusals: acct });
+  }
+  return out;
 }
 export async function openLimitAlertCount(): Promise<number> {
   const r = await db.prepare("SELECT COUNT(*)::int AS n FROM tt_limit_alerts WHERE resolved_at IS NULL").get<{ n: number }>().catch(() => null);

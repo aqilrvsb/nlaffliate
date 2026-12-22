@@ -98,11 +98,17 @@ export function LimitAlertList({ alerts }: { alerts: LimitAlert[] }) {
         <div key={a.id} className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div className="min-w-0">
-            <p className="font-semibold">Had API TikTok hampir penuh — pertimbang mohon tahap Premium</p>
+            <p className="font-semibold">{a.title}</p>
             <p className="break-words">
               <b>{a.label}</b> · puncak {fmtNum(a.peak_min)}/min{a.limit_min ? ` vs had ${fmtNum(a.limit_min)}/min` : ""}
-              {" · "}{a.minutes_90} minit ≥90% · {a.refusals}× ditolak TikTok (40100) · {a.fuse_events}× ditahan fius &gt;30 s / digugurkan
+              {" · "}{a.minutes_90} minit ≥90% · {a.refusals}× ditolak TikTok semasa sibuk (40100) · {a.fuse_events}× ditahan fius &gt;30 s / digugurkan
             </p>
+            {a.acct_refusals > 0 && (
+              <p className="text-xs">
+                Info: {a.acct_refusals}× ditolak untuk satu akaun iklan / kedai sahaja ("Request too frequent") — bukan had app,
+                tidak mencetuskan amaran.
+              </p>
+            )}
             <p className="text-xs">Dibuka {a.opened} MYT · terakhir dicetuskan {a.last_seen} MYT{a.endpoints ? ` · ${a.endpoints}` : ""}</p>
           </div>
         </div>

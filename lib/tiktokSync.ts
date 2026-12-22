@@ -2,7 +2,7 @@ import { putInfo, readInfo } from "@/lib/campInfo";
 import db from "@/lib/db";
 import { CRE_RATES } from "@/lib/adsRules";
 import { recordSyncSample } from "@/lib/syncProgress";
-import { demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPersona";
+import { demoOnAirCard, demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPersona";
 import { refreshAdAccounts, type AccountsResult } from "@/lib/adsAccounts";
 import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours } from "@/lib/fx";
 import { durationToSeconds } from "@/lib/format";
@@ -1996,6 +1996,9 @@ function buildDemo(bid: number, T: DemoText, now: Date): DemoSet {
     c.roi = Number(c.cost) > 0 ? r2(Number(c.gross_revenue) / Number(c.cost)) : 0;
     // net_cost can lag up to 11 h — today's stays empty, like the real API.
     c.net_cost = c.stat_date === today ? null : r2(Number(c.cost) * 0.97);
+    // LIVE Sekarang card QA (lib/demoPersona.ts): today's budget of an on-air fixture, so a set share of it is spent.
+    const fx = c.stat_date === today ? demoOnAirCard(String(c.tt_account_name ?? "")) : null;
+    if (fx?.used && Number(c.cost) > 0) c.target_roi_budget = Math.max(1, Math.round(Number(c.cost) / fx.used));
   }
 
   /* PRODUCT side: campaigns → products → creatives (creatives roll up) */

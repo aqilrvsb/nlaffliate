@@ -57,6 +57,27 @@ const SAMPLE_HANDLES: Record<string, string> = {
 export const DEMO_ONAIR_ELSEWHERE = "mamareen.kiyora";
 export const DEMO_ONAIR_NO_IDENTITY = "beautybyaina";
 
+/**
+ * LIVE Sekarang card QA fixtures (demo only) for the GMV Max LIVEs on air in the demo (lib/tiktokSync.ts
+ * buildDemo): today's daily budget is set so `used` of it is spent (the +30% / +50% top-up needs ≥ 60%), and
+ * the campaign info TikTok would return (lib/livePacing.ts; demo never calls TikTok).
+ *  - lovelyn.shop1: ROI 4.12 vs target 4 → top-up buttons active; ROI protection on → "Dilindungi".
+ *  - zacyani: ROI 2.86 vs target 4.5 → greyed "ROI di bawah sasaran"; ROI protection on, below target → credit estimate.
+ *  - sharingbyheza (not listed): 18-min LIVE on its usual RM600 budget → greyed "Bajet hari ini baru x% digunakan"; no info → no strip.
+ */
+const DEMO_ONAIR_CARD: Record<string, { used?: number; roi_protection?: boolean }> = {
+  "lovelyn.shop1": { used: 0.7, roi_protection: true },
+  zacyani: { used: 0.75, roi_protection: true },
+};
+
+/** The fixture for a demo on-air host (its KIYORA handle or the sample persona's name for it), else null. */
+export function demoOnAirCard(acc: string | null | undefined): { used?: number; roi_protection?: boolean } | null {
+  const h = (acc ?? "").trim().replace(/^@/, "");
+  if (!h) return null;
+  const raw = DEMO_ONAIR_CARD[h] ? h : Object.keys(SAMPLE_HANDLES).find((k) => SAMPLE_HANDLES[k] === h) ?? h;
+  return DEMO_ONAIR_CARD[raw] ?? null;
+}
+
 /** Demo video / post titles (Malay) → English for the sample persona. */
 const SAMPLE_PHRASES: [string, string][] = [
   ["Review jujur lepas 7 hari", "Honest review after 7 days"],

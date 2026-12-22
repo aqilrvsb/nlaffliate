@@ -365,4 +365,18 @@ export const EN_SHELL: Record<string, string> = {
   "Kawal iklan": "Control ads",
   "Kempen ini tiada dalam akaun iklan yang dipautkan pada kedai brand.": "This campaign isn't in an ad account linked to the brand's shop.",
   "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang sedang disambung, jadi token lama dikekalkan. Sambung semula guna akaun yang sama (akses Admin/Operator), atau Putuskan dahulu jika mahu tukar akaun.": "This TikTok for Business account has no access to the ad accounts currently connected, so the old token was kept. Reconnect with the same account (Admin/Operator access), or Disconnect first if you want to switch accounts.",
+  // LIVE card rules (lib/liveCardRules.ts): top-up buttons, ROI-protection strip, first-hour note
+  "Tambah bajet {p}% → {b}": "Add {p}% to the budget → {b}",
+  "Bajet hari ini baru {x}% digunakan": "Only {x}% of today's budget used",
+  "Hari ini: {s} / {b} ({n}%)": "Today: {s} / {b} ({n}%)",
+  "termasuk LIVE lain kempen ini hari ini": "includes this campaign's other LIVEs today",
+  "LIVE ini: {x}": "This LIVE: {x}",
+  "ROI TikTok belum masuk": "TikTok ROI not in yet",
+  "ROI di bawah sasaran — baiki bilik dahulu": "ROI below target — fix the room first",
+  "Sudah {n} top-up hari ini": "Already {n} top-ups today",
+  "Dilindungi": "Protected",
+  "Berisiko": "At risk",
+  "{n} / {m} pesanan hari ini": "{n} / {m} orders today",
+  "Kredit {v}": "Credit {v}",
+  "awal — belanja iklan masih menyusul": "early — ad spend still catching up",
 };

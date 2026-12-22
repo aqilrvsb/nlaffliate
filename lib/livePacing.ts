@@ -2,8 +2,10 @@ import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { protectionDays } from "@/lib/roiProtection";
+import { NO_COUNTS, type ProtCounts } from "@/lib/roiProtectionRules";
 import { writeGate } from "@/lib/adsWrite";
 import { type CampInfo, getInfos, putInfo, readInfo, splitTarget } from "@/lib/campInfo";
+import { demoOnAirCard } from "@/lib/demoPersona";
 
 /**
  * M8 — LIVE pacing data for the LIVE Sekarang wall (notify only, never acts).
@@ -31,6 +33,10 @@ export type Pacing = {
   budget: number | null;
   /** Today's spend (MYT day): the larger of the campaign's daily row and its LIVE rooms today. */
   spend_today: number;
+  /** The two parts of spend_today: the campaign's daily row for today (null = today's row not synced yet) … */
+  spend_campaign?: number | null;
+  /** … and the sum of the campaign's LIVE rooms launched today. */
+  spend_rooms?: number;
   /** Max Delivery only: true = no end time, false = has one, null = not known (not read / not readable). */
   no_end: boolean | null;
   demo: boolean;
@@ -38,6 +44,18 @@ export type Pacing = {
   on_air?: boolean;
   /** ROI target changes today (our audit + TikTok's change log; TikTok allows 2 a day). On-air campaigns only. */
   roi_changes_today?: number;
+  /** Today's ROI-protection counters (same source as roi_changes_today). On-air only; absent = unknown. */
+  prot_counts?: ProtCounts;
+  /** Today's budget increases sent through the app (ads_write_audit; rehearsals in dry_run). On-air only; absent = unknown. */
+  topups_today?: number;
+  /** The campaign's synced daily row for today (MYT day): cost, gross, orders. null = today's row not synced yet. */
+  day?: { cost: number; gross: number; orders: number } | null;
+  /** Campaign info (on-air only, ≤10 min cache — lib/campInfo.ts): TikTok's roi_protection_enabled; null/absent = unknown. */
+  roi_protection?: boolean | null;
+  /** Campaign info: auto budget, promotion days, auto budget's maximum budget today (null/absent = unknown). */
+  auto_budget?: CampInfo["auto_budget"];
+  promo_days?: CampInfo["promo_days"];
+  max_budget?: number | null;
 };
 
 /** LIVE Sekarang card controls: may this brand switch GMV Max campaigns on/off and change budget / ROI now,
@@ -57,8 +75,10 @@ export async function applyReadBack(bid: number, adv: string, cid: string, actio
   before?: Record<string, unknown> | null, after?: Record<string, unknown> | null): Promise<void> {
   const v = verified && typeof verified === "object" ? (verified as Record<string, unknown>) : null;
   if (!v) return;
-  // The card's base ROI target / end time: refresh its cache from the same read-back.
-  await putInfo(bid, adv, cid, readInfo(v)).catch(() => null);
+  // The card's base ROI target / end time: refresh its cache from the same read-back (fields the read-back
+  // does not carry, e.g. ROI protection after on/off, are kept from the cached entry).
+  const prev = (await getInfos(bid, [{ campaign_id: cid, advertiser_id: adv }], 7 * 24 * 60).catch(() => null))?.get(cid) ?? null;
+  await putInfo(bid, adv, cid, readInfo(v, prev)).catch(() => null);
   const where = `brand_user_id = ? AND advertiser_id = ? AND campaign_id = ? AND NOT demo
       AND stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1`;
   if (action === "status") {
@@ -98,7 +118,7 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
       `WITH d AS (SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date AS today),
        c AS (
          SELECT DISTINCT ON (campaign_id) campaign_id, advertiser_id, campaign_name, tt_account_name, operation_status,
-                bid_type, roas_bid, target_roi_budget, max_delivery_budget, stat_date, cost, demo
+                bid_type, roas_bid, target_roi_budget, max_delivery_budget, stat_date, cost, gross_revenue, orders, demo
            FROM tiktok_gmv_campaign_daily
           WHERE brand_user_id = ? AND promotion_type = 'LIVE' AND stat_date >= (SELECT today FROM d) - 1
           ORDER BY campaign_id, stat_date DESC),
@@ -113,17 +133,33 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
               (CASE WHEN c.bid_type = 'NO_BID' THEN c.max_delivery_budget ELSE c.target_roi_budget END)::float8 AS budget,
               GREATEST(CASE WHEN c.stat_date = (SELECT today FROM d) THEN COALESCE(c.cost, 0) ELSE 0 END,
                        COALESCE(r.cost, 0))::float8 AS spend_today,
-              c.demo, (live.campaign_id IS NOT NULL) AS on_air
+              (CASE WHEN c.stat_date = (SELECT today FROM d) THEN COALESCE(c.cost, 0) END)::float8 AS spend_campaign,
+              COALESCE(r.cost, 0)::float8 AS spend_rooms,
+              c.demo, (live.campaign_id IS NOT NULL) AS on_air,
+              (c.stat_date = (SELECT today FROM d)) AS day_today,
+              COALESCE(c.cost, 0)::float8 AS day_cost, COALESCE(c.gross_revenue, 0)::float8 AS day_gross, COALESCE(c.orders, 0)::int AS day_orders
          FROM c LEFT JOIN r USING (campaign_id) LEFT JOIN live USING (campaign_id)
         WHERE c.operation_status = 'ENABLE' OR live.campaign_id IS NOT NULL`
     )
-    .all<Omit<Pacing, "no_end"> & { on_air: boolean }>(bid, bid, bid);
+    .all<Omit<Pacing, "no_end" | "day"> & { on_air: boolean; day_today: boolean; day_cost: number; day_gross: number; day_orders: number }>(bid, bid, bid);
 
-  const out: Pacing[] = rows.map((p) => ({ ...p, no_end: null }));
+  const out: Pacing[] = rows.map(({ day_today, day_cost, day_gross, day_orders, ...p }) => ({
+    ...p, no_end: null,
+    // The campaign's own synced row for today (the ROI-protection strip's orders / cost / gross); null until it is synced.
+    day: day_today ? { cost: day_cost, gross: day_gross, orders: day_orders } : null,
+  }));
   // "Perubahan ROI hari ini: n/2" on the cards — only when something is on air (the wall polls every minute).
+  // Same pass: today's protection counters and top-ups (LIVE card strip + top-up buttons).
   if (rows.some((p) => p.on_air)) {
     const prot = await protectionDays(bid, null).catch(() => null);
-    if (prot) for (const p of out) if (p.on_air) p.roi_changes_today = prot.days.get(p.campaign_id)?.counts.changes ?? 0;
+    if (prot)
+      for (const p of out) {
+        if (!p.on_air) continue;
+        const d = prot.days.get(p.campaign_id);
+        p.roi_changes_today = d?.counts.changes ?? 0;
+        p.prot_counts = d?.counts ?? { ...NO_COUNTS };
+        p.topups_today = d?.topups ?? 0;
+      }
   }
   // On-air campaigns: Max Delivery end time, and the base ROI target (promotion days, see the header).
   const air = rows.filter((p) => p.on_air && !p.demo);
@@ -132,11 +168,21 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
     for (const p of out) {
       const i = info.get(p.campaign_id);
       if (!i) continue;
+      p.roi_protection = i.roi_protection ?? null;
+      p.auto_budget = i.auto_budget ?? null;
+      p.promo_days = i.promo_days ?? null;
+      p.max_budget = i.max_budget ?? null;
       if (p.bid_type === "NO_BID") { p.no_end = i.no_end; continue; }
       const sp = splitTarget(p.target, i);
       p.target = sp.target;
       p.promo_target = sp.promo;
     }
+  }
+  // Demo (practice brand): the campaign facts TikTok would return, from fixed fixtures — never a TikTok call.
+  for (const p of out) {
+    if (!p.demo || !p.on_air) continue;
+    const fx = demoOnAirCard(p.account);
+    if (fx?.roi_protection != null) p.roi_protection = fx.roi_protection;
   }
   return out;
 }

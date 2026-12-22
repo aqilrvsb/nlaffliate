@@ -39,6 +39,7 @@ import { LiveAdInline, type LiveGate } from "./liveAdInline";
 import { LiveCardCreate, useCardCheck } from "./liveCardCreate";
 import type { CardVerdict } from "@/lib/liveCardCreate";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
+import { earlyRoas } from "@/lib/liveCardRules";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -861,7 +862,9 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     for (const k of new Set([c.username, c.account, c.nickname, c.room?.tt_account_name].map(accKey).filter(Boolean)))
       for (const a of badges.get(k) ?? []) {
         if (a.badge === "gap" || out.some((x) => x.badge === a.badge)) continue;
-        if ((a.badge === "scale" || a.badge === "low_roas") && !spent) continue;
+        // "Spend tanpa jualan" judges the account's whole day too (an earlier LIVE may have burnt it): only on a card
+        // whose own LIVE has ad spend (owner 22-12-2026), same gate as "ROAS rendah".
+        if ((a.badge === "scale" || a.badge === "low_roas" || a.badge === "burn") && !spent) continue;
         if (a.badge === "scale" && !(target && target > 0 && r!.roi >= target)) continue;
         if (a.badge === "low_roas" && !(ro && !ro.est && ro.v > 0 && (!target || ro.v < target))) continue;
         out.push(a);
@@ -981,6 +984,13 @@ function Flash({ value, children }: { value: number | null | undefined; children
 /** Spend unchanged this long while on air = the LIVE's ads have stopped. */
 const AD_IDLE_MS = 10 * 60_000;
 
+/** This LIVE's own ad spend under one campaign (its matched room rows for that campaign; the merged room when only one). */
+const liveSpendOf = (c: WallCard, campaignId: string): number | null => {
+  if (!c.room) return null;
+  const mine = c.camps.filter((x) => x.campaign_id === campaignId);
+  return mine.length ? Math.round(mine.reduce((a, x) => a + (Number(x.cost) || 0), 0) * 100) / 100 : c.room.cost;
+};
+
 /** One LIVE on the wall. */
 function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
   c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
@@ -1012,13 +1022,16 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       : { on: true, label: t("Iklan berjalan"), cls: "bg-emerald-100 text-emerald-800",
           tip: t("Spend masih naik — kali terakhir berubah {time}.", { time: at }) };
   })();
-  const cell = (label: string, value: string, n?: number | null, note?: string) => (
+  const cell = (label: string, value: string, n?: number | null, note?: string, hint?: string) => (
     <div className="min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{label}</dt>
       <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd>
-      {note && <dd className="text-[11px] lg:text-[10px] leading-tight text-amber-800">{note}</dd>}</div>
+      {note && <dd className="text-[11px] lg:text-[10px] leading-tight text-amber-800">{note}</dd>}
+      {hint && <dd className="text-[11px] lg:text-[10px] leading-tight text-muted-fg">{hint}</dd>}</div>
   );
   // TikTok's GMV Max ROI; sales ÷ spend marked "anggaran" while TikTok's gross has not arrived (lib/liveRoas.ts).
   const ro = r ? liveRoas(r.gross_revenue, c.gmv, r.cost) : null;
+  // First hour / small spend: the ROAS still moves a lot while the ad spend catches up (lib/liveCardRules.ts).
+  const early = !!r && earlyRoas(secs / 60, r.cost);
   return (
     <div className={`glass flex min-w-0 flex-col rounded-2xl p-3 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
       <div className="flex items-start justify-between gap-1.5">
@@ -1100,11 +1113,13 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
         {/* Same ROAS as the WhatsApp report. */}
         {withAds && cell("ROAS", ro ? fmtRoas(ro.v) : "—", ro ? ro.v : null,
-          ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : undefined)}
+          ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : undefined,
+          early ? t("awal — belanja iklan masih menyusul") : undefined)}
       </dl>
       {withAds && r && !ro?.est && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
-      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
+      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} roiIn={!!ro && !ro.est && ro.v > 0} liveSpend={liveSpendOf(c, ctl.p.campaign_id)}
+        gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}
       {ctl && r && !ctl.p && (

@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, FlaskConical, Loader2, Lock, Send, ShieldAlert, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FlaskConical, Loader2, Lock, Send, ShieldAlert, ShieldCheck, ShieldOff, XCircle } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import { fmtRM } from "@/lib/format";
 import type { Pacing } from "@/lib/livePacing";
+import { PROT_MIN_ORDERS, TOPUP_MAX_PER_DAY, budgetLine, protStrip, topUpState, type TopUp } from "@/lib/liveCardRules";
 import { useAdsRole } from "./shellBits";
 import { fmtRoas } from "./kit";
 
@@ -17,6 +18,10 @@ import { fmtRoas } from "./kit";
  * ROI target 3 days") are shown on the confirm line and with the result; only a change that ends today's
  * ROI protection asks a second tap ("Faham, sahkan") — owner 22-12-2026, direct control. Kept out of
  * tabsAds.tsx so the wall stays light.
+ *
+ * Card rules (lib/liveCardRules.ts, owner 22-12-2026): "+30%" / "+50%" beside Bajet harian only FILL the
+ * field (Sahkan still sends it, same path); the ROI-protection strip shows only when TikTok's campaign
+ * info says protection is on. Both sit inside this block, so they reach exactly the roles that see it.
  */
 
 /** TikTok's learning note the server adds to every ROI change (lib/adsGmv.ts planGmvAction). */
@@ -45,11 +50,20 @@ async function postAction(body: Record<string, unknown>) {
 const plain = (n: number | null | undefined) => (n == null ? "" : String(Math.round(n * 100) / 100));
 const num = (s: string) => Number(s.replace(/,/g, ".").trim());
 const same = (a: number | null | undefined, b: number | null | undefined) => a != null && b != null && Math.round(a * 100) === Math.round(b * 100);
+/** Short RM for the budget line: "RM360", "RM25", "RM17.23", "RM0.18" (whole ringgit from RM100). */
+const rmShort = (n: number) => {
+  const c = Math.round(n * 100) / 100;
+  return Number.isInteger(c) || c >= 100 ? `RM${Math.round(c).toLocaleString("en-MY")}` : `RM${c.toFixed(2)}`;
+};
 
-export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
+export function LiveAdInline({ p, roi, roiIn, liveSpend, gate, onDone, onMore }: {
   p: Pacing;
   /** This LIVE's GMV Max ROI so far (TikTok's figure, what the target is judged against). */
   roi: number;
+  /** TikTok's GMV Max ROI has arrived for this LIVE (gross > 0) — not the sales ÷ spend estimate (lib/liveRoas.ts). */
+  roiIn: boolean;
+  /** This LIVE's own ad spend under this campaign (the card's matched room), for "LIVE ini: RMx". */
+  liveSpend: number | null;
   gate: LiveGate;
   /** After a change: re-read the wall (its pacing carries the read-back). */
   onDone: () => void;
@@ -91,13 +105,24 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
   const bDirty = budget != null && budget.trim() !== "" && !bBad && !same(bVal, p.budget);
   const rDirty = !maxDel && roiT != null && roiT.trim() !== "" && !rBad && !same(rVal, p.target);
   const act: Act | null = flip ? "status" : bDirty || rDirty ? "budget_roi" : null;
-  const used = p.budget && p.budget > 0 ? Math.round((p.spend_today / p.budget) * 100) : null;
+  // Today's budget as amounts (lib/liveCardRules.ts budgetLine): the campaign's whole day, this LIVE apart.
+  const line = budgetLine({ budget: p.budget, spendToday: p.spend_today, spendCampaign: p.spend_campaign, spendRooms: p.spend_rooms, liveSpend });
   // Promotion days: the field edits the base target; TikTok aims for the adjusted one today (a note, and
   // what "ROI low" is judged against). mult = TikTok's multiplier (90 / 80 / 70 %), from the two targets.
   const promo = !maxDel && p.promo_target != null && p.target != null && p.target > 0 ? p.promo_target : null;
   const mult = promo != null ? Math.round((promo / p.target!) * 10) * 10 : null;
   const aim = promo ?? p.target;
   const roiLow = !maxDel && !!aim && aim > 0 && roi > 0 && roi < aim;
+  // Card rules: today's target = the promotion-days one while it applies, else the base one.
+  const todayTarget = maxDel ? null : p.promo_target ?? p.target;
+  const top = topUpState({ budget: p.budget, spendToday: line?.spent ?? p.spend_today, maxDel, target: todayTarget, roi, roiIn, topups: p.topups_today });
+  const prot = protStrip({ enabled: p.roi_protection, bidType: p.bid_type, status: p.status, counts: p.prot_counts, target: todayTarget, day: p.day });
+  const topNote = (x: TopUp) =>
+    x.block === "used" ? t("Bajet hari ini baru {x}% digunakan", { x: x.used })
+    : x.block === "estimate" ? t("ROI TikTok belum masuk")
+    : x.block === "roi" ? t("ROI di bawah sasaran — baiki bilik dahulu")
+    : x.block === "max" ? t("Sudah {n} top-up hari ini", { n: TOPUP_MAX_PER_DAY })
+    : "";
 
   const reset = () => { setBudget(null); setRoiT(null); setFlip(false); setPlan(null); setErr(""); };
   const edited = () => { setPlan(null); setErr(""); setDone(null); };
@@ -169,16 +194,32 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
 
       {/* Budget + ROI target, side by side */}
       <div className="grid grid-cols-2 gap-1.5">
-        <label className="min-w-0">
-          <span className="block truncate text-[11px] text-muted-fg">{t("Bajet harian")}</span>
-          <span className="relative block">
-            <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-fg" aria-hidden="true">RM</span>
-            <input className={`${input} !pl-7`} inputMode="decimal" disabled={disabled || flip} aria-invalid={bBad || undefined}
-              value={budget ?? plain(p.budget)} onChange={(e) => { edited(); setBudget(e.target.value); }}
-              onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
-          </span>
-          {used != null && <span className={`block text-[11px] leading-tight ${used >= 80 ? "text-red-700" : "text-muted-fg"}`}>{t("{n}% digunakan", { n: used })}</span>}
-        </label>
+        <div className="min-w-0">
+          <label className="block">
+            <span className="block truncate text-[11px] text-muted-fg">{t("Bajet harian")}</span>
+            <span className="relative block">
+              <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-fg" aria-hidden="true">RM</span>
+              <input className={`${input} !pl-7`} inputMode="decimal" disabled={disabled || flip} aria-invalid={bBad || undefined}
+                value={budget ?? plain(p.budget)} onChange={(e) => { edited(); setBudget(e.target.value); }}
+                onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
+            </span>
+          </label>
+          {/* Top-up: fills the field only — Sahkan below sends it (same preview → commit). */}
+          {top && (
+            <span className="mt-1 flex flex-wrap gap-1">
+              {top.steps.map((s) => {
+                const label = t("Tambah bajet {p}% → {b}", { p: s.pct, b: fmtRM(s.budget) });
+                return (
+                  <button key={s.pct} type="button" disabled={disabled || flip || !top.ok} title={label} aria-label={label}
+                    onClick={() => { edited(); setBudget(plain(s.budget)); }}
+                    className="inline-flex min-h-[36px] min-w-[44px] flex-1 items-center justify-center rounded-md border border-emerald-300 bg-emerald-50 px-1 text-xs font-bold tabular-nums text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-line disabled:bg-slate-50 disabled:text-slate-400">
+                    +{s.pct}%
+                  </button>
+                );
+              })}
+            </span>
+          )}
+        </div>
         <label className="min-w-0">
           <span className="block truncate text-[11px] text-muted-fg">{t("Sasaran ROI")}</span>
           {maxDel ? (
@@ -195,8 +236,36 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
           {promo != null && <span className="block text-[11px] leading-tight text-amber-800">{t("Hari promosi: {x} hari ini", { x: fmtRoas(promo) })}</span>}
         </label>
       </div>
+      {/* Today's budget under Bajet harian, full width (one line each even at 390 px): the campaign's day, then this LIVE. */}
+      {line && (
+        <div className="text-[11px] leading-tight tabular-nums">
+          <p className={line.pct >= 80 ? "text-red-700" : "text-muted-fg"} title={t("termasuk LIVE lain kempen ini hari ini")}>
+            {t("Hari ini: {s} / {b} ({n}%)", { s: rmShort(line.spent), b: rmShort(line.budget), n: line.pct })}
+          </p>
+          {line.live != null && <p className="text-muted-fg">{t("LIVE ini: {x}", { x: rmShort(line.live) })}</p>}
+        </div>
+      )}
+      {/* Why the top-up buttons are greyed (the first reason that applies). */}
+      {top?.block && <p className="text-[11px] leading-tight text-muted-fg">{topNote(top)}</p>}
       {roiCap && <p className="text-[11px] text-red-700">{t("Had 2 perubahan ROI hari ini sudah dicapai.")}</p>}
       {(bBad || rBad) && <p className="text-[11px] text-red-700">{rBad ? t("ROI target mesti 0.1–100.") : t("Bajet mesti lebih daripada 0.")}</p>}
+
+      {/* ROI protection — only when TikTok's campaign info says it is on. */}
+      {prot && (
+        <div className={`rounded-md px-1.5 py-1 text-[11px] leading-tight ${prot.state === "lost" ? "bg-red-50 text-red-800" : prot.state === "risk" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900"}`}>
+          <p className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+            {prot.state === "lost" ? <ShieldOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+              : prot.state === "risk" ? <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+              : <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />}
+            <span className="font-semibold">
+              {t("Perlindungan ROI")}: {prot.state === "lost" ? t("Hilang hari ini") : prot.state === "risk" ? t("Berisiko") : t("Dilindungi")}
+            </span>
+            {prot.orders != null && <span className="tabular-nums">· {t("{n} / {m} pesanan hari ini", { n: prot.orders, m: PROT_MIN_ORDERS })}</span>}
+            {prot.credit != null && <span className="tabular-nums">· {t("Kredit {v}", { v: fmtRM(prot.credit) })} ({t("anggaran")})</span>}
+          </p>
+          {prot.reason && <p className="mt-0.5">{tx(prot.reason)}</p>}
+        </div>
+      )}
 
       {/* The one confirm line */}
       {act && (

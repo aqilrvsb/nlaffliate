@@ -1,0 +1,157 @@
+import { lostReasons, protectionHint, type ProtCounts } from "@/lib/roiProtectionRules";
+
+/**
+ * LIVE Sekarang card rules (owner 22-12-2026): every threshold the card's top-up buttons, ROI-protection
+ * strip and first-hour note use, in one place. Pure (no DB) — the card (browser) runs them on the wall's
+ * pacing data. They only decide what the card SHOWS: a top-up just fills the Bajet harian field; the change
+ * still goes through Sahkan → /api/brand/ads/gmv/action (preview, then commit) like any typed budget.
+ *
+ * Reasons and states come back as codes; the card turns them into fixed BM sentences (i18n keys).
+ */
+
+/* ── Top-up buttons (+30% / +50% beside Bajet harian) ─────────────────────────────── */
+
+/** A top-up is offered once today's spend reaches this share of the daily budget (%, as the card rounds it). */
+export const TOPUP_MIN_USED_PCT = 60;
+/** …and this LIVE's TikTok ROI (never the sales ÷ spend estimate) is at least this share of today's ROI target. */
+export const TOPUP_MIN_ROI_SHARE = 0.9;
+/** At most this many top-ups (budget increases sent through the app) per campaign per day (ad account time zone). */
+export const TOPUP_MAX_PER_DAY = 3;
+/** The buttons' steps: new budget = current daily budget × step (rounded to 2 decimals). */
+export const TOPUP_STEPS = [1.3, 1.5] as const;
+
+/* ── ROI-protection strip ─────────────────────────────────────────────────────────── */
+
+/** TikTok pays ROI-protection credit only when the campaign has more than this many orders that day. */
+export const PROT_MIN_ORDERS = 20;
+/** Credit estimate = cost − gross ÷ (today's ROI target × this share). */
+export const PROT_CREDIT_SHARE = 0.9;
+/** From this many ROI changes today the next one ends protection (TikTok: a LIVE campaign may change 2 a day) → "Berisiko". */
+export const PROT_RISK_CHANGES = 2;
+
+/* ── First-hour caution under the card's ROAS ─────────────────────────────────────── */
+
+/** A LIVE younger than this many minutes gets the "awal" note (its ad spend is still catching up). */
+export const EARLY_MAX_MIN = 60;
+/** …as does a LIVE whose ad spend is still under this (RM). */
+export const EARLY_MIN_SPEND = 10;
+
+/* ── Today's budget line under Bajet harian ───────────────────────────────────────── */
+
+/** The campaign's day total and the sum of today's LIVE rooms further apart than this (RM) don't add up: the
+ *  card then shows the campaign figure and no per-LIVE line. */
+export const SPEND_MATCH_RM = 5;
+/** "LIVE ini: RMx" only when this LIVE's own spend is under this share of today's spend (earlier LIVEs spent most). */
+export const LIVE_SHARE_LINE = 0.5;
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/** Today's budget used, % (rounded the way the card prints it); null without a budget. */
+export const usedPct = (spend: number, budget: number | null | undefined) =>
+  budget != null && budget > 0 ? Math.round((spend / budget) * 100) : null;
+
+export type BudgetLine = { spent: number; budget: number; pct: number; live: number | null };
+
+/**
+ * "Hari ini: RM{spent} / RM{budget} ({n}%)" (+ "LIVE ini: RM{x}") under Bajet harian — owner 22-12-2026: a bare
+ * % read as if this LIVE had used it. null without a budget.
+ *  - spendToday: lib/livePacing.ts spend_today (the larger of the two parts below).
+ *  - spendCampaign: the campaign's synced daily row for today (null = today's row not synced yet).
+ *  - spendRooms: the sum of today's LIVE rooms of the campaign.
+ *  - liveSpend: this LIVE's own spend (the card's matched room for this campaign).
+ * The two parts more than SPEND_MATCH_RM apart → the campaign figure, and no "LIVE ini" line (it wouldn't add up).
+ * The top-up gate judges the same `spent`, so the note and the line never disagree.
+ */
+export function budgetLine(i: {
+  budget: number | null; spendToday: number; spendCampaign: number | null | undefined; spendRooms: number | null | undefined; liveSpend: number | null;
+}): BudgetLine | null {
+  if (!(i.budget != null && i.budget > 0)) return null;
+  const mismatch = i.spendCampaign != null && i.spendRooms != null && Math.abs(i.spendCampaign - i.spendRooms) > SPEND_MATCH_RM;
+  const spent = mismatch ? i.spendCampaign! : i.spendToday;
+  const live = !mismatch && i.liveSpend != null && spent > 0 && i.liveSpend < spent * LIVE_SHARE_LINE ? i.liveSpend : null;
+  return { spent, budget: i.budget, pct: usedPct(spent, i.budget)!, live };
+}
+
+/* ── Top-up ───────────────────────────────────────────────────────────────────────── */
+
+/** Why the buttons are greyed — the first that applies, in this order. */
+export type TopUpBlock = "used" | "estimate" | "roi" | "max";
+export type TopUp = {
+  /** Each button: its % and the budget it fills in. */
+  steps: { pct: number; budget: number }[];
+  ok: boolean;
+  block: TopUpBlock | null;
+  /** Budget used today, % (for the "used" note). */
+  used: number;
+};
+
+/**
+ * The top-up buttons for one card, or null when an input is unknown (no budget, no top-up count, or a Target
+ * ROI campaign without a target) — then the card shows no buttons at all.
+ *  - maxDel (Max Delivery, NO_BID): no ROI target, so the ROI conditions are skipped.
+ *  - roiIn: TikTok's own GMV Max ROI has arrived for this LIVE (gross > 0); false while the card shows the
+ *    sales ÷ spend estimate (lib/liveRoas.ts) or nothing yet.
+ *  - target: today's ROI target (promotion days' adjusted one when it applies, else the base one).
+ */
+export function topUpState(i: {
+  budget: number | null; spendToday: number; maxDel: boolean; target: number | null;
+  roi: number; roiIn: boolean; topups: number | null | undefined;
+}): TopUp | null {
+  const used = usedPct(i.spendToday, i.budget);
+  if (used == null || i.topups == null) return null;
+  if (!i.maxDel && !(i.target != null && i.target > 0)) return null;
+  const budget = i.budget!;
+  const steps = TOPUP_STEPS.map((m) => ({ pct: Math.round((m - 1) * 100), budget: cents(budget * m) }));
+  const block: TopUpBlock | null =
+    used < TOPUP_MIN_USED_PCT ? "used"
+    : !i.maxDel && !i.roiIn ? "estimate"
+    : !i.maxDel && i.roi < i.target! * TOPUP_MIN_ROI_SHARE ? "roi"
+    : i.topups >= TOPUP_MAX_PER_DAY ? "max"
+    : null;
+  return { steps, ok: block == null, block, used };
+}
+
+/* ── ROI protection ───────────────────────────────────────────────────────────────── */
+
+export type ProtStripState = "ok" | "risk" | "lost";
+export type ProtStrip = {
+  state: ProtStripState;
+  /** Fixed BM sentence from lib/roiProtectionRules.ts (an i18n key): why lost, or what to avoid next. */
+  reason: string | null;
+  /** Today's orders from the campaign's synced daily row; null when today's row isn't synced yet. */
+  orders: number | null;
+  /** Estimated credit (RM) when the campaign is below today's target; null otherwise or when unknown. */
+  credit: number | null;
+};
+
+/**
+ * The strip for one LIVE campaign, or null = show nothing: TikTok's campaign info doesn't say ROI protection is
+ * on (unknown or false), Max Delivery (not covered), today's counters unknown, or the campaign is paused from an
+ * earlier day (not running, nothing to protect).
+ *  - counts: today's ROI changes / pause / delete (lib/roiProtection.ts protectionDays — our audit + TikTok's log).
+ *  - target: today's ROI target (promotion days' adjusted one when it applies).
+ *  - day: the campaign's synced daily row for today (cost, gross, orders); null when not synced yet.
+ */
+export function protStrip(i: {
+  enabled: boolean | null | undefined; bidType: string | null; status: string | null;
+  counts: ProtCounts | null | undefined; target: number | null;
+  day: { cost: number; gross: number; orders: number } | null | undefined;
+}): ProtStrip | null {
+  if (i.enabled !== true || i.bidType === "NO_BID" || !i.counts) return null;
+  const lost = lostReasons("LIVE", i.counts);
+  const day = i.day ?? null;
+  const orders = day ? day.orders : null;
+  if (lost.length) return { state: "lost", reason: lost[0], orders, credit: null };
+  if (i.status !== "ENABLE") return null;
+  const state: ProtStripState = i.counts.changes >= PROT_RISK_CHANGES ? "risk" : "ok";
+  let credit: number | null = null;
+  const tg = i.target;
+  if (day && tg != null && tg > 0 && day.cost > 0 && day.gross / day.cost < tg)
+    credit = Math.max(0, cents(day.cost - day.gross / (tg * PROT_CREDIT_SHARE)));
+  return { state, reason: protectionHint("LIVE", i.counts), orders, credit };
+}
+
+/* ── First hour ───────────────────────────────────────────────────────────────────── */
+
+/** "awal — belanja iklan masih menyusul" under the ROAS: the LIVE is young or its ad spend is still small. */
+export const earlyRoas = (ageMin: number, spend: number) => ageMin < EARLY_MAX_MIN || spend < EARLY_MIN_SPEND;

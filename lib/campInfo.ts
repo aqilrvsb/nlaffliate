@@ -8,19 +8,57 @@ import db from "@/lib/db";
  *    show or edit the target take the base from here and the adjusted one from the synced row.
  *  - promo: promotion days switched on (TikTok then lowers the ROI target on promotion days).
  *  - no_end: Max Delivery only — no end time (SCHEDULE_FROM_NOW) vs has one.
+ *  - roi_protection: TikTok's roi_protection_enabled (the LIVE card's ROI-protection strip).
+ *  - auto_budget / promo_days / max_budget: TikTok's auto budget and promotion-days settings and auto budget's
+ *    ceiling for today, as the answer gives them (for the LIVE card's later chips).
+ * The last four are optional: entries cached before they existed, or answers without the field, read null.
  * Filled by every info read the app already makes (LIVE wall, campaign settings, a write's read-back) and
  * by a slow refresh in the history slot (lib/tiktokSync.ts). The LIVE wall wants it ≤10 min old; lists
  * take any entry up to a week old (the base changes at most twice a day, and our own writes refresh it).
  */
-export type CampInfo = { no_end: boolean | null; base: number | null; promo: boolean };
+export type CampInfo = {
+  no_end: boolean | null; base: number | null; promo: boolean;
+  /** roi_protection_enabled; null = not in the answer (unknown). */
+  roi_protection?: boolean | null;
+  /** auto_budget; null = not in the answer. */
+  auto_budget?: { enabled: boolean; pct: number | null; limit: number | null } | null;
+  /** promotion_days; null = not in the answer. */
+  promo_days?: { enabled: boolean; auto_schedule: boolean; multiplier: number | null; budget_pct: number | null; limit: number | null; adjusted_roas_bid: number | null } | null;
+  /** Auto budget's maximum budget for today (auto_budget.maximum_budget, else a top-level maximum_budget); null = absent. */
+  max_budget?: number | null;
+};
 
-export function readInfo(d: any): CampInfo {
+const numOrNull = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/**
+ * One /campaign/gmv_max/info/ answer → CampInfo. `prev` (the cached entry): a partial read-back (e.g. after
+ * on/off, which re-reads only the status) keeps the newer fields it does not carry instead of blanking them.
+ */
+export function readInfo(d: any, prev?: CampInfo | null): CampInfo {
   const type = typeof d?.schedule_type === "string" ? d.schedule_type : null;
   const base = Number(d?.roas_bid);
+  const has = (k: string) => !!d && typeof d === "object" && k in d;
+  const ab = d?.auto_budget && typeof d.auto_budget === "object" ? d.auto_budget : null;
+  const pd = d?.promotion_days && typeof d.promotion_days === "object" ? d.promotion_days : null;
   return {
     no_end: type === "SCHEDULE_FROM_NOW" ? true : type === "SCHEDULE_START_END" ? !d?.schedule_end_time : null,
     base: d?.roas_bid != null && Number.isFinite(base) && base > 0 ? base : null,
     promo: !!d?.promotion_days?.is_enabled,
+    roi_protection: has("roi_protection_enabled")
+      ? (typeof d.roi_protection_enabled === "boolean" ? d.roi_protection_enabled : null)
+      : prev?.roi_protection ?? null,
+    auto_budget: has("auto_budget")
+      ? (ab ? { enabled: !!ab.auto_budget_enabled, pct: numOrNull(ab.budget_increase_percentage), limit: numOrNull(ab.increase_limit) } : null)
+      : prev?.auto_budget ?? null,
+    promo_days: has("promotion_days")
+      ? (pd ? {
+          enabled: !!pd.is_enabled, auto_schedule: !!pd.auto_schedule_enabled, multiplier: numOrNull(pd.roas_bid_multiplier),
+          budget_pct: numOrNull(pd.budget_increase_percentage), limit: numOrNull(pd.increase_limit), adjusted_roas_bid: numOrNull(pd.adjusted_roas_bid),
+        } : null)
+      : prev?.promo_days ?? null,
+    max_budget: has("auto_budget") || has("maximum_budget")
+      ? numOrNull(ab?.maximum_budget ?? d.maximum_budget)
+      : prev?.max_budget ?? null,
   };
 }
 

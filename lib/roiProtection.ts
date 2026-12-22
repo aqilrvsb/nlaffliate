@@ -9,8 +9,9 @@ import { NO_COUNTS, type ProtCounts } from "@/lib/roiProtectionRules";
  * "Today" is the ad account's time zone (TikTok's rule), falling back to Malaysia time.
  * In dry_run the app counters come from rehearsals (nothing reached TikTok) — callers label that;
  * TikTok's log is always real.
+ * topups: today's budget increases sent through the app (our audit only — the LIVE card's top-up limit).
  */
-export type ProtDay = { counts: ProtCounts; lastRoiChange: string | null; calmUntil: string | null; tz: string; today: string; external: number };
+export type ProtDay = { counts: ProtCounts; lastRoiChange: string | null; calmUntil: string | null; tz: string; today: string; external: number; topups: number };
 
 const FALLBACK_TZ = "Asia/Kuala_Lumpur";
 
@@ -53,13 +54,14 @@ export async function protectionDays(bid: number, campaignId: string | null): Pr
   const rows = await db
     .prepare(
       `SELECT object_id, advertiser_id, action, at,
-              (before->>'roas_bid') AS b, (after->>'roas_bid') AS a, (after->>'operation_status') AS op
+              (before->>'roas_bid') AS b, (after->>'roas_bid') AS a, (after->>'operation_status') AS op,
+              (before->>'budget') AS bb, (after->>'budget') AS ab
          FROM ads_write_audit
         WHERE brand_user_id = ? AND platform = 'gmv_max' AND status = ? AND action IN ('budget_roi', 'status', 'delete')
           AND at > now() - interval '4 days' AND (?::text IS NULL OR object_id = ?::text)
         ORDER BY at`
     )
-    .all<{ object_id: string; advertiser_id: string | null; action: string; at: Date | string; b: string | null; a: string | null; op: string | null }>(
+    .all<{ object_id: string; advertiser_id: string | null; action: string; at: Date | string; b: string | null; a: string | null; op: string | null; bb: string | null; ab: string | null }>(
       bid, status, campaignId, campaignId);
   const ext = await db
     .prepare(
@@ -83,7 +85,7 @@ export async function protectionDays(bid: number, campaignId: string | null): Pr
     const today = localParts(new Date(), tz).day;
     const at = localParts(new Date(r.at), tz);
     let d = days.get(r.object_id);
-    if (!d) { d = { counts: { ...NO_COUNTS }, lastRoiChange: null, calmUntil: null, tz, today, external: 0 }; days.set(r.object_id, d); }
+    if (!d) { d = { counts: { ...NO_COUNTS }, lastRoiChange: null, calmUntil: null, tz, today, external: 0, topups: 0 }; days.set(r.object_id, d); }
     // TikTok's log may not say the new value: still a change.
     const roiChange = r.action === "budget_roi" && (r.ext || (r.a != null && r.a !== r.b));
     if (roiChange) {
@@ -93,6 +95,11 @@ export async function protectionDays(bid: number, campaignId: string | null): Pr
     }
     if (at.day !== today) continue;
     if (r.ext) d.external += 1;
+    // A top-up: our own budget_roi write that raised the daily budget (a row may change budget and ROI together).
+    if (!r.ext && r.action === "budget_roi" && "ab" in r) {
+      const bb = r.bb == null ? NaN : Number(r.bb), ab = r.ab == null ? NaN : Number(r.ab);
+      if (Number.isFinite(bb) && Number.isFinite(ab) && ab > bb) d.topups += 1;
+    }
     if (roiChange) {
       const before = r.b == null ? null : Number(r.b);
       const after = r.a == null ? NaN : Number(r.a);

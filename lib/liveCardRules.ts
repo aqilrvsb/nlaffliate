@@ -136,8 +136,10 @@ export type ProtStrip = {
   reason: string | null;
   /** Today's orders from the campaign's synced daily row; null when today's row isn't synced yet. */
   orders: number | null;
-  /** Estimated credit (RM) when the campaign is below today's target; null otherwise or when unknown. */
+  /** Estimated credit (RM): only when today's orders are above PROT_MIN_ORDERS and the estimate is above RM0; else null. */
   credit: number | null;
+  /** Today's orders above PROT_MIN_ORDERS (credit can be due); false = "Belum layak kredit"; null = orders unknown. */
+  eligible: boolean | null;
 };
 
 /**
@@ -154,19 +156,24 @@ export function protStrip(i: {
   day: { cost: number; gross: number; orders: number } | null | undefined;
 }): ProtStrip | null {
   // TikTok says it is off: say so (the owner asks which campaigns have it). Unknown (null / missing) stays silent.
-  if (i.enabled === false && i.bidType !== "NO_BID") return { state: "none", reason: null, orders: null, credit: null };
+  if (i.enabled === false && i.bidType !== "NO_BID") return { state: "none", reason: null, orders: null, credit: null, eligible: null };
   if (i.enabled !== true || i.bidType === "NO_BID" || !i.counts) return null;
   const lost = lostReasons("LIVE", i.counts);
   const day = i.day ?? null;
   const orders = day ? day.orders : null;
-  if (lost.length) return { state: "lost", reason: lost[0], orders, credit: null };
+  if (lost.length) return { state: "lost", reason: lost[0], orders, credit: null, eligible: null };
   if (i.status !== "ENABLE") return null;
   const state: ProtStripState = i.counts.changes >= PROT_RISK_CHANGES ? "risk" : "ok";
+  // TikTok pays nothing at or below PROT_MIN_ORDERS orders: no credit figure until then (QA 22-12-2026: "3 / 20 ·
+  // Kredit RM79.41" promised money that isn't due), and none at RM0 (ROI at or above the credit line).
+  const eligible = orders == null ? null : orders > PROT_MIN_ORDERS;
   let credit: number | null = null;
   const tg = i.target;
-  if (day && tg != null && tg > 0 && day.cost > 0 && day.gross / day.cost < tg)
-    credit = Math.max(0, cents(day.cost - day.gross / (tg * PROT_CREDIT_SHARE)));
-  return { state, reason: protectionHint("LIVE", i.counts), orders, credit };
+  if (eligible && day && tg != null && tg > 0 && day.cost > 0) {
+    const c = cents(day.cost - day.gross / (tg * PROT_CREDIT_SHARE));
+    if (c > 0) credit = c;
+  }
+  return { state, reason: protectionHint("LIVE", i.counts), orders, credit, eligible };
 }
 
 /* ── First hour ───────────────────────────────────────────────────────────────────── */

@@ -370,6 +370,7 @@ export const EN_SHELL: Record<string, string> = {
   "Bajet hari ini baru {x}% digunakan": "Only {x}% of today's budget used",
   "LIVE baru bermula — ROI belum boleh dinilai": "LIVE just started — ROI can't be judged yet",
   "tiada pada kempen ini": "not on this campaign",
+  "Belum layak kredit — perlu lebih {m} pesanan hari ini (kini {n})": "No credit yet — needs more than {m} orders today (now {n})",
   "Hari ini: {s} / {b} ({n}%)": "Today: {s} / {b} ({n}%)",
   "termasuk LIVE lain kempen ini hari ini": "includes this campaign's other LIVEs today",
   "LIVE ini: {x}": "This LIVE: {x}",

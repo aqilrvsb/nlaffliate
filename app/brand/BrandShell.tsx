@@ -867,7 +867,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         if ((a.badge === "scale" || a.badge === "low_roas" || a.badge === "burn") && !spent) continue;
         // …and only while this LIVE itself has spend above a floor and no sales at all (lib/liveCardRules.ts burnShows).
         if (a.badge === "burn" && !burnShows({ cost: r!.cost, gross: r!.gross_revenue, gmv: c.gmv, orders: c.orders })) continue;
-        if (a.badge === "scale" && !(target && target > 0 && r!.roi >= target)) continue;
+        if (a.badge === "scale" && !(target && target > 0 && ro && !ro.est && ro.v >= target)) continue;
         if (a.badge === "low_roas" && !(ro && !ro.est && ro.v > 0 && (!target || ro.v < target))) continue;
         out.push(a);
       }
@@ -1126,7 +1126,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       {/* One note under the ROAS: the "awal" hint already says the spend is catching up. */}
       {withAds && r && !ro?.est && !early && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
-      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} roiIn={!!ro && !ro.est && ro.v > 0} roiKnown={!!ro && !ro.est}
+      {/* One ROI on the card: the ROAS tile's (TikTok gross ÷ spend, lib/liveRoas.ts), not the room's own roi field. */}
+      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={ro && !ro.est ? ro.v : r.roi} roiIn={!!ro && !ro.est && ro.v > 0} roiKnown={!!ro && !ro.est}
         liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0} early={early}
         gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
@@ -1134,7 +1135,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       {ctl && r && !ctl.p && (
         <div className="mt-2 space-y-0.5 rounded-lg border border-line bg-white/70 p-1.5 text-xs">
           <p className="flex justify-between gap-1"><span className="text-muted-fg">ROI</span>
-            <span className="truncate font-semibold tabular-nums">{fmtRoas(r.roi)}</span></p>
+            <span className="truncate font-semibold tabular-nums">{fmtRoas(ro && !ro.est ? ro.v : r.roi)}</span></p>
           <button type="button" onClick={ctl.onOpen} title={ctl.locked ? t("Kawalan iklan dikunci — buka untuk lihat sebabnya.") : undefined}
             className="btn-ghost mt-1 w-full justify-center !py-1 text-xs">
             {ctl.locked ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />}

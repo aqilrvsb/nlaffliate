@@ -347,6 +347,9 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
             {prot.orders != null && <span className="tabular-nums">· {t("{n} / {m} pesanan hari ini", { n: prot.orders, m: PROT_MIN_ORDERS })}</span>}
             {prot.credit != null && <span className="tabular-nums">· {t("Kredit {v}", { v: fmtRM(prot.credit) })} ({t("anggaran")})</span>}
           </p>
+          {prot.eligible === false && prot.orders != null && (
+            <p className="mt-0.5">{t("Belum layak kredit — perlu lebih {m} pesanan hari ini (kini {n})", { m: PROT_MIN_ORDERS, n: prot.orders })}</p>
+          )}
           {prot.reason && <p className="mt-0.5">{tx(prot.reason)}</p>}
         </div>
       )}

@@ -69,7 +69,7 @@ export default function SyncHealthSection({ health, alertLog, loading }: {
         <h2 className="section-title">Kesihatan Sync</h2>
         <p className="text-sm text-muted-fg">
           Setiap segerak TikTok dicatat ikut brand, sumber dan kerja. <b>Gagal</b> = amaran terbuka: 3 kali gagal
-          berturut-turut, tiada segerak berjaya lebih 30 minit (LIVE: lebih 10 minit semasa LIVE berjalan), atau token
+          berturut-turut, tiada segerak berjaya lebih 30 minit (LIVE: lebih 15 minit semasa LIVE berjalan), atau token
           perlu disambung semula. Amaran tutup sendiri bila segerak seterusnya berjaya.
         </p>
       </div>

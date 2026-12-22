@@ -163,7 +163,7 @@ const myt = (iso: string | null) =>
 /**
  * Stale / token checks. "full" (every 10 min): connections needing a reconnect, and full syncs
  * with no success for 30 min. "live" (every 2 min): brands on air with no successful LIVE pull
- * (or full sync) for 10 min; brands no longer on air get their LIVE alert closed.
+ * (or full sync) for STALE_LIVE_MIN (15) min — by any caller: syncBrand / syncShop record it, page pulls included; brands no longer on air get their LIVE alert closed.
  */
 export async function evaluateAlerts(scope: "full" | "live", onAir: number[] = []): Promise<void> {
   try {

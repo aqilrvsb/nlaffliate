@@ -46,6 +46,11 @@ export const maxDuration = 60;
 type Kind = "full" | "live" | "history";
 const BUDGET_MS = 48_000;
 const MAX_WORKERS = 5;
+/** Full-sync lane only: up to this many workers per 2-min slot (load-tested at 60 and 100 brands); LIVE / history keep
+ *  MAX_WORKERS, and so does the full lane while the database is amber or worse (lib/dbHealth.ts). */
+const MAX_FULL_WORKERS = 10;
+/** One full-sync worker is kept for TikTok Shop jobs so they never queue behind GMV Max jobs (up to this many; the rest share). */
+const SHOP_RESERVED_JOBS = 9;
 /** Jobs one worker gets through per run (sizing only). */
 const PER_WORKER: Record<Kind, number> = { full: 4, live: 5, history: 1 };
 /** The full-sync cron fires every 2 min: 5 slots per 10-minute cycle. */
@@ -56,9 +61,9 @@ const FULL_SLOTS = 5;
  * Premium, 22 Dec 2026; it was a fixed 100). A job that would overshoot waits for the next slot (2 min),
  * where it is first in line.
  */
-/** Floor (one ordinary brand) and ceiling (what 5 workers get through inside one 48-s run). */
+/** Floor (one ordinary brand) and ceiling (about 90 report calls per full-lane worker inside one 48-s run). */
 const SLOT_MIN_CALLS = 40;
-const SLOT_MAX_CALLS = 450;
+const SLOT_MAX_CALLS = 90 * MAX_FULL_WORKERS;
 /** Per-minute room kept for brand pages and buttons on top of the measured LIVE peak. */
 const UI_RESERVE_PER_MIN = 60;
 /** Share of the sync lanes' daily room the full-sync slots may plan with (rules, freshness and the
@@ -133,7 +138,7 @@ async function adsCallEstimate(): Promise<Map<number, number>> {
  * has paused the sync lane (until the UTC reset, 08:00 MYT; TikTok Shop jobs go on). Then split over workers
  * by estimated time, heaviest first, so every big GMV Max job starts at the top of a run.
  */
-async function planFullSlot(): Promise<{ jobs: FullJob[][]; calls: number; budget?: SlotBudget }> {
+async function planFullSlot(maxWorkers = MAX_FULL_WORKERS): Promise<{ jobs: FullJob[][]; calls: number; budget?: SlotBudget }> {
   const free = (await dueFull()).filter((j) => !j.locked);
   const cap = await fullSlotCap();
   const est = await adsCallEstimate();
@@ -149,15 +154,20 @@ async function planFullSlot(): Promise<{ jobs: FullJob[][]; calls: number; budge
     total += n;
     picked.push(j);
   }
-  const n = Math.min(MAX_WORKERS, Math.max(1, picked.length));
   const cost = (j: FullJob) => (j.src === "ads" ? 2_000 + calls(j) * 350 : 4_000);
+  // Reserved shop worker: when the slot has both kinds, the first SHOP_RESERVED_JOBS shop jobs get a list of their own.
+  const shopJobs = picked.filter((j) => j.src === "shop");
+  const reserve = shopJobs.length > 0 && picked.length > shopJobs.length ? shopJobs.slice(0, SHOP_RESERVED_JOBS) : [];
+  const pool = picked.filter((j) => !reserve.includes(j));
+  const n = Math.min(maxWorkers - (reserve.length ? 1 : 0), Math.max(1, pool.length));
   const lists: FullJob[][] = Array.from({ length: n }, () => []);
   const load = new Array<number>(n).fill(0);
-  for (const j of [...picked].sort((a, b) => cost(b) - cost(a))) {
+  for (const j of [...pool].sort((a, b) => cost(b) - cost(a))) {
     const k = load.indexOf(Math.min(...load));
     lists[k].push(j);
     load[k] += cost(j);
   }
+  if (reserve.length) { lists.push(reserve); load.push(reserve.reduce((s, j) => s + cost(j), 0)); }
   // The dispatcher (list 0) also does housekeeping and the catch-up pass: give it the lightest list.
   const order = lists.map((l, i) => i).sort((a, b) => load[a] - load[b]);
   return { jobs: order.map((i) => lists[i]), calls: total, budget };
@@ -441,7 +451,7 @@ async function handle(req: Request) {
   const url = new URL(req.url);
   const kind: Kind = url.searchParams.get("live") === "1" ? "live" : url.searchParams.get("history") === "1" ? "history" : "full";
   const isWorker = url.searchParams.has("worker");
-  const worker = isWorker ? Math.max(1, Math.min(MAX_WORKERS - 1, Number(url.searchParams.get("worker")) || 1)) : 0;
+  const worker = isWorker ? Math.max(1, Math.min((kind === "full" ? MAX_FULL_WORKERS : MAX_WORKERS) - 1, Number(url.searchParams.get("worker")) || 1)) : 0;
 
   // Database back-pressure (lib/dbHealth.ts): this run obeys the last reading's level (≤ 1 min old); the dispatcher
   // takes this minute's reading alongside its work (awaited before it answers). Workers get the level from it.
@@ -473,7 +483,7 @@ async function handle(req: Request) {
     const plan = kind === "full"
       ? level === "black"
         ? { jobs: [] as FullJob[][], calls: 0, budget: undefined as SlotBudget | undefined }
-        : await planFullSlot().catch(() => ({ jobs: [] as FullJob[][], calls: 0, budget: undefined as SlotBudget | undefined }))
+        : await planFullSlot(atLeast(level, "amber") ? MAX_WORKERS : MAX_FULL_WORKERS).catch(() => ({ jobs: [] as FullJob[][], calls: 0, budget: undefined as SlotBudget | undefined }))
       : null;
     const due = plan ? plan.jobs.flat().length : await countDue(kind).catch(() => 0);
     const n = plan ? Math.max(1, plan.jobs.length) : Math.min(MAX_WORKERS, Math.max(1, Math.ceil(due / PER_WORKER[kind])));

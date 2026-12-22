@@ -110,16 +110,33 @@ type FuseOverride = { perMin: number; perSec: number; at: string; why: string };
 let overrides: Record<string, FuseOverride> = {};
 let rateTier: RateTier = "advanced";
 let overridesRead = 0;
+/** The read in flight: concurrent callers wait for it instead of taking the module defaults
+ *  (a cold instance used to answer "advanced" to the second caller while the first read ran). */
+let overridesLoad: Promise<void> | null = null;
+function loadOverrides(): Promise<void> {
+  if (!overridesLoad) {
+    overridesLoad = (async () => {
+      try {
+        const [v, t] = await Promise.all([getSetting("tt_fuse"), getSetting("tt_rate_tier")]);
+        overrides = v ? JSON.parse(v) : {};
+        rateTier = t === "premium" ? "premium" : "advanced";
+      } catch {
+        /* keep the last known */
+      } finally {
+        overridesRead = Date.now();
+        overridesLoad = null;
+      }
+    })();
+  }
+  return overridesLoad;
+}
 async function readOverrides(force = false): Promise<Record<string, FuseOverride>> {
-  if (force || Date.now() - overridesRead > 30_000) {
-    overridesRead = Date.now();
-    try {
-      const [v, t] = await Promise.all([getSetting("tt_fuse"), getSetting("tt_rate_tier")]);
-      overrides = v ? JSON.parse(v) : {};
-      rateTier = t === "premium" ? "premium" : "advanced";
-    } catch {
-      /* keep the last known */
-    }
+  if (force) {
+    // A forced read sees every write made before it: wait out a read already running, then read again.
+    if (overridesLoad) await overridesLoad;
+    await loadOverrides();
+  } else if (overridesLoad || Date.now() - overridesRead > 30_000) {
+    await loadOverrides();
   }
   return overrides;
 }

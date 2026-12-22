@@ -5,6 +5,7 @@ import { scopeOk } from "@/lib/adsWrite";
 import { SUNSET_CREATE_MSG, manualSunset } from "@/lib/adsSunset";
 import { EMOJI, NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { newRequestId } from "@/lib/adsCreate";
+import { ownerBcPixels } from "@/lib/adsBc";
 import { readManual } from "@/lib/adsCampaigns";
 import { readAdRaw, readAdgroupRaw } from "@/lib/adsManual";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
@@ -23,7 +24,8 @@ import {
  * IKLAN → Ads → Create Ad (key ads-create): AdRate's 5-step wizard, built as ONE confirmed task.
  *
  * Reads (only while a person uses the wizard; cached 15 min / 24 h):
- *   /advertiser/info/ · /identity/get/ (TT_USER, BC_AUTH_TT, AUTH_CODE, CUSTOMIZED_USER) · /pixel/list/ · /page/get/
+ *   /advertiser/info/ · /identity/get/ (TT_USER, BC_AUTH_TT, AUTH_CODE, CUSTOMIZED_USER) · /pixel/list/
+ *   (no Pixel → the owner BC's /bc/get/ + /bc/asset/admin/get/ PIXEL, BC admins only) · /page/get/
  *   (TIKTOK_INSTANT_PAGE + LEAD_GEN, names only) · /app/list/ · /dmp/custom_audience/list/ (names only)
  *   /tool/region/ · /tool/language/ · /tool/interest_category/ · /identity/video/get/ · /file/video/ad/search/
  *   /file/image/ad/search/ · /file/music/get/ (CAROUSEL_ADS)
@@ -64,6 +66,8 @@ export type WizAudience = { id: string; name: string; size: number | null };
 export type WizContext = {
   source: "demo" | "tiktok"; advertiser_name: string | null; currency: string; tz: string; min_budget: MinBudget | null;
   identities: WizIdentity[]; pixels: WizPixel[]; pages: WizPage[]; apps: WizApp[]; audiences: WizAudience[];
+  /** No Pixel on the account: Pixels its owner BC owns but hasn't shared to it (BC admins only; lib/adsBc.ts ownerBcPixels). */
+  bc_pixels?: { pixel_id: string; name: string }[];
   /** Parts TikTok did not answer (the rest still loads). */
   errors: string[];
 };
@@ -113,9 +117,10 @@ const listOf = (d: any, ...keys: string[]): any[] => {
   return [];
 };
 
-async function readIdentities(token: string, adv: string): Promise<WizIdentity[]> {
+async function readIdentities(token: string, adv: string, ownerBc?: (bc: string) => void): Promise<WizIdentity[]> {
   const info = await ttFetch("/advertiser/info/", { token, bigIntSafe: true, query: { advertiser_ids: [adv], fields: ["advertiser_id", "owner_bc_id"] } });
   const bc = str(info?.list?.[0]?.owner_bc_id);
+  ownerBc?.(bc);
   const refs: { type: IdentityMode; bc: string | null }[] = [{ type: "TT_USER", bc: null }];
   if (NUM_RX.test(bc)) refs.push({ type: "BC_AUTH_TT", bc });
   refs.push({ type: "AUTH_CODE", bc: null }, { type: "CUSTOMIZED_USER", bc: null });
@@ -225,13 +230,22 @@ export async function wizardContext(bid: number, adv: string, fresh = false): Pr
   const part = async <T,>(label: string, fn: () => Promise<T>, empty: T): Promise<T> => {
     try { return await fn(); } catch (e: any) { errors.push(`${label}: ${String(e?.message || e).slice(0, 160)}`); return empty; }
   };
-  const res = await withTtContext(bid, "ui", 40_000, async () => ({
-    identities: await part("Identiti", () => readIdentities(token, adv), [] as WizIdentity[]),
-    pixels: await part("Pixel", () => readPixels(token, adv), [] as WizPixel[]),
-    pages: await part("Instant Page / Instant Form", () => readPages(token, adv), [] as WizPage[]),
-    apps: await part("Aplikasi", () => readApps(token, adv), [] as WizApp[]),
-    audiences: await part("Audiens", () => readAudiences(token, adv), [] as WizAudience[]),
-  }));
+  // The owner BC comes with the identity read (/advertiser/info/ owner_bc_id) — no extra call to find it.
+  let ownerBc = "";
+  let pixelsRead = false;
+  const res = await withTtContext(bid, "ui", 40_000, async () => {
+    const r = {
+      identities: await part("Identiti", () => readIdentities(token, adv, (bc) => { ownerBc = bc; }), [] as WizIdentity[]),
+      pixels: await part("Pixel", async () => { const p = await readPixels(token, adv); pixelsRead = true; return p; }, [] as WizPixel[]),
+      pages: await part("Instant Page / Instant Form", () => readPages(token, adv), [] as WizPage[]),
+      apps: await part("Aplikasi", () => readApps(token, adv), [] as WizApp[]),
+      audiences: await part("Audiens", () => readAudiences(token, adv), [] as WizAudience[]),
+    };
+    // Only when TikTok answered "no Pixel" (a failed read proves nothing) and the account has an owner BC; cached
+    // with the rest of the context. ownerBcPixels never throws: a non-admin or a refusal just adds nothing.
+    const bc_pixels = pixelsRead && !r.pixels.length && NUM_RX.test(ownerBc) ? await ownerBcPixels(bid, ownerBc) : [];
+    return { ...r, bc_pixels };
+  });
   const out = { source: "tiktok" as const, ...res, errors };
   if (!errors.length) await cachePut(bid, key, out);
   return { ...base, ...out };

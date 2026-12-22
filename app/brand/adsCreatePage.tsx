@@ -1586,6 +1586,18 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                         <option value="">{t("Pilih Pixel")}</option>
                         {ctx.pixels.map((p) => <option key={p.pixel_id} value={p.pixel_id}>{p.name} ({p.pixel_id})</option>)}
                       </select>
+                    ) : ctx.bc_pixels?.length ? (
+                      // The owner BC has a Pixel this account can't use yet (BC admins only). Muat semula = a fresh read (the context is cached).
+                      <div className="space-y-1.5">
+                        {ctx.bc_pixels.map((p) => (
+                          <p key={p.pixel_id} className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                            {t("Pixel BC '{name}' belum dikongsi ke akaun iklan ini — kongsi di Business Center › Aset › Pixel, kemudian muat semula.", { name: p.name })}
+                          </p>
+                        ))}
+                        <button type="button" className="btn-ghost !py-1 text-xs" disabled={ctxRes.loading} onClick={() => setFresh((n) => n + 1)}>
+                          <RefreshCw className={`h-3.5 w-3.5 ${ctxRes.loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}
+                        </button>
+                      </div>
                     ) : <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("Tiada Pixel. Cipta satu di TikTok Ads Manager dahulu.")}</p>}
                   </Field>
                   <Field label={t("Acara Penukaran")} req fid="g-event">

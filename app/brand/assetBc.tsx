@@ -324,10 +324,14 @@ function PixelList({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) 
                   <td className="px-3 py-2.5 font-mono text-xs">{p.code ?? "—"}</td>
                   <td className="px-3 py-2.5 text-xs tabular-nums text-muted-fg">{p.pixel_id}</td>
                   <td className="px-3 py-2.5 text-xs">
-                    {p.ownership ? <span className={`chip ${p.ownership === "owned" ? "bg-sky-100 text-sky-800" : "bg-violet-100 text-violet-800"}`}>{p.ownership === "owned" ? t("Milik BC ini") : t("Dikongsi")}</span> : "—"}
+                    <span className="flex flex-wrap items-center gap-1">
+                      {p.ownership ? <span className={`chip ${p.ownership === "owned" ? "bg-sky-100 text-sky-800" : "bg-violet-100 text-violet-800"}`}>{p.ownership === "owned" ? t("Milik BC ini") : t("Dikongsi")}</span> : !p.unshared && "—"}
+                      {p.unshared && <span className="chip bg-amber-100 text-amber-900">{t("belum dikongsi ke akaun iklan")}</span>}
+                    </span>
                   </td>
                   <td className="px-3 py-2.5 text-right">
-                    {p.code && (
+                    {/* Admin-read Pixels are listed only (read only): no link / view action. */}
+                    {p.code && !p.unshared && (
                       <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setOpen(p)}>
                         <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{admin ? t("Ikat Akaun Iklan") : t("Lihat akaun dipaut")}
                       </button>

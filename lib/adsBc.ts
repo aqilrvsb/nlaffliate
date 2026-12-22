@@ -5,7 +5,8 @@ import { withTtContext } from "@/lib/ttLimit";
 
 /**
  * Business Center assets (Aset → Pengurusan Pixel, key asset-pixel; Aset → Ikatan Akaun Iklan, key asset-binding).
- * Reads: /bc/get/, /bc/asset/get/ (ADVERTISER, PIXEL), /bc/member/get/, /bc/asset/member/get/, /bc/pixel/link/get/.
+ * Reads: /bc/get/, /bc/asset/get/ (ADVERTISER, PIXEL), /bc/member/get/, /bc/asset/member/get/, /bc/pixel/link/get/,
+ *   /bc/asset/admin/get/ (PIXEL, BC admins only: the BC-owned Pixels not assigned to the connected user yet).
  * Writes, one TikTok call per pair and each through lib/adsWrite.ts (gate, dry run, audit, per-account lock):
  *   /bc/pixel/link/update/ LINK (Pixel → ad account), /bc/asset/assign/ and /bc/asset/unassign/ (ad account ↔ member).
  * As in AdRate: a pair succeeds or fails on its own (no rollback); one role per batch; only BOUND members can be given
@@ -20,7 +21,11 @@ export type BcRole = (typeof BC_ROLES)[number];
 
 export type Bc = { bc_id: string; name: string; role: string | null };
 export type BcAccount = { advertiser_id: string; name: string; role: string | null; status: string | null };
-export type BcPixel = { pixel_id: string; name: string; code: string | null; ownership: "owned" | "shared" | null };
+export type BcPixel = {
+  pixel_id: string; name: string; code: string | null; ownership: "owned" | "shared" | null;
+  /** Only in the BC admin read (/bc/asset/admin/get/): not shared to an ad account yet — listed, never linked from here. */
+  unshared?: boolean;
+};
 export type BcMember = { user_id: string; name: string; email: string | null; role: string | null; status: string | null };
 export type PairResult = {
   advertiser_id: string; user_id?: string | null; pixel_code?: string | null;
@@ -73,11 +78,12 @@ export async function bcList(bid: number): Promise<{ demo: boolean; gate: Gate; 
   const { demo, tok } = await conn(bid);
   const gate = await writeGate(bid, "smart_plus", "aset:bc");
   if (demo) return { demo, gate, bcs: [DEMO_BC] };
-  const rows = await pages(bid, tok, "/bc/get/", {});
-  const bcs = rows
+  return { demo, gate, bcs: await readBcs(bid, tok) };
+}
+async function readBcs(bid: number, tok: string): Promise<Bc[]> {
+  return (await pages(bid, tok, "/bc/get/", {}))
     .map((x: any) => ({ bc_id: str(x?.bc_info?.bc_id ?? x?.bc_id), name: str(x?.bc_info?.name ?? x?.name), role: up(x?.user_role ?? x?.bc_info?.user_role ?? x?.user_info?.user_role) }))
     .filter((b: Bc) => b.bc_id);
-  return { demo, gate, bcs };
 }
 
 const checkBcConn = conn;
@@ -105,12 +111,17 @@ export async function bcAccounts(bid: number, bcId: string): Promise<BcAccount[]
     .filter((a: BcAccount) => a.advertiser_id);
 }
 
-export async function bcPixels(bid: number, bcId: string): Promise<BcPixel[]> {
-  const { demo, tok } = await checkBc(bid, bcId);
+/**
+ * Pixels the connected user can see in this BC. withAdmin (Aset → Pengurusan Pixel only): a BC admin also gets the
+ * BC-owned Pixels the normal read leaves out (marked unshared). Linking and Batch Cipta keep the normal read only.
+ */
+export async function bcPixels(bid: number, bcId: string, withAdmin = false): Promise<BcPixel[]> {
+  const { demo, tok, bc } = await checkBc(bid, bcId);
   if (demo)
     return [
       { pixel_id: "DEMO-PX-1", name: "Pixel Kedai Demo", code: "CDEMO1PIXEL0001", ownership: "owned" },
       { pixel_id: "DEMO-PX-2", name: "Pixel Rakan Kongsi", code: null, ownership: "shared" },
+      ...(withAdmin ? [{ pixel_id: "DEMO-PX-3", name: "Pixel BC Demo", code: null, ownership: "owned" as const, unshared: true }] : []),
     ];
   const rows = await pages(bid, tok, "/bc/asset/get/", { bc_id: bcId, asset_type: "PIXEL" });
   const px: BcPixel[] = rows
@@ -129,7 +140,43 @@ export async function bcPixels(bid: number, bcId: string): Promise<BcPixel[]> {
     }
     for (const p of px) if (!p.code) p.code = codes.get(p.pixel_id) ?? null;
   }
+  // After the code fill, so these never trigger the /pixel/list/ loop (no ad account can see them yet).
+  // Any refusal → the list exactly as before, no error.
+  if (withAdmin && bc.role === "ADMIN")
+    px.push(...(await adminPixels(bid, tok, bcId, new Set(px.map((p) => p.pixel_id))).catch(() => [])));
   return px;
+}
+
+/**
+ * BC-owned Pixels only a BC admin sees: /bc/asset/get/ lists the ones assigned to the connected user, so a Pixel the
+ * BC owns but hasn't shared is missing there; /bc/asset/admin/get/ lists them all. Those not in `known`, minus Pixels
+ * shared in from another BC. Read only.
+ */
+async function adminPixels(bid: number, tok: string, bcId: string, known: Set<string>): Promise<BcPixel[]> {
+  const rows = await pages(bid, tok, "/bc/asset/admin/get/", { bc_id: bcId, asset_type: "PIXEL" });
+  return rows
+    .map((x: any): BcPixel => ({
+      pixel_id: str(x?.asset_id ?? x?.pixel_id), name: str(x?.asset_name ?? x?.pixel_name ?? x?.name),
+      code: str(x?.pixel_code ?? x?.code).trim() || null, ownership: ownershipOf(x, bcId), unshared: true,
+    }))
+    .filter((p: BcPixel) => p.pixel_id && p.ownership !== "shared" && !known.has(p.pixel_id) && !!known.add(p.pixel_id));
+}
+
+/**
+ * Ads wizard, ad account with no Pixel: the Pixels its owner BC owns, when the connected user is that BC's ADMIN —
+ * the account can't use them until they're shared to it. [] for demo, a non-admin, an unknown BC or any refusal.
+ */
+export async function ownerBcPixels(bid: number, bcId: string): Promise<{ pixel_id: string; name: string }[]> {
+  if (!/^\d{5,25}$/.test(bcId)) return [];
+  try {
+    const { demo, tok } = await conn(bid);
+    if (demo) return [];
+    if ((await readBcs(bid, tok)).find((b) => b.bc_id === bcId)?.role !== "ADMIN") return [];
+    // A few lines at most under the Pixel field.
+    return (await adminPixels(bid, tok, bcId, new Set())).slice(0, 10).map((p) => ({ pixel_id: p.pixel_id, name: p.name || p.code || p.pixel_id }));
+  } catch {
+    return [];
+  }
 }
 /** Owned by this BC or shared to it — the owner BC id wins; otherwise the relation word. Unknown stays null. */
 function ownershipOf(x: any, bcId: string): BcPixel["ownership"] {

@@ -15,6 +15,7 @@ export const maxDuration = 120;
  * Aset → Pengurusan Pixel and Aset → Ikatan Akaun Iklan (lib/adsBc.ts). Brand login only (a marketer never sees Aset).
  *   GET                                               → Business Centers (+ your role), write gate, limits
  *   GET ?view=accounts|pixels|members&bc_id=           → ad accounts / Pixels / members of one BC
+ *                                                        (pixels: a BC admin also gets the BC-owned ones not shared yet)
  *   GET ?view=pixel_links&bc_id=&code=                 → ad accounts the Pixel is linked to
  *   GET ?view=account_members&bc_id=&advertiser_id=    → members who can reach one ad account
  *   GET ?view=member_accounts&bc_id=&user_id=          → ad accounts one member can reach
@@ -34,7 +35,7 @@ export async function GET(req: Request) {
   try {
     switch (sp.get("view")) {
       case "accounts": return NextResponse.json({ accounts: await bcAccounts(bid, bc) }, NO_STORE);
-      case "pixels": return NextResponse.json({ pixels: await bcPixels(bid, bc) }, NO_STORE);
+      case "pixels": return NextResponse.json({ pixels: await bcPixels(bid, bc, true) }, NO_STORE);
       case "members": return NextResponse.json({ members: await bcMembers(bid, bc) }, NO_STORE);
       case "pixel_links": return NextResponse.json({ advertiser_ids: await pixelLinks(bid, bc, String(sp.get("code") ?? "")) }, NO_STORE);
       case "account_members": return NextResponse.json({ members: await accountMembers(bid, bc, String(sp.get("advertiser_id") ?? "")) }, NO_STORE);

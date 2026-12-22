@@ -225,6 +225,15 @@ async function overDailyQuota(api: TtApi, tier: number, grp: string | null): Pro
   const lim = await reportLimits();
   return dayCalls.report >= (tier >= 2 ? Math.floor(lim.perDay * REPORT_DAY_SHARE_LOW) : lim.dayFuse);
 }
+/**
+ * Today's GMV Max report calls (UTC day, all lanes) against the caps, and whether the sync lane (tier 1)
+ * is paused by the daily guard. Read at most once a minute per instance (same cache as the guard).
+ */
+export async function reportDayState(): Promise<{ used: number; dayFuse: number; perDay: number; paused: boolean }> {
+  const paused = await overDailyQuota("ads", 1, "ads:report");
+  const lim = await reportLimits();
+  return { used: dayCalls.report, dayFuse: lim.dayFuse, perDay: lim.perDay, paused };
+}
 /** Longest a call waits for its turn (the caller's own deadline may cut it shorter). */
 const MAX_QUEUE_WAIT: Record<number, number> = { 0: 25_000, 1: 30_000, 2: 40_000, 3: 40_000 };
 
@@ -437,6 +446,19 @@ export class RateLimited extends Error {
     super(RATE_LIMIT_MESSAGE);
   }
 }
+/** Our own code for "the daily guard paused this lane" (never a TikTok code). */
+export const DAILY_PAUSE_CODE = 40199;
+export const DAILY_PAUSE_MESSAGE = "Had harian laporan TikTok hampir penuh — sync dijeda sehingga 08:00 MYT";
+/**
+ * The daily guard refused the call (sync lanes at 90%, history / repair at 70% of the report day cap).
+ * Not a rate refusal and not a failure: the lane waits for the UTC reset (08:00 MYT); LIVE / brand pages go on.
+ */
+export class DailyPaused extends RateLimited {
+  constructor() {
+    super();
+    this.message = DAILY_PAUSE_MESSAGE;
+  }
+}
 
 /** Retry-After in seconds (header is seconds or an HTTP date), or null. */
 export function retryAfterSecs(h: string | null): number | null {
@@ -486,7 +508,7 @@ export async function ttLimited<T>(
     const until = await cooledUntil(api, coolScope);
     if (until > Date.now()) throw new RateLimited();
     // Every attempt (retries too) takes its turn in the shared budget.
-    if (await overDailyQuota(api, TIER[currentCtx().lane], grp)) throw new RateLimited();
+    if (await overDailyQuota(api, TIER[currentCtx().lane], grp)) throw new DailyPaused();
     if (grp) await acquire(grp, await groupConfig(grp), currentCtx());
     await pace(`${api}:app`, APP_GAP);
     if (own) await pace(`${api}:${endpoint}`, own);

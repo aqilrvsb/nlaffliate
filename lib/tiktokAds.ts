@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { RATE_LIMIT_MESSAGE, RateLimited, isRateLimit, retryAfterSecs, ttLimited } from "@/lib/ttLimit";
+import { DAILY_PAUSE_CODE, DAILY_PAUSE_MESSAGE, DailyPaused, RATE_LIMIT_MESSAGE, RateLimited, isRateLimit, retryAfterSecs, ttLimited } from "@/lib/ttLimit";
 import { SignJWT, jwtVerify } from "jose";
 
 /**
@@ -164,6 +164,7 @@ export async function ttFetchMeta(path: string, opts: TtOpts = {}): Promise<{ da
       return { limited: false as const, value: { data: json.data ?? {}, requestId } };
     }, path, reportKind(path, opts.query));
   } catch (e) {
+    if (e instanceof DailyPaused) throw new TikTokError(DAILY_PAUSE_MESSAGE, DAILY_PAUSE_CODE);
     if (e instanceof RateLimited) throw new TikTokError(RATE_LIMIT_MESSAGE, 40100);
     throw e;
   }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
-import { flushApiCalls, pruneRateTables, recoverFuse } from "@/lib/ttLimit";
+import { flushApiCalls, groupConfig, pruneRateTables, recoverFuse, reportDayState } from "@/lib/ttLimit";
 import { getSetting } from "@/lib/settings";
 import { repairDue, syncBrand } from "@/lib/tiktokSync";
 import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
@@ -48,11 +48,49 @@ const PER_WORKER: Record<Kind, number> = { full: 4, live: 5, history: 1 };
 const FULL_SLOTS = 5;
 
 /**
- * GMV Max report calls one slot's jobs may use together. The sync tier gets 170/min at 6/s and
- * LIVE pulls go first (~40/min), so ~100 calls finish in ~25 s even when the jobs run side by
- * side. A job that would overshoot waits for the next slot (2 min), where it is first in line.
+ * GMV Max report calls one slot's jobs may use together (slotAdsBudget, sized from the rate tier since
+ * Premium, 22 Dec 2026; it was a fixed 100). A job that would overshoot waits for the next slot (2 min),
+ * where it is first in line.
  */
-const SLOT_ADS_CALLS = 100;
+/** Floor (one ordinary brand) and ceiling (what 5 workers get through inside one 48-s run). */
+const SLOT_MIN_CALLS = 40;
+const SLOT_MAX_CALLS = 450;
+/** Per-minute room kept for brand pages and buttons on top of the measured LIVE peak. */
+const UI_RESERVE_PER_MIN = 60;
+/** Share of the sync lanes' daily room the full-sync slots may plan with (rules, freshness and the
+ *  spend check use the same lane). */
+const FULL_DAY_SHARE = 0.8;
+type SlotBudget = { calls: number; minute: number; day: number; live_peak: number; used: number; paused: boolean };
+/**
+ * This slot's report-call budget: the smaller of
+ *  - minute room: the report fuse − the LIVE / page peak per minute of the last hour − UI_RESERVE_PER_MIN
+ *    (a slot's calls land within about one minute);
+ *  - day room: what the sync lanes may still use today (90% guard), less what LIVE / pages are expected to
+ *    take beyond their own 10% before the UTC reset at that hour's pace, spread over the slots left, × FULL_DAY_SHARE.
+ * Clamped to SLOT_MIN_CALLS..SLOT_MAX_CALLS. paused = the daily guard has stopped the sync lane until 08:00 MYT.
+ */
+async function slotAdsBudget(): Promise<SlotBudget> {
+  const g = await groupConfig("ads:report");
+  const day = await reportDayState();
+  const live = await db
+    .prepare(
+      `SELECT COALESCE(MAX(n), 0)::int AS peak, COALESCE(SUM(n), 0)::int AS hour FROM (
+         SELECT minute, SUM(grants) AS n FROM tt_rate_stats
+          WHERE grp = 'ads:report' AND tier = 0 AND minute > now() - interval '60 minutes' GROUP BY 1) x`
+    )
+    .get<{ peak: number; hour: number }>()
+    .catch(() => null);
+  const peak = Number(live?.peak ?? 0);
+  const minute = Math.max(0, g.perMin - peak - UI_RESERVE_PER_MIN);
+  const now = new Date();
+  const msLeft = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime();
+  const slotsLeft = Math.max(1, Math.ceil(msLeft / 120_000));
+  const liveRest = (Number(live?.hour ?? 0) / 60) * (msLeft / 60_000);
+  const dayLeft = day.dayFuse - day.used - Math.max(0, liveRest - (day.perDay - day.dayFuse));
+  const dayRoom = Math.max(0, Math.floor((dayLeft / slotsLeft) * FULL_DAY_SHARE));
+  const calls = Math.max(SLOT_MIN_CALLS, Math.min(SLOT_MAX_CALLS, minute, dayRoom));
+  return { calls, minute, day: dayRoom, live_peak: peak, used: day.used, paused: day.paused };
+}
 /** Calls assumed for a brand with no recent measurement. */
 const DEFAULT_ADS_CALLS = 40;
 /** Least time left in a run to start a job (else it stays due and leads the next slot). */
@@ -87,20 +125,23 @@ async function adsCallEstimate(): Promise<Map<number, number>> {
 
 /**
  * This slot's jobs, oldest first: at most fullSlotCap() jobs, and GMV Max jobs only while their
- * estimated report calls fit SLOT_ADS_CALLS (the first one always goes). Then split over workers
+ * estimated report calls fit slotAdsBudget() (the first one always goes) — none while the daily guard
+ * has paused the sync lane (until the UTC reset, 08:00 MYT; TikTok Shop jobs go on). Then split over workers
  * by estimated time, heaviest first, so every big GMV Max job starts at the top of a run.
  */
-async function planFullSlot(): Promise<{ jobs: FullJob[][]; calls: number }> {
+async function planFullSlot(): Promise<{ jobs: FullJob[][]; calls: number; budget?: SlotBudget }> {
   const free = (await dueFull()).filter((j) => !j.locked);
   const cap = await fullSlotCap();
   const est = await adsCallEstimate();
+  const budget = await slotAdsBudget();
   const calls = (j: FullJob) => (j.src !== "ads" || j.demo ? 0 : est.get(j.bid) ?? DEFAULT_ADS_CALLS);
   const picked: FullJob[] = [];
   let total = 0;
   for (const j of free) {
     if (picked.length >= cap) break;
+    if (budget.paused && j.src === "ads" && !j.demo) continue;
     const n = calls(j);
-    if (n > 0 && total > 0 && total + n > SLOT_ADS_CALLS) continue;
+    if (n > 0 && total > 0 && total + n > budget.calls) continue;
     total += n;
     picked.push(j);
   }
@@ -115,7 +156,7 @@ async function planFullSlot(): Promise<{ jobs: FullJob[][]; calls: number }> {
   }
   // The dispatcher (list 0) also does housekeeping and the catch-up pass: give it the lightest list.
   const order = lists.map((l, i) => i).sort((a, b) => load[a] - load[b]);
-  return { jobs: order.map((i) => lists[i]), calls: total };
+  return { jobs: order.map((i) => lists[i]), calls: total, budget };
 }
 
 /** Most full-sync jobs one slot may run: a fifth of all connections (+1), at least 4. */
@@ -133,6 +174,8 @@ async function fullSlotCap(): Promise<number> {
 type JobResult = {
   brand: number; source: string; ok: boolean; ms: number;
   error?: string; rooms?: number; pulled?: boolean; changed?: boolean;
+  /** The daily guard paused it (not a failure). */
+  paused?: boolean;
   /** Pre-aggregate refresh after the job: "built 840ms", "fresh", "locked", "moved"… */
   agg?: string;
 };
@@ -263,7 +306,7 @@ async function workFull(worker: number, t0: number, assigned: FullJob[]): Promis
     const job = due.get(jobKey(pending.splice(idx, 1)[0]))!;
     if (job.src === "ads") await startOffset(job.bid, t0, 20_000);
     const s = Date.now();
-    const r: { ok: boolean; skipped?: boolean; error?: string; rooms?: number } = job.src === "ads"
+    const r: { ok: boolean; skipped?: boolean; error?: string; rooms?: number; paused?: boolean } = job.src === "ads"
       ? await syncBrand(job.bid, Math.min(44_000, left - 3_000)).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
       : await syncShop(job.bid, Math.min(30_000, left - 4_000)).catch((e) => ({ ok: false, error: String(e?.message || e) }));
     if (r.skipped) {
@@ -272,8 +315,9 @@ async function workFull(worker: number, t0: number, assigned: FullJob[]): Promis
       continue;
     }
     const ms = Date.now() - s;
-    await logRun(job.bid, job.src, worker, job.wait_s, ms, r.ok, r.error);
-    out.push({ brand: job.bid, source: job.src, ok: r.ok, ms, rooms: r.rooms, error: r.error, agg: await aggAfter(job.bid, t0, BUDGET_MS) });
+    await logRun(job.bid, job.src, worker, job.wait_s, ms, r.ok, r.paused ? "paused: daily guard" : r.error);
+    out.push({ brand: job.bid, source: job.src, ok: r.ok, ms, rooms: r.rooms, error: r.error, paused: r.paused || undefined,
+      agg: await aggAfter(job.bid, t0, BUDGET_MS) });
   }
   return out;
 }
@@ -305,12 +349,12 @@ async function workHistory(worker: number, t0: number): Promise<JobResult[]> {
     const remaining = 50_000 - (Date.now() - t0);
     if (remaining < 15_000) break;
     const s = Date.now();
-    const r: { ok: boolean; skipped?: boolean; error?: string } = await syncBrand(bid, Math.min(44_000, remaining - 4_000), "history")
+    const r: { ok: boolean; skipped?: boolean; error?: string; paused?: boolean } = await syncBrand(bid, Math.min(44_000, remaining - 4_000), "history")
       .catch((e) => ({ ok: false, error: String(e?.message || e) }));
     if (r.skipped) continue;
     const ms = Date.now() - s;
-    await logRun(bid, "history", worker, null, ms, r.ok, r.error);
-    out.push({ brand: bid, source: "history", ok: r.ok, ms, error: r.error, agg: await aggAfter(bid, t0, 50_000) });
+    await logRun(bid, "history", worker, null, ms, r.ok, r.paused ? "paused: daily guard" : r.error);
+    out.push({ brand: bid, source: "history", ok: r.ok, ms, error: r.error, paused: r.paused || undefined, agg: await aggAfter(bid, t0, 50_000) });
   }
   return out;
 }
@@ -407,11 +451,12 @@ async function handle(req: Request) {
   // Full sync: the dispatcher plans the slot (lib: planFullSlot) and hands each worker its jobs.
   const spawned: Promise<unknown>[] = [];
   let myJobs: FullJob[] = isWorker && kind === "full" ? parseJobs(url.searchParams.get("jobs")) : [];
+  let slot: { calls: number; budget?: SlotBudget } | null = null;
   if (!isWorker) {
-    const plan = kind === "full" ? await planFullSlot().catch(() => ({ jobs: [] as FullJob[][], calls: 0 })) : null;
+    const plan = kind === "full" ? await planFullSlot().catch(() => ({ jobs: [] as FullJob[][], calls: 0, budget: undefined as SlotBudget | undefined })) : null;
     const due = plan ? plan.jobs.flat().length : await countDue(kind).catch(() => 0);
     const n = plan ? Math.max(1, plan.jobs.length) : Math.min(MAX_WORKERS, Math.max(1, Math.ceil(due / PER_WORKER[kind])));
-    if (plan) myJobs = plan.jobs[0] ?? [];
+    if (plan) { myJobs = plan.jobs[0] ?? []; slot = { calls: plan.calls, budget: plan.budget }; }
     for (let k = 1; k < n; k++) {
       const q = new URLSearchParams(kind === "full" ? {} : { [kind]: "1" });
       q.set("worker", String(k));
@@ -444,7 +489,7 @@ async function handle(req: Request) {
   if (!isWorker && kind === "live") await evaluateAlerts("live", await brandsOnAir().catch(() => []));
   const others = await Promise.all(spawned);
   await flushApiCalls();
-  return NextResponse.json({ ok: true, kind, worker, workers: 1 + spawned.length, ms: Date.now() - t0, results, others });
+  return NextResponse.json({ ok: true, kind, worker, workers: 1 + spawned.length, ms: Date.now() - t0, slot, results, others });
 }
 
 export const GET = handle;

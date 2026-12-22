@@ -234,10 +234,11 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
       {/* What limits this LIVE now (after its first hour): one label; tap for the one-line reason. */}
       {lim && (
         <div>
-          <button type="button" onClick={() => setWhy((v) => !v)} aria-expanded={why}
+          <button type="button" onClick={() => setWhy((v) => !v)} aria-expanded={why} title={t("Apa yang menghadkan sekarang")}
             className="-my-1 flex min-h-[36px] w-full min-w-0 items-center gap-1 text-left">
             <Gauge className="h-3 w-3 shrink-0 text-muted-fg" aria-hidden="true" />
-            <span className="min-w-0 truncate text-[11px] text-muted-fg">{t("Apa yang menghadkan sekarang")}:</span>
+            {/* Short so it always fits the card (owner screenshot: "Apa yang mengh…"); the full phrase is the tooltip. */}
+            <span className="shrink-0 text-[11px] text-muted-fg">{t("Had sekarang")}:</span>
             <span className={`chip shrink-0 !px-1.5 !py-0 text-[11px] font-semibold ${limCls(lim)}`}>{limLabel(lim)}</span>
           </button>
           {why && <p className="text-[11px] leading-tight text-ink">{limWhy(lim)}</p>}
@@ -288,6 +289,8 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
           {promo != null && <span className="block text-[11px] leading-tight text-amber-800">{t("Hari promosi: {x} hari ini", { x: fmtRoas(promo) })}</span>}
         </label>
       </div>
+      {/* Why the top-up buttons are greyed (the first reason that applies) — right under them, before "Hari ini". */}
+      {top?.block && <p className="text-[11px] leading-tight text-muted-fg">{t("Belum boleh top-up")}: {topNote(top)}</p>}
       {/* Today's budget under Bajet harian, full width (one line each even at 390 px): the campaign's day, then this LIVE. */}
       {line && (
         <div className="text-[11px] leading-tight tabular-nums">
@@ -297,8 +300,6 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
           {line.live != null && <p className="text-muted-fg">{t("LIVE ini: {x}", { x: rmShort(line.live) })}</p>}
         </div>
       )}
-      {/* Why the top-up buttons are greyed (the first reason that applies). */}
-      {top?.block && <p className="text-[11px] leading-tight text-muted-fg">{topNote(top)}</p>}
       {roiCap && <p className="text-[11px] text-red-700">{t("Had 2 perubahan ROI hari ini sudah dicapai.")}</p>}
       {(bBad || rBad) && <p className="text-[11px] text-red-700">{rBad ? t("ROI target mesti 0.1–100.") : t("Bajet mesti lebih daripada 0.")}</p>}
 

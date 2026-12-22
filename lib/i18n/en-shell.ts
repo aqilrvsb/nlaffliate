@@ -384,6 +384,8 @@ export const EN_SHELL: Record<string, string> = {
   "awal — belanja iklan masih menyusul": "early — ad spend still catching up",
   // LIVE card B: limiter label, auto-budget chips, practice result of "Cipta kempen"
   "Apa yang menghadkan sekarang": "What's limiting now",
+  "Had sekarang": "Limit now",
+  "Belum boleh top-up": "No top-up yet",
   "Bilik": "Room",
   "ROI melebihi {r}% sasaran dan bajet hari ini lebih {u}% digunakan — bajet yang menghadkan.": "ROI is above {r}% of target and over {u}% of today's budget is used — the budget is the limit.",
   "Spend tidak bergerak {n} minit walaupun LIVE dan kempen hidup — iklan tidak dihantar.": "Spend hasn't moved for {n} min while the LIVE and the campaign are on — the ads aren't delivering.",

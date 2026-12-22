@@ -138,11 +138,16 @@ type CampRow = {
   operation_status: string | null; tt_account_name: string | null; bid_type: string | null; roas_bid: number | null;
   budget: number; cost: number; net_cost: number | null; gmv: number; orders: number; roi: number; live_views: number | null;
 };
+/** view=campaigns totals over ALL rows of the range; "_all" includes the empty campaign-days. */
+type CampTotals = {
+  spend: number; gmv: number; orders: number; views: number; views_all: number;
+  campaigns: number; campaigns_all: number; rows_full: number; rows_all: number;
+};
 
 export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
-  const res = useJson<Base & { rows: CampRow[]; prev: Prev }>(`/api/brand/stats?view=campaigns&type=${type}&from=${from}&to=${to}`);
+  const res = useJson<Base & { rows: CampRow[]; prev: Prev; totals?: CampTotals; cap?: number }>(`/api/brand/stats?view=campaigns&type=${type}&from=${from}&to=${to}`);
   const [q, setQ] = useState("");
   const [showEmpty, setShowEmpty] = useState(false);
   const live = type === "LIVE";
@@ -177,17 +182,28 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
       {(d) => {
         if (byHour && !hres.data) return <Loading />;
         const raw = byHour ? hourCamps(hres.data?.rows ?? [], win) : d.rows ?? [];
-        const empties = raw.filter(isEmpty).length;
+        // Server totals over every row of the range (the list is capped at d.cap rows, non-empty first).
+        const tot = byHour ? null : d.totals ?? null;
+        const listFull = raw.filter((r) => !isEmpty(r)).length;
+        const empties = tot ? tot.rows_all - tot.rows_full : raw.length - listFull;
         const all = showEmpty ? raw : raw.filter((r) => !isEmpty(r));
         const needle = q.trim().toLowerCase();
         const rows = needle
           ? all.filter((r) => `${r.campaign_name} ${r.campaign_id} ${r.tt_account_name ?? ""}`.toLowerCase().includes(needle))
           : all;
+        // A search filters the list (all non-empty rows are in it); otherwise the figures are the server's.
+        const useTot = !!tot && !needle;
+        const spend = useTot ? tot!.spend : sum(rows, (r) => r.cost);
+        const gmv = useTot ? tot!.gmv : sum(rows, (r) => r.gmv);
+        const orders = useTot ? tot!.orders : sum(rows, (r) => r.orders);
+        const camps = useTot ? (showEmpty ? tot!.campaigns_all : tot!.campaigns) : new Set(rows.map((r) => r.campaign_id)).size;
+        const views = useTot ? (showEmpty ? tot!.views_all : tot!.views) : sum(rows, (r) => r.live_views);
+        const shown = showEmpty ? raw.length : listFull, inRange = tot ? (showEmpty ? tot.rows_all : tot.rows_full) : shown;
         return (
           <>
-            <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)}
+            <KpiRow spend={spend} gmv={gmv} orders={orders}
               prev={needle || byHour ? null : d.prev} icons={ICONS}
-              extra={[{ Icon: Layers, label: t("Kempen"), value: fmtNum(new Set(rows.map((r) => r.campaign_id)).size) }]} />
+              extra={[{ Icon: Layers, label: t("Kempen"), value: fmtNum(camps) }]} />
             <label className="glass flex max-w-md items-center gap-2 rounded-xl px-3 py-2">
               <Search className="h-4 w-4 shrink-0 text-muted-fg" aria-hidden="true" />
               <input className="w-full bg-transparent text-sm outline-none" placeholder={live ? t("Cari kempen / akaun TikTok…") : t("Cari kempen…")}
@@ -195,6 +211,10 @@ export function SalesCampaignTab({ type, goTab }: { type: "LIVE" | "PRODUCT"; go
             </label>
             <EmptyToggle n={empties} on={showEmpty} set={setShowEmpty} />
             <DataTable title={t("Sales · {type} Campaign — ikut kempen & hari", { type: live ? "LIVE" : "Product" })} rows={rows} cols={cols}
+              subtitle={shown < inRange
+                ? t("{a} baris teratas daripada {b} dipaparkan; jumlah dikira dari semua baris.", { a: fmtNum(shown), b: fmtNum(inRange) })
+                : undefined}
+              totals={useTot ? { cost: spend, orders, cpo: cpo(spend, orders), gmv, roi: roas(gmv, spend), views } : undefined}
               csvName={`sales-${live ? "live" : "product"}-campaign-${from}_${to}.csv`} minWidth={live ? 1120 : 1020}
               rowKey={(r) => `${r.advertiser_id}:${r.campaign_id}:${r.date}`} />
             <Note>

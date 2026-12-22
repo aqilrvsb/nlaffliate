@@ -24,6 +24,7 @@ export const EN_SALES: Record<string, string> = {
   "Cari kempen…": "Search campaign…",
   "Cari kempen": "Search campaign",
   "Sales · {type} Campaign — ikut kempen & hari": "Sales · {type} Campaign — by campaign & day",
+  "{a} baris teratas daripada {b} dipaparkan; jumlah dikira dari semua baris.": "Showing the top {a} of {b} rows; totals are counted from all rows.",
   "Sumber: TikTok GMV Max report, peringkat kempen per hari — nama, status on/off, sasaran ROI (roas_bid) dan bajet (target_roi_budget / max_delivery_budget) ialah atribut kempen dari TikTok.":
     "Source: TikTok GMV Max report, campaign level per day — name, on/off status, ROI target (roas_bid) and budget (target_roi_budget / max_delivery_budget) are campaign attributes from TikTok.",
 

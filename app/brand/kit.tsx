@@ -812,13 +812,18 @@ export function downloadCsv(name: string, head: string[], lines: (string | numbe
 
 export function DataTable<T>({
   title, subtitle, rows, cols: colsIn, csvName, minWidth = 760, empty: emptyProp,
-  defaultSort, rowKey, rowClass, dropEmpty,
+  defaultSort, rowKey, rowClass, dropEmpty, totals,
 }: {
   title?: string; subtitle?: ReactNode; rows: T[]; cols: Col<T>[]; csvName?: string; minWidth?: number;
   empty?: string; defaultSort?: { key: string; dir: 1 | -1 }; rowKey?: (r: T, i: number) => string;
   rowClass?: (r: T) => string;
   /** Column keys to leave out when no row has a value (the source can't supply it for this brand). */
   dropEmpty?: string[];
+  /**
+   * Footer values by column key, from the server's totals over ALL rows of the range. Use when the
+   * list is capped (or may be): a column listed here shows this value instead of the sum of the rows.
+   */
+  totals?: Partial<Record<string, number | null>>;
 }) {
   const cols = useMemo(
     () => (dropEmpty?.length && rows.length ? colsIn.filter((c) => !dropEmpty.includes(c.key) || rows.some((r) => c.get(r) != null)) : colsIn),
@@ -839,7 +844,7 @@ export function DataTable<T>({
       return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * sort.dir;
     });
   }, [rows, cols, sort]);
-  const hasTotals = cols.some((c) => c.total) && rows.length > 1;
+  const hasTotals = cols.some((c) => c.total) && (rows.length > 1 || (!!totals && rows.length > 0));
   const toggle = (k: string) =>
     setSort((s) => (s && s.key === k ? (s.dir === -1 ? { key: k, dir: 1 } : null) : { key: k, dir: -1 }));
 
@@ -907,7 +912,8 @@ export function DataTable<T>({
               <tr>
                 {cols.map((c, i) => {
                   let v: unknown = null;
-                  if (typeof c.total === "function") v = c.total(sorted);
+                  if (c.total && totals && c.key in totals) v = totals[c.key] ?? null;
+                  else if (typeof c.total === "function") v = c.total(sorted);
                   // A column with no value in any row (e.g. Seller Center figures without a shop) totals "—", not 0.
                   else if (c.total) v = sorted.some((r) => c.get(r) != null) ? sum(sorted, (r) => Number(c.get(r) ?? 0)) : null;
                   return (

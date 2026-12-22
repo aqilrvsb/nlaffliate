@@ -50,6 +50,11 @@ const FLAG_MIN_SPEND = 20;
 const BUDGET = `GREATEST(COALESCE(target_roi_budget, 0), COALESCE(max_delivery_budget, 0))`;
 
 type Totals = { spend: number; gmv: number; orders: number };
+/** view=campaigns row cap: non-empty rows come first, so it only ever drops empty campaign-days. */
+const CAMP_ROW_CAP = 5000;
+type CampListTotals = Totals & {
+  views: number; views_all: number; campaigns: number; campaigns_all: number; rows_full: number; rows_all: number;
+};
 
 async function campTotals(bid: number, type: string, from: string, to: string): Promise<Totals> {
   return (await db
@@ -133,6 +138,11 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     }
 
     case "campaigns": {
+      // Most campaign-days are empty (a campaign listed with no cost / GMV / orders that day: 121 had
+      // 11,584 rows in Dec with 16 non-empty). Ordered by date alone, recent empty days filled the cap
+      // and cut older days that had spend, so the KPIs (summed from these rows) came out short.
+      // Non-empty rows first: every row the page adds up is in the list (max 1,774 per brand all-time).
+      const full = "(COALESCE(d.cost, 0) > 0 OR COALESCE(d.gross_revenue, 0) > 0 OR COALESCE(d.orders, 0) > 0)";
       const rows = await db
         .prepare(
           `WITH ${ADV}
@@ -144,10 +154,26 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                   d.orders, d.roi::float8 AS roi, d.live_views::float8 AS live_views
              FROM tiktok_gmv_campaign_daily d LEFT JOIN adv USING (advertiser_id)
             WHERE d.brand_user_id = ? AND d.promotion_type = ? AND d.stat_date BETWEEN ?::date AND ?::date
-            ORDER BY d.stat_date DESC, d.cost DESC LIMIT 5000`
+            ORDER BY ${full} DESC, d.stat_date DESC, d.cost DESC NULLS LAST, d.campaign_id, d.advertiser_id
+            LIMIT ${CAMP_ROW_CAP}`
         )
         .all(bid, bid, type, from, to);
-      return out({ rows, prev: await campTotals(bid, type, pf, pt) });
+      // The page's totals, counts and % change come from here (all rows of the range), never from the
+      // list. "_all" = with the empty rows, for the "show empty" toggle (views / campaigns can differ).
+      const totals = await db
+        .prepare(
+          `SELECT COALESCE(SUM(d.cost), 0)::float8 AS spend, COALESCE(SUM(d.gross_revenue), 0)::float8 AS gmv,
+                  COALESCE(SUM(d.orders), 0)::int AS orders,
+                  COALESCE(SUM(d.live_views) FILTER (WHERE ${full}), 0)::float8 AS views,
+                  COALESCE(SUM(d.live_views), 0)::float8 AS views_all,
+                  COUNT(DISTINCT d.campaign_id) FILTER (WHERE ${full})::int AS campaigns,
+                  COUNT(DISTINCT d.campaign_id)::int AS campaigns_all,
+                  COUNT(*) FILTER (WHERE ${full})::int AS rows_full, COUNT(*)::int AS rows_all
+             FROM tiktok_gmv_campaign_daily d
+            WHERE d.brand_user_id = ? AND d.promotion_type = ? AND d.stat_date BETWEEN ?::date AND ?::date`
+        )
+        .get<CampListTotals>(bid, type, from, to);
+      return out({ rows, totals, cap: CAMP_ROW_CAP, prev: await campTotals(bid, type, pf, pt) });
     }
 
     case "card": {

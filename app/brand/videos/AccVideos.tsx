@@ -14,6 +14,7 @@ import {
 import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import { PrivacyToggle } from "@/lib/privacy";
+import { creativeBoundary } from "@/lib/creativeWindow";
 import { DateBar, ErrorBox, Kpi, Loading, Note, fmtRoas, roas, sum, todayMY, useJson } from "../kit";
 import { AccLabel, CreatorAvatar } from "../avatar";
 import { type ShopBase, accLabel } from "../tabsShop";
@@ -35,7 +36,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 type Only = "" | "sales" | "new" | "ads";
 type Sort = "gmv" | "views" | "new";
 
-export default function AccVideos({ acc: acc0, from: from0, to: to0 }: { acc: string; from: string; to: string }) {
+export default function AccVideos({ acc: acc0, from: from0, to: to0, creativeMonthly = false }: { acc: string; from: string; to: string; creativeMonthly?: boolean }) {
   const t = useT();
   const acc = acc0.trim().replace(/^@/, "");
   const today = todayMY();
@@ -123,7 +124,7 @@ export default function AccVideos({ acc: acc0, from: from0, to: to0 }: { acc: st
         </div>
       </header>
 
-      <DateBar from={from} to={to} onChange={changeRange} />
+      <DateBar from={from} to={to} onChange={changeRange} snapBefore={creativeMonthly ? creativeBoundary(today) : undefined} />
 
       {!acc ? (
         <p className="glass rounded-2xl p-6 text-center text-sm text-muted-fg">{t("Akaun tidak sah.")}</p>

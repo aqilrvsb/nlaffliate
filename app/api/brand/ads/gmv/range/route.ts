@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { serverT } from "@/lib/i18nServer";
 import { NET_SQL } from "@/lib/adsReport";
+import { creativeCte, creativePlan, planNote } from "@/lib/creativeSource";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -93,20 +94,23 @@ export async function GET(req: Request) {
         GROUP BY 1, 2 ORDER BY 1, 2`
     )
     .all<any>(...base);
+  // Creative rows: daily, or whole months + daily (data diet step 4, lib/creativeSource.ts). Same days as asked.
+  const plan = await creativePlan(bid, demo, from, to);
+  const cx = creativeCte("cx", plan, bid, "demo = ? AND advertiser_id = ? AND campaign_id = ?", [demo, adv, cid]);
   const crRows = await db
     .prepare(
-      `SELECT CASE WHEN d.item_id IS NULL OR d.item_id IN ('', '-1') THEN 'OTHER'
+      `WITH ${cx.sql}
+       SELECT CASE WHEN d.item_id IS NULL OR d.item_id IN ('', '-1') THEN 'OTHER'
                    ELSE COALESCE(NULLIF(c.shop_content_type, ''), 'OTHER') END AS kind,
               COUNT(DISTINCT NULLIF(NULLIF(d.item_id, ''), '-1'))::int AS items,
               SUM(d.cost)::float8 AS cost, SUM(COALESCE(d.orders, 0))::float8 AS orders, SUM(d.gross_revenue)::float8 AS gmv
-         FROM tiktok_gmv_creative_daily d
+         FROM cx d
          LEFT JOIN LATERAL (SELECT shop_content_type FROM tiktok_gmv_creatives c
                              WHERE c.brand_user_id = d.brand_user_id AND c.item_id = d.item_id AND c.demo = d.demo
                              ORDER BY c.last_seen_date DESC NULLS LAST LIMIT 1) c ON true
-        WHERE d.brand_user_id = ? AND d.demo = ? AND d.advertiser_id = ? AND d.campaign_id = ? AND d.stat_date BETWEEN ?::date AND ?::date
         GROUP BY 1`
     )
-    .all<any>(...base);
+    .all<any>(...cx.params);
 
   const products = new Map<string, { spu: string; name: string | null; image: string | null; status: string | null; total: Sum; daily: (Sum & { d: string })[] }>();
   for (const r of prodRows) {
@@ -138,6 +142,6 @@ export async function GET(req: Request) {
     total, daily: series,
     products: [...products.values()].map((p) => ({ ...p, total: sum({ cost: p.total.spend, orders: p.total.orders, gmv: p.total.gmv }) }))
       .sort((a, b) => b.total.spend - a.total.spend),
-    creatives,
+    creatives, creative_range: planNote(plan),
   }, { headers });
 }

@@ -107,7 +107,7 @@ export const EN_RULES: Record<string, string> = {
   // Validation (lib/adsRules.ts)
   "Metrik syarat tidak sah untuk skop ini.": "This condition metric is not valid for this scope.",
   "Ikut jam hanya untuk metrik prestasi kempen LIVE.": "Hourly works only for LIVE campaign performance metrics.",
-  "Julat tersuai: dari 1–90 hari lalu, hingga 0–3 hari lalu.": "Custom range: from 1–90 days ago, to 0–3 days ago.",
+  "Julat tersuai: dari 1–60 hari lalu, hingga 0–3 hari lalu.": "Custom range: from 1–60 days ago, to 0–3 days ago.",
   "Perbandingan tersuai: isi tempoh A dan B (hari lalu).": "Custom comparison: fill in periods A and B (days ago).",
   "Operator nama tidak sah.": "Invalid name operator.",
   "Isi teks nama (maksimum 200 aksara).": "Enter the name text (max 200 characters).",

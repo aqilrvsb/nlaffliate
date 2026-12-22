@@ -7,6 +7,7 @@ import { serverLang } from "@/lib/i18nServer";
 import { LangProvider } from "@/lib/lang";
 import BrandShell from "./BrandShell";
 import { getPrefs } from "@/lib/brandPrefs";
+import { creativeMode } from "@/lib/creativeSource";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -59,9 +60,11 @@ export default async function BrandPage({ searchParams }: { searchParams: Record
     .get<{ ttam: boolean }>(ctx.brandUserId);
   // Beginner mode is the brand's setting; a granted marketer sees it but cannot change it.
   const prefs = { ...(await getPrefs(ctx.brandUserId)), can_edit: !ctx.viaMarketer };
+  // Data diet step 4: in 'mixed' mode the creative tabs' picker snaps ranges before the boundary to whole months.
+  const creativeMonthly = (await creativeMode().catch(() => "daily")) === "mixed";
   return (
     <LangProvider lang={serverLang(searchParams?.lang)}>
-      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} shopLive={shopLive} ttam={!!tt?.ttam} prefs={prefs} />
+      <BrandShell ctx={ctx} catalogue={catalogue} configured={tiktokConfigured()} initialDemo={!!conn?.demo} shopLive={shopLive} ttam={!!tt?.ttam} prefs={prefs} creativeMonthly={creativeMonthly} />
     </LangProvider>
   );
 }

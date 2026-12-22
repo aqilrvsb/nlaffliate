@@ -2,6 +2,7 @@ import db from "@/lib/db";
 import { aggUsable } from "@/lib/brandCache";
 import { creatorVideos, joinedLives } from "@/lib/brandAgg";
 import { accKey, affiliateTags, affTag } from "@/lib/affiliateLabels";
+import { brandDemo, creativeCte, creativePlan, planNote } from "@/lib/creativeSource";
 
 /** Totals of one TikTok account over the range. */
 export type AffTotals = {
@@ -29,11 +30,10 @@ const add = (a: AffTotals, b: AffTotals) => {
  * (item_id = shop video id → its @username), else display name → @username from the shop's
  * LIVE list. What still has no account comes back with username null.
  */
-const VIDEO_SPEND_SQL = `
-  WITH c AS (
-    SELECT item_id, SUM(cost) AS cost FROM tiktok_gmv_creative_daily
-     WHERE brand_user_id = ? AND store_id = ? AND item_id <> '-1' AND stat_date BETWEEN ?::date AND ?::date AND cost > 0
-     GROUP BY item_id),
+const VIDEO_SPEND_SQL = (cx: string) => `
+  WITH ${cx},
+  c AS (
+    SELECT item_id, SUM(cost_pos) AS cost FROM cx WHERE cost_pos > 0 GROUP BY item_id),
   sv AS (
     SELECT DISTINCT ON (video_id) video_id, creator_username FROM tiktok_shop_video_daily
      WHERE brand_user_id = ? AND shop_id = ? AND creator_username IS NOT NULL AND video_id IN (SELECT item_id FROM c)
@@ -108,10 +108,15 @@ export async function affiliateReport(bid: number, shop: string, from: string, t
   }
   // GMV Max video spend (product campaigns) per account; unattributed spend is reported, not guessed.
   let spendUnmatched = 0;
+  let creativeRange: ReturnType<typeof planNote> = null;
   if (adsReady) {
+    // Creative rows: daily, or whole months + daily (data diet step 4, lib/creativeSource.ts). Same days as asked.
+    const plan = await creativePlan(bid, await brandDemo(bid), from, to);
+    creativeRange = planNote(plan);
+    const cx = creativeCte("cx", plan, bid, "store_id = ? AND item_id <> '-1'", [shop]);
     const vs = await db
-      .prepare(VIDEO_SPEND_SQL)
-      .all<{ username: string | null; cost: number }>(bid, shop, from, to, bid, shop, bid, bid);
+      .prepare(VIDEO_SPEND_SQL(cx.sql))
+      .all<{ username: string | null; cost: number }>(...cx.params, bid, shop, bid, bid);
     for (const v of vs) {
       if (v.username) acc(v.username, null).spend += Number(v.cost) || 0;
       else spendUnmatched += Number(v.cost) || 0;
@@ -129,5 +134,6 @@ export async function affiliateReport(bid: number, shop: string, from: string, t
     video_to: videoTo?.d ?? null,
     /** GMV Max video spend whose creative could not be tied to a TikTok account (RM). */
     spend_unmatched: Math.round(spendUnmatched * 100) / 100,
+    creative_range: creativeRange,
   };
 }

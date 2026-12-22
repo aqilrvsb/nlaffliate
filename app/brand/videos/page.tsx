@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { serverLang } from "@/lib/i18nServer";
 import { LangProvider } from "@/lib/lang";
 import AccVideos from "./AccVideos";
+import { creativeMode } from "@/lib/creativeSource";
 
 export const dynamic = "force-dynamic";
 
@@ -26,9 +27,10 @@ export default async function AccVideosPage({ searchParams }: { searchParams: Re
     const real = await getRealSession();
     redirect(real ? "/" : "/login");
   }
+  const creativeMonthly = (await creativeMode().catch(() => "daily")) === "mixed";
   return (
     <LangProvider lang={serverLang(searchParams?.lang)}>
-      <AccVideos acc={one(searchParams.acc)} from={one(searchParams.from)} to={one(searchParams.to)} />
+      <AccVideos acc={one(searchParams.acc)} from={one(searchParams.from)} to={one(searchParams.to)} creativeMonthly={creativeMonthly} />
     </LangProvider>
   );
 }

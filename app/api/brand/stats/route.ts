@@ -8,6 +8,7 @@ import { serverLang, serverT, serverText } from "@/lib/i18nServer";
 import { brandCached, memoBrand } from "@/lib/brandCache";
 import type { TFn } from "@/lib/i18n";
 import { netCostSql } from "@/lib/adsReport";
+import { creativeCte, creativePlan, planNote } from "@/lib/creativeSource";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -307,25 +308,28 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             ORDER BY SUM(p.gross_revenue) DESC`
         )
         .all(bid, bid, from, to);
+      // Creative rows: daily, or whole months + daily (data diet step 4, lib/creativeSource.ts).
+      const cplan = await creativePlan(bid, !!base.connection.demo, from, to);
+      const cx = creativeCte("cx", cplan, bid);
       const creatives = await db
         .prepare(
-          `WITH ${CN}, ${PN}
+          `WITH ${CN}, ${PN}, ${cx.sql}
            SELECT c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
                   a.title, a.tt_account_name, a.authorization_type, a.delivery_status, vc.url AS thumb,
                   SUM(c.cost)::float8 AS cost, SUM(c.gross_revenue)::float8 AS gmv, SUM(c.orders)::int AS orders,
                   SUM(c.product_impressions)::float8 AS impressions, SUM(c.product_clicks)::float8 AS clicks
-             FROM tiktok_gmv_creative_daily c
+             FROM cx c
              LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
                   AND a.campaign_id = c.campaign_id AND a.item_group_id = c.item_group_id AND a.item_id = c.item_id
              LEFT JOIN cn ON cn.campaign_id = c.campaign_id LEFT JOIN pn ON pn.item_group_id = c.item_group_id
              LEFT JOIN tiktok_video_covers vc ON vc.video_id = c.item_id
-            WHERE c.brand_user_id = ? AND c.item_id <> '-1' AND c.stat_date BETWEEN ?::date AND ?::date
+            WHERE c.item_id <> '-1'
             GROUP BY c.campaign_id, cn.campaign_name, c.item_group_id, pn.product_name, c.item_id,
                      a.title, a.tt_account_name, a.authorization_type, a.delivery_status, vc.url
             ORDER BY SUM(c.gross_revenue) DESC LIMIT 500`
         )
-        .all(bid, bid, bid, from, to);
-      return out({ products, creatives });
+        .all(bid, bid, ...cx.params);
+      return out({ products, creatives, creative_range: planNote(cplan) });
     }
 
     case "quality": {
@@ -414,18 +418,29 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             GROUP BY c.stat_date ORDER BY c.stat_date DESC`
         )
         .all(bid, from, to);
+      // Per-account list: daily, or whole months + daily (lib/creativeSource.ts). Rows with cost > 0 only; the
+      // _pos sums and day masks keep "cost > 0" and the distinct days exact for whole months.
+      const cplan = await creativePlan(bid, !!base.connection.demo, from, to);
+      const cx = creativeCte("cx", cplan, bid);
       const creators = await db
         .prepare(
-          `SELECT COALESCE(a.tt_account_name, '') AS tt_account_name, MAX(a.authorization_type) AS authorization_type,
-                  COUNT(DISTINCT c.item_id)::int AS videos, COUNT(DISTINCT c.stat_date)::int AS days,
-                  SUM(c.cost)::float8 AS cost, SUM(c.gross_revenue)::float8 AS gmv, SUM(c.orders)::int AS orders
-             FROM tiktok_gmv_creative_daily c
-             LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
+          `WITH ${cx.sql},
+           r AS (
+             SELECT COALESCE(a.tt_account_name, '') AS acc, a.authorization_type, c.item_id, c.month, c.day_mask_pos,
+                    c.cost_pos, c.gross_pos, c.orders_pos
+               FROM cx c
+               LEFT JOIN tiktok_gmv_creatives a ON a.brand_user_id = c.brand_user_id AND a.advertiser_id = c.advertiser_id
                   AND a.campaign_id = c.campaign_id AND a.item_group_id = c.item_group_id AND a.item_id = c.item_id
-            WHERE c.brand_user_id = ? AND c.item_id <> '-1' AND c.cost > 0 AND c.stat_date BETWEEN ?::date AND ?::date
-            GROUP BY COALESCE(a.tt_account_name, '') ORDER BY SUM(c.gross_revenue) DESC`
+              WHERE c.item_id <> '-1' AND c.cost_pos > 0),
+           dm AS (SELECT acc, month, bit_or(day_mask_pos) AS mask FROM r GROUP BY acc, month),
+           dd AS (SELECT acc, SUM(length(replace((mask::bit(32))::text, '0', ''))) AS days FROM dm GROUP BY acc)
+           SELECT r.acc AS tt_account_name, MAX(r.authorization_type) AS authorization_type,
+                  COUNT(DISTINCT r.item_id)::int AS videos, MAX(dd.days)::int AS days,
+                  SUM(r.cost_pos)::float8 AS cost, SUM(r.gross_pos)::float8 AS gmv, SUM(r.orders_pos)::int AS orders
+             FROM r JOIN dd USING (acc)
+            GROUP BY r.acc ORDER BY SUM(r.gross_pos) DESC`
         )
-        .all(bid, from, to);
+        .all(...cx.params);
 
       // "Beg Kuning" — GMV Max authorized posts (identity/get + video/get). For each snapshot day the
       // counts are DISTINCT over every ticked ad account × store (a post is present on day d when
@@ -482,9 +497,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
            aff AS (
              SELECT DISTINCT lower(tt_account_name) AS a FROM tiktok_gmv_creatives
               WHERE brand_user_id = ? AND authorization_type = 'AFFILIATE' AND tt_account_name IS NOT NULL),
-           g AS (
-             SELECT item_id, SUM(gross_revenue) AS gmv, SUM(cost) AS cost FROM tiktok_gmv_creative_daily
-              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date GROUP BY item_id)
+           ${cx.sql},
+           g AS (SELECT item_id, SUM(gross_revenue) AS gmv, SUM(cost) AS cost FROM cx GROUP BY item_id)
            SELECT MAX(cur.user_name) AS user_name, MAX(cur.display_name) AS display_name, MAX(cur.identity_id) AS identity_id,
                   string_agg(DISTINCT cur.identity_type, ', ') AS identity_type,
                   COUNT(*)::int AS posts, COUNT(*) FILTER (WHERE cur.spu_count > 0)::int AS posts_with_links,
@@ -495,7 +509,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             GROUP BY lower(COALESCE(cur.user_name, cur.identity_id, ''))
             ORDER BY COUNT(*) DESC`
         )
-        .all(bid, bid, bid, bid, from, to);
+        .all(bid, bid, bid, ...cx.params);
       const postSnap = await db
         .prepare(
           `SELECT to_char(MAX(snap_date), 'YYYY-MM-DD') AS last, to_char(MIN(snap_date), 'YYYY-MM-DD') AS first
@@ -503,7 +517,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
         )
         .get(bid);
       return out({
-        rows: daily, creators, post_creators: postCreators, post_snap: postSnap,
+        rows: daily, creators, post_creators: postCreators, post_snap: postSnap, creative_range: planNote(cplan),
         // TikTok's refusal stored with our Malay wrapper ("kumpulan 1: … (kod …)") → viewer's language.
         post_days: postDays.map((r) => ({ ...r, error: serverText(r.error) })),
       });

@@ -23,6 +23,7 @@ import {
   useJson, useRange, useWindow, winLabel, type TimeWin, prefetchJson,
 } from "./kit";
 import { KEEP_DAYS } from "@/lib/retentionWindows";
+import { creativeBoundary } from "@/lib/creativeWindow";
 import type { Room, Action } from "./tabsInsight";
 import { AdsBalanceChips, AdsRoleCtx, BADGE, NotifBell, ReconnectAdsButton, tickAllFirst } from "./shellBits";
 import { BillingLinks, NoAdAccountGuide } from "./billingLinks";
@@ -117,6 +118,8 @@ type Cat = { id: number; name: string; own?: boolean };
 type TabDef = { key: string; label: string; icon: any; dated?: boolean; en?: string };
 /** Tabs built on creative rows (kept KEEP_DAYS.creative days, lib/retention.ts): the custom From stops there. */
 const CREATIVE_TABS = new Set(["product-card", "produk-video", "creator", "kedai-produk", "kedai-video", "affiliate-report"]);
+/** Creative tabs whose readers serve whole months before the boundary when creative_reader_mode = 'mixed'. */
+const MONTHLY_TABS = new Set(["produk-video", "creator", "kedai-video", "affiliate-report"]);
 
 /* ── Navigation (same shape as the Marketer sidebar) ───────────── */
 
@@ -294,8 +297,8 @@ function inline(text: string, el: ReactNode) {
 /* ── Shell ──────────────────────────────────────────────────────── */
 
 export default function BrandShell({
-  ctx, catalogue, configured, initialDemo, shopLive = false, ttam = true, prefs,
-}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean; ttam?: boolean; prefs?: BrandPrefsCtx }) {
+  ctx, catalogue, configured, initialDemo, shopLive = false, ttam = true, prefs, creativeMonthly = false,
+}: { ctx: BrandContext; catalogue: Cat[]; configured: boolean; initialDemo: boolean; shopLive?: boolean; ttam?: boolean; prefs?: BrandPrefsCtx; creativeMonthly?: boolean }) {
   const t = useT();
   const en = useLang() === "en";
   const navLabel = (x: { label: string; en?: string }) => (en && x.en ? x.en : t(x.label));
@@ -560,7 +563,8 @@ export default function BrandShell({
               minFrom={CREATIVE_TABS.has(active.key) ? todayMY(-(KEEP_DAYS.creative - 1)) : undefined}
               note={CREATIVE_TABS.has(active.key)
                 ? t("Data kreatif disimpan {n} hari", { n: KEEP_DAYS.creative })
-                : active.key === "data-quality" ? t("Sejarah status disimpan {n} hari", { n: KEEP_DAYS.status }) : undefined} />
+                : active.key === "data-quality" ? t("Sejarah status disimpan {n} hari", { n: KEEP_DAYS.status }) : undefined}
+              snapBefore={creativeMonthly && MONTHLY_TABS.has(active.key) ? creativeBoundary(todayMY()) : undefined} />
           )}
           {active.key === "live" && (
             <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">

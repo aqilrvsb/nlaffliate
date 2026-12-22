@@ -391,8 +391,9 @@ function cleanCond(raw: any, scope: RuleScope, type: RuleType): Cond {
   const compare: CompareKey = COMPARES.some((c) => c.key === raw?.compare) ? raw.compare : "value";
   const c: Cond = { metric: m.key, gran, window, compare, op: "greater", value: 0 };
   if (m.windowed && gran === "daily" && compare === "value" && window === "custom") {
-    const cr = range(raw?.custom, 1, 90);
-    if (!cr || cr.to > 3) bad("Julat tersuai: dari 1–90 hari lalu, hingga 0–3 hari lalu.");
+    // 60 days: creative rows are read day by day for that long (data diet, lib/creativeWindow.ts).
+    const cr = range(raw?.custom, 1, 60);
+    if (!cr || cr.to > 3) bad("Julat tersuai: dari 1–60 hari lalu, hingga 0–3 hari lalu.");
     c.custom = cr;
   }
   if (gran === "hourly") {
@@ -401,8 +402,8 @@ function cleanCond(raw: any, scope: RuleScope, type: RuleType): Cond {
   }
   if (!m.windowed && compare !== "value") c.compare = "value";
   if (c.compare === "custom") {
-    c.cmp_a = range(raw?.cmp_a, 0, 90);
-    c.cmp_b = range(raw?.cmp_b, 0, 90);
+    c.cmp_a = range(raw?.cmp_a, 0, 60);
+    c.cmp_b = range(raw?.cmp_b, 0, 60);
     if (!c.cmp_a || !c.cmp_b) bad("Perbandingan tersuai: isi tempoh A dan B (hari lalu).");
   }
   const op = String(raw?.op ?? "");

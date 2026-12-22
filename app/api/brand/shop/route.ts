@@ -9,6 +9,7 @@ import { accKey, affiliateTags, affTag } from "@/lib/affiliateLabels";
 import { serverLang, serverT } from "@/lib/i18nServer";
 import { brandCached, memoBrand } from "@/lib/brandCache";
 import type { TFn } from "@/lib/i18n";
+import { brandDemo, creativeCte, creativePlan, planNote } from "@/lib/creativeSource";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -342,6 +343,10 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     }
 
     case "videos": {
+      // Ad cost / GMV per video: daily, or whole months + daily (lib/creativeSource.ts); a snapped range applies to
+      // the whole list so both sides cover the same days.
+      const cplan = await creativePlan(bid, await brandDemo(bid), from, to);
+      const cx = creativeCte("cx", cplan, bid);
       const rows = await db
         .prepare(
           `WITH v AS (
@@ -354,10 +359,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                FROM tiktok_shop_video_daily
               WHERE brand_user_id = ? AND shop_id = ? AND stat_date BETWEEN ?::date AND ?::date
               GROUP BY video_id),
-           a AS (
-             SELECT item_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv
-               FROM tiktok_gmv_creative_daily
-              WHERE brand_user_id = ? AND item_id <> '-1' AND stat_date BETWEEN ?::date AND ?::date GROUP BY item_id)
+           ${cx.sql},
+           a AS (SELECT item_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv FROM cx WHERE item_id <> '-1' GROUP BY item_id)
            SELECT v.video_id, v.title, v.creator, v.author_type, v.posted_at, v.product_name, v.duration_secs,
                   v.gmv::float8 AS gmv, v.direct_gmv::float8 AS direct_gmv, v.sku_orders::int AS sku_orders,
                   v.items_sold::int AS items_sold, v.views::float8 AS views, v.impressions::float8 AS impressions,
@@ -367,8 +370,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
              FROM v LEFT JOIN a ON a.item_id = v.video_id
             ORDER BY v.gmv DESC, v.views DESC LIMIT 500`
         )
-        .all(bid, shop, from, to, bid, from, to);
-      return out({ data_to: await lastDay("tiktok_shop_video_daily"), rows });
+        .all(bid, shop, cplan.from, cplan.to, ...cx.params);
+      return out({ data_to: await lastDay("tiktok_shop_video_daily"), rows, creative_range: planNote(cplan) });
     }
 
     case "accvideos": {
@@ -376,6 +379,9 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       // "content" = videos POSTED in range (their metrics still count only days in range).
       const acc = accKey(url.searchParams.get("acc"));
       if (!/^[a-z0-9._-]{1,64}$/.test(acc)) return NextResponse.json({ error: t("Akaun tidak sah.") }, { status: 400 });
+      const cplan = await creativePlan(bid, await brandDemo(bid), from, to);
+      const cx = creativeCte("cx", cplan, bid);
+      const rf = cplan.from, rt = cplan.to;
       const rows = await db
         .prepare(
           `WITH d AS (
@@ -394,11 +400,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                     COALESCE(SUM(product_clicks) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS clicks,
                     COALESCE(SUM(likes) FILTER (WHERE stat_date BETWEEN ?::date AND ?::date), 0) AS likes
                FROM d GROUP BY video_id),
-           a AS (
-             SELECT item_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv
-               FROM tiktok_gmv_creative_daily
-              WHERE brand_user_id = ? AND stat_date BETWEEN ?::date AND ?::date AND item_id IN (SELECT video_id FROM v)
-              GROUP BY item_id)
+           ${cx.sql},
+           a AS (SELECT item_id, SUM(cost) AS cost, SUM(gross_revenue) AS gmv FROM cx WHERE item_id IN (SELECT video_id FROM v) GROUP BY item_id)
            SELECT v.video_id, v.title, v.creator, v.author_type, v.posted_at, v.posted_in_range, v.product_name,
                   v.duration_secs, v.demo, v.gmv::float8 AS gmv, v.sku_orders::int AS sku_orders,
                   v.items_sold::int AS items_sold, v.views::float8 AS views, v.clicks::float8 AS clicks,
@@ -409,10 +412,10 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             ORDER BY v.gmv DESC, v.views DESC, v.posted_at DESC NULLS LAST LIMIT 500`
         )
         .all<{ creator: string | null; author_type: string | null }>(
-          bid, shop, acc, from, to, from, to,
-          from, to,
-          from, to, from, to, from, to, from, to, from, to, from, to,
-          bid, from, to,
+          bid, shop, acc, rf, rt, rf, rt,
+          rf, rt,
+          rf, rt, rf, rt, rf, rt, rf, rt, rf, rt, rf, rt,
+          ...cx.params,
           bid
         );
       const username = rows.find((r) => r.creator)?.creator ?? acc;
@@ -421,7 +424,7 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       return out({
         data_to: await lastDay("tiktok_shop_video_daily"),
         acc: { username, aff: affTag(tags, username), types },
-        rows,
+        rows, creative_range: planNote(cplan),
       });
     }
 

@@ -9,6 +9,7 @@ export const EN_KIT: Record<string, string> = {
   "Bulan lepas": "Last month",
   "Dari tarikh": "From date",
   "Data kreatif disimpan {n} hari": "Creative data is kept for {n} days",
+  "Sebelum {d}: data kreatif ikut bulan penuh": "Before {d}: creative data is by whole month",
   "Sejarah status disimpan {n} hari": "Status history is kept for {n} days",
   "Hingga tarikh": "To date",
 

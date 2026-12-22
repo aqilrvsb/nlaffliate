@@ -9,6 +9,7 @@ import { fmtRM, fmtNum, fmtDate } from "@/lib/format";
 import { useT, useText, useLang } from "@/lib/lang";
 import { useSyncProgress } from "./syncProgress";
 import type { Lang } from "@/lib/i18n";
+import { snapCreativeRange } from "@/lib/creativeWindow";
 
 /* ── Shared types ───────────────────────────────────────────────── */
 
@@ -123,11 +124,18 @@ function presets(): [string, string, string][] {
  * Hari ini / Semalam / 7 hari / 30 hari / Bulan ini / Bulan lepas / custom. extra: shown at the end (freshness tag).
  * minFrom: the earliest From the custom picker allows (data kept N days, lib/retentionWindows.ts); note: shown
  * beside the picker, amber when the range starts before minFrom.
+ * snapBefore: creative tabs read whole months before this date (data diet step 4, lib/creativeWindow.ts) — a range
+ * that starts before it is snapped to whole months there, with a short note. Inside it nothing changes.
  */
-export function DateBar({ from, to, onChange, extra, minFrom, note }: {
-  from: string; to: string; onChange: (f: string, t: string) => void; extra?: ReactNode; minFrom?: string; note?: string;
+export function DateBar({ from, to, onChange: onChange0, extra, minFrom, note, snapBefore }: {
+  from: string; to: string; onChange: (f: string, t: string) => void; extra?: ReactNode; minFrom?: string; note?: string; snapBefore?: string;
 }) {
   const tr = useT();
+  const onChange = (f: string, t: string) => {
+    if (!snapBefore) return onChange0(f, t);
+    const s = snapCreativeRange(f, t < f ? f : t, snapBefore);
+    onChange0(s.from, s.to);
+  };
   return (
     // relative z-10: its own stacking context (backdrop-filter) must sit above the cards below,
     // or the freshness dropdown opens underneath them.
@@ -151,6 +159,9 @@ export function DateBar({ from, to, onChange, extra, minFrom, note }: {
       </span>
       {note && (
         <span className={`text-[11px] ${minFrom && from < minFrom ? "font-semibold text-amber-700" : "text-muted-fg"}`}>{note}</span>
+      )}
+      {snapBefore && from < snapBefore && !snapCreativeRange(from, to, snapBefore).snapped && (
+        <span className="text-[11px] font-semibold text-sky-800">{tr("Sebelum {d}: data kreatif ikut bulan penuh", { d: fmtDate(snapBefore) })}</span>
       )}
       {extra && <span className="ml-auto flex min-w-0 max-w-full justify-end">{extra}</span>}
     </div>

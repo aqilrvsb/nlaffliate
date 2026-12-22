@@ -27,6 +27,10 @@ const VIDEO_TOTALS_SQL = ([["all", "TRUE"], ["ads", "COALESCE(a.cost, 0) > 0"], 
   ].join(", "))
   .join(",\n                  ");
 type VideoTotals = { n: number; ad_cost: number } & Record<(typeof VIDEO_SUMS)[number], number>;
+/** view=products list cap (top by shop GMV). KPIs, counts, the total row and `prev` come from `totals`. */
+const PRODUCT_LIST_CAP = 500;
+const PRODUCT_SUMS = ["gmv", "orders", "items_sold", "impressions", "clicks", "ad_cost", "ad_gmv", "ad_orders", "org"] as const;
+type ProductTotals = { n: number; sold: number } & Record<(typeof PRODUCT_SUMS)[number], number>;
 /** Rows without the t_* columns, plus { all, ads, org } totals (zeros when there are no rows). */
 function splitVideoTotals(raw: Record<string, unknown>[]) {
   const first = raw[0] ?? {};
@@ -332,7 +336,9 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     }
 
     case "products": {
-      const q = (f: string, t: string) =>
+      // Window sums over EVERY product of the range, taken before the LIMIT (the list is the top
+      // PRODUCT_LIST_CAP by GMV). The previous period only needs those sums, so it fetches one row.
+      const q = (f: string, t: string, cap: number) =>
         db
           .prepare(
             `WITH s AS (
@@ -352,18 +358,29 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                     s.sku_orders::int AS sku_orders, s.items_sold::int AS items_sold,
                     s.impressions::float8 AS impressions, s.clicks::float8 AS clicks, s.customers::int AS customers,
                     s.days::int AS days, COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv,
-                    COALESCE(a.orders, 0)::int AS ad_orders
+                    COALESCE(a.orders, 0)::int AS ad_orders,
+                    COUNT(*) OVER ()::int AS t_n, (COUNT(*) FILTER (WHERE s.gmv > 0) OVER ())::int AS t_sold,
+                    COALESCE(SUM(s.gmv) OVER (), 0)::float8 AS t_gmv, COALESCE(SUM(s.orders) OVER (), 0)::float8 AS t_orders,
+                    COALESCE(SUM(s.items_sold) OVER (), 0)::float8 AS t_items_sold,
+                    COALESCE(SUM(s.impressions) OVER (), 0)::float8 AS t_impressions,
+                    COALESCE(SUM(s.clicks) OVER (), 0)::float8 AS t_clicks,
+                    COALESCE(SUM(a.cost) OVER (), 0)::float8 AS t_ad_cost, COALESCE(SUM(a.gmv) OVER (), 0)::float8 AS t_ad_gmv,
+                    COALESCE(SUM(a.orders) OVER (), 0)::float8 AS t_ad_orders,
+                    COALESCE(SUM(GREATEST(COALESCE(s.gmv, 0) - COALESCE(a.gmv, 0), 0)) OVER (), 0)::float8 AS t_org
                FROM s LEFT JOIN a USING (product_id)
-              ORDER BY s.gmv DESC LIMIT 500`
+              ORDER BY s.gmv DESC NULLS LAST, s.product_id LIMIT ${cap}`
           )
-          .all<{ gmv: number; orders: number; ad_cost: number; ad_gmv: number }>(bid, shop, f, t, bid, f, t);
-      const rows = await q(from, to);
-      const p = await q(pf, pt);
-      const prev = {
-        gmv: p.reduce((a, r) => a + r.gmv, 0), orders: p.reduce((a, r) => a + r.orders, 0),
-        spend: p.reduce((a, r) => a + r.ad_cost, 0), ad_gmv: p.reduce((a, r) => a + r.ad_gmv, 0),
+          .all<Record<string, unknown>>(bid, shop, f, t, bid, f, t);
+      const split = (raw: Record<string, unknown>[]) => {
+        const first = raw[0] ?? {};
+        const totals = { n: Number(first.t_n ?? 0), sold: Number(first.t_sold ?? 0) } as ProductTotals;
+        for (const k of PRODUCT_SUMS) totals[k] = Math.round(Number(first[`t_${k}`] ?? 0) * 100) / 100;
+        return { rows: raw.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("t_")))), totals };
       };
-      return out({ data_to: await lastDay("tiktok_shop_product_daily"), rows, prev });
+      const cur = split(await q(from, to, PRODUCT_LIST_CAP));
+      const pt0 = split(await q(pf, pt, 1)).totals;
+      const prev = { gmv: pt0.gmv, orders: pt0.orders, spend: pt0.ad_cost, ad_gmv: pt0.ad_gmv };
+      return out({ data_to: await lastDay("tiktok_shop_product_daily"), ...cur, cap: PRODUCT_LIST_CAP, prev });
     }
 
     case "videos": {

@@ -90,6 +90,11 @@ type ProductRow = {
   sku_orders: number; items_sold: number; impressions: number; clicks: number; customers: number; days: number;
   ad_cost: number; ad_gmv: number; ad_orders: number;
 };
+/** view=products totals over EVERY product of the range (the list is the top `cap` by GMV). */
+type ProductTotals = {
+  n: number; sold: number; gmv: number; orders: number; items_sold: number; impressions: number; clicks: number;
+  ad_cost: number; ad_gmv: number; ad_orders: number; org: number;
+};
 type VideoRow = {
   video_id: string; title: string | null; creator: string | null; author_type: string | null; posted_at: string | null;
   product_name: string | null; duration_secs: number | null; gmv: number; direct_gmv: number; sku_orders: number;
@@ -1472,7 +1477,9 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const range = useRange();
   const { res, from, to, fallback, dataTo } =
-    useT1Shop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number; spend: number; ad_gmv: number } }>("products", range.from, range.to);
+    useT1Shop<ShopBase & {
+      rows: ProductRow[]; totals?: ProductTotals; cap?: number; prev: { gmv: number; orders: number; spend: number; ad_gmv: number };
+    }>("products", range.from, range.to);
   const cols: Col<ProductRow>[] = [
     { key: "title", label: t("Produk"), get: (r) => r.title, render: (r) => (
       <span className="flex min-w-0 max-w-[280px] items-center gap-2">
@@ -1503,16 +1510,24 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
       {(d) => {
         const off = adsOff(d);
         const rows = d.rows ?? [];
-        const gmv = sum(rows, (r) => r.gmv), spend = sum(rows, (r) => r.ad_cost), adGmv = sum(rows, (r) => r.ad_gmv);
+        // KPIs, counts and the table total row are over every product of the range, never the listed rows.
+        const tot = d.totals ?? null;
+        const gmv = tot ? tot.gmv : sum(rows, (r) => r.gmv);
+        const spend = tot ? tot.ad_cost : sum(rows, (r) => r.ad_cost);
+        const adGmv = tot ? tot.ad_gmv : sum(rows, (r) => r.ad_gmv);
+        const orders = tot ? tot.orders : sum(rows, (r) => r.orders);
+        const clicks = tot ? tot.clicks : sum(rows, (r) => r.clicks);
+        const imps = tot ? tot.impressions : sum(rows, (r) => r.impressions);
+        const nAll = tot ? tot.n : rows.length;
         return (
           <>
             {off && <AdsHint goTab={goTab} />}
             <div className={`grid grid-cols-2 gap-3 md:grid-cols-3 ${off ? "xl:grid-cols-4" : "xl:grid-cols-5"}`}>
-              <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(rows.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: rows.length })} />
+              <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(tot ? tot.sold : rows.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: nAll })} />
               <Kpi Icon={Store} label={t("GMV produk (kedai)")} value={fmtRM(gmv)} cur={gmv} prev={d.prev.gmv} />
               {off ? <>
-                <Kpi Icon={ShoppingBag} label={t("Pesanan")} value={fmtNum(sum(rows, (r) => r.orders))} cur={sum(rows, (r) => r.orders)} prev={d.prev.orders} />
-                <Kpi Icon={Percent} label="CTR" value={fmtPct(pct(sum(rows, (r) => r.clicks), sum(rows, (r) => r.impressions)))} sub={t("Klik ÷ impressions")} />
+                <Kpi Icon={ShoppingBag} label={t("Pesanan")} value={fmtNum(orders)} cur={orders} prev={d.prev.orders} />
+                <Kpi Icon={Percent} label="CTR" value={fmtPct(pct(clicks, imps))} sub={t("Klik ÷ impressions")} />
               </> : <>
                 <Kpi Icon={Wallet} label={t("Spend GMV Max")} value={fmtRM(spend)} cur={spend} prev={d.prev.spend} neutral />
                 <Kpi Icon={Megaphone} label={t("GMV dari iklan")} value={fmtRM(adGmv)} sub={t("{p} daripada GMV produk", { p: fmtPct(Math.min(100, pct(adGmv, gmv))) })} />
@@ -1520,6 +1535,13 @@ export function ShopProductsTab({ goTab }: { goTab: (k: string) => void }) {
               </>}
             </div>
             <DataTable title={t("Produk — seluruh kedai")} rows={rows} cols={keepCols(cols, off)} csvName={`kedai-produk-${from}_${to}.csv`}
+              subtitle={nAll > rows.length
+                ? t("{a} teratas (ikut GMV) daripada {b} produk; jumlah dikira dari semua produk.", { a: rows.length, b: nAll })
+                : undefined}
+              totals={tot ? {
+                gmv: tot.gmv, orders: tot.orders, items: tot.items_sold, imp: tot.impressions, clk: tot.clicks,
+                ac: tot.ad_cost, ag: tot.ad_gmv, org: tot.org,
+              } : undefined}
               minWidth={off ? 1000 : 1300} rowKey={(r) => r.product_id} defaultSort={{ key: "gmv", dir: -1 }} />
             <Note>
               {t("Prestasi produk dari TikTok Shop Analytics (Get Shop Product Performance List, semua sumber trafik — top 200 produk sehari). Spend & GMV iklan = laporan produk GMV Max untuk ID produk yang sama. Organik = GMV kedai − GMV iklan, minimum 0 (anggaran).")}
@@ -2090,7 +2112,7 @@ export function ShopSalesDaily({ kind, goTab }: { kind: "LIVE" | "PRODUCT"; goTa
 export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const range = useRange();
-  const { res, from, to, fallback, dataTo } = useT1Shop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number } }>("products", range.from, range.to);
+  const { res, from, to, fallback, dataTo } = useT1Shop<ShopBase & { rows: ProductRow[]; totals?: ProductTotals; prev: { gmv: number; orders: number } }>("products", range.from, range.to);
   // Videos can end a day earlier than products (T+1): they fall back to their own last day.
   const v1 = useT1Shop<VideosResp>("videos", range.from, range.to);
   const vr = v1.res;
@@ -2129,16 +2151,19 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
         // Video count and GMV over every video of the range (the list is the top by GMV).
         const vAll = vr.data?.totals?.all ?? null;
         const vN = vAll ? vAll.n : videos.length;
-        const pGmv = sum(products, (r) => r.gmv);
+        // Product count and GMV over every product of the range (the list is the top by GMV).
+        const pTot = d.totals ?? null;
+        const pGmv = pTot ? pTot.gmv : sum(products, (r) => r.gmv);
+        const pN = pTot ? pTot.n : products.length;
         return (
           <>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(products.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: products.length })} />
+              <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(pTot ? pTot.sold : products.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: pN })} />
               <Kpi Icon={Store} label={t("GMV produk (kedai)")} value={fmtRM(pGmv)} cur={pGmv} prev={d.prev.gmv} />
               <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(vAll ? vAll.n : videos.length)} />
               <Kpi Icon={TrendingUp} label={t("GMV video")} value={fmtRM(vAll ? vAll.gmv : sum(videos, (r) => r.gmv))} />
             </div>
-            <DataTable title={t("Produk terbaik (ikut GMV)")} subtitle={t("10 teratas daripada {n}", { n: products.length })} rows={products.slice(0, 10)} cols={pCols}
+            <DataTable title={t("Produk terbaik (ikut GMV)")} subtitle={t("10 teratas daripada {n}", { n: pN })} rows={products.slice(0, 10)} cols={pCols}
               csvName={`produk-terbaik-kedai-${from}_${to}.csv`} minWidth={760} rowKey={(r) => r.product_id} />
             {vr.loading && !vr.data ? <Loading /> : (
               <VideoGrid rows={videos.slice(0, 10)} demo={demo} n={10} onOpen={setOpen} title={t("Video terbaik (ikut GMV)")}

@@ -56,6 +56,11 @@ const CAMP_ROW_CAP = 5000;
 type CampListTotals = Totals & {
   views: number; views_all: number; campaigns: number; campaigns_all: number; rows_full: number; rows_all: number;
 };
+/** view=gmvshop product list cap (top by GMV Max). KPIs and the table total row come from `totals`. */
+const GS_LIST_CAP = 200;
+type GsTotals = {
+  products: number; spend: number; gmv_max: number; max_orders: number; shop_gmv: number | null; shop_orders: number | null;
+};
 /** view=products creative list cap (best by GMV; the weak-only list has its own cap of the same size). */
 const CREATIVE_LIST_CAP = 500;
 type CreativeOut = {
@@ -200,9 +205,16 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             ORDER BY c.stat_date DESC, c.cost DESC LIMIT 5000`
         ).all<{ cost: number; gmv: number; orders: number }>(bid, bid, bid, f, t);
       const rows = await q(from, to);
-      const prevRows = await q(pf, pt);
-      const prev = prevRows.reduce((a, r) => ({ spend: a.spend + r.cost, gmv: a.gmv + r.gmv, orders: a.orders + r.orders }), { spend: 0, gmv: 0, orders: 0 });
-      return out({ rows, prev });
+      // The previous period is summed in SQL over all its product-card rows, never from the capped list.
+      const prev = await db
+        .prepare(
+          `SELECT COALESCE(SUM(cost), 0)::float8 AS spend, COALESCE(SUM(gross_revenue), 0)::float8 AS gmv,
+                  COALESCE(SUM(orders), 0)::int AS orders
+             FROM tiktok_gmv_creative_daily
+            WHERE brand_user_id = ? AND item_id = '-1' AND stat_date BETWEEN ?::date AND ?::date`
+        )
+        .get<Totals>(bid, pf, pt);
+      return out({ rows, prev: prev ?? { spend: 0, gmv: 0, orders: 0 } });
     }
 
     case "ttam": {
@@ -276,12 +288,24 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
            SELECT g.item_group_id AS product_id, COALESCE(pn.product_name, s.title) AS name,
                   COALESCE(pn.product_image_url, s.image_url) AS image_url,
                   g.cost::float8 AS spend, g.gmv::float8 AS gmv_max, g.orders::int AS max_orders,
-                  s.gmv::float8 AS shop_gmv, s.orders::int AS shop_orders
+                  s.gmv::float8 AS shop_gmv, s.orders::int AS shop_orders,
+                  COUNT(*) OVER ()::int AS t_products, COALESCE(SUM(g.cost) OVER (), 0)::float8 AS t_spend,
+                  COALESCE(SUM(g.gmv) OVER (), 0)::float8 AS t_gmv_max, COALESCE(SUM(g.orders) OVER (), 0)::int AS t_max_orders,
+                  (SUM(s.gmv) OVER ())::float8 AS t_shop_gmv, (SUM(s.orders) OVER ())::int AS t_shop_orders
              FROM g LEFT JOIN pn USING (item_group_id) LEFT JOIN s ON s.product_id = g.item_group_id
             WHERE g.cost > 0 OR g.gmv > 0
-            ORDER BY g.gmv DESC, g.cost DESC LIMIT 200`
+            ORDER BY COALESCE(g.gmv, 0) DESC, COALESCE(g.cost, 0) DESC, g.item_group_id LIMIT ${GS_LIST_CAP}`
         )
-        .all(bid, bid, from, to, bid, bid, from, to);
+        .all<Record<string, unknown>>(bid, bid, from, to, bid, bid, from, to);
+      // Totals are window sums over EVERY product of the range, taken before the LIMIT (127 had 279 products
+      // in Dec, so the old page summed only the top 200). Shop figures stay null when no shop is linked.
+      const g0 = products[0] ?? {};
+      const gNum = (k: string) => (g0[k] == null ? null : Math.round(Number(g0[k]) * 100) / 100);
+      const totals: GsTotals = {
+        products: gNum("t_products") ?? 0, spend: gNum("t_spend") ?? 0, gmv_max: gNum("t_gmv_max") ?? 0,
+        max_orders: gNum("t_max_orders") ?? 0, shop_gmv: gNum("t_shop_gmv"), shop_orders: gNum("t_shop_orders"),
+      };
+      const list = products.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("t_"))));
       const shop = await db
         .prepare(
           `SELECT s.shop_id IS NOT NULL AS linked,
@@ -307,7 +331,10 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
             ORDER BY c.gmv / c.cost / cn.roas_bid DESC LIMIT 20`
         )
         .all(bid, bid, from, to, FLAG_MIN_SPEND);
-      return out({ products, flags, shop_linked: !!shop?.linked, shop_to: shop?.data_to ?? null, flag_min_spend: FLAG_MIN_SPEND });
+      return out({
+        products: list, totals, cap: GS_LIST_CAP, flags, shop_linked: !!shop?.linked, shop_to: shop?.data_to ?? null,
+        flag_min_spend: FLAG_MIN_SPEND,
+      });
     }
 
     case "hourly": {

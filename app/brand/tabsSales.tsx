@@ -408,8 +408,13 @@ type GsFlag = {
   campaign_id: string; campaign_name: string | null; tt_account_name: string | null; type: string;
   spend: number; gmv: number; roi: number; target: number;
 };
+/** view=gmvshop totals over EVERY product of the range (the list is the top `cap` by GMV Max). */
+type GsTotals = {
+  products: number; spend: number; gmv_max: number; max_orders: number; shop_gmv: number | null; shop_orders: number | null;
+};
 type GsPayload = Base & {
-  products?: GsProduct[]; flags?: GsFlag[]; shop_linked?: boolean; shop_to?: string | null; flag_min_spend?: number;
+  products?: GsProduct[]; totals?: GsTotals; cap?: number;
+  flags?: GsFlag[]; shop_linked?: boolean; shop_to?: string | null; flag_min_spend?: number;
 };
 
 /**
@@ -426,6 +431,11 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
   if (!data || (!products.length && !flags.length)) return null;
   const linked = !!data.shop_linked;
   const lag = linked && data.shop_to && data.shop_to < to ? data.shop_to : null;
+  // KPIs, the product count and the table total row are over every product; the list is the top by GMV Max.
+  const tot = data.totals ?? null;
+  const nAll = tot ? tot.products : products.length;
+  const maxAll = tot ? tot.gmv_max : sum(products, (r) => r.gmv_max);
+  const shopAll = tot ? (tot.shop_gmv ?? 0) : sum(products, (r) => r.shop_gmv);
   const over = (r: GsProduct) => linked && r.shop_gmv != null && r.gmv_max > r.shop_gmv + 0.005;
   const overText = t("GMV Max lebih tinggi daripada GMV kedai — atribusi iklan mengira jualan secara berbeza.");
   const cols: Col<GsProduct>[] = [
@@ -462,11 +472,11 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
         <p className="text-xs text-muted-fg">{t("Dua sumber, dua cara kira. Baca sebelah-menyebelah — jangan dicampur.")}</p>
       </div>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Kpi Icon={Megaphone} label={t("GMV Max (atribusi iklan)")} value={fmtRM(sum(products, (r) => r.gmv_max))}
-          sub={t("{n} produk · kempen Product", { n: products.length })} />
+        <Kpi Icon={Megaphone} label={t("GMV Max (atribusi iklan)")} value={fmtRM(maxAll)}
+          sub={t("{n} produk · kempen Product", { n: nAll })} />
         {/* Shop Analytics GMV is the shop's own MYR — never converted, so no "≈". */}
         <Approx.Provider value={null}>
-          <Kpi Icon={Store} label={t("GMV kedai (Shop Analytics)")} value={linked ? fmtRM(sum(products, (r) => r.shop_gmv)) : "—"}
+          <Kpi Icon={Store} label={t("GMV kedai (Shop Analytics)")} value={linked ? fmtRM(shopAll) : "—"}
             sub={linked ? t("Produk yang sama · semua saluran") : t("Kedai belum disambung")} />
         </Approx.Provider>
       </div>
@@ -501,6 +511,13 @@ function GmvVsShopPanel({ from, to }: { from: string; to: string }) {
       )}
       {products.length > 0 && (
         <DataTable title={t("Ikut produk — GMV Max dan GMV kedai")} rows={products} cols={cols} csvName={`gmvmax-vs-kedai-${from}_${to}.csv`}
+          subtitle={nAll > products.length
+            ? t("{a} teratas (ikut GMV Max) daripada {b} produk; jumlah dikira dari semua produk.", { a: products.length, b: nAll })
+            : undefined}
+          totals={tot ? {
+            max: tot.gmv_max, shop: tot.shop_gmv, mo: tot.max_orders, so: tot.shop_orders, spend: tot.spend,
+            roas: roas(tot.gmv_max, tot.spend),
+          } : undefined}
           minWidth={linked ? 900 : 700} rowKey={(r) => r.product_id} />
       )}
       <Note>

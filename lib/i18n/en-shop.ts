@@ -465,6 +465,7 @@ export const EN_SHOP: Record<string, string> = {
   "{n} video · klik ▶ untuk main": "{n} videos · click ▶ to play",
   "klik ▶ untuk main": "click ▶ to play",
   "{a} teratas (ikut GMV) daripada {b} video; jumlah dikira dari semua video.": "Top {a} (by GMV) of {b} videos; totals are counted from all videos.",
+  "{a} teratas (ikut GMV) daripada {b} produk; jumlah dikira dari semua produk.": "Top {a} (by GMV) of {b} products; totals are counted from all products.",
   "tekan ▶ pada kad untuk main di sini": "press ▶ on a card to play it here",
   "Tunjuk lagi ({n} lagi)": "Show more ({n} more)",
   "GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan dikemas kini.":

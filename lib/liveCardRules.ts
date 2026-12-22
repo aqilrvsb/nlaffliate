@@ -86,6 +86,16 @@ export function budgetLine(i: {
 
 /** Why the buttons are greyed — the first that applies, in this order. */
 export type TopUpBlock = "used" | "early" | "estimate" | "roi" | "max";
+/**
+ * One condition of the top-up, as the card's checklist shows it (owner 22-12-2026: "syarat … kelihatan supaya
+ * faham"). The buttons are green exactly when every check is ok.
+ *  - roi: value null = not known yet (awal state with no day row, or TikTok's ROI not in); day = the campaign's
+ *    ROI today is the one judged (awal state). need = TOPUP_MIN_ROI_SHARE × today's target, at cents.
+ */
+export type TopUpCheck =
+  | { key: "budget"; ok: boolean; used: number; need: number }
+  | { key: "roi"; ok: boolean; value: number | null; need: number; day: boolean }
+  | { key: "topups"; ok: boolean; n: number; max: number };
 export type TopUp = {
   /** Each button: its % and the budget it fills in. */
   steps: { pct: number; budget: number }[];
@@ -93,6 +103,8 @@ export type TopUp = {
   block: TopUpBlock | null;
   /** Budget used today, % (for the "used" note). */
   used: number;
+  /** The conditions in order: budget used, ROI (not on Max Delivery), top-ups today. */
+  checks: TopUpCheck[];
 };
 
 /**
@@ -116,15 +128,25 @@ export function topUpState(i: {
   const budget = i.budget!;
   const steps = TOPUP_STEPS.map((m) => ({ pct: Math.round((m - 1) * 100), budget: cents(budget * m) }));
   const byDay = !i.maxDel && !!i.early;
-  const roi = byDay ? i.dayRoi ?? null : i.roi;
+  const roiKnown = byDay ? i.dayRoi != null : i.roiIn;
+  const roi = !roiKnown ? null : byDay ? i.dayRoi! : i.roi;
+  // Compared at cents, as printed, so "ROI 4.50 (perlu ≥4.50)" is always a tick.
+  const need = i.maxDel ? null : cents(i.target! * TOPUP_MIN_ROI_SHARE);
+  const budgetOk = used >= TOPUP_MIN_USED_PCT;
+  const roiOk = need == null || (roi != null && cents(roi) >= need);
+  const topOk = i.topups < TOPUP_MAX_PER_DAY;
+  const checks: TopUpCheck[] = [
+    { key: "budget", ok: budgetOk, used, need: TOPUP_MIN_USED_PCT },
+    ...(need == null ? [] : [{ key: "roi" as const, ok: roiOk, value: roi, need, day: byDay }]),
+    { key: "topups", ok: topOk, n: i.topups, max: TOPUP_MAX_PER_DAY },
+  ];
   const block: TopUpBlock | null =
-    used < TOPUP_MIN_USED_PCT ? "used"
-    : byDay && roi == null ? "early"
-    : !i.maxDel && !byDay && !i.roiIn ? "estimate"
-    : !i.maxDel && roi! < i.target! * TOPUP_MIN_ROI_SHARE ? "roi"
-    : i.topups >= TOPUP_MAX_PER_DAY ? "max"
+    !budgetOk ? "used"
+    : need != null && roi == null ? (byDay ? "early" : "estimate")
+    : !roiOk ? "roi"
+    : !topOk ? "max"
     : null;
-  return { steps, ok: block == null, block, used };
+  return { steps, ok: block == null, block, used, checks };
 }
 
 /* ── ROI protection ───────────────────────────────────────────────────────────────── */

@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, FlaskConical, Gauge, Loader2, Lock, Send, ShieldAlert, ShieldCheck, ShieldOff, XCircle, Zap } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, FlaskConical, Gauge, Loader2, Lock, Send, ShieldAlert, ShieldCheck, ShieldOff, X, XCircle, Zap } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import { fmtRM } from "@/lib/format";
 import type { Pacing } from "@/lib/livePacing";
 import {
-  LIMIT_BUDGET_ROI_SHARE, LIMIT_BUDGET_USED_PCT, LIMIT_ROOM_ROI_SHARE, LIMIT_UNDERUSED_PCT, PROT_MIN_ORDERS, SPEND_STALL_MIN, TOPUP_MAX_PER_DAY,
-  autoChips, budgetLine, limiter, protStrip, topUpState, type Limiter, type TopUp,
+  LIMIT_BUDGET_ROI_SHARE, LIMIT_BUDGET_USED_PCT, LIMIT_ROOM_ROI_SHARE, LIMIT_UNDERUSED_PCT, PROT_MIN_ORDERS, SPEND_STALL_MIN,
+  autoChips, budgetLine, limiter, protStrip, topUpState, type Limiter, type TopUpCheck,
 } from "@/lib/liveCardRules";
 import { CARD_AUTO, cardAutoBudgetValue } from "@/lib/liveCardSpec";
 import { useAdsRole } from "./shellBits";
@@ -140,13 +140,13 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
   const dayRoi = p.day && p.day.cost > 0 ? p.day.gross / p.day.cost : null;
   const top = topUpState({ budget: p.budget, spendToday: line?.spent ?? p.spend_today, maxDel, target: todayTarget, roi, roiIn, topups: p.topups_today, early, dayRoi });
   const prot = protStrip({ enabled: p.roi_protection, bidType: p.bid_type, status: p.status, counts: p.prot_counts, target: todayTarget, day: p.day });
-  const topNote = (x: TopUp) =>
-    x.block === "used" ? t("Bajet hari ini baru {x}% digunakan", { x: x.used })
-    : x.block === "early" ? t("LIVE baru bermula — ROI belum boleh dinilai")
-    : x.block === "estimate" ? t("ROI TikTok belum masuk")
-    : x.block === "roi" ? t("ROI di bawah sasaran — baiki bilik dahulu")
-    : x.block === "max" ? t("Sudah {n} top-up hari ini", { n: TOPUP_MAX_PER_DAY })
-    : "";
+  // The top-up's conditions as a checklist with live numbers (owner 22-12-2026: "syarat … kelihatan supaya faham").
+  const checkText = (c: TopUpCheck) =>
+    c.key === "budget" ? t("Bajet {x}% (perlu ≥{m}%)", { x: c.used, m: c.need })
+    : c.key === "topups" ? t("Top-up {n}/{m} hari ini", { n: c.n, m: c.max })
+    : c.value == null ? (c.day ? t("ROI hari ini belum ada (perlu ≥{m})", { m: c.need.toFixed(2) }) : t("ROI TikTok belum masuk (perlu ≥{m})", { m: c.need.toFixed(2) }))
+    : c.day ? t("ROI hari ini {x} (perlu ≥{m})", { x: c.value.toFixed(2), m: c.need.toFixed(2) })
+    : t("ROI {x} (perlu ≥{m})", { x: c.value.toFixed(2), m: c.need.toFixed(2) });
   // Deploy B — what limits this LIVE now: one label, none in its first hour (lib/liveCardRules.ts limiter).
   const lim = limiter({ ageMin, status: p.status, maxDel, used: line?.pct ?? null, target: todayTarget, roi, roiKnown, liveSpend, stallMin, selling });
   const limLabel = (l: Limiter) => l === "budget" ? t("Bajet") : l === "stall" ? t("Tidak dihantar") : l === "room" ? t("Bilik") : t("Sasaran ROI");
@@ -289,8 +289,21 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
           {promo != null && <span className="block text-[11px] leading-tight text-amber-800">{t("Hari promosi: {x} hari ini", { x: fmtRoas(promo) })}</span>}
         </label>
       </div>
-      {/* Why the top-up buttons are greyed (the first reason that applies) — right under them, before "Hari ini". */}
-      {top?.block && <p className="text-[11px] leading-tight text-muted-fg">{t("Belum boleh top-up")}: {topNote(top)}</p>}
+      {/* The top-up's conditions, always shown right under the buttons: green tick = met, grey cross = not yet.
+          All ticked ⇔ the buttons are live (same computation, lib/liveCardRules.ts topUpState). */}
+      {top && (
+        <ul className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] leading-tight tabular-nums"
+          title={t("Butang top-up aktif bila ketiga-tiga syarat dipenuhi. Anda masih boleh taip bajet sendiri bila-bila masa.")}
+          aria-label={t("Syarat top-up")}>
+          {top.checks.map((c) => (
+            <li key={c.key} className={`inline-flex items-center gap-0.5 ${c.ok ? "text-emerald-700" : "text-slate-500"}`}>
+              {c.ok ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : <X className="h-3 w-3 shrink-0" aria-hidden="true" />}
+              <span className="sr-only">{c.ok ? t("Dipenuhi") : t("Belum dipenuhi")}: </span>
+              {checkText(c)}
+            </li>
+          ))}
+        </ul>
+      )}
       {/* Today's budget under Bajet harian, full width (one line each even at 390 px): the campaign's day, then this LIVE. */}
       {line && (
         <div className="text-[11px] leading-tight tabular-nums">

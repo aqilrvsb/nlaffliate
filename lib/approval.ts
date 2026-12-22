@@ -33,6 +33,13 @@ export function approvalBlock(status: string | null | undefined): { code: "pendi
   return null;
 }
 
+/** Why a marketer may not claim / activate this affiliate yet, or null. */
+export function affiliateHeld(status: string | null | undefined): string | null {
+  if (status === "pending") return "Affiliate ini sedang menunggu kelulusan admin.";
+  if (status === "rejected") return "Pendaftaran affiliate ini tidak diluluskan oleh admin.";
+  return null;
+}
+
 /** SQL fragment: the account is not held back by approval. */
 export const APPROVAL_OK_SQL = "(approval_status IS NULL OR approval_status = 'approved')";
 

@@ -299,12 +299,13 @@ function PasswordCard() {
           <div>
             <label className="label" htmlFor="pw-new">New password</label>
             <input id="pw-new" className="input" type="password" autoComplete="new-password"
-              value={next} onChange={(e) => setNext(e.target.value)} required minLength={6} />
+              value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} />
+            <p className="mt-1 text-xs text-muted-fg">At least 8 characters, and not the same as your login ID.</p>
           </div>
           <div>
             <label className="label" htmlFor="pw-con">Confirm new password</label>
             <input id="pw-con" className="input" type="password" autoComplete="new-password"
-              value={confirm} onChange={(e) => setConfirm(e.target.value)} required minLength={6} />
+              value={confirm} onChange={(e) => setConfirm(e.target.value)} required minLength={8} />
           </div>
         </div>
 

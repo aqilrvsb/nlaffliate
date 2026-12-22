@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { affiliateHeld } from "@/lib/approval";
 import { normaliseStaffId } from "@/lib/staff";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
@@ -27,10 +28,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Masukkan ID Staff affiliate (AFL-###)." }, { status: 400 });
 
   const aff = await db
-    .prepare("SELECT id, name, staff_id, marketer_id FROM users WHERE staff_id = ? AND role = 'affiliate'")
-    .get<{ id: number; name: string; staff_id: string; marketer_id: number | null }>(staffId);
+    .prepare("SELECT id, name, staff_id, marketer_id, approval_status FROM users WHERE staff_id = ? AND role = 'affiliate'")
+    .get<{ id: number; name: string; staff_id: string; marketer_id: number | null; approval_status: string | null }>(staffId);
   if (!aff)
     return NextResponse.json({ error: `Tiada affiliate dengan ID ${staffId}.` }, { status: 404 });
+  const held = affiliateHeld(aff.approval_status);
+  if (held) return NextResponse.json({ error: held }, { status: 409 });
 
   const already = await db
     .prepare("SELECT 1 AS ok FROM affiliate_marketers WHERE marketer_id = ? AND affiliate_id = ?")

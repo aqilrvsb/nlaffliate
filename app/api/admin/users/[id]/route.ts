@@ -52,6 +52,17 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (name !== undefined) { sets.push("name = ?"); args.push(name); }
   if (password) { sets.push("password_hash = ?"); args.push(bcrypt.hashSync(password, 10)); }
   if (activated !== undefined) { sets.push("activated = ?"); args.push(activated); }
+  // An admin switching ON a self-registration that waits for (or was refused)
+  // approval IS the approval (lib/approval) — record who and when.
+  if (activated === true) {
+    sets.push(
+      "approval_by = CASE WHEN approval_status IN ('pending','rejected') THEN ? ELSE approval_by END",
+      "approval_at = CASE WHEN approval_status IN ('pending','rejected') THEN now() ELSE approval_at END",
+      "approval_reason = CASE WHEN approval_status IN ('pending','rejected') THEN NULL ELSE approval_reason END",
+      "approval_status = CASE WHEN approval_status IN ('pending','rejected') THEN 'approved' ELSE approval_status END",
+    );
+    args.push(user.id);
+  }
 
   if (sets.length === 0)
     return NextResponse.json({ error: "Tiada perubahan." }, { status: 400 });

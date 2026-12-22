@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, LogIn } from "lucide-react";
+import { AlertCircle, Clock, LogIn } from "lucide-react";
 import AuthShell from "@/components/AuthShell";
 import { LANG_COOKIE, makeT, parseLang, translateText, type Lang } from "@/lib/i18n";
 
@@ -18,11 +18,14 @@ export default function LoginPage() {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  // "pending" (waiting for admin approval) shows as an amber notice, not an error.
+  const [wait, setWait] = useState(false);
   const [loading, setLoading] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setWait(false);
     setLoading(true);
     const res = await fetch("/api/auth/login", {
       method: "POST",
@@ -31,7 +34,10 @@ export default function LoginPage() {
     });
     const data = await res.json();
     setLoading(false);
-    if (!res.ok) return setError(translateText(lang, data.error) || "Login failed");
+    if (!res.ok) {
+      setWait(data.code === "pending");
+      return setError(translateText(lang, data.error) || "Login failed");
+    }
     // Only the TikTok Shop install claim may ask to come back here (no open redirect).
     const next = new URLSearchParams(window.location.search).get("next") || "";
     if (/^\/tiktok-shop\/claim\?c=[a-f0-9]{32}$/.test(next)) {
@@ -53,12 +59,17 @@ export default function LoginPage() {
       <form onSubmit={submit} className="card space-y-4">
         <h2 className="text-lg font-bold text-ink">Log in</h2>
 
-        {error && (
-          <p className="flex items-start gap-2 rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger">
+        {error && (wait ? (
+          <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span><b className="block">{error}</b>{t("Anda akan dimaklumkan melalui WhatsApp bila diluluskan.")}</span>
+          </p>
+        ) : (
+          <p className="flex items-start gap-2 rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             {error}
           </p>
-        )}
+        ))}
 
         <div>
           <label className="label" htmlFor="login">{t("ID Staff")}</label>

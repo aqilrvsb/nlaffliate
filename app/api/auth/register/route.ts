@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { nextStaffId } from "@/lib/staff";
-import { sendWhatsApp, accountCreatedMessage, normalisePhone, notifyAdmins, newRegistrationMessage } from "@/lib/whatsapp";
+import { sendWhatsApp, normalisePhone, notifyAdmins, newRegistrationMessage } from "@/lib/whatsapp";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
+import { registeredPendingWa } from "@/lib/approval";
+import { passwordProblem, SIGNUP_PASSWORD_MIN } from "@/lib/passwordRule";
+import { clientIp, overLimit, recordHits, signupRules, SIGNUP_LIMIT_MSG } from "@/lib/authHits";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -12,12 +15,16 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Register a marketer or an affiliate.
+ * Self-registration of a marketer or an affiliate from the website.
  *
- * Accounts are provisioned, never self-configured: the Staff ID (MNL-/AFL-###)
- * and the first password (the Staff ID itself) are generated, handed back for
- * the page to display, and sent by WhatsApp. The staff member changes the
- * password after first login.
+ * Owner rule (22 Dec 2026): every self-registration waits for an admin. The
+ * account is created PENDING (activated = false, approval_status 'pending',
+ * lib/approval) — login is refused until an admin approves it in
+ * Admin → Menunggu kelulusan. An approved affiliate still waits for a marketer
+ * to claim it, as before.
+ *
+ * The Staff ID (MNL-/AFL-###) is generated; the password is the registrant's
+ * own (min 10), so the WhatsApp never carries a password.
  *
  * Admin is never creatable here — this route used to trust `role` from the
  * body, so anyone could mint themselves an admin. There is one HQNL account,
@@ -29,6 +36,7 @@ export async function POST(req: Request) {
   const phone = normalisePhone(body.phone);
   const address = String(body.address ?? "").trim();
   const role = String(body.role ?? "");
+  const password = String(body.password ?? "");
 
   if (role !== "marketer" && role !== "affiliate") {
     return NextResponse.json(
@@ -39,6 +47,10 @@ export async function POST(req: Request) {
   if (!name || !phone) {
     return NextResponse.json({ error: "Nama dan No WhatsApp diperlukan." }, { status: 400 });
   }
+  // The Staff ID is generated below, so only the length can be wrong here (an
+  // ID like AFL-123 is shorter than the minimum, so it can never be equal).
+  const weak = passwordProblem(password, "", SIGNUP_PASSWORD_MIN);
+  if (weak) return NextResponse.json({ error: weak }, { status: 400 });
 
   // One person, one account (see lib/accounts). Blocks signing up as a marketer
   // when this phone already has an affiliate account, and vice versa.
@@ -46,39 +58,39 @@ export async function POST(req: Request) {
   if (clash)
     return NextResponse.json({ error: phoneClashError(clash) }, { status: 409 });
 
-  // Staff ID and first password are generated, never chosen. The per-role
-  // sequence keeps the ID collision-free even under concurrent creation.
-  const staffId = await nextStaffId(role);
-  const hash = bcrypt.hashSync(staffId, 10);
+  const rules = signupRules(clientIp(req), phone);
+  if (await overLimit(rules))
+    return NextResponse.json({ error: SIGNUP_LIMIT_MSG }, { status: 429 });
 
-  // A marketer is usable at once. An affiliate is created frozen — it can log
-  // in but sits on a waiting page until its marketer presses Activate, which
-  // opens the dashboard and sends the "system ready" WhatsApp #2.
-  const activated = role === "marketer";
+  // Staff ID is generated, never chosen. The per-role sequence keeps the ID
+  // collision-free even under concurrent creation.
+  const staffId = await nextStaffId(role);
+  const hash = bcrypt.hashSync(password, 10);
 
   const info = await db.prepare(
-      `INSERT INTO users (name, phone, address, password_hash, role, staff_id, activated)
-       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`
+      `INSERT INTO users (name, phone, address, password_hash, role, staff_id, activated, signup_source, approval_status)
+       VALUES (?, ?, ?, ?, ?, ?, false, 'self', 'pending') RETURNING id`
     )
-    .run(name, phone, address || null, hash, role, staffId, activated);
+    .run(name, phone, address || null, hash, role, staffId);
+  await recordHits(rules);
 
-  // Everyone gets their login details at once (WhatsApp #1) so they know their
-  // Staff ID and password — an affiliate simply can't reach the dashboard yet.
-  // Best-effort: a failed message must not undo a created account, and the
-  // first password is the Staff ID itself so nobody is locked out.
-  const wa = await sendWhatsApp(phone, accountCreatedMessage({ name, staffId, password: staffId }));
+  // Tell the registrant their ID and that an admin must approve first.
+  // Best-effort: a failed message must not undo a created account (the page
+  // shows the ID too).
+  const wa = await sendWhatsApp(phone, registeredPendingWa({ name, loginId: staffId }));
 
-  // Alert HQ that a new marketer/affiliate signed up from the website.
+  // Alert HQ: a registration is waiting in the approval queue.
   await notifyAdmins(newRegistrationMessage({
     role: role as "marketer" | "affiliate",
-    name, staffId, phone, via: "daftar sendiri di website",
+    name, staffId, phone, via: "daftar sendiri di website — menunggu kelulusan admin",
   }));
 
   return NextResponse.json({
     ok: true,
     id: Number(info.lastInsertRowid),
     staff_id: staffId,
-    activated,
+    activated: false,
+    pending: true,
     notified: wa.ok,
     notify_note: wa.skipped || wa.error || null,
   });

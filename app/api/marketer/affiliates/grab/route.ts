@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { APPROVAL_OK_SQL, affiliateHeld } from "@/lib/approval";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -27,11 +28,13 @@ export async function POST(req: Request) {
   }
 
   const aff = await db
-    .prepare("SELECT id, name, marketer_id FROM users WHERE id = ? AND role = 'affiliate'")
-    .get<{ id: number; name: string; marketer_id: number | null }>(affiliateId);
+    .prepare("SELECT id, name, marketer_id, approval_status FROM users WHERE id = ? AND role = 'affiliate'")
+    .get<{ id: number; name: string; marketer_id: number | null; approval_status: string | null }>(affiliateId);
   if (!aff) {
     return NextResponse.json({ error: "Affiliate tidak wujud." }, { status: 404 });
   }
+  const held = affiliateHeld(aff.approval_status);
+  if (held) return NextResponse.json({ error: held }, { status: 409 });
   if (aff.marketer_id != null) {
     return NextResponse.json(
       { error: "Affiliate ini sudah diambil oleh marketer lain." },
@@ -41,7 +44,7 @@ export async function POST(req: Request) {
 
   // Atomic claim — only wins if it is still unassigned.
   const res = await db
-    .prepare("UPDATE users SET marketer_id = ?, activated = true WHERE id = ? AND marketer_id IS NULL")
+    .prepare(`UPDATE users SET marketer_id = ?, activated = true WHERE id = ? AND marketer_id IS NULL AND ${APPROVAL_OK_SQL}`)
     .run(user.id, affiliateId);
   if (!res.changes) {
     return NextResponse.json(

@@ -183,6 +183,44 @@ export const EN_SERVER: Record<string, string> = {
   "Akaun anda belum diaktifkan. Sila tunggu marketer mengaktifkan akaun anda.":
     "Your account is not activated yet. Please wait for your marketer to activate it.",
   "Akaun anda telah dinyahaktifkan. Sila hubungi admin.": "Your account has been deactivated. Please contact the admin.",
+  "Pendaftaran anda sedang menunggu kelulusan admin.": "Your registration is waiting for admin approval.",
+  "Pendaftaran tidak diluluskan.": "Your registration was not approved.",
+  "Anda akan dimaklumkan melalui WhatsApp bila diluluskan.": "You will be told on WhatsApp once it is approved.",
+
+  // ── Self-registration (components/RegisterForm, /api/auth/register, lib/passwordRule, lib/authHits) ──
+  "Daftar Affiliate": "Affiliate sign up",
+  "Daftar Marketer": "Marketer sign up",
+  "Daftar akaun affiliate": "Create an affiliate account",
+  "Daftar akaun marketer": "Create a marketer account",
+  "Nama penuh": "Full name",
+  "No WhatsApp": "WhatsApp number",
+  "contoh 0123456789": "e.g. 0123456789",
+  "(pilihan)": "(optional)",
+  "Ulang password": "Repeat password",
+  "Sekurang-kurangnya {n} aksara.": "At least {n} characters.",
+  "Password mesti sekurang-kurangnya {n} aksara.": "Password must be at least {n} characters.",
+  "Password tidak sama.": "The passwords do not match.",
+  "Password tidak boleh sama dengan ID login.": "The password cannot be the same as the login ID.",
+  "ID Staff dijana automatik dan dipaparkan selepas daftar. Akaun dibuka selepas diluluskan oleh admin.":
+    "Your Staff ID is generated and shown after you sign up. The account opens once an admin approves it.",
+  "Mendaftar…": "Signing up…",
+  "Sudah ada akaun?": "Already have an account?",
+  "Log masuk": "Log in",
+  "Pendaftaran diterima": "Registration received",
+  "Simpan ID ini — anda log masuk dengan ID ini dan password yang anda tetapkan.":
+    "Keep this ID — you log in with it and the password you chose.",
+  "Selepas diluluskan, akaun affiliate dibuka bila seorang marketer mengaktifkannya.":
+    "After approval, an affiliate account opens when a marketer activates it.",
+  "ID Staff telah dihantar melalui WhatsApp.": "Your Staff ID was sent on WhatsApp.",
+  "WhatsApp tidak dihantar — sila simpan ID Staff di atas.": "WhatsApp was not sent — please keep the Staff ID above.",
+  "Ke halaman log masuk": "Go to the login page",
+  "Pendaftaran gagal.": "Sign-up failed.",
+  "Peranan mesti marketer atau affiliate.": "The role must be marketer or affiliate.",
+  "Nama dan No WhatsApp diperlukan.": "Name and WhatsApp number are required.",
+  "Terlalu banyak pendaftaran dari sambungan ini. Sila cuba lagi kemudian.":
+    "Too many sign-ups from this connection. Please try again later.",
+  "Affiliate ini sedang menunggu kelulusan admin.": "This affiliate is waiting for admin approval.",
+  "Pendaftaran affiliate ini tidak diluluskan oleh admin.": "This affiliate's registration was not approved by the admin.",
 
   // ── TikTok Shop install claim page (/tiktok-shop/claim) ──
   "Sambung TikTok Shop": "Connect TikTok Shop",
@@ -443,6 +481,11 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   [/^Durasi ([\d.]+) saat terlalu pendek — minimum 5 saat$/, "Duration $1 s is too short — minimum 5 seconds"],
   // Lib shopJoin reason with amounts
   [/^Bajet harian kempen habis \(RM([\d.,]+) \/ RM([\d.,]+)\)$/, "Campaign daily budget used up (RM$1 / RM$2)"],
+  // lib/passwordRule (server side, any minimum)
+  [/^Password mesti sekurang-kurangnya (\d+) aksara\.$/, "Password must be at least $1 characters."],
+  // lib/accounts phoneClashError
+  [/^Nombor WhatsApp ini sudah didaftarkan sebagai (.+) \((.+)\)\. Sila log masuk, atau hubungi admin jika ingin menukar peranan\.$/,
+    "This WhatsApp number is already registered as $1 ($2). Please log in, or contact the admin to change role."],
   // Generic TikTok answer + our "(kod N, request_id …)" suffix
   [/^(.*) \(kod (-?\d+)/, "$1 (code $2"],
 ];

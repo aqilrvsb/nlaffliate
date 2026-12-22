@@ -30,6 +30,12 @@ export async function POST(req: Request) {
   }
 
   await db.prepare("UPDATE users SET marketer_id = ? WHERE id = ?").run(mid, affiliate_id);
+  // An admin assigning a self-registered affiliate approves it (lib/approval).
+  if (mid) {
+    await db.prepare(
+      "UPDATE users SET approval_status = 'approved', approval_by = ?, approval_at = now(), approval_reason = NULL WHERE id = ? AND approval_status IN ('pending','rejected')"
+    ).run(user.id, affiliate_id);
+  }
 
   // Keep membership (the source of truth for who manages an affiliate) in step
   // with the primary marketer_id. Assigning to a marketer adds them; clearing

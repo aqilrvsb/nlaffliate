@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import db from "@/lib/db";
+import { APPROVAL_OK_SQL } from "@/lib/approval";
 import MarketerShell from "./MarketerShell";
 
 export const dynamic = "force-dynamic";
@@ -120,9 +121,11 @@ export default async function MarketerPage({ searchParams }: { searchParams: { m
    * affiliates rather than a per-marketer subset. Schedules (bookings) are still
    * owned per-marketer (`bookings.marketer_id`, matched with mCond), so the
    * Dashboard and reporting stay attributed to who actually scheduled each live.
+   * A self-registration still waiting for (or refused) admin approval is not
+   * part of the pool (lib/approval).
    */
   const memberCond = (affCol: string) =>
-    `${affCol} IN (SELECT id FROM users WHERE role = 'affiliate')`;
+    `${affCol} IN (SELECT id FROM users WHERE role = 'affiliate' AND ${APPROVAL_OK_SQL})`;
 
   /**
    * In team mode, collapse each marketer's own copy of a shared brand onto the
@@ -146,7 +149,7 @@ export default async function MarketerPage({ searchParams }: { searchParams: { m
   // The pending pool: affiliates nobody manages yet. Shown to every marketer so
   // they can grab one as their own (first come, first served).
   const pendingAffiliates = (await db
-    .prepare("SELECT id, name, staff_id, phone FROM users WHERE role = 'affiliate' AND marketer_id IS NULL ORDER BY name")
+    .prepare(`SELECT id, name, staff_id, phone FROM users WHERE role = 'affiliate' AND marketer_id IS NULL AND ${APPROVAL_OK_SQL} ORDER BY name`)
     .all()) as any[];
 
   // Pending SCHEDULE pool: lives a shared affiliate self-created that nobody has

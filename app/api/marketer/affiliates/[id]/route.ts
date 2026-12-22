@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { affiliateHeld } from "@/lib/approval";
 import { normalisePhone, sendWhatsApp, welcomeMessage } from "@/lib/whatsapp";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
@@ -15,8 +16,8 @@ async function mine(id: number) {
   const user = await getSession();
   if (!user || user.role !== "marketer" && user.role !== "leader") return null;
   const row = await db
-    .prepare("SELECT id, name, phone, staff_id, activated FROM users WHERE id = ? AND role = 'affiliate'")
-    .get<{ id: number; name: string; phone: string | null; staff_id: string | null; activated: boolean }>(id);
+    .prepare("SELECT id, name, phone, staff_id, activated, approval_status FROM users WHERE id = ? AND role = 'affiliate'")
+    .get<{ id: number; name: string; phone: string | null; staff_id: string | null; activated: boolean; approval_status: string | null }>(id);
   return row ? { user, row } : null;
 }
 
@@ -34,6 +35,8 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
    * an already-active account is a no-op, not a second notification.
    */
   if (body.activate === true) {
+    const held = affiliateHeld(hit.row.approval_status);
+    if (held) return NextResponse.json({ error: held }, { status: 409 });
     if (hit.row.activated) {
       return NextResponse.json({ ok: true, already: true });
     }

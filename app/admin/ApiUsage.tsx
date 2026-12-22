@@ -161,8 +161,10 @@ export default function ApiUsageCard() {
         <div className="min-w-0">
           <h2 className="section-title flex items-center gap-2"><Gauge className="h-5 w-5" aria-hidden="true" />Penggunaan API</h2>
           <p className="text-sm text-muted-fg">
-            Panggilan TikTok sebenar berbanding had rasmi TikTok (Marketing API tahap Advanced: {data ? fmtNum(data.limits.app.perSec) : 20}/saat,{" "}
-            {data ? fmtNum(data.limits.app.perMin) : "1,200"}/min, {data ? fmtNum(data.limits.app.perDay) : "1,728,000"}/hari). Fius kami pada 95% had —
+            Panggilan TikTok sebenar berbanding had rasmi TikTok — Marketing API tahap {data?.tier === "advanced" ? "Advanced" : "Premium"}:
+            laporan GMV Max {data ? fmtNum(data.limits.report.perSec) : 20}/saat, {data ? fmtNum(data.limits.report.perMin) : "600"}/min,{" "}
+            {data ? fmtNum(data.limits.report.perDay) : "200,000"}/hari; endpoint lain {data ? fmtNum(data.limits.app.perSec) : 20}/saat,{" "}
+            {data ? fmtNum(data.limits.app.perMin) : "1,200"}/min, {data ? fmtNum(data.limits.app.perDay) : "1,728,000"}/hari. Fius kami pada 95% had —
             kerja sebenar berjalan selaju perlu; keutamaan LIVE &gt; segerak &gt; sejarah &gt; repair hanya bila fius dicapai.
           </p>
         </div>
@@ -234,7 +236,7 @@ export default function ApiUsageCard() {
           </div>
           <p className="text-xs text-muted-fg">
             Puncak / p95 = panggilan dalam satu minit (p95 dikira atas minit yang ada panggilan). Purata semasa LIVE = minit yang ada tarikan LIVE.
-            % had = puncak ÷ had rasmi TikTok. Had /gmv_max/report/get/ = 240/min (diukur pada tahap Basic; belum disahkan untuk Advanced).
+            % had = puncak ÷ had rasmi TikTok. Had /gmv_max/report/get/ ikut tahap semasa ({data?.tier === "advanced" ? "Advanced" : "Premium"}): {data ? fmtNum(data.limits.report.perMin) : "600"}/min.
             Shop API tiada had rasmi didokumenkan. Ringkasan harian disimpan; data mentah 14 hari.
           </p>
         </>

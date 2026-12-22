@@ -38,12 +38,40 @@ export async function createSession(user: SessionUser) {
   });
 }
 
+/**
+ * A session cookie is a signed JWT that lives 7 days, so on its own it would
+ * outlive a deactivation, a rejection or a pending registration. Each request
+ * therefore re-checks the account (activated, and not pending/rejected admin
+ * approval — lib/approval), cached per server instance for a minute so it is
+ * at most one primary-key read per user per minute. A database error fails
+ * OPEN (the signed cookie stands): a DB stall must never log everybody out.
+ */
+const ACCOUNT_TTL_MS = 60_000;
+const accountOk = new Map<number, { ok: boolean; at: number }>();
+async function accountUsable(id: number): Promise<boolean> {
+  const hit = accountOk.get(id);
+  if (hit && Date.now() - hit.at < ACCOUNT_TTL_MS) return hit.ok;
+  try {
+    const r = await db
+      .prepare("SELECT activated, approval_status FROM users WHERE id = ?")
+      .get<{ activated: boolean; approval_status: string | null }>(id);
+    const ok = !!r && !!r.activated && r.approval_status !== "pending" && r.approval_status !== "rejected";
+    accountOk.set(id, { ok, at: Date.now() });
+    return ok;
+  } catch {
+    return true;
+  }
+}
+
 /** The logged-in identity from the JWT, ignoring any "manage as" override. */
 export async function getRealSession(): Promise<SessionUser | null> {
   const token = cookies().get(COOKIE)?.value;
   if (!token) return null;
+  let id: number;
   try {
     const { payload } = await jwtVerify(token, secret);
+    id = payload.id as number;
+    if (!(await accountUsable(Number(id)))) return null;
     return {
       id: payload.id as number,
       name: payload.name as string,

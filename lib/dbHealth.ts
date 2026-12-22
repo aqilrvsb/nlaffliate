@@ -240,7 +240,7 @@ export async function openIncidentCount(): Promise<number> {
     .prepare(
       `SELECT COUNT(*)::int AS n FROM system_incidents
         WHERE NOT cleared AND at > now() - interval '24 hours'
-          AND (level IN ('red', 'black') OR kind IN ('gap', 'wa_retry', 'heal_fail'))`
+          AND (level IN ('red', 'black') OR kind IN ('gap', 'wa_retry', 'heal_fail', 'wa_fail'))`
     )
     .get<{ n: number }>()
     .catch(() => null);

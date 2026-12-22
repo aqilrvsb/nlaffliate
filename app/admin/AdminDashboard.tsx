@@ -131,9 +131,13 @@ export default function AdminDashboard({
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && setApprovalCount(Number(d.count) || 0))
         .catch(() => null);
+    // Every minute while the page is open (the badge is the signal for new sign-ups), and at
+    // once when the admin comes back to the browser tab.
     read();
-    const id = setInterval(read, 120_000);
-    return () => clearInterval(id);
+    const id = setInterval(() => { if (document.visibilityState === "visible") read(); }, 60_000);
+    const onShow = () => { if (document.visibilityState === "visible") read(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onShow); };
   }, []);
 
   function goTab(key: string) {

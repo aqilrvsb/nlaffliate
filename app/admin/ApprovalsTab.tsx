@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, AlertTriangle, Check, Loader2, Phone, UserCheck, UserX, Clock } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, Loader2, Phone, RefreshCw, UserCheck, UserX, Clock } from "lucide-react";
 import Modal from "@/components/Modal";
 import { alertDialog, toast } from "@/lib/swal";
 
@@ -22,6 +22,8 @@ type Row = {
 type Queue = {
   pending: Row[]; pending_total: number; recent: Row[];
   brands_active: number; tested_capacity: number;
+  /** Latest account-message WhatsApp outcome (lib/waAccount), null before the first send. */
+  wa: { ok: boolean; at: string; reason: string | null } | null;
 };
 
 const REASON_MIN = 3;
@@ -65,11 +67,13 @@ const DANGER_SOLID =
 export default function ApprovalsTab({ onCount }: { onCount?: (n: number) => void }) {
   const [data, setData] = useState<Queue | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [decide, setDecide] = useState<{ row: Row; action: "approve" | "reject" } | null>(null);
 
   const load = useCallback(async () => {
     setError("");
+    setRefreshing(true);
     try {
       const res = await fetch("/api/admin/approvals", { cache: "no-store" });
       const d = await res.json().catch(() => ({}));
@@ -80,9 +84,18 @@ export default function ApprovalsTab({ onCount }: { onCount?: (n: number) => voi
       setError(e?.message || "Gagal memuatkan senarai kelulusan.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [onCount]);
-  useEffect(() => { load(); }, [load]);
+  // Load when the tab opens, then every minute while it is open (and at once when the admin
+  // returns to the browser tab), so a new sign-up shows up without reloading the page.
+  useEffect(() => {
+    load();
+    const id = setInterval(() => { if (document.visibilityState === "visible") load(); }, 60_000);
+    const onShow = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onShow); };
+  }, [load]);
 
   const pending = data?.pending ?? [];
   const recent = data?.recent ?? [];
@@ -92,13 +105,27 @@ export default function ApprovalsTab({ onCount }: { onCount?: (n: number) => voi
     <section className="space-y-8">
       <div>
         <div className="mb-3">
-          <h2 className="section-title">Menunggu kelulusan{total > 0 ? ` (${total})` : ""}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="section-title">Menunggu kelulusan{total > 0 ? ` (${total})` : ""}</h2>
+            <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => load()} disabled={refreshing}>
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />Muat semula
+            </button>
+          </div>
           <p className="text-sm text-muted-fg">
             Pendaftaran sendiri (affiliate, marketer, brand) perlu diluluskan admin sebelum akaun boleh digunakan.
           </p>
           {data && (
             <p className="mt-1 text-xs text-muted-fg">
               Brand aktif sekarang: <span className="font-semibold text-ink">{data.brands_active}</span> / {data.tested_capacity} (kapasiti diuji)
+            </p>
+          )}
+          {data?.wa && !data.wa.ok && (
+            <p className="mt-2 flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Notifikasi WhatsApp tidak berfungsi — semak Menunggu kelulusan secara berkala.
+                {data.wa.reason ? <span className="block text-xs">Sebab: {data.wa.reason}.</span> : null}
+              </span>
             </p>
           )}
         </div>
@@ -244,8 +271,8 @@ function DecisionModal({ target, brandsActive, capacity, onClose, onDone }: {
       onDone();
       if (approve && d.notified === false) {
         await alertDialog({
-          title: "Diluluskan — tetapi WhatsApp tidak dihantar",
-          text: d.notify_note || "Mesej WhatsApp kelulusan gagal dihantar. Maklumkan pengguna secara manual.",
+          title: "Diluluskan — WhatsApp tidak dihantar",
+          text: `Diluluskan — WhatsApp tidak dihantar (${d.notify_note || "gagal dihantar"}). Maklumkan pendaftar secara manual.`,
           variant: "warning",
         });
       } else {

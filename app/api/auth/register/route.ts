@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { nextStaffId } from "@/lib/staff";
-import { sendWhatsApp, normalisePhone, notifyAdmins, newRegistrationMessage } from "@/lib/whatsapp";
+import { normalisePhone, notifyAdmins, newRegistrationMessage } from "@/lib/whatsapp";
+import { sendAccountWa } from "@/lib/waAccount";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 import { registeredPendingWa } from "@/lib/approval";
 import { passwordProblem, SIGNUP_PASSWORD_MIN } from "@/lib/passwordRule";
@@ -77,7 +78,7 @@ export async function POST(req: Request) {
   // Tell the registrant their ID and that an admin must approve first.
   // Best-effort: a failed message must not undo a created account (the page
   // shows the ID too).
-  const wa = await sendWhatsApp(phone, registeredPendingWa({ name, loginId: staffId }));
+  const wa = await sendAccountWa(phone, registeredPendingWa({ name, loginId: staffId }));
 
   // Alert HQ: a registration is waiting in the approval queue.
   await notifyAdmins(newRegistrationMessage({

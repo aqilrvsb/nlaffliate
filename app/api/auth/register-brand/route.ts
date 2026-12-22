@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import db from "@/lib/db";
 import { normaliseStaffId } from "@/lib/staff";
-import { sendWhatsApp, normalisePhone, notifyAdmins } from "@/lib/whatsapp";
+import { normalisePhone, notifyAdmins } from "@/lib/whatsapp";
+import { sendAccountWa } from "@/lib/waAccount";
 import { phoneClash, phoneClashError } from "@/lib/accounts";
 import { registeredPendingWa } from "@/lib/approval";
 import { passwordProblem, SIGNUP_PASSWORD_MIN } from "@/lib/passwordRule";
@@ -88,7 +89,7 @@ export async function POST(req: Request) {
   }
   let notified = false;
   try {
-    notified = (await sendWhatsApp(phone, registeredPendingWa({ name: company, loginId }))).ok;
+    notified = (await sendAccountWa(phone, registeredPendingWa({ name: company, loginId }))).ok;
   } catch (e: any) {
     console.error("register-brand: registrant WhatsApp failed:", e?.message || e);
   }

@@ -22,8 +22,8 @@ const options: Option[] = [
   {
     href: "/registerbrand",
     title: "Brand",
-    desc: "Sambung TikTok Shop & iklan anda, pantau LIVE dan kawal GMV Max",
-    note: "Kedai TikTok Shop Malaysia (tempatan) sahaja",
+    desc: "Connect your TikTok Shop & ads, monitor LIVE and control GMV Max.",
+    note: "Malaysian (local) TikTok Shop stores only.",
     Icon: Store,
     tone: "bg-emerald-100 text-emerald-700",
   },

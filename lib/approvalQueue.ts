@@ -1,6 +1,6 @@
 import db from "@/lib/db";
 import { getSession, type SessionUser } from "@/lib/session";
-import { sendWhatsApp } from "@/lib/whatsapp";
+import { sendAccountWa, waFailReason, waHealth } from "@/lib/waAccount";
 import { APPROVAL_OK_SQL, BRAND_TESTED_CAPACITY, approvedWa } from "@/lib/approval";
 
 /**
@@ -90,6 +90,7 @@ export async function approvalQueue() {
     recent,
     brands_active: Number(brands?.n) || 0,
     tested_capacity: BRAND_TESTED_CAPACITY,
+    wa: await waHealth(),
   };
 }
 
@@ -132,14 +133,14 @@ export async function approveRegistration(id: number, adminId: number): Promise<
   let notified = false;
   let notify_note: string | null = null;
   try {
-    const wa = await sendWhatsApp(
+    const wa = await sendAccountWa(
       row.phone,
       approvedWa({ name: row.name, loginId: row.staff_id ?? "", role: row.role })
     );
     notified = wa.ok;
-    notify_note = wa.ok ? null : wa.skipped || wa.error || null;
+    notify_note = wa.ok ? null : waFailReason(wa.skipped || wa.error);
   } catch (e: any) {
-    notify_note = String(e?.message || e || "WhatsApp gagal dihantar.");
+    notify_note = waFailReason(String(e?.message || e || ""));
   }
   return { ok: true, status: "approved", notified, notify_note };
 }

@@ -197,7 +197,8 @@ export const EN_SHELL: Record<string, string> = {
   "Cip amaran pada kad hanya memberitahu (tiada perubahan dibuat): bajet lebih 80%, RM0 iklan 20+ min, ROI bawah 90% sasaran, iklan tak sampai LIVE, Max Delivery tanpa masa tamat. Tekan cip untuk sebab.":
     "Warning chips on the cards only notify (nothing is changed): budget over 80%, RM0 ad spend for 20+ min, ROI below 90% of target, ads not reaching the LIVE, Max Delivery with no end time. Tap a chip for the reason.",
   "iklan: lag ~30 min": "ads: ~30 min lag",
-  "sementara — belanja iklan lewat ~30 min": "provisional — ad spend lags ~30 min",
+  "anggaran — jualan ÷ belanja; ROI TikTok belum masuk": "estimate — sales ÷ spend; TikTok ROI not in yet",
+  anggaran: "estimate",
   "RM0 iklan {n} min": "RM0 ads {n} min",
   "LIVE sudah {n} minit tetapi spend iklan masih RM0. Semak bajet, baki akaun iklan dan status kempen \"{c}\".":
     "The LIVE has run {n} minutes but ad spend is still RM0. Check the budget, the ad account balance and the status of campaign \"{c}\".",

@@ -5,6 +5,7 @@ import { accKey } from "@/lib/affiliateLabels";
 import { getSetting } from "@/lib/settings";
 import { decryptToken } from "@/lib/tiktokAds";
 import { freshenLiveRooms, type RoomTarget } from "@/lib/tiktokSync";
+import { liveRoas, liveRoasText } from "@/lib/liveRoas";
 
 /**
  * "Report LIVE" to WhatsApp groups through the PeningBot gateway (its admin device).
@@ -19,8 +20,9 @@ import { freshenLiveRooms, type RoomTarget } from "@/lib/tiktokSync";
  *     majority, don't wait for a host who runs over). See decide().
  *   - One block per account (a restarted LIVE is summed). Numbers are per LIVE, from its start.
  *   - Same figures as Report LIVE / LIVE Sekarang: View = GMV Max LIVE views when the LIVE has an
- *     ad match, else Seller Center views; Spend = matched GMV Max; ROAS = the printed GMV ÷ the
- *     printed Spend (owner 22-12-2026: "Rekod Jualan / Spend", Spend 0 → 0);
+ *     ad match, else Seller Center views; Spend = matched GMV Max; ROAS = TikTok's GMV Max ROI
+ *     (gross ÷ spend), or sales ÷ spend marked "(anggaran)" while TikTok's gross has not arrived
+ *     (lib/liveRoas.ts; owner 22-12-2026), Spend 0 → 0;
  *     GMV = Seller Center Total Sales, on air too (= TikTok LIVE Dashboard "Attributed GMV"; GMV Max
  *     Gross is pre-discount and only used for a LIVE Seller Center has no row for yet).
  * mode: off | preview (built + logged, nothing sent) | send.
@@ -98,10 +100,6 @@ const viewsFmt = (n: number) => {
  * ROAS is 0"), both at the cents they print, so the reader can check it by hand. Spend RM0 → "0" (the
  * line above already carries SPEND X JALAN); no sales → "0". Exported for the dashboard's copy text.
  */
-export const roasFmt = (gmv: number, spend: number) => {
-  const g = Math.round(gmv * 100) / 100, s = Math.round(spend * 100) / 100;
-  return s > 0 && g > 0 ? (g / s).toFixed(2) : "0";
-};
 /** The gateway turns "[BUTTON:" / "[LINK:" into WhatsApp buttons — never let data produce them. */
 /** "2j 15m" / "45m" (EN "2h 15m"): the LIVE's duration, whole minutes. */
 export const durFmt = (secs: number) => {
@@ -151,7 +149,7 @@ export function reportText(slotMs: number, items: Item[], final = false): string
       `Tempoh: ${durFmt(i.secs)}`,
       `Spend: ${spendFmt(i.spend)}`,
       `GMV: ${money(i.gmv)}`,
-      `ROAS: ${roasFmt(i.gmv, i.spend)}`,
+      `ROAS: ${liveRoasText(liveRoas(i.gross, i.gmv, i.spend))}`,
     ].join("\n")
   );
   return safe([title, ...blocks].join("\n\n"));
@@ -447,8 +445,10 @@ export type Decision = { kind: "none" } | { kind: "due"; slotMs: number; final: 
  * What to send now (pure; the cron calls it every 2 minutes).
  *   - Inside a window, every 30 min (start + 30, + 60, … before its end): the listed accounts on
  *     air, plus those that ended since the previous report. Nobody LIVE → nothing is sent.
- *   - At the window's end: "REPORT TAMAT LIVE <end>" with every listed LIVE of the window (final
- *     numbers), once they have all ended — or 30 min after the end, whichever is first.
+ *   - At the window's end, on time: "REPORT TAMAT LIVE <end>" with every listed LIVE of the window;
+ *     one still on air goes in with its numbers so far, and no follow-up is sent after it (owner
+ *     22-12-2026: keep it as is). A TAMAT missed at the end time (cron down, a deploy) still goes out
+ *     up to FINAL_CATCHUP_MS late.
  * lastSlot = the last report time already claimed (never sent twice).
  */
 export function decide(sched: WaWindow[], lastSlot: number | null, items: Item[], now: number): Decision {

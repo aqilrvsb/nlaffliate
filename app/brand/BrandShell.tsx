@@ -37,6 +37,7 @@ import type { Pacing } from "@/lib/livePacing";
 import { LiveAdInline, type LiveGate } from "./liveAdInline";
 import { LiveCardCreate, useCardCheck } from "./liveCardCreate";
 import type { CardVerdict } from "@/lib/liveCardCreate";
+import { liveRoas, liveRoasText } from "@/lib/liveRoas";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -843,6 +844,9 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     const pc = r ? pace.byCamp.get(r.campaign_id) : undefined;
     const target = pc ? pc.promo_target ?? pc.target ?? null : null;
     const spent = !!r && r.cost > 0;
+    // This LIVE's ROAS as the tile shows it: "ROAS rendah" only while TikTok's own figure is in and below
+    // the target (the badge itself judges the campaign's whole day, earlier LIVEs included).
+    const ro = r ? liveRoas(r.gross_revenue, c.gmv, r.cost) : null;
     // "gap" (an earlier finished hour with no spend) is left to the actions list: the card shows the
     // live spend state instead (Iklan berjalan / Iklan berhenti, from the last 10 minutes).
     for (const k of new Set([c.username, c.account, c.nickname, c.room?.tt_account_name].map(accKey).filter(Boolean)))
@@ -850,6 +854,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         if (a.badge === "gap" || out.some((x) => x.badge === a.badge)) continue;
         if ((a.badge === "scale" || a.badge === "low_roas") && !spent) continue;
         if (a.badge === "scale" && !(target && target > 0 && r!.roi >= target)) continue;
+        if (a.badge === "low_roas" && !(ro && !ro.est && ro.v > 0 && (!target || ro.v < target))) continue;
         out.push(a);
       }
     return out;
@@ -1003,8 +1008,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd>
       {note && <dd className="text-[11px] lg:text-[10px] leading-tight text-amber-800">{note}</dd>}</div>
   );
-  // First hour of a LIVE: TikTok's ad spend arrives ~30 min late, so the card ROAS is provisional.
-  const earlyRoas = secs < 3600;
+  // TikTok's GMV Max ROI; sales ÷ spend marked "anggaran" while TikTok's gross has not arrived (lib/liveRoas.ts).
+  const ro = r ? liveRoas(r.gross_revenue, c.gmv, r.cost) : null;
   return (
     <div className={`glass flex min-w-0 flex-col rounded-2xl p-3 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
       <div className="flex items-start justify-between gap-1.5">
@@ -1084,11 +1089,11 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
         {cell(t("Pesanan"), fmtNum(c.orders), c.orders)}
         {cell(t("Item"), c.items == null ? "—" : fmtNum(c.items), c.items)}
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
-        {/* Same ROAS as the WhatsApp report: this card's sales ÷ its spend (the GMV Max ROI is in the Kawal iklan block). */}
-        {withAds && cell("ROAS", r ? fmtRoas(salesRoas(c.gmv, r.cost)) : "—", r ? salesRoas(c.gmv, r.cost) : null,
-          r && earlyRoas ? t("sementara — belanja iklan lewat ~30 min") : undefined)}
+        {/* Same ROAS as the WhatsApp report. */}
+        {withAds && cell("ROAS", ro ? fmtRoas(ro.v) : "—", ro ? ro.v : null,
+          ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : undefined)}
       </dl>
-      {withAds && r && !earlyRoas && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
+      {withAds && r && !ro?.est && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
@@ -1128,12 +1133,6 @@ function slotLabel(h: number, t: TFn): string {
   return t("{h} MALAM", { h: h - 12 });
 }
 const waMoney = (n: number) => `RM${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
-/** ROAS as the WhatsApp reports print it (owner 22-12-2026): sales (Seller Center) ÷ spend, both at the cents shown;
- *  no spend or no sales → 0. Same rule as lib/liveWaReport.ts roasFmt. */
-const salesRoas = (sales: number, spend: number) => {
-  const g = Math.round(sales * 100) / 100, s = Math.round(spend * 100) / 100;
-  return s > 0 && g > 0 ? g / s : 0;
-};
 
 /**
  * One LIVE in the report — the marketer's "Reporting Affiliate" columns. Seller Center is the main
@@ -1211,7 +1210,8 @@ function repCols(t: TFn, brand: string): Col<RepRow>[] {
 /**
  * Group finished LIVEs by the hour they ended (rounded to the nearest hour) into the owner's
  * WhatsApp format, one block per account. GMV = Total Sales (Seller Center) when the shop is
- * connected; ROAS = that GMV ÷ Spend (salesRoas; "—" only when the LIVE has no ad data, like its Spend line).
+ * connected; ROAS = TikTok's GMV Max ROI, else that GMV ÷ Spend marked "(anggaran)" (lib/liveRoas.ts; "—" only
+ * when the LIVE has no ad data, like its Spend line).
  */
 function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
   const groups = new Map<string, { key: string; title: string; rows: RepRow[] }>();
@@ -1247,7 +1247,7 @@ function waGroups(rows: RepRow[], t: TFn, win?: TimeWin, en = false) {
             `View : ${Math.round(r.views)}`,
             `Spend: ${r.spend == null ? "—" : `RM${r.spend.toFixed(2)}`}`,
             `GMV: ${waMoney(r.sales ?? r.gross ?? 0)}`,
-            `ROAS: ${r.spend == null ? "—" : fmtRoas(salesRoas(r.sales ?? r.gross ?? 0, r.spend))}`,
+            `ROAS: ${r.spend == null ? "—" : liveRoasText(liveRoas(r.gross, r.sales ?? r.gross ?? 0, r.spend), t("anggaran"))}`,
           ].join("\n");
         }),
       ].join("\n"),

@@ -39,7 +39,7 @@ import { LiveAdInline, type LiveGate } from "./liveAdInline";
 import { LiveCardCreate, useCardCheck } from "./liveCardCreate";
 import type { CardVerdict } from "@/lib/liveCardCreate";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
-import { SPEND_FRESH_MIN, SPEND_STALL_MIN, earlyRoas, stallMinutes } from "@/lib/liveCardRules";
+import { SPEND_FRESH_MIN, SPEND_STALL_MIN, burnShows, earlyRoas, stallMinutes } from "@/lib/liveCardRules";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -865,6 +865,8 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         // "Spend tanpa jualan" judges the account's whole day too (an earlier LIVE may have burnt it): only on a card
         // whose own LIVE has ad spend (owner 22-12-2026), same gate as "ROAS rendah".
         if ((a.badge === "scale" || a.badge === "low_roas" || a.badge === "burn") && !spent) continue;
+        // …and only while this LIVE itself has spend above a floor and no sales at all (lib/liveCardRules.ts burnShows).
+        if (a.badge === "burn" && !burnShows({ cost: r!.cost, gross: r!.gross_revenue, gmv: c.gmv, orders: c.orders })) continue;
         if (a.badge === "scale" && !(target && target > 0 && r!.roi >= target)) continue;
         if (a.badge === "low_roas" && !(ro && !ro.est && ro.v > 0 && (!target || ro.v < target))) continue;
         out.push(a);
@@ -1121,10 +1123,11 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
           ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : undefined,
           early ? t("awal — belanja iklan masih menyusul") : undefined)}
       </dl>
-      {withAds && r && !ro?.est && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
+      {/* One note under the ROAS: the "awal" hint already says the spend is catching up. */}
+      {withAds && r && !ro?.est && !early && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} roiIn={!!ro && !ro.est && ro.v > 0} roiKnown={!!ro && !ro.est}
-        liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0}
+        liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0} early={early}
         gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}

@@ -368,6 +368,8 @@ export const EN_SHELL: Record<string, string> = {
   // LIVE card rules (lib/liveCardRules.ts): top-up buttons, ROI-protection strip, first-hour note
   "Tambah bajet {p}% → {b}": "Add {p}% to the budget → {b}",
   "Bajet hari ini baru {x}% digunakan": "Only {x}% of today's budget used",
+  "LIVE baru bermula — ROI belum boleh dinilai": "LIVE just started — ROI can't be judged yet",
+  "tiada pada kempen ini": "not on this campaign",
   "Hari ini: {s} / {b} ({n}%)": "Today: {s} / {b} ({n}%)",
   "termasuk LIVE lain kempen ini hari ini": "includes this campaign's other LIVEs today",
   "LIVE ini: {x}": "This LIVE: {x}",

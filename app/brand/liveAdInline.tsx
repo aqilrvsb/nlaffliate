@@ -63,7 +63,7 @@ const rmShort = (n: number) => {
   return Number.isInteger(c) || c >= 100 ? `RM${Math.round(c).toLocaleString("en-MY")}` : `RM${c.toFixed(2)}`;
 };
 
-export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stallMin, selling, gate, onDone, onMore }: {
+export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stallMin, selling, early, gate, onDone, onMore }: {
   p: Pacing;
   /** This LIVE's GMV Max ROI so far (TikTok's figure, what the target is judged against). */
   roi: number;
@@ -79,6 +79,8 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
   stallMin: number | null;
   /** The LIVE has sales or orders. */
   selling: boolean;
+  /** The card's "awal" state (lib/liveCardRules.ts earlyRoas): this LIVE's own ROI isn't judged for a top-up. */
+  early: boolean;
   gate: LiveGate;
   /** After a change: re-read the wall (its pacing carries the read-back). */
   onDone: () => void;
@@ -134,10 +136,13 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
   const roiLow = !maxDel && !!aim && aim > 0 && roi > 0 && roi < aim;
   // Card rules: today's target = the promotion-days one while it applies, else the base one.
   const todayTarget = maxDel ? null : p.promo_target ?? p.target;
-  const top = topUpState({ budget: p.budget, spendToday: line?.spent ?? p.spend_today, maxDel, target: todayTarget, roi, roiIn, topups: p.topups_today });
+  // In the "awal" state the top-up judges the campaign's ROI today (its synced day row), not this young LIVE's.
+  const dayRoi = p.day && p.day.cost > 0 ? p.day.gross / p.day.cost : null;
+  const top = topUpState({ budget: p.budget, spendToday: line?.spent ?? p.spend_today, maxDel, target: todayTarget, roi, roiIn, topups: p.topups_today, early, dayRoi });
   const prot = protStrip({ enabled: p.roi_protection, bidType: p.bid_type, status: p.status, counts: p.prot_counts, target: todayTarget, day: p.day });
   const topNote = (x: TopUp) =>
     x.block === "used" ? t("Bajet hari ini baru {x}% digunakan", { x: x.used })
+    : x.block === "early" ? t("LIVE baru bermula — ROI belum boleh dinilai")
     : x.block === "estimate" ? t("ROI TikTok belum masuk")
     : x.block === "roi" ? t("ROI di bawah sasaran — baiki bilik dahulu")
     : x.block === "max" ? t("Sudah {n} top-up hari ini", { n: TOPUP_MAX_PER_DAY })
@@ -323,8 +328,14 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
         </div>
       )}
 
-      {/* ROI protection — only when TikTok's campaign info says it is on. */}
-      {prot && (
+      {/* ROI protection: TikTok's campaign info says off → one grey line; unknown → nothing. */}
+      {prot?.state === "none" && (
+        <p className="flex items-center gap-1 rounded-md bg-slate-50 px-1.5 py-1 text-[11px] leading-tight text-slate-600">
+          <ShieldOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>{t("Perlindungan ROI")}: {t("tiada pada kempen ini")}</span>
+        </p>
+      )}
+      {prot && prot.state !== "none" && (
         <div className={`rounded-md px-1.5 py-1 text-[11px] leading-tight ${prot.state === "lost" ? "bg-red-50 text-red-800" : prot.state === "risk" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900"}`}>
           <p className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
             {prot.state === "lost" ? <ShieldOff className="h-3 w-3 shrink-0" aria-hidden="true" />

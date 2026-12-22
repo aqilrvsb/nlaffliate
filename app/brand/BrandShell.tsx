@@ -35,6 +35,8 @@ import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./sync
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
 import type { Pacing } from "@/lib/livePacing";
 import { LiveAdInline, type LiveGate } from "./liveAdInline";
+import { LiveCardCreate, useCardCheck } from "./liveCardCreate";
+import type { CardVerdict } from "@/lib/liveCardCreate";
 import {
   type LivesResp, type ShopLive, ShopConnectCard, ShopFrame, ShopLiveShare, ShopLivesTab, ShopOverallSection,
   ShopProductsTab, ShopTodayCard, ShopVideosTab, accLabel, hoursMins, liveSecs, useShop,
@@ -864,6 +866,11 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
     return () => clearTimeout(id);
   }, [cards]);
 
+  // "Cipta kempen" on cards without ads: one check for all those hosts (lib/liveCardCreate.ts).
+  const adsOn = !!data?.connection && !shopMode(data);
+  const noAdUsers = useMemo(() => cards.filter((c) => !c.room && c.username).map((c) => c.username!), [cards]);
+  const check = useCardCheck(adsOn, noAdUsers);
+
   if (ads.loading && !data) return <Loading />;
   if (ads.error && !data) return <ErrorBox text={ads.error} retry={ads.reload} />;
   const shopOnly = shopMode(data);
@@ -922,6 +929,11 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
               p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed, gate: data?.ads_gate ?? null,
               onOpen: () => setCtl({ adv: c.room!.advertiser_id, cid: c.room!.campaign_id }),
               onDone: () => void reloadAds(),
+            } : undefined}
+            create={withAds && !c.room && c.username && !c.leaving ? {
+              v: check.data?.verdicts[c.username.trim().replace(/^@/, "").toLowerCase()], gate: check.data?.gate ?? data?.ads_gate ?? null,
+              onOpen: (adv, cid) => setCtl({ adv, cid }),
+              onDone: () => { void reloadAds(); check.reload(); },
             } : undefined} />)}
         </div>
       )}
@@ -956,10 +968,12 @@ function Flash({ value, children }: { value: number | null | undefined; children
 const AD_IDLE_MS = 10 * 60_000;
 
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
+function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
   c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
   /** A LIVE with a GMV Max campaign: on/off, budget and ROI right on the card; "Lagi" opens the full dialog. */
   ctl?: { p: Pacing | undefined; locked: boolean; gate: LiveGate; onOpen: () => void; onDone: () => void };
+  /** A LIVE without ads: "Cipta kempen" (or why not / the host's own paused or running campaign). */
+  create?: { v: CardVerdict | undefined; gate: LiveGate; onOpen: (adv: string, cid: string) => void; onDone: () => void };
 }) {
   const t = useT();
   const [tip, setTip] = useState<string | null>(null);
@@ -1077,6 +1091,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl }: {
       {withAds && r && !earlyRoas && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={r.roi} gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
+      {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}
       {ctl && r && !ctl.p && (
         <div className="mt-2 space-y-0.5 rounded-lg border border-line bg-white/70 p-1.5 text-xs">

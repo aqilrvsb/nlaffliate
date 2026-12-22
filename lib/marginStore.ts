@@ -12,3 +12,19 @@ export async function getMargin(bid: number): Promise<Margin | null> {
     .get<Margin>(bid);
   return r ?? null;
 }
+
+/**
+ * The brand's average LIVE order value over the last 30 days (Seller Center GMV ÷ orders): the order value for
+ * a LIVE GMV Max break-even. Demo brands read their demo rows, real brands only real rows. Null when no orders.
+ */
+export async function liveAov(bid: number): Promise<number | null> {
+  const r = await db
+    .prepare(
+      `SELECT SUM(l.gmv)::float8 AS gmv, SUM(l.orders)::float8 AS orders
+         FROM tiktok_shop_lives l JOIN users u ON u.id = l.brand_user_id
+        WHERE l.brand_user_id = ? AND l.demo = COALESCE(u.brand_demo, false) AND l.orders > 0
+          AND l.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 30`
+    )
+    .get<{ gmv: number | null; orders: number | null }>(bid);
+  return r?.gmv && r?.orders ? Math.round((Number(r.gmv) / Number(r.orders)) * 100) / 100 : null;
+}

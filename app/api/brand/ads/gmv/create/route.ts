@@ -8,6 +8,7 @@ import {
   createContext, createdToday, listIdentities, listPosts, listProducts, listStores, newRequestId, planCreate, productPage, recommendNew, shopUsage,
 } from "@/lib/adsCreate";
 import { createCreateJob, runJob } from "@/lib/adsBatch";
+import { claimLiveCreate, dropCardIdentities, releaseLiveCreate } from "@/lib/liveCardCreate";
 
 /** Per promotion type: is creating one open for this brand (live brands send only proven actions)? */
 async function typeGates(bid: number) {
@@ -137,11 +138,24 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ result: { status: "proposed", proposal_id: pid }, before: plan.before, after: plan.after, warnings });
   }
+  // One LIVE create per TikTok account at a time (this page and LIVE Sekarang → "Cipta kempen"): a second
+  // create for the same account within 10 minutes is refused; released when no campaign was made.
+  const il = plan.body.shopping_ads_type === "LIVE" && Array.isArray(plan.body.identity_list) ? (plan.body.identity_list as any[]) : [];
+  const liveId = il[0]?.identity_id ? String(il[0].identity_id) : "";
+  if (liveId && !(await claimLiveCreate(bid, liveId)))
+    return NextResponse.json({ error: t("Kempen LIVE untuk akaun TikTok ini sedang dicipta atau baru dicipta. Tunggu 10 minit, kemudian muat semula.") }, { status: 409 });
   // A single-item task (Tasks & Logs → Batch Tasks), run now: the item is re-planned fresh and written
   // through runWrite (gate, limiter, audit with the task's batch_id).
   const actor = { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role };
   const value = { ...(b?.value ?? {}), request_id: String(plan.body.request_id) };
-  const jobId = await createCreateJob(bid, actor, adv, plan.objectName, value, plan.pauseAfter);
+  let jobId: number;
+  try {
+    jobId = await createCreateJob(bid, actor, adv, plan.objectName, value, plan.pauseAfter);
+  } catch (e) {
+    // No task was made, so nothing can create the campaign: free the account at once.
+    if (liveId) await releaseLiveCreate(bid, liveId).catch(() => {});
+    throw e;
+  }
   await runJob(bid, jobId, actor, 40_000);
   const items = await db
     .prepare(
@@ -157,6 +171,10 @@ export async function POST(req: Request) {
     : { status: c && (c.status === "pending" || c.status === "processing") ? "pending" : "error", code: null,
         message: c?.error ? t(c.error) : null, requestId: null, verified: null };
   const pause = items[1] ? { status: items[1].status, error: items[1].error ? t(items[1].error) : null } : null;
+  if (liveId) {
+    if (result.status !== "ok" && result.status !== "pending") await releaseLiveCreate(bid, liveId);
+    await dropCardIdentities(bid, adv, String(plan.body.store_id ?? ""));
+  }
   return NextResponse.json({ result, job_id: jobId, pause, before: plan.before, after: plan.after, warnings },
     { status: result.status === "error" ? 502 : 200 });
 }

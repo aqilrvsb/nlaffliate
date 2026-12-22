@@ -411,7 +411,7 @@ export default function BrandShell({
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-fg shadow-lift">
               <Radio className="h-4 w-4" aria-hidden="true" />
             </span>
-            <span className="truncate text-base font-extrabold tracking-tight text-ink">NL Affiliate Army</span>
+            <span className="pv truncate text-base font-extrabold tracking-tight text-ink">NL Affiliate Army</span>
           </div>
           <span className="order-2 mb-1 px-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Brand</span>
           <div className="order-3 mb-3 flex flex-wrap gap-1 px-2">

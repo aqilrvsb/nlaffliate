@@ -24,6 +24,8 @@ export type QueueRow = {
   approval_at: string | null;
   approval_reason: string | null;
   approved_by_name: string | null;
+  /** The deciding admin's login ID (e.g. ADMINHQ): stays meaningful with several admins. */
+  approved_by_staff: string | null;
 };
 
 /** The pending list shows at most this many (oldest first); the badge count is always the full total. */
@@ -45,7 +47,8 @@ export async function realAdmin(): Promise<SessionUser | null> {
 }
 
 const COLS = `u.id, u.role, u.name, u.staff_id, u.phone, u.created_at, u.signup_source,
-              u.approval_status, u.approval_at, u.approval_reason, a.name AS approved_by_name`;
+              u.approval_status, u.approval_at, u.approval_reason, a.name AS approved_by_name,
+              a.staff_id AS approved_by_staff`;
 
 export async function pendingCount(): Promise<number> {
   const r = await db

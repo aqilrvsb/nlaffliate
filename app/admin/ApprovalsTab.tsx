@@ -17,6 +17,7 @@ type Row = {
   approval_at: string | null;
   approval_reason: string | null;
   approved_by_name: string | null;
+  approved_by_staff: string | null;
 };
 type Queue = {
   pending: Row[]; pending_total: number; recent: Row[];
@@ -167,7 +168,7 @@ export default function ApprovalsTab({ onCount }: { onCount?: (n: number) => voi
             {recent.map((r) => {
               const role = roleOf(r.role);
               const ok = r.approval_status === "approved";
-              const by = r.approved_by_name || "admin";
+              const by = r.approved_by_staff || r.approved_by_name || "admin";
               return (
                 <li key={r.id} className="space-y-1 px-4 py-3">
                   <div className="flex flex-wrap items-center gap-1.5">

@@ -23,6 +23,46 @@ const ALL_FROM = "2000-01-01";
 const ALL_TO = "2999-12-31";
 const CHUNK = 400;
 /**
+ * LIVE join window (22 Dec 2026): a regular rebuild recomputes only the LIVEs of the last
+ * LIVE_JOIN_WINDOW_DAYS days (MYT) — the regular syncs rewrite at most the last 7 days (week re-pull,
+ * shop fine pass) — and keeps the older stored rows as they are. The two whole-history reads
+ * (the stored hashes and the shop LIVEs) were the database's two most expensive statements.
+ * A full rebuild still runs when anything that can change older days moved (fullSig: back-fill,
+ * repair job, ticked ad accounts / shops, exchange rates, connect / disconnect, Organik/Iklan
+ * readiness), once a night (00:00–07:00 MYT), at least every FULL_MAX_H hours, and for demo brands.
+ */
+const LIVE_JOIN_WINDOW_DAYS = 14;
+const FULL_MAX_H = 30;
+/** Everything that can rewrite days older than the window (not the per-sync timestamps). */
+const FULL_SIG_SQL = `
+  SELECT concat_ws('|',
+    COALESCE((SELECT string_agg(concat_ws(',', demo, history_status, history_cursor, history_from, connected_at,
+                                          disconnected_at, history_requested_at), ';')
+                FROM tiktok_ads_connections WHERE brand_user_id = ?), '-'),
+    COALESCE((SELECT COUNT(*) || '#' || COUNT(*) FILTER (WHERE selected) || '#' || COUNT(*) FILTER (WHERE history_done)
+                FROM tiktok_ads_links WHERE brand_user_id = ?), '-'),
+    COALESCE((SELECT string_agg(concat_ws(',', demo, history_status, history_cursor, history_from, connected_at, revoked_at), ';')
+                FROM tiktok_shop_connections WHERE brand_user_id = ?), '-'),
+    COALESCE((SELECT string_agg(shop_id, ',' ORDER BY shop_id) FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected), '-'),
+    COALESCE((SELECT MAX(id) || '#' || SUM(weeks_done) || '#' || MAX(last_run_at) FROM tiktok_repair_jobs WHERE brand_user_id = ?), '-'),
+    COALESCE((SELECT MAX(updated_at) || '#' || COUNT(*) FROM brand_fx_rates WHERE brand_user_id = ?), '-')) AS sig,
+    COALESCE((SELECT bool_or(demo) FROM tiktok_ads_connections WHERE brand_user_id = ?), false)
+      OR COALESCE((SELECT bool_or(demo) FROM tiktok_shop_connections WHERE brand_user_id = ?), false) AS demo,
+    (SELECT sig FROM brand_agg_full WHERE brand_user_id = ?) AS full_sig,
+    (SELECT built_at < now() - make_interval(hours => ${FULL_MAX_H})
+         OR (EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7
+             AND built_at < date_trunc('day', now() AT TIME ZONE 'Asia/Kuala_Lumpur') AT TIME ZONE 'Asia/Kuala_Lumpur')
+       FROM brand_agg_full WHERE brand_user_id = ?) AS full_old,
+    to_char((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - ${LIVE_JOIN_WINDOW_DAYS}, 'YYYY-MM-DD') AS win_from`;
+type FullSig = { sig: string; demo: boolean; full_sig: string | null; full_old: boolean | null; win_from: string };
+/** null = full rebuild (and the signature to store); else the first day of the window. */
+export async function joinWindow(bid: number, ready: boolean, force = false): Promise<{ from: string | null; sig: string }> {
+  const r = await db.prepare(FULL_SIG_SQL).get<FullSig>(...Array(10).fill(bid));
+  const sig = `${r?.sig ?? "-"}|ready=${ready}`;
+  const full = force || !r || r.demo || r.full_sig !== sig || r.full_old !== false;
+  return { from: full ? null : r.win_from, sig };
+}
+/**
  * At most one rebuild attempt per brand per AGG_GAP_S (brand_agg_tries). A rebuild reads the brand's
  * WHOLE history; during LIVE hours the data stamp moves with every 2-minute pull and every sync, so a
  * rebuild after each of them was mostly thrown away ("moved") yet was the biggest DB cost of all —
@@ -31,7 +71,7 @@ const CHUNK = 400;
  */
 const AGG_GAP_S = 600;
 
-export type AggResult = { built: boolean; reason?: string; ms: number; lives?: number; changed?: number };
+export type AggResult = { built: boolean; reason?: string; ms: number; lives?: number; changed?: number; window?: string };
 
 /**
  * Each derived table: rebuild from source, writing only rows that changed (all `?` = brand id).
@@ -206,17 +246,22 @@ export async function refreshBrandAgg(bid: number, opts: { force?: boolean } = {
     if (!claim) return done(false, "throttled");
   }
 
-  // The LIVE join, computed by the very function the reads use.
-  const rows = await joinShopLives(bid, ALL_FROM, ALL_TO, ready);
+  // The LIVE join, computed by the very function the reads use: the whole history, or only the window.
+  const win = await joinWindow(bid, ready, !!opts.force || (head.st ?? "").startsWith("!"));
+  const rows = await joinShopLives(bid, win.from ?? ALL_FROM, ALL_TO, ready);
   const ids = new Set<string>();
   let dup = false;
   for (const r of rows) {
     if (ids.has(r.live_id)) dup = true;
     ids.add(r.live_id);
   }
-  const old = await db
-    .prepare(`SELECT live_id, h FROM brand_live_join WHERE brand_user_id = ?`)
-    .all<{ live_id: string; h: string }>(bid);
+  const old = win.from
+    ? await db
+        .prepare(`SELECT live_id, h FROM brand_live_join WHERE brand_user_id = ? AND stat_date >= ?::date`)
+        .all<{ live_id: string; h: string }>(bid, win.from)
+    : await db
+        .prepare(`SELECT live_id, h FROM brand_live_join WHERE brand_user_id = ?`)
+        .all<{ live_id: string; h: string }>(bid);
   const oldH = new Map(old.map((o) => [o.live_id, o.h]));
   const removed = old.filter((o) => !ids.has(o.live_id)).map((o) => o.live_id);
   const changed: { live_id: string; stat_date: string; started_at: string | null; h: string; row: string }[] = [];
@@ -263,10 +308,16 @@ export async function refreshBrandAgg(bid: number, opts: { force?: boolean } = {
       );
     for (const d of DERIVED) await q(d.sql, ...Array(d.params).fill(bid));
     await state(q, head.a, null);
+    if (!win.from)
+      await q(
+        `INSERT INTO brand_agg_full (brand_user_id, sig, built_at) VALUES (?, ?, now())
+         ON CONFLICT (brand_user_id) DO UPDATE SET sig = EXCLUDED.sig, built_at = now()`,
+        bid, win.sig
+      );
     return "ok";
   });
   return done(outcome === "ok", outcome === "ok" ? undefined : outcome, {
-    lives: rows.length, changed: changed.length + removed.length,
+    lives: rows.length, changed: changed.length + removed.length, window: win.from ?? "all",
   });
 }
 

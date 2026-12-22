@@ -1,6 +1,7 @@
 import db from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { reportLimits } from "@/lib/ttLimit";
+import { atLeast, currentLevel } from "@/lib/dbHealth";
 
 /**
  * Admission control for the 90-day back-fill of new connections (GMV Max and Seller Center), so a
@@ -10,13 +11,14 @@ import { reportLimits } from "@/lib/ttLimit";
  *    in connection order ("dalam giliran #k", shown on the brand's Sambungan bars);
  *  - every back-fill pauses from :25 to :05 and :55 to :35 (07:00–24:00 MYT), the WhatsApp report slots;
  *  - GMV Max: a back-fill that has not started yet does not start while today's report calls are
- *    projected past 70% of TikTok's daily cap, and every back-fill pauses once the calls so far pass it.
+ *    projected past 70% of TikTok's daily cap, and every back-fill pauses once the calls so far pass it;
+ *  - every back-fill pauses while the database is busy (lib/dbHealth.ts level amber or worse).
  *
  * Today's data never waits for this: the regular sync of a new connection pulls today and yesterday
  * first, whatever the queue.
  */
 export type BackfillSrc = "ads" | "shop";
-export type BackfillHold = "queued" | "wa" | "cap" | "cap_start";
+export type BackfillHold = "queued" | "wa" | "cap" | "cap_start" | "db";
 export type BackfillGate = { run: boolean; hold: BackfillHold | null; pos: number | null };
 
 export const BACKFILL_MAX_DEFAULT = 3;
@@ -108,6 +110,7 @@ export async function backfillGate(src: BackfillSrc, bid: number): Promise<Backf
   if (!me) return { run: true, hold: null, pos: null };
   if (!me.admitted) return { run: false, hold: "queued", pos: me.pos };
   if (nearWaSlot()) return { run: false, hold: "wa", pos: null };
+  if (atLeast(await currentLevel(), "amber")) return { run: false, hold: "db", pos: null };
   if (src === "ads") {
     const d = await reportDay();
     if (d.share >= BACKFILL_CAP_SHARE) return { run: false, hold: "cap", pos: null };

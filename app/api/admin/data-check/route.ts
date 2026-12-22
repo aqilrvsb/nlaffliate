@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { openAlertCount } from "@/lib/syncHealth";
 import { limitAlerts } from "@/lib/apiUsage";
+import { openIncidentCount } from "@/lib/dbHealth";
 
 // lib/db can retry a stalled query (2 × 18 s): keep the route budget above that.
 export const maxDuration = 60;
@@ -31,8 +32,10 @@ export async function GET(req: Request) {
     )
     .get<{ n: number }>();
   const alertsOpen = await openAlertCount();
-  const count = (badSpend?.n ?? 0) + alertsOpen;
-  if (url.searchParams.get("count") === "1") return NextResponse.json({ count, alerts: alertsOpen, spend: badSpend?.n ?? 0 });
+  // Kesihatan sistem: incidents needing a look, not cleared (lib/dbHealth.ts).
+  const incidents = await openIncidentCount();
+  const count = (badSpend?.n ?? 0) + alertsOpen + incidents;
+  if (url.searchParams.get("count") === "1") return NextResponse.json({ count, alerts: alertsOpen, spend: badSpend?.n ?? 0, incidents });
 
   const health = await db
     .prepare(

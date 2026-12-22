@@ -18,7 +18,7 @@ type Data = {
   qpd_fuse: number; tier: "advanced" | "premium"; report_day: { calls: number; fuse: number; cap: number };
   capacity: Capacity | null;
 };
-type QRow = { bid: number; brand: string; status: string; since: string; admitted: boolean; pos: number | null; hold: "queued" | "wa" | "cap" | "cap_start" | null };
+type QRow = { bid: number; brand: string; status: string; since: string; admitted: boolean; pos: number | null; hold: "queued" | "wa" | "cap" | "cap_start" | "db" | null };
 type Capacity = {
   day: { used: number; cap: number; last_hour: number; projected: number; share: number; projected_share: number };
   max: number; guard: number; wa_now: boolean; queue: { ads: QRow[]; shop: QRow[] };
@@ -28,6 +28,7 @@ const HOLD: Record<NonNullable<QRow["hold"]>, string> = {
   wa: "Dihentikan sementara: slot report WhatsApp (±5 min)",
   cap: "Dihentikan sementara: report hari ini ≥ 70% had",
   cap_start: "Belum dimulakan: unjuran hujung hari ≥ 70% had",
+  db: "Ditahan: pangkalan data sibuk (Kesihatan sistem)",
 };
 
 /** Today's GMV Max report calls against the daily cap + the 90-day back-fill queue (lib/backfill). */

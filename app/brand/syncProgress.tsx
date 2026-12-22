@@ -97,6 +97,7 @@ function stallText(t: ReturnType<typeof useT>, tx: ReturnType<typeof useText>, s
   if (s.stall === "queued") return t("Dalam giliran (#{n}) — sejarah 90 hari bermula bila tiba giliran; data hari ini sudah ditarik", { n: s.queue_pos ?? 1 });
   if (s.stall === "wa") return t("Dihentikan sementara sebentar semasa slot report WhatsApp — bersambung dalam beberapa minit");
   if (s.stall === "cap") return t("Dihentikan sementara — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT");
+  if (s.stall === "db") return t("Dihentikan sementara — sistem sedang sibuk; bersambung secara automatik bila reda (data hari ini tetap dikemas kini)");
   return null;
 }
 

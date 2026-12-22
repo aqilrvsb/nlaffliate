@@ -9,6 +9,8 @@ import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
 import { evaluateAlerts, pruneHealth, recordSync } from "@/lib/syncHealth";
 import { evaluateApiLimits, rollupUsage } from "@/lib/apiUsage";
+import { LEVELS, atLeast, currentLevel, pruneDbHealth, sampleDbHealth, type Level } from "@/lib/dbHealth";
+import { ADS_CADENCE_SQL, waRetryOutcome, watchdogPass } from "@/lib/watchdog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -184,7 +186,7 @@ type JobResult = {
 async function aggAfter(bid: number, t0: number, budget: number): Promise<string | undefined> {
   if (budget - (Date.now() - t0) < 8_000) return "no-time";
   const r = await refreshBrandAgg(bid).catch((e) => ({ built: false, reason: String(e?.message || e).slice(0, 120), ms: 0 }));
-  return r.built ? `built ${r.ms}ms` : r.reason;
+  return r.built ? `built ${r.ms}ms${"window" in r && r.window && r.window !== "all" ? ` from ${r.window}` : " all"}` : r.reason;
 }
 
 /** Dispatcher's last step: brands whose pre-aggregate no longer matches their data. */
@@ -217,10 +219,14 @@ async function startOffset(bid: number, t0: number, spreadMs: number) {
   if (wait > 0) await sleep(wait);
 }
 
+/** Full-sync cadence while a LIVE is on air (setting sync_onair_min, default 15; the 2-minute LIVE lane keeps its rooms fresh). */
+async function onAirMinutes(): Promise<number> {
+  return Math.min(30, Math.max(5, Number(await getSetting("sync_onair_min").catch(() => null)) || 15));
+}
+
 /** Due full-sync jobs, oldest first: GMV Max connections and TikTok Shop connections in one queue. */
 async function dueFull(): Promise<FullJob[]> {
-  // While a LIVE is on air (setting sync_onair_min, default 15; the 2-minute LIVE lane keeps its rooms fresh).
-  const onAirMin = Math.min(30, Math.max(5, Number(await getSetting("sync_onair_min").catch(() => null)) || 15));
+  const onAirMin = await onAirMinutes();
   const rows = await db
     .prepare(
       `SELECT * FROM (
@@ -231,20 +237,8 @@ async function dueFull(): Promise<FullJob[]> {
           WHERE (demo OR access_token_enc IS NOT NULL)
             -- Adaptive cadence (GMV Max report quota): 15 min while a LIVE is on air (sync_onair_min; the
             -- 2-minute pass keeps its rooms fresh), 15 min while the totals still move, else 30 min by day and
-            -- 60 min at night (00:00–07:00 MYT). Demo brands (no TikTok call) keep 8 min.
-            AND (last_sync_at IS NULL OR last_sync_at < now() - CASE
-                  WHEN demo THEN interval '8 minutes'
-                  WHEN EXISTS (SELECT 1 FROM tiktok_live_rooms r
-                                WHERE r.brand_user_id = c.brand_user_id AND NOT r.demo AND r.live_status = 'ONGOING'
-                                  AND r.launched_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')
-                    OR EXISTS (SELECT 1 FROM tiktok_shop_lives s
-                                WHERE s.brand_user_id = c.brand_user_id AND NOT s.demo AND s.ended_at IS NULL
-                                  AND s.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
-                                  AND s.started_at >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours')
-                    THEN make_interval(mins => ?::int)
-                  WHEN c.last_change_at > now() - interval '30 minutes' THEN interval '15 minutes'
-                  WHEN EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Kuala_Lumpur') < 7 THEN interval '60 minutes'
-                  ELSE interval '30 minutes' END)
+            -- 60 min at night (00:00–07:00 MYT). Demo brands (no TikTok call) keep 8 min. (lib/watchdog.ts ADS_CADENCE_SQL)
+            AND (last_sync_at IS NULL OR last_sync_at < now() - ${ADS_CADENCE_SQL})
          UNION ALL
          SELECT 'shop', brand_user_id, demo, last_sync_at,
                 (sync_lock_until IS NOT NULL AND sync_lock_until > now()),
@@ -284,7 +278,7 @@ async function countDue(kind: Kind): Promise<number> {
   return (await dueFull()).filter((j) => !j.locked).length;
 }
 
-async function workFull(worker: number, t0: number, assigned: FullJob[]): Promise<JobResult[]> {
+async function workFull(worker: number, t0: number, assigned: FullJob[], light = false): Promise<JobResult[]> {
   const out: JobResult[] = [];
   const pending = [...assigned];
   while (pending.length) {
@@ -307,8 +301,8 @@ async function workFull(worker: number, t0: number, assigned: FullJob[]): Promis
     if (job.src === "ads") await startOffset(job.bid, t0, 20_000);
     const s = Date.now();
     const r: { ok: boolean; skipped?: boolean; error?: string; rooms?: number; paused?: boolean } = job.src === "ads"
-      ? await syncBrand(job.bid, Math.min(44_000, left - 3_000)).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
-      : await syncShop(job.bid, Math.min(30_000, left - 4_000)).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+      ? await syncBrand(job.bid, Math.min(44_000, left - 3_000), "full", { light }).catch((e) => ({ ok: false, rooms: 0, error: String(e?.message || e) }))
+      : await syncShop(job.bid, Math.min(30_000, left - 4_000), "full", { light }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
     if (r.skipped) {
       // Another worker (or a LIVE pull) took it a moment ago.
       await sleep(300);
@@ -447,19 +441,65 @@ async function handle(req: Request) {
   const isWorker = url.searchParams.has("worker");
   const worker = isWorker ? Math.max(1, Math.min(MAX_WORKERS - 1, Number(url.searchParams.get("worker")) || 1)) : 0;
 
+  // Database back-pressure (lib/dbHealth.ts): this run obeys the last reading's level (≤ 1 min old); the dispatcher
+  // takes this minute's reading alongside its work (awaited before it answers). Workers get the level from it.
+  const lp = url.searchParams.get("lvl") as Level | null;
+  const level: Level = isWorker ? (lp && LEVELS.includes(lp) ? lp : "green") : await currentLevel();
+  const sampled = isWorker ? null : sampleDbHealth();
+  // black: the LIVE pass runs every other turn (it fires every 2 min, odd minutes).
+  if (kind === "live" && level === "black" && Math.floor(Date.now() / 120_000) % 2 === 1) {
+    await sampled;
+    return NextResponse.json({ ok: true, kind, worker, level, skipped: "db-black" });
+  }
+  // red or worse: no history lane (back-fill, repair, spend check, creative checks) this slot.
+  if (kind === "history" && atLeast(level, "red")) {
+    await sampled;
+    return NextResponse.json({ ok: true, kind, worker, level, skipped: "db-" + level });
+  }
+  const light = kind === "full" && level === "red";
+
   // Dispatcher: start the extra workers this cycle needs (same secret, own time budget each).
   // Full sync: the dispatcher plans the slot (lib: planFullSlot) and hands each worker its jobs.
   const spawned: Promise<unknown>[] = [];
   let myJobs: FullJob[] = isWorker && kind === "full" ? parseJobs(url.searchParams.get("jobs")) : [];
+  let waRetry: number[] = [];
   let slot: { calls: number; budget?: SlotBudget } | null = null;
   if (!isWorker) {
-    const plan = kind === "full" ? await planFullSlot().catch(() => ({ jobs: [] as FullJob[][], calls: 0, budget: undefined as SlotBudget | undefined })) : null;
+    // black: the full sync skips this slot (housekeeping, alerts and the watchdog still run).
+    const plan = kind === "full"
+      ? level === "black"
+        ? { jobs: [] as FullJob[][], calls: 0, budget: undefined as SlotBudget | undefined }
+        : await planFullSlot().catch(() => ({ jobs: [] as FullJob[][], calls: 0, budget: undefined as SlotBudget | undefined }))
+      : null;
     const due = plan ? plan.jobs.flat().length : await countDue(kind).catch(() => 0);
     const n = plan ? Math.max(1, plan.jobs.length) : Math.min(MAX_WORKERS, Math.max(1, Math.ceil(due / PER_WORKER[kind])));
     if (plan) { myJobs = plan.jobs[0] ?? []; slot = { calls: plan.calls, budget: plan.budget }; }
+    // Watchdog (lib/watchdog.ts) at minutes 6, 16, 26…: stale locks, stuck syncs first in line, missed WhatsApp slots.
+    if (kind === "full" && new Date().getUTCMinutes() % 10 === 6) {
+      const wd = await watchdogPass(await onAirMinutes()).catch(() => null);
+      if (wd && level !== "black") {
+        const planned = new Set((plan?.jobs ?? []).flat().map(jobKey));
+        const extra = wd.requeue.filter((j) => !planned.has(jobKey(j)))
+          .map((j): FullJob => ({ src: j.src, bid: j.bid, wait_s: null, locked: false, demo: false }));
+        myJobs = [...extra, ...myJobs];
+      }
+      if (wd?.wa.length) {
+        waRetry = wd.wa;
+        // The WhatsApp cron itself, in its own function run (its last_slot claim keeps it to one send).
+        spawned.push(
+          fetch(`${url.origin}/api/cron/live-wa-report`, {
+            method: "POST", headers: { authorization: auth }, cache: "no-store", signal: AbortSignal.timeout(58_000),
+          })
+            .then((r) => r.json())
+            .then((j) => ({ wa_retry: waRetry, results: j?.results ?? [] }))
+            .catch((e) => ({ wa_retry: waRetry, error: String(e?.message || e).slice(0, 120) }))
+        );
+      }
+    }
     for (let k = 1; k < n; k++) {
       const q = new URLSearchParams(kind === "full" ? {} : { [kind]: "1" });
       q.set("worker", String(k));
+      if (level !== "green") q.set("lvl", level);
       if (plan) q.set("jobs", plan.jobs[k].map(jobKey).join(","));
       spawned.push(
         fetch(`${url.origin}${url.pathname}?${q}`, {
@@ -475,21 +515,28 @@ async function handle(req: Request) {
       await db.prepare("DELETE FROM brand_sync_runs WHERE started_at < now() - interval '3 days'").run().catch(() => null);
       await pruneRateTables();
       await pruneHealth();
+      await pruneDbHealth();
     }
   }
 
   // Night repair goes first in the dispatcher's history slot: the history pass fills whatever time it gets.
-  const results = kind === "history" && !isWorker ? [...(await workRepair(t0)), ...(await workRecon(t0))] : [];
-  results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0, myJobs)));
-  if (!isWorker) results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
+  // amber: the night repair jobs (back-fill of old weeks) wait; the 90-day back-fills wait in lib/backfill.ts.
+  const results = kind === "history" && !isWorker
+    ? [...(atLeast(level, "amber") ? [] : await workRepair(t0)), ...(await workRecon(t0))]
+    : [];
+  results.push(...(kind === "live" ? await workLive(worker, t0) : kind === "history" ? await workHistory(worker, t0) : await workFull(worker, t0, myJobs, light)));
+  // black: no catch-up pass (pre-aggregates after each job still run).
+  if (!isWorker && level !== "black") results.push(...(await aggCatchUp(t0, kind === "history" ? 50_000 : BUDGET_MS)));
   // Sync health: stale / token alerts (admin → Semakan Data → Kesihatan Sync).
   if (!isWorker && kind === "full") await evaluateAlerts("full");
   // TikTok API limits: owner alert + daily usage summary (admin → Penggunaan API).
   if (!isWorker && kind === "full") { await flushApiCalls(); await evaluateApiLimits(); await rollupUsage().catch(() => null); await recoverFuse().catch(() => null); }
   if (!isWorker && kind === "live") await evaluateAlerts("live", await brandsOnAir().catch(() => []));
   const others = await Promise.all(spawned);
+  await sampled;
+  if (waRetry.length) await waRetryOutcome(waRetry).catch(() => null);
   await flushApiCalls();
-  return NextResponse.json({ ok: true, kind, worker, workers: 1 + spawned.length, ms: Date.now() - t0, slot, results, others });
+  return NextResponse.json({ ok: true, kind, worker, level, workers: 1 + spawned.length, ms: Date.now() - t0, slot, results, others });
 }
 
 export const GET = handle;

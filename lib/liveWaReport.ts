@@ -95,12 +95,6 @@ const viewsFmt = (n: number) => {
   if (v < 1000) return String(v);
   return `${(v / 1000).toFixed(2).replace(/\.?0+$/, "")}K`;
 };
-/**
- * ROAS = the block's own GMV line ÷ its Spend line (owner 22-12-2026: "Rekod Jualan / Spend; if Spend 0,
- * ROAS is 0"), both at the cents they print, so the reader can check it by hand. Spend RM0 → "0" (the
- * line above already carries SPEND X JALAN); no sales → "0". Exported for the dashboard's copy text.
- */
-/** The gateway turns "[BUTTON:" / "[LINK:" into WhatsApp buttons — never let data produce them. */
 /** "2j 15m" / "45m" (EN "2h 15m"): the LIVE's duration, whole minutes. */
 export const durFmt = (secs: number) => {
   const m = Math.max(0, Math.floor(secs / 60));
@@ -112,6 +106,7 @@ const liveSecs = (start: string | null, end: string | null, onAir: boolean, now:
   const stop = onAir || !end ? now : Math.min(wallMs(end), now);
   return Math.max(0, (stop - wallMs(start)) / 1000);
 };
+/** The gateway turns "[BUTTON:" / "[LINK:" into WhatsApp buttons — never let data produce them. */
 const safe = (s: string) => s.replace(/\[(?=\s*(BUTTON|LINK)\s*:)/gi, "(");
 
 /** One block per account: an account with two LIVEs in the window (a restart) is summed. */
@@ -578,6 +573,33 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
       await db.prepare("UPDATE wa_live_reports SET check_error = ?, check_error_at = now() WHERE id = ?").run(detail, cfg.id).catch(() => null);
       out.push({ id: cfg.id, action: "error", detail });
     }
+  }
+  return out;
+}
+
+/**
+ * Watchdog (lib/watchdog.ts), read-only: automatic reports whose report time is due now but not claimed yet
+ * (decide() says "due"), with how late it is. Never claims or sends — the minute cron, or the watchdog
+ * re-running that cron, does (the last_slot claim keeps it to one send).
+ */
+export async function waPending(): Promise<{ id: number; bid: number; slot: string; late_s: number; final: boolean }[]> {
+  const cfgs = await db
+    .prepare(
+      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, device_enc,
+              to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
+         FROM wa_live_reports r
+        WHERE r.mode = 'send' AND ${ADS_OK_SQL("r.brand_user_id")} AND ${SHOP_OK_SQL("r.brand_user_id")}
+        ORDER BY r.id`
+    )
+    .all<WaReportCfg>();
+  const out: { id: number; bid: number; slot: string; late_s: number; final: boolean }[] = [];
+  const now = nowWall();
+  for (const c of cfgs) {
+    const schedule = Array.isArray(c.schedule) ? c.schedule : [];
+    if (!scheduleActive(schedule, now)) continue;
+    const last = c.last_slot ? wallMs(c.last_slot) : null;
+    const d = decide(schedule, last, await liveItems(c), now);
+    if (d.kind === "due") out.push({ id: c.id, bid: Number(c.brand_user_id), slot: wallStr(d.slotMs), late_s: Math.round((now - d.slotMs) / 1000), final: d.final });
   }
   return out;
 }

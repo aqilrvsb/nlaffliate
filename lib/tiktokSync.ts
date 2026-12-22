@@ -1167,8 +1167,10 @@ const HOURLY_HISTORY_DAYS = 30;
 const CHUNK_DAYS = 7;
 
 export type SyncMode = "full" | "live" | "history" | "repair";
-/** force: the brand pressed Refresh / "Segerak sekarang" — every ticked ad account, fast lane or not. */
-export type SyncOpts = { force?: boolean };
+/** force: the brand pressed Refresh / "Segerak sekarang" — every ticked ad account, fast lane or not.
+ *  light: database back-pressure at red (lib/dbHealth.ts) — today / yesterday only: no products + creatives
+ *  pass, no week re-pull, no ad-account re-check, no back-fill (they run again once the level drops). */
+export type SyncOpts = { force?: boolean; light?: boolean };
 
 /**
  * Lanes (DB only, no TikTok call). An ad account is polled often only while it spends:
@@ -1632,8 +1634,13 @@ export async function syncBrand(
     .get<SyncState>(brandUserId);
   if (!st) return { ok: true, rooms: 0, skipped: true };
   // Admission control: at most N back-fills at once, paused around WhatsApp slots / near the daily cap.
-  st.history_now = !st.demo && st.history_status !== "done"
+  st.history_now = !st.demo && st.history_status !== "done" && !opts.light
     && (await backfillGate("ads", brandUserId).catch(() => ({ run: false }))).run;
+  if (opts.light) {
+    st.deep_due = false;
+    st.week_due = false;
+    st.accounts_due = false;
+  }
 
   let rooms = 0;
   let error: string | undefined;

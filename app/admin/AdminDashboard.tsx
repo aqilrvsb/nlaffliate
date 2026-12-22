@@ -109,12 +109,12 @@ export default function AdminDashboard({
   const [navOpen, setNavOpen] = useState(false);
   // Red badge on "Semakan Data": open sync alerts (lib/syncHealth.ts) + red spend rows of the
   // last 8 days (lib/spendRecon.ts). Re-read every 2 minutes while the admin page is open.
-  const [checkBadge, setCheckBadge] = useState({ count: 0, alerts: 0, spend: 0 });
+  const [checkBadge, setCheckBadge] = useState({ count: 0, alerts: 0, spend: 0, incidents: 0 });
   useEffect(() => {
     const read = () =>
       fetch("/api/admin/data-check?count=1", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d) => d && setCheckBadge({ count: Number(d.count) || 0, alerts: Number(d.alerts) || 0, spend: Number(d.spend) || 0 }))
+        .then((d) => d && setCheckBadge({ count: Number(d.count) || 0, alerts: Number(d.alerts) || 0, spend: Number(d.spend) || 0, incidents: Number(d.incidents) || 0 }))
         .catch(() => null);
     read();
     const id = setInterval(read, 120_000);
@@ -277,7 +277,7 @@ export default function AdminDashboard({
                   <span className="min-w-0 flex-1 truncate text-left">{t.label}</span>
                   {t.key === "datacheck" && checkBadge.count > 0 && (
                     <span className="rounded-full bg-danger px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
-                      title={`${checkBadge.alerts} amaran sync terbuka · ${checkBadge.spend} baris spend merah`}>
+                      title={`${checkBadge.alerts} amaran sync terbuka · ${checkBadge.spend} baris spend merah · ${checkBadge.incidents} insiden sistem`}>
                       {checkBadge.count > 99 ? "99+" : checkBadge.count}
                     </span>
                   )}

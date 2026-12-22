@@ -333,6 +333,7 @@ export const EN_SHELL: Record<string, string> = {
   "Selepas sambungan": "After connecting",
   "Dalam giliran (#{n}) — sejarah 90 hari bermula bila tiba giliran; data hari ini sudah ditarik": "In the queue (#{n}) — the 90-day history starts when its turn comes; today's data is already in",
   "Dihentikan sementara sebentar semasa slot report WhatsApp — bersambung dalam beberapa minit": "Paused briefly for a WhatsApp report slot — continues in a few minutes",
+  "Dihentikan sementara — sistem sedang sibuk; bersambung secara automatik bila reda (data hari ini tetap dikemas kini)": "Paused — the system is busy; continues automatically when it eases (today's data still updates)",
   "Dihentikan sementara — had harian TikTok hampir penuh; bersambung selepas 08:00 MYT": "Paused — TikTok's daily limit is nearly used; continues after 08:00 MYT",
   "Dalam giliran — sejarah bermula bila tiba giliran; data hari ini sudah ditarik": "In the queue — the history starts when its turn comes; today's data is already in",
   // Freshness tag (every tab, next to the date filter)

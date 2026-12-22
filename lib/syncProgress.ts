@@ -28,7 +28,7 @@ export type Progress = {
   step: string | null;
   /** Why it is held up (rate limit / error) — already user-safe text from the sync log; or the back-fill queue
    *  (lib/backfill): queued = waiting its turn (queue_pos), wa = paused around a WhatsApp slot, cap = daily-cap guard. */
-  stall: "rate" | "error" | "slow" | "queued" | "wa" | "cap" | null;
+  stall: "rate" | "error" | "slow" | "queued" | "wa" | "cap" | "db" | null;
   queue_pos?: number | null;
   stall_text: string | null;
   accounts?: { name: string; done: number; need: number; pct: number; cursor: string | null; finished: boolean; slow: boolean }[];
@@ -200,9 +200,9 @@ export async function syncProgress(bid: number): Promise<{ running: boolean; sou
     if (p.source === "creatives") continue;
     const g = await backfillGate(p.source, bid).catch(() => null);
     if (!g || g.run || !g.hold) continue;
-    p.stall = g.hold === "queued" ? "queued" : g.hold === "wa" ? "wa" : "cap";
+    p.stall = g.hold === "queued" ? "queued" : g.hold === "wa" ? "wa" : g.hold === "db" ? "db" : "cap";
     p.queue_pos = g.pos;
-    if (g.hold !== "wa") { p.status = "stalled"; p.eta = null; }
+    if (g.hold !== "wa" && g.hold !== "db") { p.status = "stalled"; p.eta = null; }
   }
   for (const p of list) delete p.nominal_min;
   return { running: list.some((p) => p.status !== "done"), sources: list };

@@ -225,15 +225,46 @@ async function runQuery(q: string, params: any[]): Promise<any> {
     try {
       return await withTimeout(first.unsafe(q, params), "1");
     } catch (e: any) {
+      // The server cancelled it (statement_timeout): the query is genuinely slow — running it
+      // again doubles the load on a database that is already struggling.
+      if (e?.code === "57014") {
+        noteTimeout("57014");
+        throw e;
+      }
       discard(first);
       // Retry once on a guaranteed-fresh client. If this also fails, it is a
       // genuine fault (bad SQL, DB down) and the error propagates.
       const second = client();
-      return await withTimeout(second.unsafe(q, params), "2");
+      try {
+        return await withTimeout(second.unsafe(q, params), "2");
+      } catch (e2: any) {
+        if (e2?.code === "57014" || String(e2?.message || "").startsWith("db-timeout")) noteTimeout(e2?.code === "57014" ? "57014" : "client");
+        throw e2;
+      }
     }
   } finally {
     releaseSlot();
   }
+}
+
+/**
+ * Query timeouts for the back-pressure watch (lib/dbHealth.ts reads db_timeouts): batched per instance,
+ * at most one insert per 5 s, fire-and-forget — it never waits on or fails the caller.
+ */
+let timeoutPending = 0;
+let timeoutLabel = "";
+let timeoutFlushAt = 0;
+function noteTimeout(label: string) {
+  timeoutPending++;
+  timeoutLabel = label;
+  if (Date.now() < timeoutFlushAt) return;
+  timeoutFlushAt = Date.now() + 5_000;
+  setTimeout(() => {
+    const n = timeoutPending;
+    timeoutPending = 0;
+    if (n > 0)
+      runQuery("INSERT INTO db_timeouts (n, label) VALUES ($1, $2)", [n, timeoutLabel]).catch(() => {});
+  }, 5_000).unref?.();
 }
 
 function prepare(query: string) {

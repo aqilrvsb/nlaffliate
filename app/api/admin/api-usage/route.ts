@@ -5,11 +5,13 @@ import { fuseStatus, limitAlerts, usageReport, USAGE_GROUPS } from "@/lib/apiUsa
 import { QPD_FUSE, TT_LIMITS, reportLimits, resetFuse, setRateTier } from "@/lib/ttLimit";
 import { BACKFILL_CAP_SHARE, backfillMax, backfillQueue, nearWaSlot, reportDay, type BackfillHold } from "@/lib/backfill";
 import { setSetting } from "@/lib/settings";
+import { atLeast, currentLevel } from "@/lib/dbHealth";
 
 /** Today's report-call capacity + the back-fill queue (lib/backfill), with each brand's reason to wait. */
 async function capacity() {
   const [day, max] = await Promise.all([reportDay(), backfillMax()]);
   const wa = nearWaSlot();
+  const dbBusy = atLeast(await currentLevel(), "amber");
   const [ads, shop] = [await backfillQueue("ads", max), await backfillQueue("shop", max)];
   const ids = [...new Set([...ads, ...shop].map((r) => r.bid))];
   const names = ids.length
@@ -19,6 +21,7 @@ async function capacity() {
   const hold = (src: "ads" | "shop", r: { admitted: boolean; status: string }): BackfillHold | null => {
     if (!r.admitted) return "queued";
     if (wa) return "wa";
+    if (dbBusy) return "db";
     if (src === "ads" && day.share >= BACKFILL_CAP_SHARE) return "cap";
     if (src === "ads" && r.status === "pending" && day.projected_share >= BACKFILL_CAP_SHARE) return "cap_start";
     return null;

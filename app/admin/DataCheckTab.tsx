@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { fmtRM } from "@/lib/format";
 import SyncHealthSection, { type AlertLog, type HealthRow } from "./SyncHealth";
+import SystemHealthSection from "./SystemHealth";
 import ApiUsageCard, { LimitAlertList } from "./ApiUsage";
 import type { LimitAlert } from "@/lib/apiUsage";
 
@@ -94,7 +95,10 @@ export default function DataCheckTab() {
   return (
     <section className="space-y-4">
       <LimitAlertList alerts={apiAlerts} />
-      <SyncHealthSection health={health} alertLog={alertLog} loading={loading} />
+      <SystemHealthSection />
+      <div className="border-t border-line pt-4">
+        <SyncHealthSection health={health} alertLog={alertLog} loading={loading} />
+      </div>
 
       <div className="border-t border-line pt-4">
         <ApiUsageCard />

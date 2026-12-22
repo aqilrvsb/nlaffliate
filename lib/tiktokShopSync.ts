@@ -295,6 +295,8 @@ async function pullShopWindow(c: Ctx, from: string, to: string, pages: number): 
 type ShopState = {
   demo: boolean; access_token_enc: string | null; refresh_token_enc: string | null; app_key: string | null;
   access_soon: boolean; refresh_dead: boolean; recent_due: boolean; demo_due: boolean;
+  /** Database back-pressure (syncShop opts.light): today only. */
+  light?: boolean;
   history_status: string; history_cursor: string | null; history_from: string | null;
 };
 
@@ -389,7 +391,7 @@ async function syncShopReal(
 
   // 3) First connection: 90 days back, one 7-day chunk per run — when it is this shop's turn
   //    (lib/backfill: at most N at once, paused around WhatsApp slots).
-  if (st.history_status !== "done" && left(c) > 15000 && (await backfillGate("shop", c.bid).catch(() => ({ run: false }))).run) {
+  if (st.history_status !== "done" && !st.light && left(c) > 15000 && (await backfillGate("shop", c.bid).catch(() => ({ run: false }))).run) {
     const target = st.history_from ?? addDays(today, -HISTORY_DAYS);
     const end = st.history_cursor ? addDays(st.history_cursor, -1) : addDays(today, -(RECENT_DAYS + 1));
     if (end < target) {
@@ -408,7 +410,7 @@ async function syncShopReal(
 
   // 4) Reporting Sheet: per-minute breakdown of finished official / marketing
   //    LIVEs (TikTok only serves these after the LIVE ends), a few per run.
-  if (left(c) > 8000) await pullLiveMinutes(c, today).catch(() => null);
+  if (left(c) > 8000 && !st.light) await pullLiveMinutes(c, today).catch(() => null);
   return { errors: c.errors, ok: c.ok, codes: c.codes };
 }
 
@@ -438,8 +440,9 @@ async function pullLiveMinutes(c: Ctx, today: string) {
 }
 
 /** Sync one brand's TikTok Shop (or rebuild its DEMO rows). Locked so runs never overlap. */
+/** light: database back-pressure at red (lib/dbHealth.ts) — today's numbers and LIVE list only. */
 export async function syncShop(
-  bid: number, budgetMs = 25_000, mode: "full" | "live" = "full"
+  bid: number, budgetMs = 25_000, mode: "full" | "live" = "full", opts: { light?: boolean } = {}
 ): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
   const st = await db
     .prepare(
@@ -457,6 +460,10 @@ export async function syncShop(
     )
     .get<ShopState>(bid);
   if (!st) return { ok: true, skipped: true };
+  if (opts.light) {
+    st.recent_due = false;
+    st.light = true;
+  }
 
   // ok = false only when the run really failed (token/config error, or every
   // call failed). Some endpoints failing while others landed data is a partial

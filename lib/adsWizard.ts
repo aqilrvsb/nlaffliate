@@ -13,7 +13,7 @@ import { LOCAL_RX, accountTz, localToDate, utcString } from "@/lib/adsSession";
 import { type MinBudget, dailyBudgetError, lifetimeBudgetError, minDailyBudget, scheduleDays } from "@/lib/adsBudgetMin";
 import {
   AGE_GROUPS, ALL_HOURS, CAMP_BUDGET_MODES, DEFAULT_AGES, GENDERS, LANDINGS, LIMITS, NAME_MAX, NETWORKS, OBJ, OSES,
-  PIXEL_NO_EVENTS, PLACEMENTS, PRICE_MAX, PRICE_MIN, PRICE_TOP, PURCHASE_EVENTS, ROAS_MAX, ROAS_MIN, SPECIAL_INDUSTRIES, SP_BUDGET_MODES, TIKTOK_OPTIONAL,
+  PLACEMENTS, pixelEvents, PRICE_MAX, PRICE_MIN, PRICE_TOP, PURCHASE_EVENTS, ROAS_MAX, ROAS_MIN, SPECIAL_INDUSTRIES, SP_BUDGET_MODES, TIKTOK_OPTIONAL,
   VALUE_STRATEGIES, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, manualDynamicOk, minRoasBudgetError, ttLen,
   type AdType, type AgBudgetMode, type CampBudgetMode, type IdentityMode, type ObjKey, type ValueStrategy, type VboCheck, type WizCarousel,
   type WizPost, type WizValue, type WizVideo,
@@ -883,11 +883,10 @@ function validate(v: WizValue, ctx: WizContext | null, cur: string, pending: Wiz
   if (goal.pixel) {
     if (!g.pixel_id) throw new Error("Pilih Pixel. Tiada Pixel? Cipta satu di TikTok Ads Manager dahulu.");
     if (ctx && !ctx.pixels.some((p) => p.pixel_id === g.pixel_id) && !pending.pixels?.includes(g.pixel_id)) throw new Error("Pixel ini tiada dalam akaun iklan ini.");
-    // Only the Pixel's own events (from /pixel/list/) — no generic fallback: TikTok refuses an event the Pixel
-    // never received (40002 "pixel event type does not exist"). A Pixel linked during the task is checked by TikTok.
+    // The Pixel's own events (from /pixel/list/); when TikTok lists none (custom-code Pixels), the fallback list —
+    // TikTok itself refuses an event the Pixel never received (40002). A Pixel linked during the task is checked by TikTok.
     const px = ctx?.pixels.find((p) => p.pixel_id === g.pixel_id);
-    if (px && !px.events.length) throw new Error(PIXEL_NO_EVENTS);
-    if (!g.event || (px && !px.events.includes(g.event))) throw new Error("Pilih acara penukaran.");
+    if (!g.event || (px && !pixelEvents(px.events).includes(g.event))) throw new Error("Pilih acara penukaran.");
   }
   if (v.objective === "APP") {
     if (!g.app_id) throw new Error("Pilih aplikasi.");

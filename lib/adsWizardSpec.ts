@@ -141,12 +141,22 @@ export function goalOptions(obj: ObjKey, landing: Landing, adType: AdType): Goal
   return [];
 }
 
-/** A Pixel with no received event cannot be optimised for (TikTok answers 40002 "pixel event type does not exist"). */
-export const PIXEL_NO_EVENTS = "Pixel perlu terima acara sekurang-kurangnya sekali (Events Manager: Ready for campaign) sebelum boleh dipilih.";
+/**
+ * Shown when TikTok's /pixel/list/ returns no events for the chosen Pixel. Custom-code Pixels often come back with
+ * events: [] even when Events Manager shows them Ready (129 "AITHI Pixel", 22 Dec 2026: BUTTON accepted), so the
+ * form does not block: it offers PIXEL_FALLBACK_EVENTS with this warning, and TikTok has the last word (40002).
+ */
+export const PIXEL_NO_EVENTS = "Kami tidak dapat sahkan acara Pixel ini. Pilih acara yang Pixel anda pernah terima (Events Manager: Ready for campaign); jika belum, TikTok akan menolak ad group.";
+
+/** optimization_event values offered when a Pixel's event list is empty (pixel-event names like CLICK_BUTTON are not valid here). */
+export const PIXEL_FALLBACK_EVENTS = ["SHOPPING", "ON_WEB_CART", "ON_WEB_DETAIL", "BUTTON", "FORM", "ON_WEB_ORDER", "ON_WEB_REGISTER", "INITIATE_ORDER"];
+
+/** Events a Pixel can be optimised for: its own (from /pixel/list/) when TikTok lists any, else the fallback list. */
+export const pixelEvents = (events: string[] | null | undefined): string[] => (events?.length ? events : PIXEL_FALLBACK_EVENTS);
 
 /**
- * Labels for conversion events (value = optimization_event). Only labels: the events offered are always the chosen
- * Pixel's own (from /pixel/list/) — never this list, since TikTok refuses an event the Pixel never received.
+ * Labels for conversion events (value = optimization_event). Only labels: the events offered are the chosen Pixel's
+ * own (from /pixel/list/), or PIXEL_FALLBACK_EVENTS when TikTok lists none.
  */
 export const CONVERSION_EVENTS: { key: string; label: string }[] = [
   { key: "SHOPPING", label: "Shopping Complete" },

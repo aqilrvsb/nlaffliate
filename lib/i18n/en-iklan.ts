@@ -778,7 +778,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Pilih acara penukaran.": "Choose a conversion event.",
   "Pilih acara": "Choose an event",
   "Pilih Pixel dahulu.": "Choose a Pixel first.",
-  "Pixel perlu terima acara sekurang-kurangnya sekali (Events Manager: Ready for campaign) sebelum boleh dipilih.": "The Pixel must receive the event at least once (Events Manager: Ready for campaign) before it can be chosen.",
+  "Kami tidak dapat sahkan acara Pixel ini. Pilih acara yang Pixel anda pernah terima (Events Manager: Ready for campaign); jika belum, TikTok akan menolak ad group.": "We can't confirm this Pixel's events. Choose an event your Pixel has received (Events Manager: Ready for campaign); if it hasn't, TikTok will reject the ad group.",
   "Kempen dipadam semula kerana langkah seterusnya gagal — tiada belanja.": "The campaign was deleted again because a later step failed — nothing was spent.",
   "Pilih aplikasi": "Select app",
   "Pilih aplikasi.": "Choose an app.",

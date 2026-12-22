@@ -11,7 +11,7 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronLeft, Copy, Link2
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { Gate } from "@/lib/adsWrite";
-import { CONVERSION_EVENTS, LIMITS, NAME_MAX, PIXEL_NO_EVENTS, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
+import { CONVERSION_EVENTS, LIMITS, NAME_MAX, PIXEL_NO_EVENTS, creativeKeys, pixelEvents, goalOptions, shareItems, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
 import type { BatchAlt, BatchAsset, BatchDistribute, BatchMatch, BatchOv } from "@/lib/adsBatchCreate";
 import { ModeBanner } from "./tabsAds";
 import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
@@ -92,7 +92,7 @@ export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx
       if (f.status === "select" && !ov[key as "pixel_id" | "page_id" | "app_id"]) out.push(`${who}: ${t("pilih {x}.", { x: label })}`);
     }
     if (a.pixel && a.pixel.status === "ok" && !a.pixel.event_ok)
-      out.push(`${who}: ${a.pixel.events.length ? t("acara penukaran ini tiada dalam Pixel akaun ini — pilih Pixel lain.") : t(PIXEL_NO_EVENTS)}`);
+      out.push(`${who}: ${a.pixel.events.length ? t("acara penukaran ini tiada dalam Pixel akaun ini — pilih Pixel lain.") : t("Pilih acara penukaran.")}`);
     if (a.audiences.missing.length && !ov.drop_aud && !ov.aud_include && !ov.aud_exclude && !(ov.share_aud && a.audiences.share))
       out.push(`${who}: ${a.audiences.share ? t("audiens tiada dalam akaun ini — tandakan Kongsi audiens atau Buang audiens.") : t("audiens tiada dalam akaun ini — tandakan Buang audiens.")}`);
     if (a.locations.unsupported.length && !ov.drop_loc) out.push(`${who}: ${t("lokasi tidak disokong — tandakan Buang lokasi atau buang akaun ini.")}`);
@@ -175,9 +175,9 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
   }).sort((a, b) => (a.id === primary ? -1 : b.id === primary ? 1 : 0));
   const n = totalCopies(sel);
   const byId = new Map((match?.accounts ?? []).map((a) => [a.advertiser_id, a]));
-  // "Set semua" event: only events every picked account's Pixel has received (a copy with any other is refused).
+  // "Set semua" event: only events every picked account's Pixel can take (its own, or the fallback list when TikTok lists none).
   const bulkEvents = (() => {
-    const lists = sel.picked.map((id) => byId.get(id)?.pixel?.events ?? []);
+    const lists = sel.picked.map((id) => pixelEvents(byId.get(id)?.pixel?.events));
     return lists.length ? lists.reduce((acc, l) => acc.filter((e) => l.includes(e))) : [];
   })();
   const creatives = v.creative.posts.length + v.creative.auth_items.length + v.creative.videos.length;
@@ -470,8 +470,8 @@ function CopySettings({ v, adv, sel, setCopy, events, cur, alts, alt = null }: {
   const keys = items.map((x) => x.key);
   const drafts = sel.ov[adv]?.copy ?? [];
   const changed = drafts.slice(0, n).filter((d) => d && Object.keys(tidy(d)).length).length;
-  // Only this account's Pixel events: TikTok refuses an event the Pixel never received.
-  const evOpts = events;
+  // This account's Pixel events, or the fallback list (with a warning) when TikTok lists none.
+  const evOpts = pixelEvents(events);
   return (
     <details className="mt-2 rounded-lg border border-line bg-slate-50/60 text-xs">
       <summary className="cursor-pointer select-none px-3 py-2 font-semibold text-ink">
@@ -523,6 +523,7 @@ function CopySettings({ v, adv, sel, setCopy, events, cur, alts, alt = null }: {
                       <option value="">{t("Ikut borang ({x})", { x: t(eventLabel(v.adgroup.event)) })}</option>
                       {evOpts.map((k) => <option key={k} value={k}>{t(eventLabel(k))}</option>)}
                     </select>
+                    {!events.length && <span className="mt-0.5 block text-[11px] text-amber-800">{t(PIXEL_NO_EVENTS)}</span>}
                   </label>
                 )}
                 {f.url && (

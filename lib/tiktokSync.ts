@@ -37,10 +37,11 @@ type Col = [string, string];
 
 /* ── Bulk upsert (one statement per 500 rows) ─────────────────────── */
 
-async function bulkUpsert(
+export async function bulkUpsert(
   table: string, key: string[], cols: Col[], bid: number, demo: boolean, rows: Row[],
   onConflict: "update" | "nothing" | "keepmax" = "update",
-  alwaysWrite?: string
+  alwaysWrite?: string,
+  skipEmpty?: string[]
 ): Promise<number> {
   if (!rows.length) return 0;
   // Postgres refuses to update the same row twice in one statement.
@@ -71,20 +72,28 @@ async function bulkUpsert(
         : `GREATEST(o.${n}, x.${n})`;
   const skipSame = alwaysWrite !== undefined && onConflict !== "nothing";
   const same = skipSame
-    ? `WHERE (${alwaysWrite}) OR NOT EXISTS (
+    ? `WHERE ((${alwaysWrite}) OR NOT EXISTS (
          SELECT 1 FROM ${table} o
           WHERE o.brand_user_id = ? ${key.map((k) => `AND o.${k} = x.${k}`).join(" ")}
             AND (o.demo, ${setCols.map((n) => `o.${n}`).join(", ")})
-                IS NOT DISTINCT FROM (?::boolean, ${setCols.map(after).join(", ")}))`
+                IS NOT DISTINCT FROM (?::boolean, ${setCols.map(after).join(", ")})))`
     : "";
+  // `skipEmpty` (real syncs only): a row whose listed numbers are all 0 / null is not stored — unless a row
+  // with its key already is, so a row that was non-zero and comes back all-zero (a refund, a TikTok
+  // correction) is still updated to zero and never left stale. Readers treat "no row" as 0.
+  const empty = skipEmpty?.length && !demo
+    ? `NOT (${skipEmpty.map((n) => `COALESCE(x.${n}, 0) = 0`).join(" AND ")})
+         OR EXISTS (SELECT 1 FROM ${table} e WHERE e.brand_user_id = ? ${key.map((k) => `AND e.${k} = x.${k}`).join(" ")})`
+    : "";
+  const where = same && empty ? `${same} AND (${empty})` : same || (empty ? `WHERE ${empty}` : "");
   const sql = `INSERT INTO ${table} (brand_user_id, demo, synced_at, ${names.join(", ")})
     SELECT ?, ?, now(), ${names.map((n) => `x.${n}`).join(", ")}
       FROM jsonb_to_recordset((?::text)::jsonb) AS x(${cols.map(([n, t]) => `${n} ${t}`).join(", ")})
-    ${same}
+    ${where}
     ON CONFLICT (brand_user_id, ${key.join(", ")}) ${action}`;
   for (let i = 0; i < list.length; i += 500) {
     const chunk = JSON.stringify(list.slice(i, i + 500));
-    await db.prepare(sql).run(...(skipSame ? [bid, demo, chunk, bid, demo] : [bid, demo, chunk]));
+    await db.prepare(sql).run(...[bid, demo, chunk, ...(skipSame ? [bid, demo] : []), ...(empty ? [bid] : [])]);
   }
   return list.length;
 }
@@ -176,10 +185,18 @@ const SKIP_SAME: Partial<Record<TKey, string>> = {
   cre: "false",
   prod: "false",
 };
-const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
+/**
+ * Rows not stored when every listed number is 0 / null (data diet step 2, 22-12-2026): TikTok returns
+ * creatives that did not deliver as all-zero rows (61% of 120's creative rows); every reader sums, and
+ * "no row" already means 0. A stored row is still updated (refund / correction to zero). Demo untouched.
+ */
+const SKIP_EMPTY: Partial<Record<TKey, string[]>> = {
+  cre: ["cost", "orders", "gross_revenue", "roi", "product_impressions", "product_clicks", ...CRE_RATES],
+};
+export const put = (t: TKey, bid: number, demo: boolean, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   bulkUpsert(T[t].table, T[t].key, T[t].cols, bid, demo,
     MONEY[T[t].table] ? rows.map((r) => (r.currency ? r : { ...r, currency: HOME_CURRENCY, raw: null })) : rows, mode,
-    SKIP_SAME[t]);
+    SKIP_SAME[t], SKIP_EMPTY[t]);
 /** Real sync: rows of ONE ad account, converted to RM when it bills in another currency. */
 const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);

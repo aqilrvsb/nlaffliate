@@ -13,9 +13,14 @@ import { fmtRoas } from "./kit";
  * control"): on/off, daily budget and ROI target, always shown and filled with the current values.
  * Touching nothing changes nothing. A change shows one confirm line on the card (old → new · Sahkan /
  * Batal); only Sahkan sends it, through the same /api/brand/ads/gmv/action preview → commit as the full
- * dialog (lib/adsWrite.ts gate, audit, read-back). A preview that ends ROI protection or carries
- * warnings asks a second tap ("Faham, sahkan"). Kept out of tabsAds.tsx so the wall stays light.
+ * dialog (lib/adsWrite.ts gate, audit, read-back). One tap: the preview's notes (e.g. TikTok's "keep the
+ * ROI target 3 days") are shown on the confirm line and with the result; only a change that ends today's
+ * ROI protection asks a second tap ("Faham, sahkan") — owner 22-12-2026, direct control. Kept out of
+ * tabsAds.tsx so the wall stays light.
  */
+
+/** TikTok's learning note the server adds to every ROI change (lib/adsGmv.ts planGmvAction). */
+const ROI_NOTE = "Disyorkan kekalkan ROI target sekurang-kurangnya 3 hari selepas perubahan supaya sistem TikTok sempat belajar.";
 
 /** The wall's gate: may this brand change GMV Max campaigns now (status + budget/ROI), and if not, why. */
 export type LiveGate = { allowed: boolean; mode: string; demo: boolean; reasonKey?: string | null; reason?: string | null } | null;
@@ -67,7 +72,7 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null); // a preview waiting for the second tap
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<{ tone: "ok" | "test" | "sent" | "bad"; text: string } | null>(null);
+  const [done, setDone] = useState<{ tone: "ok" | "test" | "sent" | "bad"; text: string; notes: string[] } | null>(null);
 
   const lockText = (key: string | null | undefined, reason: string | null | undefined) => {
     if (role === "marketer") {
@@ -101,23 +106,27 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
     const ids = { advertiser_id: p.advertiser_id, campaign_id: p.campaign_id, action: act };
     setBusy(true); setErr("");
     try {
-      if (!plan) {
+      let plan0 = plan;
+      if (!plan0) {
         const { ok, d } = await postAction({ ...ids, step: "preview", value: value(act) });
         if (!ok) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menyemak perubahan."));
         if (!d.gate?.allowed) { setErr(lockText(d.gate?.reasonKey, d.gate?.reason)); return; }
         if (d.access?.decision === "deny") { setErr(d.access.reason ? tx(d.access.reason) : t("Kawalan iklan dikunci")); return; }
-        // Ends today's ROI protection, or TikTok/our checks have something to say: show it, ask again.
-        if (d.protection?.loses || (Array.isArray(d.warnings) && d.warnings.length)) { setPlan(d); return; }
+        // Ends today's ROI protection: show it on the card and ask a second tap. Other notes go with the result.
+        if (d.protection?.loses) { setPlan(d); return; }
+        plan0 = d;
       }
       const { d } = await postAction({ ...ids, step: "commit", value: value(act) });
       const r: Result | undefined = d.result;
       if (!r) throw new Error(typeof d.error === "string" ? tx(d.error) : t("Gagal menghantar perubahan."));
+      // The ROI note was already on the confirm line; keep only the other notes with the result.
+      const notes = (plan0?.warnings ?? []).filter((w) => w !== plan0?.protection?.reason && w !== ROI_NOTE).map((w) => tx(w));
       setDone(
-        r.status === "ok" ? { tone: "ok", text: t("Berjaya dihantar ke TikTok.") }
-        : r.status === "dry_run" ? { tone: "test", text: t("Direkod dalam log (mod ujian). Tiada perubahan dihantar ke TikTok.") }
-        : r.status === "proposed" ? { tone: "sent", text: t("Cadangan dihantar kepada brand. Ia dijalankan hanya selepas brand meluluskannya — lihat \"Cadangan marketer\".") }
-        : r.status === "blocked" ? { tone: "bad", text: r.message ? tx(r.message) : t("Kawalan iklan dikunci") }
-        : { tone: "bad", text: `${t("TikTok menolak perubahan ini.")}${r.code != null ? ` (${r.code})` : ""}${r.message ? ` ${r.message}` : ""}` });
+        r.status === "ok" ? { tone: "ok", text: t("Berjaya dihantar ke TikTok."), notes }
+        : r.status === "dry_run" ? { tone: "test", text: t("Direkod dalam log (mod ujian). Tiada perubahan dihantar ke TikTok."), notes }
+        : r.status === "proposed" ? { tone: "sent", text: t("Cadangan dihantar kepada brand. Ia dijalankan hanya selepas brand meluluskannya — lihat \"Cadangan marketer\"."), notes }
+        : r.status === "blocked" ? { tone: "bad", text: r.message ? tx(r.message) : t("Kawalan iklan dikunci"), notes: [] }
+        : { tone: "bad", text: `${t("TikTok menolak perubahan ini.")}${r.code != null ? ` (${r.code})` : ""}${r.message ? ` ${r.message}` : ""}`, notes: [] });
       reset();
       onDone();
     } catch (e: any) {
@@ -148,7 +157,7 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
           </span>
           <span className={`truncate font-semibold ${on ? "text-emerald-800" : "text-slate-600"}`}>{on ? t("Iklan berjalan") : t("Dihentikan sementara")}</span>
         </button>
-        <button type="button" onClick={onMore} className="touch-link shrink-0 font-semibold text-primary hover:underline">
+        <button type="button" onClick={onMore} className="-my-1.5 -mr-1 inline-flex min-h-[36px] min-w-[40px] shrink-0 items-center justify-end px-1 font-semibold text-primary hover:underline">
           {locked && <Lock className="mr-0.5 inline h-3 w-3" aria-hidden="true" />}{t("Lagi")}
         </button>
       </div>
@@ -187,22 +196,25 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
       {act && (
         <div className={`space-y-1 rounded-md px-1.5 py-1 ${danger ? "bg-red-50" : "bg-sky-50"}`}>
           <p className="break-words font-semibold text-ink">{summary}</p>
+          {rDirty && act === "budget_roi" && !plan && (
+            <p className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{tx(ROI_NOTE)}</p>
+          )}
           {plan?.protection?.loses && (
             <p className="flex items-start gap-1 text-[11px] font-semibold text-red-800">
               <ShieldAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("Perubahan ini akan menggugurkan ROI protection hari ini")}
             </p>
           )}
           {plan?.warnings.filter((w) => w !== plan.protection?.reason).map((w) => (
-            <p key={w} className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{w}</p>
+            <p key={w} className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{tx(w)}</p>
           ))}
           {testMode && <p className="flex items-start gap-1 text-[11px] text-amber-900"><FlaskConical className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{t("Mod ujian — tiada perubahan dihantar ke TikTok. Tindakan ini hanya direkod dalam log.")}</p>}
           <div className="flex gap-1.5">
             <button type="button" disabled={busy} onClick={() => void confirm()}
-              className={`btn flex-1 justify-center !min-h-0 !px-2 !py-1 text-xs ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`}>
+              className={`btn min-h-[36px] flex-1 justify-center !px-2 !py-1.5 text-xs ${danger ? "!bg-red-600 hover:!bg-red-700" : ""}`}>
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               {plan ? (plan.access?.decision === "proposal" ? t("Hantar cadangan") : t("Faham, sahkan")) : t("Sahkan")}
             </button>
-            <button type="button" disabled={busy} onClick={reset} className="btn-ghost !min-h-0 !px-2 !py-1 text-xs">{t("Batal")}</button>
+            <button type="button" disabled={busy} onClick={reset} className="btn-ghost min-h-[36px] !px-3 !py-1.5 text-xs">{t("Batal")}</button>
           </div>
         </div>
       )}
@@ -215,7 +227,7 @@ export function LiveAdInline({ p, roi, gate, onDone, onMore }: {
             : done.tone === "test" ? <FlaskConical className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
             : done.tone === "sent" ? <Send className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
             : <XCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />}
-          {done.text}
+          <span>{done.text}{done.notes.map((w) => <span key={w} className="block text-amber-900">{w}</span>)}</span>
         </p>
       )}
     </div>

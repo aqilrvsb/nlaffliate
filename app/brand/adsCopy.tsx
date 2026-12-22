@@ -121,7 +121,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
   const [auth, setAuth] = useState("");
   const [src, setSrc] = useState("");
   const [n, setN] = useState(0);
-  const camps = useJson<CampResp>(src ? `${API}?advertiser_id=${encodeURIComponent(src)}&n=${n}` : null);
+  const camps = useJson<CampResp>(src ? `${API}?n=${n}&advertiser_id=${encodeURIComponent(src)}` : null);
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [targets, setTargets] = useState<string[]>([]);
@@ -219,7 +219,7 @@ export function AdsCopyTab({ goTab }: { goTab: (k: string) => void }) {
     for (const a of targets) {
       if (ctxs[a]) continue;
       setCtxs((c) => ({ ...c, [a]: "loading" }));
-      fetch(`/api/brand/ads/wizard?advertiser_id=${encodeURIComponent(a)}`, { cache: "no-store" })
+      fetch(`/api/brand/ads/wizard?ctx=1&advertiser_id=${encodeURIComponent(a)}`, { cache: "no-store" })
         .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`); return j as TCtx; })
         .then((c) => setCtxs((m) => ({ ...m, [a]: { identities: c.identities ?? [], pixels: c.pixels ?? [] } })))
         .catch((e) => setCtxs((m) => ({ ...m, [a]: { error: tx(String(e?.message || e)) } })));

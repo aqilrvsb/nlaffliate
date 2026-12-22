@@ -608,7 +608,7 @@ function DiagnosePanel({ c, off, onFix, onClose }: {
     (async () => {
       setBusy(true); setErr("");
       try {
-        const q = `advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}`;
+        const q = `campaign_id=${encodeURIComponent(c.campaign_id)}&advertiser_id=${encodeURIComponent(c.advertiser_id)}`;
         const r = await fetch(`/api/brand/ads/gmv/diagnose?${q}`, { cache: "no-store" });
         const j = await r.json().catch(() => ({}));
         if (gone) return;

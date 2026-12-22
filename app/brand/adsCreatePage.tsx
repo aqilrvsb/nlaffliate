@@ -485,7 +485,7 @@ function PostPicker({ adv, ident, max, initial, onDone, onClose }: {
     const my = ++seq.current;
     setBusy(true); setErr("");
     try {
-      const q = new URLSearchParams({ advertiser_id: adv, part: "posts", identity_id: ident.identity_id, identity_type: ident.identity_type });
+      const q = new URLSearchParams({ part: "posts", advertiser_id: adv, identity_id: ident.identity_id, identity_type: ident.identity_type });
       if (next) q.set("cursor", next);
       if (organic) q.set("organic", "1");
       const d = await getJson<{ posts: WizPostRow[]; cursor: string | null; has_more: boolean }>(`${API}?${q}`);
@@ -562,7 +562,7 @@ export function VideoPicker({ adv, max, initial, onDone, onClose }: {
     const my = ++seq.current;
     setBusy(true); setErr("");
     try {
-      const qs = new URLSearchParams({ advertiser_id: adv, part: tab === "library" ? "library" : "videos", page: String(pg), sort });
+      const qs = new URLSearchParams({ part: tab === "library" ? "library" : "videos", advertiser_id: adv, page: String(pg), sort });
       if (kw) qs.set("keyword", kw);
       const d = await getJson<{ videos: WizVideoRow[]; has_more: boolean }>(`${API}?${qs}`);
       if (my !== seq.current) return;
@@ -667,7 +667,7 @@ function ImagePicker({ adv, max, initial, onDone, onClose }: {
   const load = useCallback(async (pg: number) => {
     setBusy(true); setErr("");
     try {
-      const d = await getJson<{ images: WizImageRow[]; has_more: boolean }>(`${API}?advertiser_id=${encodeURIComponent(adv)}&part=images&page=${pg}`);
+      const d = await getJson<{ images: WizImageRow[]; has_more: boolean }>(`${API}?part=images&page=${pg}&advertiser_id=${encodeURIComponent(adv)}`);
       setRows((r) => (pg > 1 ? [...r, ...d.images.filter((x) => !r.some((y) => y.image_id === x.image_id))] : d.images));
       setPage(pg); setMore(d.has_more);
     } catch (e: any) {
@@ -723,7 +723,7 @@ function MusicPicker({ adv, onPick, onClose }: { adv: string; onPick: (m: WizMus
   useEffect(() => {
     let gone = false;
     setRows(null); setErr("");
-    getJson<{ music: WizMusicRow[] }>(`${API}?advertiser_id=${encodeURIComponent(adv)}&part=music${kw ? `&keyword=${encodeURIComponent(kw)}` : ""}`)
+    getJson<{ music: WizMusicRow[] }>(`${API}?part=music&advertiser_id=${encodeURIComponent(adv)}${kw ? `&keyword=${encodeURIComponent(kw)}` : ""}`)
       .then((d) => { if (!gone) setRows(d.music); })
       .catch((e) => { if (!gone) setErr(e?.message ? tx(e.message) : t("Gagal memuatkan data.")); });
     return () => { gone = true; };
@@ -848,7 +848,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   const [adv, setAdv] = useState("");
   const [accQ, setAccQ] = useState("");
   const [fresh, setFresh] = useState(0);
-  const ctxRes = useJson<Ctx>(adv ? `${API}?advertiser_id=${encodeURIComponent(adv)}${fresh ? `&fresh=1&n=${fresh}` : ""}` : null);
+  const ctxRes = useJson<Ctx>(adv ? `${API}?${fresh ? `fresh=1&n=${fresh}` : "ctx=1"}&advertiser_id=${encodeURIComponent(adv)}` : null);
   const ctx = ctxRes.data;
   const [v, setV] = useState<WizValue | null>(null);
   const [step, setStep] = useState(0);
@@ -980,13 +980,13 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
     if (!v) return;
     const obj = OBJ[v.objective][v.ad_type === "SMART_PLUS" ? "smart" : "manual"]?.objective_type ?? "TRAFFIC";
     setLookErr((e) => ({ ...e, regions: "" }));
-    getJson<{ regions: WizRegion[] }>(`${API}?advertiser_id=${encodeURIComponent(adv)}&part=regions&objective=${obj}`)
+    getJson<{ regions: WizRegion[] }>(`${API}?part=regions&objective=${obj}&advertiser_id=${encodeURIComponent(adv)}`)
       .then((d) => setRegions({ obj, rows: d.regions }))
       .catch((e) => setLookErr((x) => ({ ...x, regions: e?.message ? tx(e.message) : t("Gagal memuatkan data.") })));
   }, [v?.objective, v?.ad_type, adv, t, tx]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadPart = useCallback((part: "languages" | "interests") => {
     setLookErr((e) => ({ ...e, [part]: "" }));
-    getJson<any>(`${API}?advertiser_id=${encodeURIComponent(adv)}&part=${part}`)
+    getJson<any>(`${API}?part=${part}&advertiser_id=${encodeURIComponent(adv)}`)
       .then((d) => (part === "languages" ? setLangs(d.languages) : setInts(d.interests)))
       .catch((e) => setLookErr((x) => ({ ...x, [part]: e?.message ? tx(e.message) : t("Gagal memuatkan data.") })));
   }, [adv, t, tx]);
@@ -1005,7 +1005,7 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   const loadVbo = useCallback((key: string) => {
     const [, pixel, event, sp, cb] = key.split("|");
     setVbo({ key, res: null, err: "" });
-    getJson<VboCheck>(`${API}?advertiser_id=${encodeURIComponent(adv)}&part=vbo&pixel_id=${encodeURIComponent(pixel)}&event=${encodeURIComponent(event)}&smart=${sp}&cbo=${cb}`)
+    getJson<VboCheck>(`${API}?part=vbo&advertiser_id=${encodeURIComponent(adv)}&pixel_id=${encodeURIComponent(pixel)}&event=${encodeURIComponent(event)}&smart=${sp}&cbo=${cb}`)
       .then((d) => setVbo((o) => (o?.key === key ? { key, res: d, err: "" } : o)))
       .catch((e) => setVbo((o) => (o?.key === key ? { key, res: null, err: e?.message ? tx(e.message) : t("Gagal memuatkan data.") } : o)));
   }, [adv, t, tx]);

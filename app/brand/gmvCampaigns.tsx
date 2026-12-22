@@ -149,7 +149,7 @@ export function GmvCampaignsTab({ goTab }: { goTab: (k: string) => void }) {
   const prefs = useContext(Beginner);
   const clog = useChangelogSync(() => { reload(); setHistKey((k) => k + 1); });
   const rangeUrl = scope
-    ? `/api/brand/ads/gmv/range?advertiser_id=${encodeURIComponent(scope.adv)}${scope.store ? `&store_id=${encodeURIComponent(scope.store)}` : ""}&from=${scope.from}&to=${scope.to}&k=${histKey}`
+    ? `/api/brand/ads/gmv/range?from=${scope.from}&to=${scope.to}&advertiser_id=${encodeURIComponent(scope.adv)}${scope.store ? `&store_id=${encodeURIComponent(scope.store)}` : ""}&k=${histKey}`
     : null;
   const range = useJson<RangeList>(rangeUrl);
   const brandOnly = role !== "marketer";
@@ -739,8 +739,8 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
   onCopy: (c: GmvCampaign) => void;
 }) {
   const t = useT();
-  const cfg = useJson<Config>(`/api/brand/ads/gmv/config?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`);
-  const one = useJson<RangeOne>(`/api/brand/ads/gmv/range?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&from=${scope.from}&to=${scope.to}&k=${reloadKey}`);
+  const cfg = useJson<Config>(`/api/brand/ads/gmv/config?campaign_id=${encodeURIComponent(c.campaign_id)}&advertiser_id=${encodeURIComponent(c.advertiser_id)}&k=${reloadKey}`);
+  const one = useJson<RangeOne>(`/api/brand/ads/gmv/range?campaign_id=${encodeURIComponent(c.campaign_id)}&advertiser_id=${encodeURIComponent(c.advertiser_id)}&from=${scope.from}&to=${scope.to}&k=${reloadKey}`);
   const [full, setFull] = useState(false);
   useEscClose(onClose);
   const off = !can || c.status === "DELETE";
@@ -812,14 +812,14 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
           {c.type === "PRODUCT" && (
             <section className="glass rounded-2xl p-4">
               <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-fg"><Package className="h-3.5 w-3.5" aria-hidden="true" />{t("Produk")}</h3>
-              {one.data ? <ProductTable rows={one.data.products} /> : <Loading />}
+              {one.data ? <ProductTable rows={one.data.products} /> : one.error ? <p className="text-xs text-muted-fg">{t("Gagal memuatkan data.")}</p> : <Loading />}
             </section>
           )}
 
           {/* Creatives by type */}
           <section className="glass rounded-2xl p-4">
             <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-fg"><Film className="h-3.5 w-3.5" aria-hidden="true" />{t("Analisis kreatif")}</h3>
-            {one.data ? <CreativeMix rows={one.data.creatives} /> : <Loading />}
+            {one.data ? <CreativeMix rows={one.data.creatives} /> : one.error ? <p className="text-xs text-muted-fg">{t("Gagal memuatkan data.")}</p> : <Loading />}
           </section>
 
           {/* The full controls (videos, LIVE sessions, "Kenapa tak spend?") */}

@@ -12,6 +12,7 @@ export const EN_KIT: Record<string, string> = {
 
   // Fetching / status blocks
   "Gagal memuatkan data.": "Failed to load data.",
+  "Sambungan terputus, atau penyekat iklan pelayar menyekat permintaan ini. Cuba lagi.": "Connection lost, or the browser's ad blocker blocked this request. Try again.",
   "Cuba lagi": "Try again",
   "Memuatkan": "Loading",
   "Belum disambung": "Not connected",

@@ -372,11 +372,48 @@ function keep(url: string, d: unknown) {
   JSON_CACHE.set(url, { d, at: Date.now() });
   if (JSON_CACHE.size > JSON_CACHE_MAX) JSON_CACHE.delete(JSON_CACHE.keys().next().value as string);
 }
+/**
+ * Ad blockers: EasyList and AdGuard Base (so uBlock Origin, AdBlock, AdBlock Plus, Brave Shields) carry
+ * `?advertiser_id=$domain=~ads.pinterest.com`: any URL whose query STARTS with advertiser_id is dropped in
+ * the browser ("Failed to fetch"; it never reaches the server — owner's LIVE-card Kawal iklan, 22-12-2026).
+ * Our URLs never put it first; this guard keeps one that slips through (useJson or a direct fetch()) off
+ * the wire by moving the pair behind the other parameters. Checked against EasyList, EasyPrivacy, uBO,
+ * uBO Privacy, AdGuard Base/Tracking and Peter Lowe: no other path or parameter name of ours is blocked.
+ */
+export function adblockSafe(url: string): string {
+  const m = /\?advertiser_id=([^&#]*)(&[^#]*)?(#.*)?$/.exec(url);
+  if (!m) return url;
+  return `${url.slice(0, m.index)}?${m[2] ? m[2].slice(1) : "ctx=1"}&advertiser_id=${m[1]}${m[3] ?? ""}`;
+}
+if (typeof window !== "undefined" && !(window as unknown as { __nlAdSafe?: boolean }).__nlAdSafe) {
+  (window as unknown as { __nlAdSafe?: boolean }).__nlAdSafe = true;
+  const orig = window.fetch.bind(window);
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    orig(typeof input === "string" ? adblockSafe(input) : input instanceof URL ? new URL(adblockSafe(input.href)) : input, init)) as typeof fetch;
+}
+
+/** A read the network dropped (connection blip, a request the browser blocked) — after the retries. */
+class NetError extends Error {}
+/** The raw browser texts for a dropped request (Chrome, Firefox, Safari). */
+export const isNetText = (s: string) => /^(Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|The network connection was lost\.?|Network request failed)$/i.test(s.trim());
+const NET_RETRY_MS = [600, 1800];
+/** GET with 2 quiet retries on a network failure (never on an HTTP error: the server answered). */
+async function fetchRetry(url: string): Promise<Response> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fetch(url, { cache: "no-store" });
+    } catch (e) {
+      if (i >= NET_RETRY_MS.length) throw new NetError(e instanceof Error ? e.message : String(e));
+      await new Promise((r) => setTimeout(r, NET_RETRY_MS[i]));
+    }
+  }
+}
+
 const IN_FLIGHT = new Map<string, Promise<{ ok: boolean; d: any }>>();
 function getJson(url: string, fresh: boolean): Promise<{ ok: boolean; d: any }> {
   const cur = IN_FLIGHT.get(url);
   if (cur && !fresh) return cur;
-  const p = fetch(url, { cache: "no-store" })
+  const p = fetchRetry(url)
     .then(async (res) => ({ ok: res.ok, d: await res.json().catch(() => ({})) }))
     .finally(() => { if (IN_FLIGHT.get(url) === p) IN_FLIGHT.delete(url); });
   IN_FLIGHT.set(url, p);
@@ -419,7 +456,9 @@ export function useJson<T>(url: string | null) {
       keep(url, d);
       setData(d);
     } catch (e: any) {
-      if (my === seq.current) setError(e?.message || t("Gagal memuatkan data."));
+      if (my === seq.current) setError(e instanceof NetError || isNetText(String(e?.message ?? ""))
+        ? t("Sambungan terputus, atau penyekat iklan pelayar menyekat permintaan ini. Cuba lagi.")
+        : e?.message || t("Gagal memuatkan data."));
     } finally {
       if (my === seq.current) setLoading(false);
     }
@@ -444,7 +483,7 @@ export function ErrorBox({ text, retry }: { text: string; retry: () => void }) {
   return (
     <div className="flex items-center gap-3 rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger">
       <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span className="flex-1">{text}</span>
+      <span className="flex-1">{isNetText(text) ? t("Sambungan terputus, atau penyekat iklan pelayar menyekat permintaan ini. Cuba lagi.") : text}</span>
       <button className="btn-ghost !py-1" onClick={retry}>{t("Cuba lagi")}</button>
     </div>
   );

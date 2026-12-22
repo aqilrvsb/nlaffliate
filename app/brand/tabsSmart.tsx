@@ -131,7 +131,7 @@ export function CampaignDetail({ c, per, can, reloadKey, onAct, onReview, manual
 }) {
   const t = useT();
   const tx = useText();
-  const q = `advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}${manual ? "&ctype=MANUAL" : ""}`;
+  const q = `campaign_id=${encodeURIComponent(c.campaign_id)}&advertiser_id=${encodeURIComponent(c.advertiser_id)}${manual ? "&ctype=MANUAL" : ""}`;
   const { data, loading, error, reload } = useJson<SpDetail>(`/api/brand/ads/smart?${q}&k=${reloadKey}`);
   // Creatives load after the ad list (same campaign, read once it is open; cached on the server).
   const hasAds = !!data && !data.error && data.ads.length > 0;
@@ -591,7 +591,7 @@ export function ReviewModal({ adv, ad, onClose }: { adv: string; ad: ReviewTarge
   // A Manual ad group has no ad_id (its review info comes from /adgroup/review_info/).
   const obj = "ad_id" in ad ? `ad_id=${encodeURIComponent(ad.ad_id)}${ad.manual ? "&ctype=MANUAL" : ""}` : `adgroup_id=${encodeURIComponent(ad.adgroup_id)}&ctype=MANUAL`;
   const { data, loading, error, reload } = useJson<{ reasons: string[]; suggestions: string[]; source: string }>(
-    `/api/brand/ads/smart/review?advertiser_id=${encodeURIComponent(adv)}&${obj}&lang=${lang === "en" ? "en" : "ms"}`);
+    `/api/brand/ads/smart/review?${obj}&advertiser_id=${encodeURIComponent(adv)}&lang=${lang === "en" ? "en" : "ms"}`);
   useEscClose(onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-3" onClick={onClose}>

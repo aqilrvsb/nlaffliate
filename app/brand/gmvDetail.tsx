@@ -443,7 +443,7 @@ function BoostSection({ d, c, can, reloadKey, onSession, onList }: {
   onSession: (p: SessionPick) => void; onList: (l: SessionPayload | null) => void;
 }) {
   const t = useT();
-  const url = `/api/brand/ads/gmv/sessions?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`;
+  const url = `/api/brand/ads/gmv/sessions?campaign_id=${encodeURIComponent(c.campaign_id)}&advertiser_id=${encodeURIComponent(c.advertiser_id)}&k=${reloadKey}`;
   const { data, loading, error, reload } = useJson<SessionPayload>(url);
   useEffect(() => { onList(data ?? null); }, [data, onList]);
   const prodName = (spu: string | null) => (spu ? d.products.find((p) => p.spu === spu)?.name || spu : "—");
@@ -512,7 +512,7 @@ export function CampaignDetail({ c, account, can, reloadKey, onCreative, onSessi
   onSession: (p: SessionPick) => void;
 }) {
   const t = useT();
-  const url = `/api/brand/ads/gmv/detail?advertiser_id=${encodeURIComponent(c.advertiser_id)}&campaign_id=${encodeURIComponent(c.campaign_id)}&k=${reloadKey}`;
+  const url = `/api/brand/ads/gmv/detail?campaign_id=${encodeURIComponent(c.campaign_id)}&advertiser_id=${encodeURIComponent(c.advertiser_id)}&k=${reloadKey}`;
   const { data, loading, error, reload } = useJson<GmvDetail>(url);
   const tips = useMemo(() => adviceFor(c, account, data, t), [c, account, data, t]);
   const target = c.bid_type === "NO_BID" ? null : c.roas_bid;

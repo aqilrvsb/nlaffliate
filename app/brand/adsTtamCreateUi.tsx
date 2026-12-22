@@ -46,7 +46,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
   const t = useT();
   const tx = useText();
   const [adv, setAdv] = useState(initial && accounts.some((a) => a.id === initial) ? initial : accounts[0]?.id ?? "");
-  const ctx = useJson<Ctx>(adv ? `/api/brand/ads/campaigns/create?advertiser_id=${encodeURIComponent(adv)}` : null);
+  const ctx = useJson<Ctx>(adv ? `/api/brand/ads/campaigns/create?ctx=1&advertiser_id=${encodeURIComponent(adv)}` : null);
   const [name, setName] = useState(() => `${t("Tontonan video")} ${today()}`);
   const [budget, setBudget] = useState("");
   const [goal, setGoal] = useState<"ENGAGED_VIEW" | "ENGAGED_VIEW_FIFTEEN">("ENGAGED_VIEW");
@@ -86,7 +86,7 @@ export function TtamCreateDialog({ accounts, initial, onClose, onJob }: {
     const seq = ++loadSeq.current;
     setPostsBusy(true); setPostsErr("");
     try {
-      const q = new URLSearchParams({ advertiser_id: adv, part: "posts", identity_id: ident.identity_id, identity_type: ident.identity_type });
+      const q = new URLSearchParams({ part: "posts", advertiser_id: adv, identity_id: ident.identity_id, identity_type: ident.identity_type });
       if (next) q.set("cursor", next);
       const r = await fetch(`/api/brand/ads/campaigns/create?${q}`);
       const j = await r.json().catch(() => ({}));

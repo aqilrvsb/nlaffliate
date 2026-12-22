@@ -229,7 +229,7 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
     };
     out.push(m);
     if (isPrimary) {
-      if (goal?.pixel) m.pixel = { status: "ok", id: g.pixel_id, options: [], event_ok: true, events: pPixel?.events ?? [], link: [], name: pPixel?.name ?? null };
+      if (goal?.pixel) m.pixel = { status: "ok", id: g.pixel_id, options: [], event_ok: !pPixel || pPixel.events.includes(g.event), events: pPixel?.events ?? [], link: [], name: pPixel?.name ?? null };
       m.audiences.options = pctx.audiences.map((x) => ({ id: x.id, name: x.name }));
       if (pageKind) m.page = { status: "ok", id: k.page_id, options: [] };
       if (v.objective === "APP") m.app = { status: "ok", id: g.app_id, options: [] };
@@ -266,7 +266,7 @@ export async function matchAccounts(bid: number, raw: any, picked: string[]): Pr
       const px = ctx.pixels.find((x) => pPixel && lc(x.name) === lc(pPixel.name));
       const opts = ctx.pixels.map((x) => ({ id: x.pixel_id, name: x.name }));
       m.pixel = px
-        ? { status: "ok", id: px.pixel_id, options: opts, event_ok: !px.events.length || px.events.includes(g.event), events: px.events, link: [], name: pPixel?.name ?? null }
+        ? { status: "ok", id: px.pixel_id, options: opts, event_ok: px.events.includes(g.event), events: px.events, link: [], name: pPixel?.name ?? null }
         : {
             status: opts.length ? "select" : "missing", id: null, options: opts, event_ok: true, events: [],
             link: await linksFor(adv).catch(() => []), name: pPixel?.name ?? null,

@@ -11,7 +11,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, FileDown, Film, FileText, Globe,
-  Image as ImageIcon, Layers, Loader2, Lock, Music, Plug, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
+  Image as ImageIcon, Info, Layers, Loader2, Lock, Music, Plug, Plus, RefreshCw, RotateCcw, Save, Search, Smartphone, Sparkles, Trash2, Users, X, XCircle,
 } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import type { Gate } from "@/lib/adsWrite";
@@ -20,7 +20,7 @@ import type {
 } from "@/lib/adsWizard";
 import {
   ACO_IDENTITY_MODES, AGE_GROUPS, AG_BUDGET_DEFAULT, AG_BUDGET_MODES, AG_SECTIONS, ALL_HOURS, CAMP_BUDGET_MODES, CLICK_WINDOWS,
-  CONVERSION_EVENTS, DEFAULT_AGES, GENDERS, LANDINGS, LIMITS, NAME_MAX, NETWORKS, OBJ, OBJECTIVES, OSES, PLACEMENTS, PRICE_MAX,
+  CONVERSION_EVENTS, DEFAULT_AGES, GENDERS, LANDINGS, LIMITS, NAME_MAX, NETWORKS, OBJ, OBJECTIVES, OSES, PIXEL_NO_EVENTS, PLACEMENTS, PRICE_MAX,
   PRICE_MIN, PRICE_TOP, ROAS_MAX, ROAS_MIN, SPECIAL_INDUSTRIES, SPENDING_POWER, SP_BUDGET_MODES, STANDARD_IDENTITY_MODES, TIKTOK_OPTIONAL,
   VALUE_STRATEGIES, VIEW_WINDOWS, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, minRoasBudgetError, ttLen,
   type AdType, type IdentityMode, type Landing, type ObjKey, type VboCheck, type WizCarousel, type WizImage, type WizPost, type WizValue,
@@ -179,11 +179,11 @@ function rebaseRaw(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) 
   const base: WizValue = {
     advertiser_id: adv, ad_type, objective,
     campaign: {
-      name: `${t(OBJ[objective].label)} ${d}`, enable: true, cbo: false, budget_mode: "BUDGET_MODE_INFINITE", budget: null, special_industries: [],
+      name: `${t(OBJ[objective].label)} ${d}`, enable: false, cbo: false, budget_mode: "BUDGET_MODE_INFINITE", budget: null, special_industries: [],
       sp_strategy: "ADGROUP", sp_budget_mode: "BUDGET_MODE_DYNAMIC_DAILY_BUDGET",
     },
     adgroup: {
-      name: `Ad group ${d}`, enable: true, landing, goal, pixel_id: pixel?.pixel_id ?? "", event: pixel?.events[0] ?? "SHOPPING",
+      name: `Ad group ${d}`, enable: false, landing, goal, pixel_id: pixel?.pixel_id ?? "", event: pixel?.events[0] ?? "SHOPPING",
       app_id: ctx.apps[0]?.app_id ?? "", app_platform: ctx.apps[0]?.platform ?? "",
       bid: "AUTO", bid_price: null, pacing: "PACING_MODE_SMOOTH", deep_bid: "VO_HIGHEST_VALUE", roas_bid: null,
       placement: "AUTO", placements: ["PLACEMENT_TIKTOK"],
@@ -1061,9 +1061,8 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
   const valueGoal = goal?.goal === "VALUE";
   const valueOffered = !!v && v.objective === "SALES_WEB" && v.adgroup.landing === "WEBSITE";
   const pixel = ctx?.pixels.find((p) => p.pixel_id === v?.adgroup.pixel_id) ?? null;
-  const events = pixel?.events.length
-    ? pixel.events.map((e) => ({ key: e, label: CONVERSION_EVENTS.find((c) => c.key === e)?.label ?? e }))
-    : CONVERSION_EVENTS;
+  // Only the chosen Pixel's own events: TikTok refuses an event the Pixel never received.
+  const events = (pixel?.events ?? []).map((e) => ({ key: e, label: CONVERSION_EVENTS.find((c) => c.key === e)?.label ?? e }));
   const idModes = v?.creative.mode === "ACO" ? ACO_IDENTITY_MODES : STANDARD_IDENTITY_MODES;
   const idents = ctx?.identities.filter((i) => i.identity_type === v?.creative.identity_mode) ?? [];
   const ident = idents.find((i) => i.identity_id === v?.creative.identity_id) ?? null;
@@ -1104,7 +1103,8 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
       if (!g.name.trim()) add("g-name", t("Masukkan nama ad group."));
       if (EMOJI.test(g.name)) add("g-name", t("Nama ad group tidak boleh mengandungi emoji."));
       if (goal?.pixel && !g.pixel_id) add("g-pixel", t("Pilih Pixel."));
-      if (goal?.pixel && !g.event) add("g-event", t("Pilih acara penukaran."));
+      if (goal?.pixel && pixel && !pixel.events.length) add("g-event", t(PIXEL_NO_EVENTS));
+      else if (goal?.pixel && (!g.event || (pixel && !pixel.events.includes(g.event)))) add("g-event", t("Pilih acara penukaran."));
       if (v.objective === "APP" && !g.app_id) add("g-app", t("Pilih aplikasi."));
       if (valueGoal) {
         if (g.deep_bid === "VO_MIN_ROAS" && !(g.roas_bid != null && g.roas_bid >= ROAS_MIN && g.roas_bid <= ROAS_MAX))
@@ -1588,9 +1588,16 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                     ) : <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("Tiada Pixel. Cipta satu di TikTok Ads Manager dahulu.")}</p>}
                   </Field>
                   <Field label={t("Acara Penukaran")} req fid="g-event">
-                    <select className="input" value={v.adgroup.event} onChange={(e) => setG({ event: e.target.value })}>
-                      {events.map((x) => <option key={x.key} value={x.key}>{x.label} ({x.key})</option>)}
-                    </select>
+                    {!pixel ? (
+                      <p className="input bg-slate-50 text-muted-fg">{t("Pilih Pixel dahulu.")}</p>
+                    ) : events.length ? (
+                      <select className="input" value={events.some((x) => x.key === v.adgroup.event) ? v.adgroup.event : ""} onChange={(e) => setG({ event: e.target.value })}>
+                        {!events.some((x) => x.key === v.adgroup.event) && <option value="">{t("Pilih acara")}</option>}
+                        {events.map((x) => <option key={x.key} value={x.key}>{x.label} ({x.key})</option>)}
+                      </select>
+                    ) : (
+                      <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t(PIXEL_NO_EVENTS)}</p>
+                    )}
                   </Field>
                 </div>
               )}
@@ -2095,6 +2102,12 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 </li>
               ))}
             </ul>
+            {done.items.some((i) => i.result?.step === "cleanup" && i.result?.status === "ok") && (
+              <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+                <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                {t("Kempen dipadam semula kerana langkah seterusnya gagal — tiada belanja.")}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn" onClick={() => setJobOpen(done.job_id)}>{t("Buka tugasan")}</button>
               <button type="button" className="btn-ghost" onClick={again}><Plus className="h-4 w-4" aria-hidden="true" />{t("Cipta lagi")}</button>

@@ -141,7 +141,13 @@ export function goalOptions(obj: ObjKey, landing: Landing, adType: AdType): Goal
   return [];
 }
 
-/** Conversion events (AdRate list, value in brackets = optimization_event). A chosen Pixel's own events replace it. */
+/** A Pixel with no received event cannot be optimised for (TikTok answers 40002 "pixel event type does not exist"). */
+export const PIXEL_NO_EVENTS = "Pixel perlu terima acara sekurang-kurangnya sekali (Events Manager: Ready for campaign) sebelum boleh dipilih.";
+
+/**
+ * Labels for conversion events (value = optimization_event). Only labels: the events offered are always the chosen
+ * Pixel's own (from /pixel/list/) — never this list, since TikTok refuses an event the Pixel never received.
+ */
 export const CONVERSION_EVENTS: { key: string; label: string }[] = [
   { key: "SHOPPING", label: "Shopping Complete" },
   { key: "COMPLETE_PAYMENT", label: "Complete Payment" },
@@ -150,7 +156,6 @@ export const CONVERSION_EVENTS: { key: string; label: string }[] = [
   { key: "INITIATE_CHECKOUT", label: "Initiate Checkout" },
   { key: "VIEW_CONTENT", label: "View Content" },
   { key: "ON_WEB_DETAIL", label: "View Content (Web)" },
-  { key: "CLICK_BUTTON", label: "Click Button" },
   { key: "BUTTON", label: "Button Click" },
   { key: "FORM", label: "Form Submit" },
   { key: "ON_WEB_ORDER", label: "Place Order (Web)" },

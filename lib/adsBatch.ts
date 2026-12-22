@@ -419,6 +419,8 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
       const r = await runWrite({
         bid, platform: "smart_plus", actor, advertiserId: it.advertiser_id, objectType: wizStepObjectType(p.step), objectId: "new", objectName: s.name,
         action, before: {}, after, warnings, path: s.path, body: s.body,
+        // The cover image (the video's own first frame) has its own allowlist key: other image uploads stay closed.
+        ...(p.step.startsWith("cover:") ? { keyAction: "upload_cover" } : {}),
         verify: (token, data) => verifyWizStep(token, plan, p.step, data, ids), batchId: job.id,
       });
       if (r.status === "ok") await dropSmartCache(bid, it.advertiser_id);

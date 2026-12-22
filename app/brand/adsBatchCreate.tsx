@@ -11,7 +11,7 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronLeft, Copy, Link2
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { Gate } from "@/lib/adsWrite";
-import { CONVERSION_EVENTS, LIMITS, NAME_MAX, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
+import { CONVERSION_EVENTS, LIMITS, NAME_MAX, PIXEL_NO_EVENTS, creativeKeys, goalOptions, shareItems, type IdentityMode, type WizValue } from "@/lib/adsWizardSpec";
 import type { BatchAlt, BatchAsset, BatchDistribute, BatchMatch, BatchOv } from "@/lib/adsBatchCreate";
 import { ModeBanner } from "./tabsAds";
 import { AccessNote, commitText, useGateText, type AccessInfo } from "./adsAccessUi";
@@ -91,7 +91,8 @@ export function batchIssues(sel: BatchSel, m: BatchMatchState | null, t: TFn, tx
       if (f.status === "missing") out.push(`${who}: ${t("{x} tiada dalam akaun iklan ini — buang akaun ini.", { x: label })}`);
       if (f.status === "select" && !ov[key as "pixel_id" | "page_id" | "app_id"]) out.push(`${who}: ${t("pilih {x}.", { x: label })}`);
     }
-    if (a.pixel && a.pixel.status === "ok" && !a.pixel.event_ok) out.push(`${who}: ${t("acara penukaran ini tiada dalam Pixel akaun ini — pilih Pixel lain.")}`);
+    if (a.pixel && a.pixel.status === "ok" && !a.pixel.event_ok)
+      out.push(`${who}: ${a.pixel.events.length ? t("acara penukaran ini tiada dalam Pixel akaun ini — pilih Pixel lain.") : t(PIXEL_NO_EVENTS)}`);
     if (a.audiences.missing.length && !ov.drop_aud && !ov.aud_include && !ov.aud_exclude && !(ov.share_aud && a.audiences.share))
       out.push(`${who}: ${a.audiences.share ? t("audiens tiada dalam akaun ini — tandakan Kongsi audiens atau Buang audiens.") : t("audiens tiada dalam akaun ini — tandakan Buang audiens.")}`);
     if (a.locations.unsupported.length && !ov.drop_loc) out.push(`${who}: ${t("lokasi tidak disokong — tandakan Buang lokasi atau buang akaun ini.")}`);
@@ -174,6 +175,11 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
   }).sort((a, b) => (a.id === primary ? -1 : b.id === primary ? 1 : 0));
   const n = totalCopies(sel);
   const byId = new Map((match?.accounts ?? []).map((a) => [a.advertiser_id, a]));
+  // "Set semua" event: only events every picked account's Pixel has received (a copy with any other is refused).
+  const bulkEvents = (() => {
+    const lists = sel.picked.map((id) => byId.get(id)?.pixel?.events ?? []);
+    return lists.length ? lists.reduce((acc, l) => acc.filter((e) => l.includes(e))) : [];
+  })();
   const creatives = v.creative.posts.length + v.creative.auth_items.length + v.creative.videos.length;
   const hasMany = sel.picked.some((a) => (sel.copies[a] ?? 1) > 1);
   const primaryAud = byId.get(primary)?.audiences.options ?? [];
@@ -218,7 +224,7 @@ export function BatchAccountsStep({ v, primary, accounts, sel, setSel, match, se
         {match?.error && (
           <p className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">{match.error}</p>
         )}
-        {n > 1 && <BulkSet v={v} sel={sel} setSel={setSel} cur={cur} />}
+        {n > 1 && <BulkSet v={v} sel={sel} setSel={setSel} cur={cur} events={bulkEvents} />}
         <div className="space-y-3">
           {sel.picked.map((id) => {
             const acc = accounts.find((a) => a.id === id);
@@ -464,7 +470,8 @@ function CopySettings({ v, adv, sel, setCopy, events, cur, alts, alt = null }: {
   const keys = items.map((x) => x.key);
   const drafts = sel.ov[adv]?.copy ?? [];
   const changed = drafts.slice(0, n).filter((d) => d && Object.keys(tidy(d)).length).length;
-  const evOpts = events.length ? events : CONVERSION_EVENTS.map((e) => e.key);
+  // Only this account's Pixel events: TikTok refuses an event the Pixel never received.
+  const evOpts = events;
   return (
     <details className="mt-2 rounded-lg border border-line bg-slate-50/60 text-xs">
       <summary className="cursor-pointer select-none px-3 py-2 font-semibold text-ink">
@@ -555,7 +562,7 @@ function CopySettings({ v, adv, sel, setCopy, events, cur, alts, alt = null }: {
 }
 
 /** One row of values set on every copy of every account (empty fields are left alone). */
-function BulkSet({ v, sel, setSel, cur }: { v: WizValue; sel: BatchSel; setSel: (f: (s: BatchSel) => BatchSel) => void; cur: string }) {
+function BulkSet({ v, sel, setSel, cur, events }: { v: WizValue; sel: BatchSel; setSel: (f: (s: BatchSel) => BatchSel) => void; cur: string; events: string[] }) {
   const t = useT();
   const f = copyFields(v);
   const [d, setD] = useState<CopyDraft>({});
@@ -593,7 +600,7 @@ function BulkSet({ v, sel, setSel, cur }: { v: WizValue; sel: BatchSel; setSel: 
             <span className="mb-0.5 block text-[11px] font-semibold text-muted-fg">{t("Acara penukaran")}</span>
             <select className="input !py-1 text-xs" value={d.event ?? ""} onChange={(e) => setD((x) => ({ ...x, event: e.target.value }))}>
               <option value="">{t("Ikut borang ({x})", { x: t(eventLabel(v.adgroup.event)) })}</option>
-              {CONVERSION_EVENTS.map((e) => <option key={e.key} value={e.key}>{t(e.label)}</option>)}
+              {events.map((k) => <option key={k} value={k}>{t(eventLabel(k))}</option>)}
             </select>
           </label>
         )}

@@ -7,7 +7,11 @@ import { writeGate } from "@/lib/adsWrite";
 
 /** Write-allowlist keys per ad type (lib/adsWrite.ts LIVE_ACTIONS): Manual = the three TTAM creates; Smart+ = its own. */
 const MANUAL_KEYS = ["ttam:campaign:create", "ttam:adgroup:create", "ttam:ad:create"];
-const SMART_KEYS = ["smart_plus:campaign:create"];
+/** Every write a Smart+ create can make: the chain, its CTA / cover steps, "Hidupkan selepas dicipta" and the clean-up delete. */
+const SMART_KEYS = [
+  "smart_plus:campaign:create", "smart_plus:adgroup:create", "smart_plus:ad:create", "ttam:asset:create", "ttam:asset:upload_cover",
+  "smart_plus:campaign:status", "smart_plus:campaign:delete",
+];
 import { decideAccess } from "@/lib/adsAccess";
 import { createWizardJob, runJob } from "@/lib/adsBatch";
 import { newRequestId } from "@/lib/adsCreate";

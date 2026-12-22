@@ -92,11 +92,23 @@ export const LIVE_ACTIONS: Record<string, string> = {
   // Pustaka Video → tolak ke akaun iklan: /file/video/ad/upload/, 129, 17 Dec (audit #111). Image uploads stay closed.
   "ttam:asset:upload_video": "Muat naik video ke akaun iklan",
   "aset:videos": "Pustaka Video — tolak ke akaun iklan",
+  // Smart+ (Cipta Iklan) — 129 / AITHI, 22 Dec 2026: batch #82 (audit #619–#623) built campaign → ad group → Dynamic CTA
+  // → video cover → ad; #624/#625 on/off, #626 delete; #607/#610/#613/#618 the clean-up delete after a failed step.
+  "smart_plus:campaign:create": "Cipta kempen Smart+",
+  "smart_plus:adgroup:create": "Cipta ad group Smart+",
+  "smart_plus:ad:create": "Cipta iklan Smart+",
+  "smart_plus:campaign:status": "Hidupkan / henti sementara kempen Smart+",
+  "smart_plus:campaign:delete": "Padam kempen Smart+ (termasuk pembersihan selepas langkah gagal)",
+  // Steps inside that chain: Dynamic CTA portfolio (/creative/portfolio/create/, #616/#621) and the video's own cover
+  // image (/file/image/ad/upload/ from the video's cover URL, #622). Other image uploads stay closed.
+  "ttam:asset:create": "Portfolio CTA dinamik",
+  "ttam:asset:upload_cover": "Kulit video (gambar pertama video)",
 };
 
 /** The allowlist key of one write (see LIVE_ACTIONS). */
-export function writeKey(w: { platform: string; objectType: string | null; action: string; path?: string; body?: Record<string, unknown> }): string {
+export function writeKey(w: { platform: string; objectType: string | null; action: string; keyAction?: string; path?: string; body?: Record<string, unknown> }): string {
   const fam = w.platform === "gmv_max" ? "gmv_max" : String(w.path ?? "").startsWith("/smart_plus/") ? "smart_plus" : "ttam";
+  if (w.keyAction) return `${fam}:${w.objectType ?? "-"}:${w.keyAction}`;
   let action = w.action;
   if (fam === "gmv_max" && w.objectType === "campaign" && action === "create")
     action = String(w.body?.shopping_ads_type ?? "").toUpperCase() === "LIVE" ? "create_live" : "create_product";
@@ -272,6 +284,9 @@ export type WriteInput = {
   bid: number; actor: Actor; platform: Platform;
   advertiserId: string; objectType: string; objectId: string | null; objectName: string | null;
   action: string; before: unknown; after: unknown; warnings?: string[];
+  /** Allowlist only (LIVE_ACTIONS key): a narrower action name than `action`, e.g. the Cipta Iklan video cover
+   *  "upload_cover" so it can be open while other image uploads stay closed. The audit keeps `action`. */
+  keyAction?: string;
   /** The exact TikTok request (POST). */
   path: string; body: Record<string, unknown>;
   /** Live only: re-read the object after the write; its result is stored on the audit row.

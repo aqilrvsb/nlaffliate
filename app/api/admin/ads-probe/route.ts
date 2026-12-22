@@ -610,6 +610,42 @@ export async function GET(req: Request) {
     return NextResponse.json(res);
   }
 
+  // ?set=bcpixel[&pixel=<id>]: Business Center Pixels as the connected user sees them (/bc/asset/get/, assets assigned
+  // to that user) vs every Pixel of the BC (/bc/asset/admin/get/, BC admins only) — does a Pixel missing from Batch
+  // Cipta's "Pautkan melalui BC" list show up in the admin read? Per BC: ok / TikTok message, Pixel ids + names,
+  // relation type/status. READ only; nothing is linked or changed.
+  if (url.searchParams.get("set") === "bcpixel") {
+    const want = /^\d{5,25}$/.test(url.searchParams.get("pixel") ?? "") ? url.searchParams.get("pixel")! : null;
+    const res = await withTtContext(bid, "ui", 50_000, async () => {
+      const bcs = ((await ttFetchMeta("/bc/get/", { token, query: { page: 1, page_size: 50 }, bigIntSafe: true, timeoutMs: 15_000 })).data?.list ?? [])
+        .map((b: any) => ({ bc_id: String(b?.bc_info?.bc_id ?? b?.bc_id ?? ""), name: String(b?.bc_info?.name ?? b?.name ?? ""),
+          role: String(b?.user_role ?? b?.bc_info?.user_role ?? "") || null }))
+        .filter((b: { bc_id: string }) => b.bc_id)
+        .slice(0, 5);
+      const read = async (path: string, bcId: string) => {
+        try {
+          const rows: any[] = [];
+          for (let page = 1; page <= 4; page++) {
+            const d = (await ttFetchMeta(path, { token, query: { bc_id: bcId, asset_type: "PIXEL", page, page_size: 50 }, bigIntSafe: true, timeoutMs: 15_000 })).data;
+            rows.push(...(Array.isArray(d?.list) ? d.list : []));
+            if (Number(d?.page_info?.total_page ?? 1) <= page) break;
+          }
+          const px = rows.map((x) => ({
+            id: String(x?.asset_id ?? x?.pixel_id ?? ""), name: String(x?.asset_name ?? x?.pixel_name ?? ""),
+            relation_type: x?.relation_type ?? null, relation_status: x?.relation_status ?? null,
+          })).filter((x) => x.id);
+          return { ok: true, n: px.length, ...(want ? { has_pixel: px.some((x) => x.id === want) } : {}), pixels: px.slice(0, 30) };
+        } catch (e: any) {
+          return { ok: false, code: e instanceof TikTokError ? e.code : null, message: String(e?.message || e).slice(0, 200) };
+        }
+      };
+      const out = [];
+      for (const b of bcs) out.push({ ...b, user_get: await read("/bc/asset/get/", b.bc_id), admin_get: await read("/bc/asset/admin/get/", b.bc_id) });
+      return { bcs: out };
+    }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
+    return NextResponse.json(res);
+  }
+
   // ?set=gmvm&level=campaign|creative&m=a,b: are these /gmv_max/report/get/ metrics accepted with the sync's own
   // dimensions (campaign_id × day, or campaign × SPU × post × day) for the account's top Product campaign, last 3 days?
   // Per metric: ok / TikTok message, and how many rows carry a non-null value. Never the values. READ only.

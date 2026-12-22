@@ -202,6 +202,33 @@ export const put = async (t: TKey, bid: number, demo: boolean, rows: Row[], mode
   if (t === "cre" && rows.length) await markCreativeMonthsDirty(bid, demo, rows.map((x) => String(x.stat_date ?? "")));
   return r;
 };
+/** Campaign totals since yesterday (RM), read before and after a full sync's pull (see meaningfulChange). */
+export type ChangeTotals = { rows: number; cost: number; cost_today: number; gross: number; orders: number };
+async function changeTotals(bid: number, yest: string, today: string): Promise<ChangeTotals | null> {
+  const r = await db
+    .prepare(`SELECT COUNT(*)::int AS rows, COALESCE(SUM(cost), 0)::float8 AS cost,
+                      COALESCE(SUM(cost) FILTER (WHERE stat_date = ?::date), 0)::float8 AS cost_today,
+                      COALESCE(SUM(gross_revenue), 0)::float8 AS gross, COALESCE(SUM(orders), 0)::int AS orders
+                 FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND NOT demo AND stat_date >= ?::date`)
+    .get<ChangeTotals>(today, bid, yest)
+    .catch(() => null);
+  return r ? { rows: Number(r.rows), cost: Number(r.cost), cost_today: Number(r.cost_today), gross: Number(r.gross), orders: Number(r.orders) } : null;
+}
+/** Spend that moves less than this is drift, not news: RM25, or 5% of today's spend when that is larger. */
+export const CHANGE_COST_MIN_RM = 25;
+export const CHANGE_COST_SHARE = 0.05;
+/**
+ * Does a sync's before → after count as a change (15-min cadence for the next 30 min)? Yes when a campaign
+ * row appeared, orders or gross moved, or spend moved by at least max(RM25, 5% of today's spend). Spend alone
+ * creeping by a few ringgit (every enabled campaign does, all day) no longer keeps a brand on the fast lane;
+ * a brand with a LIVE on air is fast anyway (the dispatcher's on-air rule).
+ */
+export function meaningfulChange(a: ChangeTotals, b: ChangeTotals): boolean {
+  if (a.rows !== b.rows || a.orders !== b.orders) return true;
+  if (Math.abs(b.gross - a.gross) >= 0.005) return true;
+  return Math.abs(b.cost - a.cost) >= Math.max(CHANGE_COST_MIN_RM, CHANGE_COST_SHARE * Math.max(a.cost_today, b.cost_today));
+}
+
 /** Real sync: rows of ONE ad account, converted to RM when it bills in another currency. */
 const putFx = (c: SyncCtx, t: TKey, adv: string, rows: Row[], mode: "update" | "nothing" | "keepmax" = "update") =>
   put(t, c.bid, false, toHome(rows, MONEY[T[t].table] ?? [], c.fx.get(adv)), mode);
@@ -1328,15 +1355,11 @@ async function syncReal(
   //    (+ deep pass once an hour).
   const hourlyDays = now.getUTCHours() < 3 ? [yest, today] : [today];
   const ls = opts.force ? links : links.filter(fast);
-  const fp = () => db
-    .prepare(`SELECT concat_ws('|', COUNT(*), SUM(cost), SUM(gross_revenue), SUM(orders)) AS f FROM tiktok_gmv_campaign_daily
-               WHERE brand_user_id = ? AND NOT demo AND stat_date >= ?::date`)
-    .get<{ f: string }>(bid, yest).then((r) => r?.f ?? "").catch(() => null);
-  const fp0 = await fp();
+  const fp0 = await changeTotals(bid, yest, today);
   const ok = await pullWindow(c, ls, yest, today, { rooms: true, hourlyDays, deep: st.deep_due, backfill: false, earlyStop: true });
-  const fp1 = await fp();
-  // Totals moved (or first run): the dispatcher keeps this brand on the 15-min cadence for 30 min.
-  if (fp0 !== null && fp1 !== null && fp0 !== fp1) await set("last_change_at = now()").catch(() => null);
+  const fp1 = await changeTotals(bid, yest, today);
+  // Totals moved in a way that matters: the dispatcher keeps this brand on the 15-min cadence for 30 min.
+  if (fp0 && fp1 && meaningfulChange(fp0, fp1)) await set("last_change_at = now()").catch(() => null);
   if (!c.limited) await markPolled(bid, ls);
   if (ttam.length)
     await pullTtamOnly(c, ttam, today, { recent: (a) => !!opts.force || st.deep_due || a.spend7, week: st.week_due });

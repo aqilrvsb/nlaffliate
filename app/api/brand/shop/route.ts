@@ -15,6 +15,30 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+/** view=videos list cap (top by GMV). The page's totals and counts come from `totals`, not the list. */
+const VIDEO_LIST_CAP = 500;
+const VIDEO_SUMS = ["gmv", "sku_orders", "views", "clicks", "likes", "comments", "shares"] as const;
+/** Window sums over every video of the range (before the LIMIT): all, with GMV Max spend ("ads"), organic. */
+const VIDEO_TOTALS_SQL = ([["all", "TRUE"], ["ads", "COALESCE(a.cost, 0) > 0"], ["org", "COALESCE(a.cost, 0) <= 0"]] as const)
+  .map(([g, w]) => [
+    `COUNT(*) FILTER (WHERE ${w}) OVER ()::int AS t_${g}_n`,
+    ...VIDEO_SUMS.map((k) => `COALESCE(SUM(v.${k}) FILTER (WHERE ${w}) OVER (), 0)::float8 AS t_${g}_${k}`),
+    `COALESCE(SUM(a.cost) FILTER (WHERE ${w}) OVER (), 0)::float8 AS t_${g}_ad_cost`,
+  ].join(", "))
+  .join(",\n                  ");
+type VideoTotals = { n: number; ad_cost: number } & Record<(typeof VIDEO_SUMS)[number], number>;
+/** Rows without the t_* columns, plus { all, ads, org } totals (zeros when there are no rows). */
+function splitVideoTotals(raw: Record<string, unknown>[]) {
+  const first = raw[0] ?? {};
+  const pick = (g: string): VideoTotals => {
+    const o: Record<string, number> = { n: Number(first[`t_${g}_n`] ?? 0), ad_cost: Number(first[`t_${g}_ad_cost`] ?? 0) };
+    for (const k of VIDEO_SUMS) o[k] = Number(first[`t_${g}_${k}`] ?? 0);
+    return o as VideoTotals;
+  };
+  const rows = raw.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("t_"))));
+  return { rows, totals: { all: pick("all"), ads: pick("ads"), org: pick("org") } };
+}
+
 /**
  * Phase 2 — TikTok Shop (Seller Center) analytics, read ONLY from the tables
  * lib/tiktokShopSync.ts fills from data.shop_analytics.public.read. Joined
@@ -347,6 +371,9 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
       // the whole list so both sides cover the same days.
       const cplan = await creativePlan(bid, await brandDemo(bid), from, to);
       const cx = creativeCte("cx", cplan, bid);
+      // The list is the top VIDEO_LIST_CAP by GMV (8 brands had 1,100-1,600 videos in Dec); `totals` are
+      // window sums over ALL videos of the range (all / with GMV Max spend / organic), taken before the
+      // LIMIT, for the KPIs, the table total row and the counts.
       const rows = await db
         .prepare(
           `WITH v AS (
@@ -366,12 +393,13 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
                   v.items_sold::int AS items_sold, v.views::float8 AS views, v.impressions::float8 AS impressions,
                   v.clicks::float8 AS clicks, v.likes::float8 AS likes, v.comments::float8 AS comments,
                   v.shares::float8 AS shares, v.new_followers::float8 AS new_followers,
-                  COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv
+                  COALESCE(a.cost, 0)::float8 AS ad_cost, COALESCE(a.gmv, 0)::float8 AS ad_gmv,
+                  ${VIDEO_TOTALS_SQL}
              FROM v LEFT JOIN a ON a.item_id = v.video_id
-            ORDER BY v.gmv DESC, v.views DESC LIMIT 500`
+            ORDER BY v.gmv DESC NULLS LAST, v.views DESC NULLS LAST, v.video_id LIMIT ${VIDEO_LIST_CAP}`
         )
-        .all(bid, shop, cplan.from, cplan.to, ...cx.params);
-      return out({ data_to: await lastDay("tiktok_shop_video_daily"), rows, creative_range: planNote(cplan) });
+        .all<Record<string, unknown>>(bid, shop, cplan.from, cplan.to, ...cx.params);
+      return out({ data_to: await lastDay("tiktok_shop_video_daily"), ...splitVideoTotals(rows), cap: VIDEO_LIST_CAP, creative_range: planNote(cplan) });
     }
 
     case "accvideos": {

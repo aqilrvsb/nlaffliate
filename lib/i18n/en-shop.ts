@@ -463,6 +463,8 @@ export const EN_SHOP: Record<string, string> = {
   "Jadual": "Table",
   "Kad video": "Video cards",
   "{n} video · klik ▶ untuk main": "{n} videos · click ▶ to play",
+  "klik ▶ untuk main": "click ▶ to play",
+  "{a} teratas (ikut GMV) daripada {b} video; jumlah dikira dari semua video.": "Top {a} (by GMV) of {b} videos; totals are counted from all videos.",
   "tekan ▶ pada kad untuk main di sini": "press ▶ on a card to play it here",
   "Tunjuk lagi ({n} lagi)": "Show more ({n} more)",
   "GMV Max sudah disambung — pilih akaun iklan & kedai di tab Sambungan; spend & ROAS keluar selepas data iklan dikemas kini.":

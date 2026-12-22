@@ -96,6 +96,9 @@ type VideoRow = {
   items_sold: number; views: number; impressions: number; clicks: number; likes: number; comments: number; shares: number;
   new_followers: number; ad_cost: number; ad_gmv: number;
 };
+/** view=videos totals over ALL videos of the range (the list is the top `cap` by GMV). */
+type VideoSums = { n: number; gmv: number; sku_orders: number; views: number; clicks: number; likes: number; comments: number; shares: number; ad_cost: number };
+type VideosResp = ShopBase & { rows: VideoRow[]; totals?: { all: VideoSums; ads: VideoSums; org: VideoSums }; cap?: number };
 /** A shop video as a playable post (the shop video id is the TikTok post id). */
 const playable = (r: VideoRow, demo: boolean): PlayableVideo =>
   ({ id: r.video_id, creator: r.creator, title: r.title, duration_secs: r.duration_secs, demo });
@@ -1568,7 +1571,7 @@ function VideoGrid({ rows, demo, n, onMore, onOpen, title, subtitle, csv }: {
 export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const range = useRange();
-  const { res, from, to, fallback, dataTo } = useT1Shop<ShopBase & { rows: VideoRow[] }>("videos", range.from, range.to);
+  const { res, from, to, fallback, dataTo } = useT1Shop<VideosResp>("videos", range.from, range.to);
   const [only, setOnly] = useState<"" | "ads" | "organic">("");
   const [asCards, setAsCards] = useState(false);
   const [open, setOpen] = useState<VideoRow | null>(null);
@@ -1607,16 +1610,21 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
         const all = d.rows ?? [];
         const rows = all.filter((r) => off || !only || (only === "ads" ? r.ad_cost > 0 : r.ad_cost <= 0));
         const promoted = all.filter((r) => r.ad_cost > 0);
+        // Totals and counts over every video of the range (the list holds the top d.cap by GMV).
+        const vt = d.totals ?? null;
+        const sel = vt ? (off || !only ? vt.all : only === "ads" ? vt.ads : vt.org) : null;
+        const cut = !!sel && rows.length < sel.n;
+        const cutNote = cut ? t("{a} teratas (ikut GMV) daripada {b} video; jumlah dikira dari semua video.", { a: fmtNum(rows.length), b: fmtNum(sel!.n) }) : undefined;
         return (
           <>
             {off && <AdsHint goTab={goTab} />}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(all.length)} />
-              <Kpi Icon={Store} label={t("GMV video")} value={fmtRM(sum(all, (r) => r.gmv))} />
+              <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(vt ? vt.all.n : all.length)} />
+              <Kpi Icon={Store} label={t("GMV video")} value={fmtRM(vt ? vt.all.gmv : sum(all, (r) => r.gmv))} />
               {off
-                ? <Kpi Icon={ShoppingBag} label={t("Pesanan SKU")} value={fmtNum(sum(all, (r) => r.sku_orders))} />
-                : <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value={fmtNum(promoted.length)} sub={`GMV ${fmtRM(sum(promoted, (r) => r.gmv))}`} />}
-              <Kpi Icon={Eye} label="Views" value={fmtNum(sum(all, (r) => r.views))} />
+                ? <Kpi Icon={ShoppingBag} label={t("Pesanan SKU")} value={fmtNum(vt ? vt.all.sku_orders : sum(all, (r) => r.sku_orders))} />
+                : <Kpi Icon={Megaphone} label={t("Diiklankan (GMV Max)")} value={fmtNum(vt ? vt.ads.n : promoted.length)} sub={`GMV ${fmtRM(vt ? vt.ads.gmv : sum(promoted, (r) => r.gmv))}`} />}
+              <Kpi Icon={Eye} label="Views" value={fmtNum(vt ? vt.all.views : sum(all, (r) => r.views))} />
             </div>
             <div className="flex flex-wrap gap-2">
               {([[false, "Jadual"], [true, "Kad video"]] as const).map(([k, l]) => (
@@ -1635,9 +1643,11 @@ export function ShopVideosTab({ goTab }: { goTab: (k: string) => void }) {
             </div>
             {asCards ? (
               <VideoGrid rows={[...rows].sort((a, b) => b.gmv - a.gmv)} demo={demo} n={more.n} onMore={more.more} onOpen={setOpen}
-                title={t("Video — seluruh kedai")} />
+                title={t("Video — seluruh kedai")} subtitle={cutNote} />
             ) : (
-              <DataTable title={t("Video — seluruh kedai")} subtitle={t("{n} video · klik ▶ untuk main", { n: rows.length })} rows={rows} cols={keepCols(cols, off)}
+              <DataTable title={t("Video — seluruh kedai")} subtitle={cut ? `${cutNote} · ${t("klik ▶ untuk main")}` : t("{n} video · klik ▶ untuk main", { n: rows.length })}
+                rows={rows} cols={keepCols(cols, off)}
+                totals={sel ? { gmv: sel.gmv, sku: sel.sku_orders, views: sel.views, clk: sel.clicks, likes: sel.likes, comments: sel.comments, shares: sel.shares, ac: sel.ad_cost } : undefined}
                 csvName={`kedai-video-${from}_${to}.csv`} minWidth={off ? 1200 : 1420} rowKey={(r) => r.video_id}
                 defaultSort={{ key: "gmv", dir: -1 }} />
             )}
@@ -2082,7 +2092,7 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
   const range = useRange();
   const { res, from, to, fallback, dataTo } = useT1Shop<ShopBase & { rows: ProductRow[]; prev: { gmv: number; orders: number } }>("products", range.from, range.to);
   // Videos can end a day earlier than products (T+1): they fall back to their own last day.
-  const v1 = useT1Shop<ShopBase & { rows: VideoRow[] }>("videos", range.from, range.to);
+  const v1 = useT1Shop<VideosResp>("videos", range.from, range.to);
   const vr = v1.res;
   const [open, setOpen] = useState<VideoRow | null>(null);
   const close = useCallback(() => setOpen(null), []);
@@ -2116,22 +2126,25 @@ export function ShopTopPV({ goTab }: { goTab: (k: string) => void }) {
       {(d) => {
         const products = [...(d.rows ?? [])].sort((a, b) => b.gmv - a.gmv);
         const videos = [...(vr.data?.rows ?? [])].sort((a, b) => b.gmv - a.gmv);
+        // Video count and GMV over every video of the range (the list is the top by GMV).
+        const vAll = vr.data?.totals?.all ?? null;
+        const vN = vAll ? vAll.n : videos.length;
         const pGmv = sum(products, (r) => r.gmv);
         return (
           <>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Kpi Icon={PackageSearch} label={t("Produk terjual")} value={fmtNum(products.filter((r) => r.gmv > 0).length)} sub={t("{n} produk ada trafik", { n: products.length })} />
               <Kpi Icon={Store} label={t("GMV produk (kedai)")} value={fmtRM(pGmv)} cur={pGmv} prev={d.prev.gmv} />
-              <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(videos.length)} />
-              <Kpi Icon={TrendingUp} label={t("GMV video")} value={fmtRM(sum(videos, (r) => r.gmv))} />
+              <Kpi Icon={Video} label={t("Video ada jualan/views")} value={fmtNum(vAll ? vAll.n : videos.length)} />
+              <Kpi Icon={TrendingUp} label={t("GMV video")} value={fmtRM(vAll ? vAll.gmv : sum(videos, (r) => r.gmv))} />
             </div>
             <DataTable title={t("Produk terbaik (ikut GMV)")} subtitle={t("10 teratas daripada {n}", { n: products.length })} rows={products.slice(0, 10)} cols={pCols}
               csvName={`produk-terbaik-kedai-${from}_${to}.csv`} minWidth={760} rowKey={(r) => r.product_id} />
             {vr.loading && !vr.data ? <Loading /> : (
               <VideoGrid rows={videos.slice(0, 10)} demo={demo} n={10} onOpen={setOpen} title={t("Video terbaik (ikut GMV)")}
                 subtitle={v1.fallback && v1.dataTo && !fallback
-                  ? `${t("10 teratas daripada {n}", { n: videos.length })} · ${t("Data video/produk TikTok tersedia selepas tengah malam (T+1) — paparan data terkini ({d}):", { d: fmtDate(v1.dataTo) }).replace(/:$/, "")}`
-                  : t("10 teratas daripada {n}", { n: videos.length })}
+                  ? `${t("10 teratas daripada {n}", { n: vN })} · ${t("Data video/produk TikTok tersedia selepas tengah malam (T+1) — paparan data terkini ({d}):", { d: fmtDate(v1.dataTo) }).replace(/:$/, "")}`
+                  : t("10 teratas daripada {n}", { n: vN })}
                 csv={() => downloadCsv(`video-terbaik-kedai-${v1.from}_${v1.to}.csv`, vCols.map((c) => c.label).concat("URL"),
                   videos.slice(0, 10).map((r) => [...vCols.map((c) => c.get(r)), demo ? "" : ttUrl({ id: r.video_id, creator: r.creator })]))} />
             )}

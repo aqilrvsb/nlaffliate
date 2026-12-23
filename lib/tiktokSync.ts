@@ -1614,18 +1614,41 @@ async function pullHistory(
  * State per brand in `gap_repull:<bid>` (a cursor per pair), saved after every chunk: a brand cut off
  * at 07:00 or by amber goes on the next night. Every write is an upsert on the table key, so a chunk
  * read twice leaves no duplicate.
+ * No brand blocks the queue (23-12-2026):
+ *   1. a ticked pair that never held a campaign row is read only if TikTok's cost report shows spend in its gap
+ *      (one advertiser × day check, LIVE + PRODUCT); cost 0 → done, "tiada kempen";
+ *   2. a pair whose campaign step (or that check) failed in GAP_MAX_CAMPFAIL_RUNS runs in a row is given up,
+ *      its remaining days listed in `partial` with the last error;
+ *   3. a pair no longer ticked is done (listed in `skipped`);
+ *   4. a queued brand with no usable connection is marked finished with `skipped_reason`.
+ * Each brand has its own Kesihatan Sync row (job "gap"): every failed run, a give-up or a skip, and how it ended.
  */
 const GAP_QUEUE_KEY = "gap_repull_queue";
 const gapKey = (bid: number) => `gap_repull:${bid}`;
 const GAP_CHUNK = 7;
 /** A day that timed out this many times at a 1-day chunk is given up (listed in `partial`, never hidden). */
 const GAP_MAX_FAILS = 3;
-export type GapPair = { cursor: string | null; chunk: number; fails: number; done: boolean };
+/** Rule 2: a pair whose campaign step (or cost check) failed in this many runs in a row is given up (6 = one hour). */
+const GAP_MAX_CAMPFAIL_RUNS = 6;
+export type GapPair = {
+  cursor: string | null; chunk: number; fails: number; done: boolean;
+  /** Rule 1: the pair never held a campaign row — TikTok's cost over the gap is checked once before it is walked. */
+  check?: boolean;
+  /** Rule 2: runs in a row whose campaign step (or cost check) failed. */
+  campfails?: number;
+  /** Why the pair ended other than by reaching `from`, or what its check found. */
+  note?: string;
+};
 export type GapState = {
   from: string; pairs: Record<string, GapPair>; partial: string[]; chunks: number;
   started_at: string; finished_at: string | null; last: string | null;
+  /** Rules 1 and 3: pairs ended without reading their gap ("<pair> <why>"). */
+  skipped?: string[];
+  /** Rule 4: the whole brand was passed over (it never blocks the brands after it). */
+  skipped_reason?: string | null;
 };
 const gapHourMYT = () => new Date(Date.now() + 8 * 3_600_000).getUTCHours();
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 
 async function readGap(bid: number): Promise<GapState | null> {
   try {
@@ -1637,18 +1660,50 @@ async function readGap(bid: number): Promise<GapState | null> {
 }
 const saveGap = (bid: number, s: GapState) => setSetting(gapKey(bid), JSON.stringify(s));
 
-/** The brand whose gap is read now: the first in the queue that has not finished. */
+/** Rule 4: why a queued brand cannot be read again (no connection, no token, nothing ticked, no data), or null. */
+async function gapUnusable(bid: number): Promise<string | null> {
+  const r = await db
+    .prepare(
+      `SELECT c.access_token_enc IS NOT NULL AS token, c.history_from IS NOT NULL AS hf,
+              (SELECT COUNT(*)::int FROM tiktok_ads_links l WHERE l.brand_user_id = c.brand_user_id AND l.selected AND l.store_id <> '') AS links,
+              EXISTS (SELECT 1 FROM tiktok_gmv_campaign_daily d WHERE d.brand_user_id = c.brand_user_id AND NOT d.demo) AS held
+         FROM tiktok_ads_connections c WHERE c.brand_user_id = ? AND NOT c.demo`
+    )
+    .get<{ token: boolean; hf: boolean; links: number; held: boolean }>(bid);
+  if (!r) return "tiada sambungan GMV Max";
+  if (!r.token) return "sambungan terputus (perlu sambung semula)";
+  if (!r.hf) return "tiada tarikh mula sejarah";
+  if (!Number(r.links)) return "tiada akaun iklan & kedai ditanda";
+  if (!r.held) return "tiada data kempen disimpan";
+  return null;
+}
+
+/** Rule 4: mark the brand finished as skipped, with its own Kesihatan Sync line, so the queue moves on. */
+async function gapSkip(bid: number, s: GapState | null, why: string) {
+  const now = new Date().toISOString();
+  await saveGap(bid, {
+    from: s?.from ?? "", pairs: s?.pairs ?? {}, partial: s?.partial ?? [], chunks: s?.chunks ?? 0,
+    started_at: s?.started_at ?? now, finished_at: now, last: s?.last ?? null, skipped: s?.skipped ?? [], skipped_reason: why,
+  });
+  await recordSync(bid, "gmvmax", "gap", { ok: false, error: `Tarik semula jurang dilangkau: ${why}` });
+}
+
+/** The brand whose gap is read now: the first in the queue that has not finished (an unusable one is skipped). */
 export async function gapActiveBrand(): Promise<number | null> {
   const q = ((await getSetting(GAP_QUEUE_KEY).catch(() => null)) ?? "")
     .split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);
   for (const bid of q) {
     const s = await readGap(bid);
-    if (!s?.finished_at) return bid;
+    if (s?.finished_at) continue;
+    const why = await gapUnusable(bid).catch(() => null);
+    if (!why) return bid;
+    await gapSkip(bid, s, why).catch(() => null);
   }
   return null;
 }
 
-/** First run of a brand: each ticked pair starts at its oldest held campaign day (the brand's when it has none). */
+/** First run of a brand: each ticked pair starts at its oldest held campaign day. A pair that never held one starts
+ *  at the brand's oldest day and is checked first (rule 1). Gap mode only: the 90-day history walk is not touched. */
 async function initGap(bid: number, links: Link[]): Promise<GapState | null> {
   const conn = await db
     .prepare("SELECT to_char(history_from, 'YYYY-MM-DD') AS f FROM tiktok_ads_connections WHERE brand_user_id = ? AND NOT demo")
@@ -1663,10 +1718,40 @@ async function initGap(bid: number, links: Link[]): Promise<GapState | null> {
   if (!conn?.f || !brandFirst) return null;
   const pairs: Record<string, GapPair> = {};
   for (const l of links) {
-    const own = first.find((r) => r.advertiser_id === l.advertiser_id && r.store_id === l.store_id)?.d ?? brandFirst;
-    pairs[`${l.advertiser_id}:${l.store_id}`] = { cursor: own, chunk: GAP_CHUNK, fails: 0, done: own <= conn.f };
+    const own = first.find((r) => r.advertiser_id === l.advertiser_id && r.store_id === l.store_id)?.d ?? null;
+    const cursor = own ?? brandFirst;
+    pairs[`${l.advertiser_id}:${l.store_id}`] = { cursor, chunk: GAP_CHUNK, fails: 0, done: cursor <= conn.f, ...(own ? {} : { check: true }) };
   }
-  return { from: conn.f, pairs, partial: [], chunks: 0, started_at: new Date().toISOString(), finished_at: null, last: null };
+  return { from: conn.f, pairs, partial: [], chunks: 0, started_at: new Date().toISOString(), finished_at: null, last: null, skipped: [] };
+}
+
+/** Rule 1: TikTok's GMV Max cost (LIVE + PRODUCT, advertiser × day, ≤30-day windows) for a pair over [from, to].
+ *  Reads only. A rate refusal stops the run (retried later); any other error counts as a failed campaign step. */
+async function gapCostCheck(c: SyncCtx, l: Link, from: string, to: string): Promise<{ r: "zero" | "cost" | "limited" | "fail"; cost: number; calls: number; error?: string }> {
+  let cost = 0, calls = 0;
+  const perMyr = c.fx.get(l.advertiser_id)?.per_myr ?? 1;
+  try {
+    for (const type of ["LIVE", "PRODUCT"] as const)
+      for (const [s, e] of windows(from, to, 30)) {
+        calls++;
+        const list = await reportAll(c.token, {
+          advertiser_id: l.advertiser_id, store_ids: [l.store_id], start_date: s, end_date: e,
+          dimensions: ["advertiser_id", "stat_time_day"], metrics: ["cost"],
+          filtering: { gmv_max_promotion_types: [type] },
+        });
+        for (const r of list) cost += num(r.metrics?.cost) / perMyr;
+      }
+  } catch (e: any) {
+    if (isRateErr(e)) {
+      c.limited = true;
+      if (e?.code === DAILY_PAUSE_CODE) c.paused = true;
+      return { r: "limited", cost, calls };
+    }
+    if (typeof e?.code === "number" && e.code) c.codes.push(e.code);
+    return { r: "fail", cost, calls, error: `semakan kos: ${String(e?.message || e).slice(0, 140)}` };
+  }
+  cost = Math.round(cost * 100) / 100;
+  return { r: cost > 0 ? "cost" : "zero", cost, calls };
 }
 
 type GapStep = "done" | "ok" | "limited" | "campfail" | "time";
@@ -1694,7 +1779,21 @@ async function gapChunk(c: SyncCtx, l: Link, p: GapPair, from: string, today: st
   return { r: "time", start, end };
 }
 
-/** The gap re-pull's share of a history run (see above). Returns true when it ran a chunk. */
+/** Rule 2: one more run with the pair's campaign step (or cost check) failed; at GAP_MAX_CAMPFAIL_RUNS it is given up
+ *  (its remaining days listed in `partial` with the last error). Every case is a Kesihatan Sync event. */
+function gapCampFail(s: GapState, k: string, p: GapPair, label: string, err: string, events: string[]) {
+  p.campfails = (p.campfails ?? 0) + 1;
+  if (p.campfails < GAP_MAX_CAMPFAIL_RUNS) {
+    events.push(`Tarik semula jurang ${label}: kempen tidak dibaca (${p.campfails}/${GAP_MAX_CAMPFAIL_RUNS}), cuba semula — ${err}`);
+    return;
+  }
+  const upto = p.cursor ? addDays(p.cursor, -1) : s.from;
+  s.partial.push(`${k} ${s.from}..${upto} dihentikan selepas ${p.campfails} larian gagal: ${err}`);
+  p.done = true; p.check = false; p.note = `dihentikan: ${err}`;
+  events.push(`Tarik semula jurang ${label}: dihentikan selepas ${p.campfails} larian gagal (${s.from}..${upto}) — ${err}`);
+}
+
+/** The gap re-pull's share of a history run (see above). Returns true when it read anything. */
 async function pullGap(c: SyncCtx, links: Link[], today: string): Promise<boolean> {
   if (gapHourMYT() >= 7) return false;
   if ((await gapActiveBrand()) !== c.bid) return false;
@@ -1705,6 +1804,27 @@ async function pullGap(c: SyncCtx, links: Link[], today: string): Promise<boolea
     if (!s) return false;
     await saveGap(c.bid, s);
   }
+  // Its own Kesihatan Sync row (job "gap"): what went wrong in this run, and how the brand ended.
+  const events: string[] = [];
+  try {
+    return await gapRun(c, s, links, today, events);
+  } finally {
+    if (events.length) await recordSync(c.bid, "gmvmax", "gap", { ok: false, error: [...new Set(events)].join(" · ").slice(0, 300) });
+  }
+}
+
+async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, events: string[]): Promise<boolean> {
+  s.skipped ??= [];
+  // Rule 3: a pair no longer ticked ends here; its days stay as they are (recorded, not an error).
+  const ticked = new Set(links.map((l) => `${l.advertiser_id}:${l.store_id}`));
+  let unticked = false;
+  for (const [k, p] of Object.entries(s.pairs))
+    if (!p.done && !ticked.has(k)) {
+      p.done = true; p.check = false; p.note = "tidak ditanda lagi";
+      s.skipped.push(`${k} tidak ditanda lagi (kursor ${p.cursor ?? "-"})`);
+      unticked = true;
+    }
+  if (unticked) await saveGap(c.bid, s);
   let ran = false;
   const campFailed = new Set<string>();
   for (let pass = 0; pass < 30; pass++) {
@@ -1715,20 +1835,39 @@ async function pullGap(c: SyncCtx, links: Link[], today: string): Promise<boolea
       if (!p || p.done || campFailed.has(k)) continue; // a pair ticked after the start is the normal history's job
       if (c.limited || left(c) < 12000 || gapHourMYT() >= 7) break;
       if (atLeast(await currentLevel(), "amber")) { await saveGap(c.bid, s); return ran; }
+      const label = l.advertiser_name ?? l.advertiser_id;
+      if (p.check) {
+        // Rule 1: a pair that never held a campaign row is read only if TikTok shows spend in its gap.
+        const x = await gapCostCheck(c, l, s.from, p.cursor ? addDays(p.cursor, -1) : s.from);
+        ran = true;
+        if (x.r === "limited") { await saveGap(c.bid, s); return ran; }
+        if (x.r === "fail") { campFailed.add(k); gapCampFail(s, k, p, label, x.error ?? "semakan kos gagal", events); }
+        else {
+          p.check = false; p.campfails = 0; moved = true;
+          if (x.r === "zero") { p.done = true; p.note = "tiada kempen"; s.skipped.push(`${k} tiada kempen`); }
+          else p.note = `ada spend ${x.cost} dalam jurang — dibaca`;
+        }
+        await saveGap(c.bid, s);
+        continue;
+      }
+      const errs0 = c.errors.length;
       const x = await gapChunk(c, l, p, s.from, today);
       ran = true;
       if (x.r === "limited") { await saveGap(c.bid, s); return ran; }
-      if (x.r === "campfail") campFailed.add(k);
-      if (x.r === "campfail") c.errors.push(`Tarik semula jurang ${l.advertiser_name ?? l.advertiser_id} ${x.start}: kempen tidak dibaca, cuba semula`);
+      if (x.r === "campfail") {
+        campFailed.add(k);
+        const last = c.errors.slice(errs0).reverse().find((e) => e.startsWith("Kempen")) ?? "kempen tidak dibaca";
+        gapCampFail(s, k, p, label, `${x.start}..${x.end}: ${last}`, events);
+      }
       if (x.r === "time" && p.chunk <= 1 && p.fails >= GAP_MAX_FAILS && p.cursor) {
         // One day that never fits the run's time: say so, and go on (campaign rows are read first, so they are in).
         const day = addDays(p.cursor, -1);
         s.partial.push(`${k} ${day}`);
-        c.errors.push(`Tarik semula jurang ${l.advertiser_name ?? l.advertiser_id} ${day}: sebahagian sahaja (masa tamat)`);
+        events.push(`Tarik semula jurang ${label} ${day}: sebahagian sahaja (masa tamat)`);
         p.cursor = day; p.fails = 0;
         if (day <= s.from) p.done = true;
       }
-      if (x.r === "ok") { s.chunks++; s.last = `${k} ${x.start}..${x.end}`; moved = true; }
+      if (x.r === "ok") { s.chunks++; s.last = `${k} ${x.start}..${x.end}`; p.campfails = 0; moved = true; }
       await saveGap(c.bid, s);
     }
     if (!moved || c.limited || left(c) < 12000) break;
@@ -1736,15 +1875,20 @@ async function pullGap(c: SyncCtx, links: Link[], today: string): Promise<boolea
   if (!s.finished_at && Object.values(s.pairs).every((p) => p.done)) {
     s.finished_at = new Date().toISOString();
     await saveGap(c.bid, s);
+    // The end stays on the brand's "gap" row: red with what is missing, or green.
+    if (s.partial.length) events.push(`Tarik semula jurang siap, ${s.partial.length} bahagian tidak lengkap: ${s.partial.slice(0, 3).join("; ")}`);
+    else await recordSync(c.bid, "gmvmax", "gap", { ok: true });
   }
   return ran;
 }
 
 /**
- * Admin probe: one gap chunk of the first open pair with NOTHING written (rows counted per table), then the
- * same chunk with the campaign step made to fail. The state is read (or built) but never saved.
+ * Admin probe: what the gap would do for a brand, with NOTHING written. Every pair with its action; every
+ * never-held pair's cost check (TikTok reads); the chunks left. Unless chunk=false, also one gap chunk of the
+ * first open pair (rows counted per table), then the same chunk with the campaign step made to fail.
+ * The state is read (or built) but never saved.
  */
-export async function gapDryRun(bid: number, token: string, budgetMs = 45_000) {
+export async function gapDryRun(bid: number, token: string, budgetMs = 45_000, o: { chunk?: boolean } = {}) {
   const links = await db
     .prepare(
       `SELECT advertiser_id, advertiser_name, store_id, currency, timezone FROM tiktok_ads_links
@@ -1760,12 +1904,44 @@ export async function gapDryRun(bid: number, token: string, budgetMs = 45_000) {
     }
     return c;
   };
+  const unusable = await gapUnusable(bid).catch(() => null);
   const saved = await readGap(bid);
   const s = saved?.pairs ? saved : await initGap(bid, links);
-  if (!s) return { error: "Tiada data kempen disimpan untuk brand ini." };
+  if (!s) return { error: "Tiada data kempen disimpan untuk brand ini.", unusable };
   const today = ymd(nowMYT());
-  const l = links.find((x) => s.pairs[`${x.advertiser_id}:${x.store_id}`] && !s.pairs[`${x.advertiser_id}:${x.store_id}`].done);
-  if (!l) return { from: s.from, state_saved: !!saved?.pairs, open_pairs: 0, pairs: s.pairs };
+  const cc = ctx();
+  let checkCalls = 0, chunksLeft = 0;
+  const pairs: Record<string, unknown>[] = [];
+  for (const l of links) {
+    const k = `${l.advertiser_id}:${l.store_id}`;
+    const p = s.pairs[k];
+    if (!p) { pairs.push({ pair: k, name: l.advertiser_name, action: "ditanda selepas mula — sejarah biasa" }); continue; }
+    const row: Record<string, unknown> = { pair: k, name: l.advertiser_name, cursor: p.cursor, done: p.done, note: p.note ?? null };
+    let walk = !p.done;
+    if (p.check && !p.done) {
+      row.never_held = true;
+      if (cc.limited) { row.check = "not run (rate)"; walk = false; }
+      else {
+        const x = await gapCostCheck(cc, l, s.from, p.cursor ? addDays(p.cursor, -1) : s.from);
+        checkCalls += x.calls;
+        Object.assign(row, { check: x.r, cost: x.cost, check_calls: x.calls, check_error: x.error ?? null });
+        walk = x.r === "cost";
+      }
+    }
+    const days = walk && p.cursor ? Math.max(0, daysBetween(s.from, addDays(p.cursor, -1)) + 1) : 0;
+    row.chunks_left = Math.ceil(days / GAP_CHUNK);
+    row.action = p.done ? "done" : !p.check ? "walk" : walk ? "check: ada spend → dibaca" : row.check === "zero" ? "check: tiada kempen → done" : "check: cuba semula";
+    chunksLeft += Number(row.chunks_left);
+    pairs.push(row);
+  }
+  const summary = {
+    from: s.from, state_saved: !!saved?.pairs, finished_at: s.finished_at ?? null, skipped_reason: s.skipped_reason ?? null, unusable,
+    pairs_total: pairs.length, pairs_walked: pairs.filter((r) => Number(r.chunks_left) > 0).length,
+    pairs_ended: pairs.filter((r) => Number(r.chunks_left) === 0).length, check_calls: checkCalls, chunks_left: chunksLeft, pairs,
+  };
+  if (o.chunk === false || s.finished_at) return summary;
+  const l = links.find((x) => { const p = s.pairs[`${x.advertiser_id}:${x.store_id}`]; return p && !p.done && !p.check; });
+  if (!l) return summary;
   const k = `${l.advertiser_id}:${l.store_id}`;
   const held = await db
     .prepare("SELECT to_char(MIN(stat_date), 'YYYY-MM-DD') AS d FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND NOT demo")
@@ -1775,7 +1951,7 @@ export async function gapDryRun(bid: number, token: string, budgetMs = 45_000) {
   const p2 = { ...s.pairs[k] }, c2 = { ...ctx(), failCamp: true };
   const r2 = await gapChunk(c2, l, p2, s.from, today);
   return {
-    from: s.from, state_saved: !!saved?.pairs, pair: k, first_held_day: held?.d ?? null,
+    ...summary, pair: k, first_held_day: held?.d ?? null,
     cursor_before: s.pairs[k].cursor, window: { start: r1.start ?? null, end: r1.end ?? null },
     run: { result: r1.r, cursor_after: p1.cursor, rows_would_write: c1.dry, limited: c1.limited, errors: c1.errors },
     forced_campaign_failure: { result: r2.r, cursor_after: p2.cursor, rows_would_write: c2.dry, errors: c2.errors },

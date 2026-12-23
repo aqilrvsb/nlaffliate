@@ -75,10 +75,11 @@ export async function GET(req: Request) {
     }
   };
 
-  // ?set=gapdry: one gap re-pull chunk of this brand with NOTHING written (rows counted per table), then the same
-  // chunk with the campaign step made to fail, to show the cursor stays (lib/tiktokSync gapDryRun). READ only.
+  // ?set=gapdry[&chunk=0]: what the gap re-pull would do for this brand with NOTHING written — every pair's action,
+  // the never-held pairs' cost checks, the chunks left — then (unless chunk=0) one chunk (rows counted per table)
+  // and the same chunk with the campaign step made to fail, to show the cursor stays (lib/tiktokSync gapDryRun). READ only.
   if (url.searchParams.get("set") === "gapdry") {
-    const res = await withTtContext(bid, "history", 56_000, () => gapDryRun(bid, token, 50_000))
+    const res = await withTtContext(bid, "history", 56_000, () => gapDryRun(bid, token, 50_000, { chunk: url.searchParams.get("chunk") !== "0" }))
       .catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
     return NextResponse.json(res);
   }

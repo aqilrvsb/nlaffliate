@@ -16,7 +16,7 @@ import db from "@/lib/db";
  */
 export type HealthSource = "gmvmax" | "shop";
 /** week / deep / recent: passes inside a full run that are due again until they finish (leak guard). */
-export type HealthJob = "full" | "live" | "history" | "repair" | "recon" | "week" | "deep" | "recent";
+export type HealthJob = "full" | "live" | "history" | "repair" | "recon" | "week" | "deep" | "recent" | "gap";
 export type FailKind = "token" | "scope" | "rate" | "other";
 
 export const FAILS_TO_ALERT = 3;

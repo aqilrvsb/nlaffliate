@@ -1640,6 +1640,8 @@ export type GapPair = {
   campfails?: number;
   /** Why the pair ended other than by reaching `from`, or what its check found. */
   note?: string;
+  /** Seconds per day of the pair's last good chunk: a chunk is sized to the run's time left (never persisted smaller). */
+  spd?: number;
 };
 export type GapState = {
   from: string; pairs: Record<string, GapPair>; partial: string[]; chunks: number;
@@ -1775,14 +1777,31 @@ async function gapCostCheck(c: SyncCtx, l: Link, from: string, to: string): Prom
   return { r: cost > 0 ? "cost" : "zero", cost, calls };
 }
 
-type GapStep = "done" | "ok" | "limited" | "campfail" | "time";
-/** One chunk of one pair, ending the day before its cursor (never a day already held). The caller saves. */
-async function gapChunk(c: SyncCtx, l: Link, p: GapPair, from: string, today: string): Promise<{ r: GapStep; start?: string; end?: string }> {
+type GapStep = "done" | "ok" | "limited" | "campfail" | "time" | "nofit";
+/** Time a chunk must leave over its measured need (the pull's own steps stop at 4–6 s left). */
+const GAP_FIT_MARGIN_MS = 8000;
+/**
+ * One chunk of one pair, ending the day before its cursor (never a day already held). The caller saves.
+ * Size: the pair's persisted size (p.chunk), cut for this run only to what fits the time left at the pair's last
+ * measured seconds per day (p.spd); "nofit" = not even 1 day fits, the run stops with nothing changed. A good chunk
+ * grows the persisted size x2 (max GAP_CHUNK); a time-out halves it for good only when the chunk had the run's full
+ * budget (`first`), otherwise it changes nothing.
+ */
+async function gapChunk(c: SyncCtx, l: Link, p: GapPair, from: string, today: string, first = true): Promise<{ r: GapStep; start?: string; end?: string; days?: number; secs?: number }> {
   if (!p.cursor) { p.done = true; return { r: "done" }; }
   const end = addDays(p.cursor, -1);
   if (end < from) { p.done = true; return { r: "done" }; }
-  const chunk = Math.min(GAP_CHUNK, Math.max(1, Number(p.chunk) || GAP_CHUNK));
+  const size = Math.min(GAP_CHUNK, Math.max(1, Number(p.chunk) || GAP_CHUNK));
+  let chunk = size;
+  const spd = Number(p.spd);
+  if (spd > 0) {
+    const fit = Math.floor((left(c) - GAP_FIT_MARGIN_MS) / (spd * 1000));
+    if (fit < 1) return { r: "nofit" };
+    chunk = Math.min(size, fit);
+  }
   const start = addDays(end, -(chunk - 1)) < from ? from : addDays(end, -(chunk - 1));
+  const days = daysBetween(start, end) + 1;
+  const t0 = Date.now();
   const hourFloor = addDays(today, -HOURLY_HISTORY_DAYS);
   const hourly: string[] = [];
   for (let d = end; d >= start; d = addDays(d, -1)) if (d >= hourFloor) hourly.push(d);
@@ -1790,14 +1809,19 @@ async function gapChunk(c: SyncCtx, l: Link, p: GapPair, from: string, today: st
   const ok = await pullWindow(c, [l], start, end, { rooms: true, hourlyDays: hourly, deep: true, backfill: true, prodMulti: true, noCreatives: true });
   if (c.limited) return { r: "limited", start, end };
   if (c.campFail) return { r: "campfail", start, end };
+  const secs = Math.round((Date.now() - t0) / 100) / 10;
   if (ok) {
     p.cursor = start; p.fails = 0;
+    p.spd = Math.round((secs / days) * 10) / 10;
+    p.chunk = Math.min(GAP_CHUNK, size * 2);
     if (start <= from) p.done = true;
-    return { r: "ok", start, end };
+    return { r: "ok", start, end, days, secs };
   }
-  if (chunk > 1) p.chunk = Math.floor(chunk / 2);
-  else p.fails++;
-  return { r: "time", start, end };
+  if (first) {
+    if (chunk > 1) p.chunk = Math.floor(chunk / 2);
+    else p.fails++;
+  }
+  return { r: "time", start, end, days, secs };
 }
 
 /** Rule 2: one more run with the pair's campaign step (or cost check) failed; at GAP_MAX_CAMPFAIL_RUNS it is given up
@@ -1848,6 +1872,7 @@ async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, eve
     }
   if (unticked) await saveGap(c.bid, s);
   let ran = false;
+  let chunked = false;
   const campFailed = new Set<string>();
   for (let pass = 0; pass < 30; pass++) {
     let moved = false;
@@ -1873,8 +1898,10 @@ async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, eve
         continue;
       }
       const errs0 = c.errors.length;
-      const x = await gapChunk(c, l, p, s.from, today);
+      const x = await gapChunk(c, l, p, s.from, today, !chunked);
+      if (x.r !== "done") chunked = true;
       ran = true;
+      if (x.r === "nofit") { await saveGap(c.bid, s); return ran; }
       if (x.r === "limited") { await saveGap(c.bid, s); return ran; }
       if (x.r === "campfail") {
         campFailed.add(k);
@@ -1889,7 +1916,7 @@ async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, eve
         p.cursor = day; p.fails = 0;
         if (day <= s.from) p.done = true;
       }
-      if (x.r === "ok") { s.chunks++; s.last = `${k} ${x.start}..${x.end}`; p.campfails = 0; moved = true; }
+      if (x.r === "ok") { s.chunks++; s.last = `${k} ${x.start}..${x.end} (${x.days}h, ${x.secs}s)`; p.campfails = 0; moved = true; }
       await saveGap(c.bid, s);
     }
     if (!moved || c.limited || left(c) < 12000) break;

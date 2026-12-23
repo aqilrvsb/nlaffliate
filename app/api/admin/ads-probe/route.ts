@@ -5,7 +5,7 @@ import { getSetting } from "@/lib/settings";
 import { TikTokError, decryptToken, getGmvMaxIdentities, integratedAll, listAdvertisers, listGmvMaxStores, reportAll, ttFetchMeta } from "@/lib/tiktokAds";
 import { bcAccounts, bcList } from "@/lib/adsBc";
 import { withTtContext } from "@/lib/ttLimit";
-import { freshenForRule, gapDryRun, type FreshNeed } from "@/lib/tiktokSync";
+import { freshenForRule, gapDryRun, seedCreBacklog, type FreshNeed } from "@/lib/tiktokSync";
 import { createContext, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
 import { bcExtras } from "@/lib/adsAccounts";
@@ -78,6 +78,15 @@ export async function GET(req: Request) {
   // ?set=gapdry[&chunk=0]: what the gap re-pull would do for this brand with NOTHING written — every pair's action,
   // the never-held pairs' cost checks, the chunks left — then (unless chunk=0) one chunk (rows counted per table)
   // and the same chunk with the campaign step made to fail, to show the cursor stays (lib/tiktokSync gapDryRun). READ only.
+  // ?set=creseed: seed this brand's creative backlog (item B) — DB only, no TikTok call; pair-days added + the queue.
+  if (url.searchParams.get("set") === "creseed") {
+    const added = await seedCreBacklog(bid);
+    const by = await db
+      .prepare("SELECT status, COUNT(*)::int AS n, to_char(MIN(stat_date), 'YYYY-MM-DD') AS first FROM tiktok_cre_backlog WHERE brand_user_id = ? GROUP BY 1 ORDER BY 1")
+      .all<{ status: string; n: number; first: string }>(bid);
+    return NextResponse.json({ brand: bid, added, backlog: by });
+  }
+
   if (url.searchParams.get("set") === "gapdry") {
     const res = await withTtContext(bid, "history", 56_000, () => gapDryRun(bid, token, 50_000, { chunk: url.searchParams.get("chunk") !== "0" }))
       .catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));

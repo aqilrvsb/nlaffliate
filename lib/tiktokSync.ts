@@ -257,6 +257,8 @@ type SyncCtx = {
   dry?: Record<string, number>;
   /** Dry run only: the campaign step fails, to prove the cursor stays. */
   failCamp?: boolean;
+  /** Time this run spent draining the creative backlog (the history slot caps it over all brands). */
+  creDrainMs?: number;
 };
 
 const left = (c: SyncCtx) => c.deadline - Date.now();
@@ -1093,7 +1095,11 @@ async function pullWindow(c: SyncCtx, links: Link[], from: string, to: string, o
       }
       if (!o.noCreatives && activeCamps.length && gids.size) {
         if (c.limited || left(c) < 4000) return false;
-        await step(c, "Kreatif", () => pullCreatives(c, l, activeCamps, [...gids], from, to));
+        const creOk = await step(c, "Kreatif", async () => { await pullCreatives(c, l, activeCamps, [...gids], from, to); return true; });
+        // A creative read that did not finish is never counted as read: its days wait in the backlog (the window's
+        // answer is unchanged — campaigns, rooms and products stay done). Rate leaves the window not done already.
+        if (creOk === null && !c.limited && !c.paused)
+          await creBacklogMiss(c, l, from, to, c.errors[c.errors.length - 1] ?? "Kreatif tidak siap").catch(() => null);
       }
     }
   }
@@ -1234,7 +1240,7 @@ export type SyncMode = "full" | "live" | "history" | "repair";
 /** force: the brand pressed Refresh / "Segerak sekarang" — every ticked ad account, fast lane or not.
  *  light: database back-pressure at red (lib/dbHealth.ts) — today / yesterday only: no products + creatives
  *  pass, no week re-pull, no ad-account re-check, no back-fill (they run again once the level drops). */
-export type SyncOpts = { force?: boolean; light?: boolean };
+export type SyncOpts = { force?: boolean; light?: boolean; /** history: most time for the creative backlog drain. */ drainMs?: number };
 
 /**
  * Lanes (DB only, no TikTok call). An ad account is polled often only while it spends:
@@ -1361,6 +1367,8 @@ async function syncReal(
     if (links.length) await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
     if (ttam.some((a) => !a.history_done)) await pullTtamOnly(c, ttam.filter((a) => !a.history_done), today, { recent: () => false, week: false });
     if (st.history_status !== "done" && st.history_now) await pullHistory(c, links, st, today, set);
+    // Creative backlog (item B): after the pass's own work, within the slot's allowance.
+    if (links.length && opts.drainMs) await drainCreBacklog(c, links, opts.drainMs).catch(() => null);
     // First-sync progress samples (Sambungan bars' measured ETA) — never fails the run.
     await recordSyncSample(c.bid, st.history_status !== "done" ? ["creatives", "ads"] : ["creatives"]).catch(() => null);
     return c;
@@ -1927,6 +1935,8 @@ async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, eve
     // The end stays on the brand's "gap" row: red with what is missing, or green.
     if (s.partial.length) events.push(`Tarik semula jurang siap, ${s.partial.length} bahagian tidak lengkap: ${s.partial.slice(0, 3).join("; ")}`);
     else await recordSync(c.bid, "gmvmax", "gap", { ok: true });
+    // Its creatives for the re-read days now have their campaign and product ids: seed the creative backlog.
+    await seedCreBacklog(c.bid).catch(() => null);
   }
   return ran;
 }
@@ -2008,6 +2018,198 @@ export async function gapDryRun(bid: number, token: string, budgetMs = 45_000, o
 }
 
 /**
+ * Creative backlog (item B, 23-12-2026). A creative read that did not finish is never counted as read.
+ *
+ * Before: pullCreatives is the last step of a window and stops with "masa tamat" when the run's time is nearly
+ * gone; step() caught it and pullWindow still answered "done", so the 7-day re-pull and the 90-day history moved
+ * past days whose creatives were missing or partial, silently. Now pullWindow's answer is unchanged (campaigns,
+ * rooms, products stay done exactly as before) but the pair-days whose creative read failed (other than for rate,
+ * which already leaves the window not done) go into tiktok_cre_backlog. Today and yesterday are left out: every
+ * regular pass reads them again.
+ *
+ * Drain: creative-only, one pair-day at a time, oldest first, inside each brand's normal history pass (capped per
+ * brand and per slot, lib/tiktokSync CRE_DRAIN_*). The campaign and product ids come from our own tables for that
+ * day, so only the creative report is called. A day whose campaign or product rows are not held yet waits. A pair-day
+ * never starts with less than the brand's measured seconds per pair-day left. The brand whose gap re-pull is running
+ * is skipped until its gap finishes. Database amber or worse, or a rate refusal, stops it.
+ * A pair-day leaves the queue when its read completes, whatever the shortfall after it: still short by > 2% and > RM1
+ * → status "short" ("dibaca, masih kurang", listed with the amount, never retried); 3 failed reads → "tidak_muat".
+ * Rows are never deleted.
+ * Seed (once per brand on deploy, and when a brand's gap re-pull finishes): pair-days from CRE_SEED_FROM to the day
+ * before yesterday where product spend is held and creative spend (every creative row, product card included) is
+ * missing or short by > 2% and > RM1. A pair-day that already has a row is never seeded again.
+ * Own Kesihatan Sync row per brand: job "cre_backlog" ("Kreatif tertunggak").
+ */
+export const CRE_DRAIN_BRAND_MS = 10_000;
+/** Most drain time in one history slot, over all brands (the slot's budget is 50 s of the route's 60 s maxDuration). */
+export const CRE_DRAIN_SLOT_MS = 20_000;
+const CRE_SEED_FROM = "2026-11-23";
+const CRE_MAX_TRIES = 3;
+/** Seconds a pair-day is assumed to need before the brand has a measured one. */
+const CRE_DEFAULT_SECS = 6;
+const creShort = (product: number, cre: number) => product - cre > Math.max(1, 0.02 * product);
+
+/** pullWindow: the creative read of [from, to] for this pair did not finish — its days wait in the backlog. */
+async function creBacklogMiss(c: SyncCtx, l: Link, from: string, to: string, why: string) {
+  if (c.dry) return;
+  const last = addDays(ymd(nowMYT()), -2);
+  const end = to < last ? to : last;
+  if (end < from) return;
+  await db
+    .prepare(
+      `INSERT INTO tiktok_cre_backlog AS b (brand_user_id, advertiser_id, store_id, stat_date, source, last_error)
+       SELECT ?, ?, ?, d::date, 'miss', ? FROM generate_series(?::date, ?::date, interval '1 day') d
+       ON CONFLICT (brand_user_id, advertiser_id, store_id, stat_date) DO UPDATE
+         SET status = 'waiting', source = 'miss', tries = 0, last_error = EXCLUDED.last_error
+       WHERE b.status <> 'waiting'`
+    )
+    .run(c.bid, l.advertiser_id, l.store_id, why.slice(0, 200), from, end);
+}
+
+/** Seed one brand's backlog (see above). Returns the pair-days added. */
+export async function seedCreBacklog(bid: number): Promise<number> {
+  const last = addDays(ymd(nowMYT()), -2);
+  const rows = await db
+    .prepare(
+      `WITH p AS (
+         SELECT advertiser_id, store_id, stat_date, SUM(cost)::float8 AS cost FROM tiktok_gmv_product_daily
+          WHERE brand_user_id = ? AND NOT demo AND stat_date BETWEEN ?::date AND ?::date
+          GROUP BY 1, 2, 3 HAVING SUM(cost) > 0),
+       c AS (
+         SELECT advertiser_id, store_id, stat_date, SUM(cost)::float8 AS cost FROM tiktok_gmv_creative_daily
+          WHERE brand_user_id = ? AND NOT demo AND stat_date BETWEEN ?::date AND ?::date
+          GROUP BY 1, 2, 3)
+       INSERT INTO tiktok_cre_backlog (brand_user_id, advertiser_id, store_id, stat_date, source, product_cost, cre_cost_before)
+       SELECT ?, p.advertiser_id, p.store_id, p.stat_date, 'seed', p.cost, COALESCE(c.cost, 0)
+         FROM p LEFT JOIN c USING (advertiser_id, store_id, stat_date)
+        WHERE p.cost - COALESCE(c.cost, 0) > GREATEST(1, 0.02 * p.cost)
+          AND EXISTS (SELECT 1 FROM tiktok_ads_links k WHERE k.brand_user_id = ? AND k.selected
+                        AND k.advertiser_id = p.advertiser_id AND k.store_id = p.store_id)
+       ON CONFLICT (brand_user_id, advertiser_id, store_id, stat_date) DO NOTHING
+       RETURNING 1 AS x`
+    )
+    .all<{ x: number }>(bid, CRE_SEED_FROM, last, bid, CRE_SEED_FROM, last, bid, bid);
+  await creBacklogHealth(bid).catch(() => null);
+  return rows.length;
+}
+
+/** The brand's "Kreatif tertunggak" line: waiting days, read-but-short days (with the amount), days that never fit. */
+async function creBacklogHealth(bid: number) {
+  const rows = await db
+    .prepare(
+      `SELECT status, to_char(stat_date, 'YYYY-MM-DD') AS d,
+              (COALESCE(product_cost, 0) - COALESCE(cre_cost_after, 0))::float8 AS short
+         FROM tiktok_cre_backlog WHERE brand_user_id = ? AND status IN ('waiting', 'short', 'tidak_muat')
+        ORDER BY stat_date`
+    )
+    .all<{ status: string; d: string; short: number }>(bid);
+  const total = await db.prepare("SELECT COUNT(*)::int AS n FROM tiktok_cre_backlog WHERE brand_user_id = ?").get<{ n: number }>(bid);
+  if (!Number(total?.n)) return;
+  const waiting = rows.filter((r) => r.status === "waiting");
+  const short = rows.filter((r) => r.status === "short");
+  const nofit = rows.filter((r) => r.status === "tidak_muat");
+  const list = (xs: string[]) => (xs.length > 5 ? `${xs.slice(0, 5).join(", ")} +${xs.length - 5} lagi` : xs.join(", "));
+  const parts: string[] = [];
+  if (waiting.length) parts.push(`Kreatif tertunggak: ${waiting.length} hari menunggu (tertua ${waiting[0].d})`);
+  if (short.length) parts.push(`dibaca, masih kurang: ${list(short.map((r) => `${r.d} RM${r.short.toFixed(2)}`))}`);
+  if (nofit.length) parts.push(`tidak muat (3 cubaan): ${list(nofit.map((r) => r.d))}`);
+  await recordSync(bid, "gmvmax", "cre_backlog", { ok: !nofit.length, error: parts.length ? parts.join(" · ") : null });
+}
+
+/** History pass: read waiting creative pair-days for this brand, within capMs. Returns the time it took. */
+async function drainCreBacklog(c: SyncCtx, links: Link[], capMs: number): Promise<number> {
+  if (c.dry || capMs < 3000) return 0;
+  const t0 = Date.now();
+  const end = Math.min(c.deadline - 3000, t0 + capMs);
+  const waiting = await db
+    .prepare(
+      `SELECT advertiser_id, store_id, to_char(stat_date, 'YYYY-MM-DD') AS d, tries FROM tiktok_cre_backlog
+        WHERE brand_user_id = ? AND status = 'waiting' ORDER BY stat_date, advertiser_id, store_id LIMIT 30`
+    )
+    .all<{ advertiser_id: string; store_id: string; d: string; tries: number }>(c.bid);
+  if (!waiting.length) return 0;
+  // Its gap re-pull reads these days' campaigns and products first; the drain waits until that finishes.
+  if ((await gapActiveBrand().catch(() => null)) === c.bid) return 0;
+  if (atLeast(await currentLevel(), "amber")) return 0;
+  const m = await db
+    .prepare(
+      `SELECT AVG(secs)::float8 AS s FROM (SELECT secs FROM tiktok_cre_backlog
+          WHERE brand_user_id = ? AND secs IS NOT NULL AND status IN ('done', 'short', 'empty') ORDER BY done_at DESC NULLS LAST LIMIT 10) x`
+    )
+    .get<{ s: number | null }>(c.bid);
+  let needMs = Math.max(3, Number(m?.s) || CRE_DEFAULT_SECS) * 1000;
+  const byPair = new Map(links.map((l) => [`${l.advertiser_id}:${l.store_id}`, l]));
+  const save = (r: { advertiser_id: string; store_id: string; d: string }, set: string, ...args: unknown[]) =>
+    db.prepare(`UPDATE tiktok_cre_backlog SET ${set} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND stat_date = ?::date`)
+      .run(...args, c.bid, r.advertiser_id, r.store_id, r.d);
+  let changed = false;
+  for (const r of waiting) {
+    if (c.limited || c.paused) break;
+    if (end - Date.now() < needMs) break; // never start a pair-day with less than its measured seconds left
+    const l = byPair.get(`${r.advertiser_id}:${r.store_id}`);
+    if (!l) { await save(r, "status = 'unticked', done_at = now()"); changed = true; continue; }
+    const ids = await db
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*)::int FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?
+               AND stat_date = ?::date AND NOT demo AND promotion_type = 'PRODUCT') AS camp_rows,
+           (SELECT COALESCE(json_agg(DISTINCT campaign_id), '[]'::json) FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND advertiser_id = ?
+               AND store_id = ? AND stat_date = ?::date AND NOT demo AND promotion_type = 'PRODUCT' AND (cost > 0 OR gross_revenue > 0)) AS cids,
+           (SELECT COALESCE(json_agg(DISTINCT item_group_id), '[]'::json) FROM tiktok_gmv_product_daily WHERE brand_user_id = ? AND advertiser_id = ?
+               AND store_id = ? AND stat_date = ?::date AND NOT demo AND (cost > 0 OR gross_revenue > 0)) AS gids,
+           (SELECT COALESCE(SUM(cost), 0)::float8 FROM tiktok_gmv_product_daily WHERE brand_user_id = ? AND advertiser_id = ?
+               AND store_id = ? AND stat_date = ?::date AND NOT demo) AS pcost`
+      )
+      .get<{ camp_rows: number; cids: unknown; gids: unknown; pcost: number }>(
+        c.bid, r.advertiser_id, r.store_id, r.d, c.bid, r.advertiser_id, r.store_id, r.d,
+        c.bid, r.advertiser_id, r.store_id, r.d, c.bid, r.advertiser_id, r.store_id, r.d,
+      );
+    const arr = (v: unknown) => (Array.isArray(v) ? v : typeof v === "string" ? JSON.parse(v) : []).map(String) as string[];
+    const cids = arr(ids?.cids), gids = arr(ids?.gids);
+    if (!Number(ids?.camp_rows)) continue; // campaign rows not held yet: waits
+    if (cids.length && !gids.length) continue; // products not held yet: waits
+    if (!cids.length) { await save(r, "status = 'empty', done_at = now(), product_cost = ?", Number(ids?.pcost) || 0); changed = true; continue; }
+    const dl0 = c.deadline;
+    c.deadline = end;
+    const s0 = Date.now();
+    let err: any = null;
+    try {
+      await pullCreatives(c, l, cids, gids, r.d, r.d);
+    } catch (e) {
+      err = e;
+    } finally {
+      c.deadline = dl0;
+    }
+    const secs = Math.round((Date.now() - s0) / 100) / 10;
+    if (err && (isRateErr(err) || err?.code === DAILY_PAUSE_CODE)) {
+      if (err?.code === DAILY_PAUSE_CODE) c.paused = true; else c.limited = true;
+      break;
+    }
+    changed = true;
+    if (err) {
+      const tries = Number(r.tries) + 1;
+      await save(r, "tries = ?, secs = ?, last_error = ?, status = ?", tries, secs, String(err?.message || err).slice(0, 200),
+        tries >= CRE_MAX_TRIES ? "tidak_muat" : "waiting");
+      continue;
+    }
+    const after = await db
+      .prepare(
+        `SELECT COALESCE(SUM(cost), 0)::float8 AS cost FROM tiktok_gmv_creative_daily
+          WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND stat_date = ?::date AND NOT demo`
+      )
+      .get<{ cost: number }>(c.bid, r.advertiser_id, r.store_id, r.d);
+    const pcost = Number(ids?.pcost) || 0, ccost = Number(after?.cost) || 0;
+    await save(r, "status = ?, tries = tries + 1, secs = ?, product_cost = ?, cre_cost_after = ?, done_at = now(), last_error = NULL",
+      creShort(pcost, ccost) ? "short" : "done", secs, pcost, ccost);
+    needMs = Math.max(3000, secs * 1000);
+  }
+  const ms = Date.now() - t0;
+  c.creDrainMs = (c.creDrainMs ?? 0) + ms;
+  if (changed) await creBacklogHealth(c.bid).catch(() => null);
+  return ms;
+}
+
+/**
  * Repair (own nightly slot, 01:00–07:00 MYT): re-pull one past week of LIVE campaigns with every
  * room page, for a brand whose history came back incomplete (tiktok_repair_jobs). One week per
  * night, at the lowest priority of the shared budget (≤ 60 calls/min). Each ad account's part of
@@ -2078,7 +2280,7 @@ const LANE: Record<SyncMode, TtLane> = { live: "live", full: "sync", history: "h
 
 export async function syncBrand(
   brandUserId: number, budgetMs = 45_000, mode: SyncMode = "full", opts: SyncOpts = {}
-): Promise<{ ok: boolean; rooms: number; error?: string; skipped?: boolean; paused?: boolean }> {
+): Promise<{ ok: boolean; rooms: number; error?: string; skipped?: boolean; paused?: boolean; drained_ms?: number }> {
   const st = await db
     .prepare(
       `UPDATE tiktok_ads_connections SET sync_lock_until = now() + interval '2 minutes'
@@ -2123,6 +2325,7 @@ export async function syncBrand(
   let error: string | undefined;
   let codes: number[] = [];
   let paused = false;
+  let drained = 0;
   try {
     if (st.demo) {
       rooms = await seedDemo(brandUserId, st.week_due || st.history_status !== "done" ? "full" : "light");
@@ -2136,6 +2339,7 @@ export async function syncBrand(
         return syncReal(brandUserId, token, st, budgetMs, mode, opts);
       });
       rooms = c.rooms;
+      drained = c.creDrainMs ?? 0;
       codes = c.codes.filter((x) => x !== DAILY_PAUSE_CODE);
       // A pause caught outside step() still lands in errors: it is not an error.
       const errs = c.errors.filter((x) => !x.includes(DAILY_PAUSE_MESSAGE));
@@ -2153,7 +2357,7 @@ export async function syncBrand(
   // is first in line after the UTC reset (08:00 MYT); not recorded as a failure.
   if (paused && !error) {
     await db.prepare("UPDATE tiktok_ads_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(brandUserId);
-    return { ok: true, rooms, paused: true };
+    return { ok: true, rooms, paused: true, drained_ms: drained };
   }
   // A LIVE pull (every 2 min while on air) only releases the lock: last_sync_at stays the FULL
   // sync's stamp, or the 10-min cron would never see the brand as due (no relink / history / deep).
@@ -2168,7 +2372,7 @@ export async function syncBrand(
       )
       .run(!error, error ?? null, brandUserId);
   if (!st.demo) await recordSync(brandUserId, "gmvmax", mode, { ok: !error, error, codes });
-  return { ok: !error, rooms, error };
+  return { ok: !error, rooms, error, drained_ms: drained };
 }
 
 const DATA_TABLES = [

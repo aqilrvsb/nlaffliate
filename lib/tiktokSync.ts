@@ -1352,7 +1352,7 @@ async function syncReal(
   // It also checks creative status / attributes first (pairs not checked today, capped at ~18 s):
   // after the regular pass over many ad accounts there is rarely time left for them.
   if (mode === "history") {
-    // Gap re-pull first (00:00–07:00 MYT, one brand at a time): it needs this run's time more than the extras below.
+    // Gap re-pull first (its hours: settings gap_repull_hours, one brand at a time): it needs this run's time more than the extras below.
     if (links.length) await pullGap(c, links, today).catch((e) => { c.errors.push(`Tarik semula jurang: ${String(e?.message || e).slice(0, 120)}`); });
     // Avatars first: ~2 calls a day, and this slot has time once the backfill is done.
     if (links.length) await syncAvatars(c, links).catch(() => null);
@@ -1610,9 +1610,11 @@ async function pullHistory(
  * Brands listed in settings `gap_repull_queue` (comma list, in order) are read again, ONE brand at a
  * time (the first unfinished one): from the oldest held day of every ticked pair back to history_from —
  * campaigns, rooms, LIVE by hour (last 30 days), products and TTAM, never creatives (they follow in their
- * own day slices). History lane only, 00:00–07:00 MYT, never at database level amber or worse.
+ * own day slices). History lane only, never at database level amber or worse, in the hours of settings
+ * `gap_repull_hours` ("0-6" = 00:00–06:59 MYT, the default; "all" = any hour; "a-b" = hours a..b MYT).
+ * Outside 00:00–06:59 no gap chunk starts within ±5 min of :00 or :30 MYT (the WhatsApp report slots).
  * State per brand in `gap_repull:<bid>` (a cursor per pair), saved after every chunk: a brand cut off
- * at 07:00 or by amber goes on the next night. Every write is an upsert on the table key, so a chunk
+ * by the hours or by amber goes on at the next allowed run. Every write is an upsert on the table key, so a chunk
  * read twice leaves no duplicate.
  * No brand blocks the queue (23-12-2026):
  *   1. a ticked pair that never held a campaign row is read only if TikTok's cost report shows spend in its gap
@@ -1647,7 +1649,26 @@ export type GapState = {
   /** Rule 4: the whole brand was passed over (it never blocks the brands after it). */
   skipped_reason?: string | null;
 };
-const gapHourMYT = () => new Date(Date.now() + 8 * 3_600_000).getUTCHours();
+const GAP_HOURS_KEY = "gap_repull_hours";
+/** Hours (MYT, inclusive) the gap re-pull may run in: settings gap_repull_hours, default "0-6". */
+async function gapHours(): Promise<[number, number]> {
+  const v = ((await getSetting(GAP_HOURS_KEY).catch(() => null)) ?? "").trim().toLowerCase();
+  if (v === "all") return [0, 23];
+  const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(v);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]);
+    if (a <= 23 && b <= 23 && a <= b) return [a, b];
+  }
+  return [0, 6];
+}
+/** May a gap chunk start now? Inside the hours, and outside 00:00–06:59 never within ±5 min of :00 / :30 MYT. */
+function gapOpen(h: [number, number]): boolean {
+  const t = new Date(Date.now() + 8 * 3_600_000);
+  const hour = t.getUTCHours(), min = t.getUTCMinutes();
+  if (hour < h[0] || hour > h[1]) return false;
+  const nearSlot = min >= 55 || min <= 5 || (min >= 25 && min <= 35);
+  return hour < 7 || !nearSlot;
+}
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 
 async function readGap(bid: number): Promise<GapState | null> {
@@ -1795,7 +1816,8 @@ function gapCampFail(s: GapState, k: string, p: GapPair, label: string, err: str
 
 /** The gap re-pull's share of a history run (see above). Returns true when it read anything. */
 async function pullGap(c: SyncCtx, links: Link[], today: string): Promise<boolean> {
-  if (gapHourMYT() >= 7) return false;
+  const hours = await gapHours();
+  if (!gapOpen(hours)) return false;
   if ((await gapActiveBrand()) !== c.bid) return false;
   if (atLeast(await currentLevel(), "amber")) return false;
   let s = await readGap(c.bid);
@@ -1807,13 +1829,13 @@ async function pullGap(c: SyncCtx, links: Link[], today: string): Promise<boolea
   // Its own Kesihatan Sync row (job "gap"): what went wrong in this run, and how the brand ended.
   const events: string[] = [];
   try {
-    return await gapRun(c, s, links, today, events);
+    return await gapRun(c, s, links, today, events, hours);
   } finally {
     if (events.length) await recordSync(c.bid, "gmvmax", "gap", { ok: false, error: [...new Set(events)].join(" · ").slice(0, 300) });
   }
 }
 
-async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, events: string[]): Promise<boolean> {
+async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, events: string[], hours: [number, number]): Promise<boolean> {
   s.skipped ??= [];
   // Rule 3: a pair no longer ticked ends here; its days stay as they are (recorded, not an error).
   const ticked = new Set(links.map((l) => `${l.advertiser_id}:${l.store_id}`));
@@ -1833,7 +1855,7 @@ async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, eve
       const k = `${l.advertiser_id}:${l.store_id}`;
       const p = s.pairs[k];
       if (!p || p.done || campFailed.has(k)) continue; // a pair ticked after the start is the normal history's job
-      if (c.limited || left(c) < 12000 || gapHourMYT() >= 7) break;
+      if (c.limited || left(c) < 12000 || !gapOpen(hours)) break;
       if (atLeast(await currentLevel(), "amber")) { await saveGap(c.bid, s); return ran; }
       const label = l.advertiser_name ?? l.advertiser_id;
       if (p.check) {

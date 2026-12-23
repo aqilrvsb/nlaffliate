@@ -259,6 +259,8 @@ type SyncCtx = {
   failCamp?: boolean;
   /** Time this run spent draining the creative backlog (the history slot caps it over all brands). */
   creDrainMs?: number;
+  /** History run: the gap re-pull read something (no creative drain in that slot). */
+  gapRan?: boolean;
 };
 
 const left = (c: SyncCtx) => c.deadline - Date.now();
@@ -1240,7 +1242,11 @@ export type SyncMode = "full" | "live" | "history" | "repair";
 /** force: the brand pressed Refresh / "Segerak sekarang" — every ticked ad account, fast lane or not.
  *  light: database back-pressure at red (lib/dbHealth.ts) — today / yesterday only: no products + creatives
  *  pass, no week re-pull, no ad-account re-check, no back-fill (they run again once the level drops). */
-export type SyncOpts = { force?: boolean; light?: boolean; /** history: most time for the creative backlog drain. */ drainMs?: number };
+export type SyncOpts = {
+  force?: boolean; light?: boolean;
+  /** history: the creative backlog drain pass only (workHistory, after every brand's own pass), within drainMs. */
+  drainOnly?: boolean; drainMs?: number;
+};
 
 /**
  * Lanes (DB only, no TikTok call). An ad account is polled often only while it spends:
@@ -1358,8 +1364,17 @@ async function syncReal(
   // It also checks creative status / attributes first (pairs not checked today, capped at ~18 s):
   // after the regular pass over many ad accounts there is rarely time left for them.
   if (mode === "history") {
+    // The slot's creative backlog drain pass: nothing else.
+    if (opts.drainOnly) {
+      if (links.length && opts.drainMs) await drainCreBacklog(c, links, opts.drainMs).catch(() => null);
+      return c;
+    }
     // Gap re-pull first (its hours: settings gap_repull_hours, one brand at a time): it needs this run's time more than the extras below.
-    if (links.length) await pullGap(c, links, today).catch((e) => { c.errors.push(`Tarik semula jurang: ${String(e?.message || e).slice(0, 120)}`); });
+    if (links.length)
+      c.gapRan = await pullGap(c, links, today).catch((e) => {
+        c.errors.push(`Tarik semula jurang: ${String(e?.message || e).slice(0, 120)}`);
+        return true;
+      });
     // Avatars first: ~2 calls a day, and this slot has time once the backfill is done.
     if (links.length) await syncAvatars(c, links).catch(() => null);
     // Base ROI target / promotion days of enabled Target-ROI campaigns (lib/campInfo.ts), slowly.
@@ -1367,8 +1382,6 @@ async function syncReal(
     if (links.length) await syncCreativeAttrs(c, 40, { staleOnly: true, until: Date.now() + Math.min(18_000, budgetMs / 2), reserve: 4000 });
     if (ttam.some((a) => !a.history_done)) await pullTtamOnly(c, ttam.filter((a) => !a.history_done), today, { recent: () => false, week: false });
     if (st.history_status !== "done" && st.history_now) await pullHistory(c, links, st, today, set);
-    // Creative backlog (item B): after the pass's own work, within the slot's allowance.
-    if (links.length && opts.drainMs) await drainCreBacklog(c, links, opts.drainMs).catch(() => null);
     // First-sync progress samples (Sambungan bars' measured ETA) — never fails the run.
     await recordSyncSample(c.bid, st.history_status !== "done" ? ["creatives", "ads"] : ["creatives"]).catch(() => null);
     return c;
@@ -2027,25 +2040,36 @@ export async function gapDryRun(bid: number, token: string, budgetMs = 45_000, o
  * which already leaves the window not done) go into tiktok_cre_backlog. Today and yesterday are left out: every
  * regular pass reads them again.
  *
- * Drain: creative-only, one pair-day at a time, oldest first, inside each brand's normal history pass (capped per
- * brand and per slot, lib/tiktokSync CRE_DRAIN_*). The campaign and product ids come from our own tables for that
- * day, so only the creative report is called. A day whose campaign or product rows are not held yet waits. A pair-day
- * never starts with less than the brand's measured seconds per pair-day left. The brand whose gap re-pull is running
- * is skipped until its gap finishes. Database amber or worse, or a rate refusal, stops it.
- * A pair-day leaves the queue when its read completes, whatever the shortfall after it: still short by > 2% and > RM1
- * → status "short" ("dibaca, masih kurang", listed with the amount, never retried); 3 failed reads → "tidak_muat".
- * Rows are never deleted.
+ * Drain (B2, 23-12-2026): its own pass in a history slot where no gap re-pull ran, after every brand's own history
+ * work (app/api/cron/tiktok-sync workHistory), least-recently drained brand first, at most CRE_DRAIN_BRAND_MS per brand
+ * and CRE_DRAIN_SLOT_MS per slot. Creative-only: the campaign and product ids come from our own tables for that day,
+ * so only the creative report is called. A day whose campaign or product rows are not held yet waits.
+ * A pair-day is read in chunks of gid_step SPUs (all its campaigns, every page, both sort passes). After each chunk its
+ * rows are written (upsert, unchanged rows skipped) and last_gid saved, so a later slot continues after it. Never
+ * resumed mid-pagination: a sorted read can order equal values differently from one request to the next.
+ * gid_step starts at CRE_STEP0, halves after a chunk estimated over CRE_DRAIN_BRAND_MS, doubles under a third of it
+ * (max CRE_STEP_MAX). A chunk never starts with less than its estimate left (measured seconds per SPU × its size).
+ * tries = attempts in a row without progress (counted before the call, so a run stopped mid-chunk counts too); each
+ * halves the next attempt's chunk, and CRE_MAX_TRIES of them at a 1-SPU chunk → "tidak_muat". The brand whose gap
+ * re-pull is running is skipped. Database amber or worse, or a rate refusal, stops it.
+ * A pair-day leaves the queue when its last chunk is read, whatever the shortfall after it: still short by > 2% and
+ * > RM1 → status "short" ("dibaca, masih kurang", listed with the amount, never retried). Rows are never deleted.
  * Seed (once per brand on deploy, and when a brand's gap re-pull finishes): pair-days from CRE_SEED_FROM to the day
  * before yesterday where product spend is held and creative spend (every creative row, product card included) is
  * missing or short by > 2% and > RM1. A pair-day that already has a row is never seeded again.
  * Own Kesihatan Sync row per brand: job "cre_backlog" ("Kreatif tertunggak").
  */
-export const CRE_DRAIN_BRAND_MS = 10_000;
-/** Most drain time in one history slot, over all brands (the slot's budget is 50 s of the route's 60 s maxDuration). */
-export const CRE_DRAIN_SLOT_MS = 20_000;
+export const CRE_DRAIN_BRAND_MS = 25_000;
+/** Most drain time in one history slot, over all brands (the slot's budget is 50 s of the route's 60 s maxDuration;
+ *  the drain runs after every brand's own pass and leaves the agg catch-up its time, see workHistory). */
+export const CRE_DRAIN_SLOT_MS = 40_000;
 const CRE_SEED_FROM = "2026-11-23";
+/** Attempts without progress at a 1-SPU chunk before a pair-day is "tidak_muat". */
 const CRE_MAX_TRIES = 3;
-/** Seconds a pair-day is assumed to need before the brand has a measured one. */
+/** SPUs per drain chunk: first size, and the largest (the normal window's chunk). */
+const CRE_STEP0 = 25;
+const CRE_STEP_MAX = 100;
+/** Seconds a CRE_STEP0 chunk is assumed to need before the brand has a measured one. */
 const CRE_DEFAULT_SECS = 6;
 const creShort = (product: number, cre: number) => product - cre > Math.max(1, 0.02 * product);
 
@@ -2060,7 +2084,8 @@ async function creBacklogMiss(c: SyncCtx, l: Link, from: string, to: string, why
       `INSERT INTO tiktok_cre_backlog AS b (brand_user_id, advertiser_id, store_id, stat_date, source, last_error)
        SELECT ?, ?, ?, d::date, 'miss', ? FROM generate_series(?::date, ?::date, interval '1 day') d
        ON CONFLICT (brand_user_id, advertiser_id, store_id, stat_date) DO UPDATE
-         SET status = 'waiting', source = 'miss', tries = 0, last_error = EXCLUDED.last_error
+         SET status = 'waiting', source = 'miss', tries = 0, last_error = EXCLUDED.last_error,
+             last_gid = NULL, spu_done = NULL, spu_total = NULL, err_real = false
        WHERE b.status <> 'waiting'`
     )
     .run(c.bid, l.advertiser_id, l.store_id, why.slice(0, 200), from, end);
@@ -2093,59 +2118,92 @@ export async function seedCreBacklog(bid: number): Promise<number> {
   return rows.length;
 }
 
-/** The brand's "Kreatif tertunggak" line: waiting days, read-but-short days (with the amount), days that never fit. */
+/**
+ * The brand's "Kreatif tertunggak" line: waiting days (with the SPUs read so far of a day in progress), read-but-short
+ * days (with the amount), days that never fit. Waiting, a time-out, a rate refusal, short and tidak_muat are all
+ * Amaran (ok with a note): never a consecutive fail, never an alert. Gagal only when a pair-day's last attempt hit a
+ * real error (a TikTok error other than rate / time, or a write error).
+ */
 async function creBacklogHealth(bid: number) {
   const rows = await db
     .prepare(
       `SELECT status, to_char(stat_date, 'YYYY-MM-DD') AS d,
-              (COALESCE(product_cost, 0) - COALESCE(cre_cost_after, 0))::float8 AS short
+              (COALESCE(product_cost, 0) - COALESCE(cre_cost_after, 0))::float8 AS short,
+              spu_done, spu_total, err_real, last_error
          FROM tiktok_cre_backlog WHERE brand_user_id = ? AND status IN ('waiting', 'short', 'tidak_muat')
         ORDER BY stat_date`
     )
-    .all<{ status: string; d: string; short: number }>(bid);
+    .all<{ status: string; d: string; short: number; spu_done: number | null; spu_total: number | null; err_real: boolean; last_error: string | null }>(bid);
   const total = await db.prepare("SELECT COUNT(*)::int AS n FROM tiktok_cre_backlog WHERE brand_user_id = ?").get<{ n: number }>(bid);
   if (!Number(total?.n)) return;
   const waiting = rows.filter((r) => r.status === "waiting");
+  const reading = waiting.filter((r) => Number(r.spu_done) > 0 && Number(r.spu_total) > 0);
   const short = rows.filter((r) => r.status === "short");
   const nofit = rows.filter((r) => r.status === "tidak_muat");
-  const list = (xs: string[]) => (xs.length > 5 ? `${xs.slice(0, 5).join(", ")} +${xs.length - 5} lagi` : xs.join(", "));
+  const real = rows.find((r) => r.err_real && r.status !== "short");
+  const list = (xs: string[], n = 5) => (xs.length > n ? `${xs.slice(0, n).join(", ")} +${xs.length - n} lagi` : xs.join(", "));
   const parts: string[] = [];
   if (waiting.length) parts.push(`Kreatif tertunggak: ${waiting.length} hari menunggu (tertua ${waiting[0].d})`);
+  if (reading.length) parts.push(list(reading.map((r) => `${r.d} dibaca ${r.spu_done} dari ${r.spu_total} SPU`), 3));
   if (short.length) parts.push(`dibaca, masih kurang: ${list(short.map((r) => `${r.d} RM${r.short.toFixed(2)}`))}`);
   if (nofit.length) parts.push(`tidak muat (3 cubaan): ${list(nofit.map((r) => r.d))}`);
-  await recordSync(bid, "gmvmax", "cre_backlog", { ok: !nofit.length, error: parts.length ? parts.join(" · ") : null });
+  if (real) parts.push(`ralat ${real.d}: ${real.last_error ?? "?"}`);
+  await recordSync(bid, "gmvmax", "cre_backlog", { ok: !real, error: parts.length ? parts.join(" · ").slice(0, 300) : null });
 }
 
-/** History pass: read waiting creative pair-days for this brand, within capMs. Returns the time it took. */
+/** Brands with a waiting pair-day, least-recently drained first (the history slot's drain order). */
+export async function creDrainOrder(): Promise<number[]> {
+  const rows = await db
+    .prepare(
+      `SELECT brand_user_id FROM tiktok_cre_backlog GROUP BY brand_user_id HAVING bool_or(status = 'waiting')
+        ORDER BY MAX(tried_at) NULLS FIRST, brand_user_id`
+    )
+    .all<{ brand_user_id: number }>();
+  return rows.map((r) => Number(r.brand_user_id));
+}
+
+/** A drain chunk that stopped for time (ours or the network's), not for a TikTok or write error. */
+const RE_CRE_TIME = /masa tamat|time ?out|timed out|abort/i;
+/** The chunk an attempt uses: the pair-day's chunk size halved once per attempt in a row without progress, ≥ 1 SPU. */
+const creStep = (base: number, tries: number) => Math.max(1, Math.floor(base / 2 ** Math.min(tries, 10)));
+/** Attempts without progress already made at a 1-SPU chunk. */
+const creMinStalls = (base: number, tries: number) => tries - Math.floor(Math.log2(Math.max(1, base)));
+
+/**
+ * History slot's drain pass for one brand (see "Creative backlog" above): waiting pair-days oldest first, each read in
+ * chunks of SPUs and continued after last_gid, within capMs. Returns the time it took.
+ */
 async function drainCreBacklog(c: SyncCtx, links: Link[], capMs: number): Promise<number> {
   if (c.dry || capMs < 3000) return 0;
   const t0 = Date.now();
   const end = Math.min(c.deadline - 3000, t0 + capMs);
   const waiting = await db
     .prepare(
-      `SELECT advertiser_id, store_id, to_char(stat_date, 'YYYY-MM-DD') AS d, tries FROM tiktok_cre_backlog
-        WHERE brand_user_id = ? AND status = 'waiting' ORDER BY stat_date, advertiser_id, store_id LIMIT 30`
+      `SELECT advertiser_id, store_id, to_char(stat_date, 'YYYY-MM-DD') AS d, tries, last_gid, gid_step
+         FROM tiktok_cre_backlog WHERE brand_user_id = ? AND status = 'waiting'
+        ORDER BY stat_date, advertiser_id, store_id LIMIT 30`
     )
-    .all<{ advertiser_id: string; store_id: string; d: string; tries: number }>(c.bid);
+    .all<{ advertiser_id: string; store_id: string; d: string; tries: number; last_gid: string | null; gid_step: number | null }>(c.bid);
   if (!waiting.length) return 0;
   // Its gap re-pull reads these days' campaigns and products first; the drain waits until that finishes.
   if ((await gapActiveBrand().catch(() => null)) === c.bid) return 0;
   if (atLeast(await currentLevel(), "amber")) return 0;
+  // Seconds per SPU, measured on this brand's last chunks (each row keeps its last chunk's time and size).
   const m = await db
     .prepare(
-      `SELECT AVG(secs)::float8 AS s FROM (SELECT secs FROM tiktok_cre_backlog
-          WHERE brand_user_id = ? AND secs IS NOT NULL AND status IN ('done', 'short', 'empty') ORDER BY done_at DESC NULLS LAST LIMIT 10) x`
+      `SELECT AVG(chunk_secs / chunk_spus)::float8 AS s FROM (SELECT chunk_secs, chunk_spus FROM tiktok_cre_backlog
+          WHERE brand_user_id = ? AND chunk_secs IS NOT NULL AND chunk_spus > 0 ORDER BY tried_at DESC NULLS LAST LIMIT 10) x`
     )
     .get<{ s: number | null }>(c.bid);
-  let needMs = Math.max(3, Number(m?.s) || CRE_DEFAULT_SECS) * 1000;
+  let perSpu = Number(m?.s) > 0 ? Number(m?.s) : CRE_DEFAULT_SECS / CRE_STEP0;
   const byPair = new Map(links.map((l) => [`${l.advertiser_id}:${l.store_id}`, l]));
   const save = (r: { advertiser_id: string; store_id: string; d: string }, set: string, ...args: unknown[]) =>
     db.prepare(`UPDATE tiktok_cre_backlog SET ${set} WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND stat_date = ?::date`)
       .run(...args, c.bid, r.advertiser_id, r.store_id, r.d);
   let changed = false;
-  for (const r of waiting) {
-    if (c.limited || c.paused) break;
-    if (end - Date.now() < needMs) break; // never start a pair-day with less than its measured seconds left
+  let started = false;
+  rows: for (const r of waiting) {
+    if (c.limited || c.paused || end - Date.now() < 3000) break;
     const l = byPair.get(`${r.advertiser_id}:${r.store_id}`);
     if (!l) { await save(r, "status = 'unticked', done_at = now()"); changed = true; continue; }
     const ids = await db
@@ -2165,43 +2223,83 @@ async function drainCreBacklog(c: SyncCtx, links: Link[], capMs: number): Promis
         c.bid, r.advertiser_id, r.store_id, r.d, c.bid, r.advertiser_id, r.store_id, r.d,
       );
     const arr = (v: unknown) => (Array.isArray(v) ? v : typeof v === "string" ? JSON.parse(v) : []).map(String) as string[];
-    const cids = arr(ids?.cids), gids = arr(ids?.gids);
+    const cids = arr(ids?.cids);
+    // One fixed order (JS string order), so "after last_gid" means the same SPUs in every slot.
+    const gids = [...new Set(arr(ids?.gids))].sort();
     if (!Number(ids?.camp_rows)) continue; // campaign rows not held yet: waits
     if (cids.length && !gids.length) continue; // products not held yet: waits
     if (!cids.length) { await save(r, "status = 'empty', done_at = now(), product_cost = ?", Number(ids?.pcost) || 0); changed = true; continue; }
-    const dl0 = c.deadline;
-    c.deadline = end;
-    const s0 = Date.now();
-    let err: any = null;
-    try {
-      await pullCreatives(c, l, cids, gids, r.d, r.d);
-    } catch (e) {
-      err = e;
-    } finally {
-      c.deadline = dl0;
+    let base = Math.min(CRE_STEP_MAX, Math.max(1, Number(r.gid_step) || CRE_STEP0));
+    let tries = Number(r.tries) || 0;
+    let step = creStep(base, tries);
+    let last = r.last_gid;
+    let fresh = !last;
+    for (;;) {
+      const rest = last ? gids.filter((g) => g > last!) : gids;
+      if (!rest.length) {
+        // Every SPU read: the pair-day leaves the queue.
+        const after = await db
+          .prepare(
+            `SELECT COALESCE(SUM(cost), 0)::float8 AS cost FROM tiktok_gmv_creative_daily
+              WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND stat_date = ?::date AND NOT demo`
+          )
+          .get<{ cost: number }>(c.bid, r.advertiser_id, r.store_id, r.d);
+        const pcost = Number(ids?.pcost) || 0, ccost = Number(after?.cost) || 0;
+        await save(r, `status = ?, tries = 0, product_cost = ?, cre_cost_after = ?, spu_done = ?, spu_total = ?, done_at = now(),
+                       last_error = NULL, err_real = false`,
+          creShort(pcost, ccost) ? "short" : "done", pcost, ccost, gids.length, gids.length);
+        changed = true;
+        break;
+      }
+      if (c.limited || c.paused) break rows;
+      let part = rest.slice(0, step);
+      const leftMs = end - Date.now();
+      if (leftMs < Math.max(3000, perSpu * part.length * 1000)) {
+        const fit = Math.floor(leftMs / 1000 / perSpu);
+        if (fit >= 1 && leftMs >= 3000) part = rest.slice(0, fit); // a smaller chunk now; the pair-day's chunk size stays
+        else if (started) break rows; // this brand's drain time is used up
+        else part = rest.slice(0, 1); // nothing read yet in this pass: one SPU (it also measures the brand)
+      }
+      started = true;
+      // Counted before the call: a run stopped mid-chunk still counts as an attempt without progress.
+      await save(r, "tries = tries + 1, tried_at = now()");
+      tries += 1;
+      changed = true;
+      const s0 = Date.now();
+      let err: any = null;
+      try {
+        await pullCreatives(c, l, cids, part, r.d, r.d);
+      } catch (e) {
+        err = e;
+      }
+      const secs = Math.round((Date.now() - s0) / 100) / 10;
+      if (err && isRateErr(err)) {
+        // Refused (TikTok's rate or the daily guard): not an attempt.
+        if (err?.code === DAILY_PAUSE_CODE) c.paused = true; else c.limited = true;
+        await save(r, "tries = GREATEST(tries - 1, 0)");
+        break rows;
+      }
+      if (err) {
+        const msg = String(err?.message || err).slice(0, 200);
+        const stuck = creMinStalls(base, tries) >= CRE_MAX_TRIES;
+        await save(r, "last_error = ?, err_real = ?, status = ?", `${msg} (${secs}s, ${part.length} SPU)`.slice(0, 200), !RE_CRE_TIME.test(msg),
+          stuck ? "tidak_muat" : "waiting");
+        continue rows; // its next attempt uses a halved chunk
+      }
+      // Chunk read and written: continue after its last SPU.
+      perSpu = Math.max(0.01, secs / part.length);
+      const est = perSpu * step * 1000;
+      const next = est > CRE_DRAIN_BRAND_MS ? Math.max(1, Math.floor(step / 2)) : est < CRE_DRAIN_BRAND_MS / 3 ? Math.min(CRE_STEP_MAX, step * 2) : step;
+      last = part[part.length - 1];
+      const done = gids.length - gids.filter((g) => g > last!).length;
+      await save(r, `tries = 0, last_gid = ?, gid_step = ?, spu_done = ?, spu_total = ?, chunk_secs = ?, chunk_spus = ?,
+                     secs = CASE WHEN ?::boolean THEN ? ELSE COALESCE(secs, 0) + ? END, last_error = NULL, err_real = false`,
+        last, next, done, gids.length, secs, part.length, fresh, secs, secs);
+      fresh = false;
+      tries = 0;
+      base = next;
+      step = next;
     }
-    const secs = Math.round((Date.now() - s0) / 100) / 10;
-    if (err && (isRateErr(err) || err?.code === DAILY_PAUSE_CODE)) {
-      if (err?.code === DAILY_PAUSE_CODE) c.paused = true; else c.limited = true;
-      break;
-    }
-    changed = true;
-    if (err) {
-      const tries = Number(r.tries) + 1;
-      await save(r, "tries = ?, secs = ?, last_error = ?, status = ?", tries, secs, String(err?.message || err).slice(0, 200),
-        tries >= CRE_MAX_TRIES ? "tidak_muat" : "waiting");
-      continue;
-    }
-    const after = await db
-      .prepare(
-        `SELECT COALESCE(SUM(cost), 0)::float8 AS cost FROM tiktok_gmv_creative_daily
-          WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ? AND stat_date = ?::date AND NOT demo`
-      )
-      .get<{ cost: number }>(c.bid, r.advertiser_id, r.store_id, r.d);
-    const pcost = Number(ids?.pcost) || 0, ccost = Number(after?.cost) || 0;
-    await save(r, "status = ?, tries = tries + 1, secs = ?, product_cost = ?, cre_cost_after = ?, done_at = now(), last_error = NULL",
-      creShort(pcost, ccost) ? "short" : "done", secs, pcost, ccost);
-    needMs = Math.max(3000, secs * 1000);
   }
   const ms = Date.now() - t0;
   c.creDrainMs = (c.creDrainMs ?? 0) + ms;
@@ -2280,7 +2378,7 @@ const LANE: Record<SyncMode, TtLane> = { live: "live", full: "sync", history: "h
 
 export async function syncBrand(
   brandUserId: number, budgetMs = 45_000, mode: SyncMode = "full", opts: SyncOpts = {}
-): Promise<{ ok: boolean; rooms: number; error?: string; skipped?: boolean; paused?: boolean; drained_ms?: number }> {
+): Promise<{ ok: boolean; rooms: number; error?: string; skipped?: boolean; paused?: boolean; drained_ms?: number; gap_ran?: boolean; limited?: boolean }> {
   const st = await db
     .prepare(
       `UPDATE tiktok_ads_connections SET sync_lock_until = now() + interval '2 minutes'
@@ -2312,8 +2410,12 @@ export async function syncBrand(
     )
     .get<SyncState>(brandUserId);
   if (!st) return { ok: true, rooms: 0, skipped: true };
+  if (opts.drainOnly && st.demo) {
+    await db.prepare("UPDATE tiktok_ads_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(brandUserId);
+    return { ok: true, rooms: 0, skipped: true };
+  }
   // Admission control: at most N back-fills at once, paused around WhatsApp slots / near the daily cap.
-  st.history_now = !st.demo && st.history_status !== "done" && !opts.light
+  st.history_now = !st.demo && st.history_status !== "done" && !opts.light && !opts.drainOnly
     && (await backfillGate("ads", brandUserId).catch(() => ({ run: false }))).run;
   if (opts.light) {
     st.deep_due = false;
@@ -2326,6 +2428,8 @@ export async function syncBrand(
   let codes: number[] = [];
   let paused = false;
   let drained = 0;
+  let gapRan = false;
+  let limited = false;
   try {
     if (st.demo) {
       rooms = await seedDemo(brandUserId, st.week_due || st.history_status !== "done" ? "full" : "light");
@@ -2340,6 +2444,8 @@ export async function syncBrand(
       });
       rooms = c.rooms;
       drained = c.creDrainMs ?? 0;
+      gapRan = !!c.gapRan;
+      limited = !!c.limited;
       codes = c.codes.filter((x) => x !== DAILY_PAUSE_CODE);
       // A pause caught outside step() still lands in errors: it is not an error.
       const errs = c.errors.filter((x) => !x.includes(DAILY_PAUSE_MESSAGE));
@@ -2357,7 +2463,7 @@ export async function syncBrand(
   // is first in line after the UTC reset (08:00 MYT); not recorded as a failure.
   if (paused && !error) {
     await db.prepare("UPDATE tiktok_ads_connections SET sync_lock_until = NULL WHERE brand_user_id = ?").run(brandUserId);
-    return { ok: true, rooms, paused: true, drained_ms: drained };
+    return { ok: true, rooms, paused: true, drained_ms: drained, gap_ran: gapRan, limited };
   }
   // A LIVE pull (every 2 min while on air) only releases the lock: last_sync_at stays the FULL
   // sync's stamp, or the 10-min cron would never see the brand as due (no relink / history / deep).
@@ -2371,8 +2477,9 @@ export async function syncBrand(
           WHERE brand_user_id = ?`
       )
       .run(!error, error ?? null, brandUserId);
-  if (!st.demo) await recordSync(brandUserId, "gmvmax", mode, { ok: !error, error, codes });
-  return { ok: !error, rooms, error, drained_ms: drained };
+  // The drain pass keeps its own Kesihatan row (job cre_backlog), not the history run's.
+  if (!st.demo && !opts.drainOnly) await recordSync(brandUserId, "gmvmax", mode, { ok: !error, error, codes });
+  return { ok: !error, rooms, error, drained_ms: drained, gap_ran: gapRan, limited };
 }
 
 const DATA_TABLES = [

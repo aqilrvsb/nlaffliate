@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { flushApiCalls, groupConfig, pruneRateTables, recoverFuse, reportDayState } from "@/lib/ttLimit";
 import { getSetting } from "@/lib/settings";
-import { CRE_DRAIN_BRAND_MS, CRE_DRAIN_SLOT_MS, gapActiveBrand, repairDue, syncBrand } from "@/lib/tiktokSync";
+import { CRE_DRAIN_BRAND_MS, CRE_DRAIN_SLOT_MS, creDrainOrder, gapActiveBrand, repairDue, syncBrand } from "@/lib/tiktokSync";
 import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
@@ -354,25 +354,47 @@ async function workHistory(worker: number, t0: number): Promise<JobResult[]> {
   const out: JobResult[] = [];
   const todo = await historyTodo();
   const order = [...todo.slice(worker), ...todo.slice(0, worker)];
-  // Creative backlog drain (lib/tiktokSync, item B): at most CRE_DRAIN_BRAND_MS per brand and CRE_DRAIN_SLOT_MS
-  // per slot over all brands, inside each brand's own budget, so the slot never runs past its 50 s.
-  let drainLeft = CRE_DRAIN_SLOT_MS;
+  let gapRan = false;
   for (const bid of order) {
     const remaining = 50_000 - (Date.now() - t0);
     if (remaining < 15_000) break;
     const s = Date.now();
-    const drainMs = Math.min(CRE_DRAIN_BRAND_MS, drainLeft);
-    const r: { ok: boolean; skipped?: boolean; error?: string; paused?: boolean; drained_ms?: number } =
-      await syncBrand(bid, Math.min(44_000, remaining - 4_000), "history", drainMs >= 3_000 ? { drainMs } : {})
+    const r: { ok: boolean; skipped?: boolean; error?: string; paused?: boolean; gap_ran?: boolean } =
+      await syncBrand(bid, Math.min(44_000, remaining - 4_000), "history")
         .catch((e) => ({ ok: false, error: String(e?.message || e) }));
-    drainLeft -= r.drained_ms ?? 0;
+    if (r.gap_ran) gapRan = true;
     if (r.skipped) continue;
     const ms = Date.now() - s;
     await logRun(bid, "history", worker, null, ms, r.ok, r.paused ? "paused: daily guard" : r.error);
     out.push({ brand: bid, source: "history", ok: r.ok, ms, error: r.error, paused: r.paused || undefined, agg: await aggAfter(bid, t0, 50_000) });
   }
+  // Creative backlog drain (lib/tiktokSync, B2): only in a slot where no gap re-pull ran, and only after every brand's
+  // own pass above, so it never takes their time. Least-recently drained brand first; at most CRE_DRAIN_BRAND_MS per
+  // brand and CRE_DRAIN_SLOT_MS per slot, leaving DRAIN_RESERVE_MS of the slot's 50 s for the agg catch-up after it.
+  // A rate refusal or the daily guard ends it (the drain itself also stops at database amber).
+  if (!gapRan && worker === 0) {
+    let drainLeft = CRE_DRAIN_SLOT_MS;
+    for (const bid of await creDrainOrder().catch(() => [] as number[])) {
+      const remaining = 50_000 - (Date.now() - t0);
+      const cap = Math.min(CRE_DRAIN_BRAND_MS, drainLeft, remaining - DRAIN_RESERVE_MS);
+      if (cap < 5_000) break;
+      const s = Date.now();
+      const r: { ok: boolean; skipped?: boolean; error?: string; paused?: boolean; drained_ms?: number; limited?: boolean } =
+        await syncBrand(bid, Math.min(44_000, remaining - 4_000), "history", { drainOnly: true, drainMs: cap })
+          .catch((e) => ({ ok: false, error: String(e?.message || e) }));
+      const ms = Date.now() - s;
+      drainLeft -= ms;
+      if (!r.skipped && (r.drained_ms || r.error)) {
+        await logRun(bid, "drain", worker, null, ms, r.ok, r.error);
+        out.push({ brand: bid, source: "drain", ok: r.ok, ms, error: r.error, paused: r.paused || undefined });
+      }
+      if (r.limited || r.paused) break;
+    }
+  }
   return out;
 }
+/** History slot: time the creative drain leaves at the end of the slot's 50 s (aggCatchUp needs 10 s of it). */
+const DRAIN_RESERVE_MS = 14_000;
 
 /**
  * Repair jobs (tiktok_repair_jobs): 01:00–07:00 MYT only, dispatcher only, lowest priority in the

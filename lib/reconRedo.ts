@@ -93,6 +93,37 @@ export async function markRedo(bid: number, from: string, to: string, startedAt:
     .run(error ? error.slice(0, 200) : null, bid, from, to);
 }
 
+/**
+ * One re-check at a time over every instance: a lease in settings (key recon_redo_running, value "<ms>:<rand>").
+ * 90 s: longer than a run's 60 s cap, far shorter than the 10 min between history slots, so a run that was killed
+ * never blocks the next slot. The ON CONFLICT row lock makes two claims at once take turns: the second one sees
+ * the first one's fresh value and gets nothing back.
+ */
+const LEASE_KEY = "recon_redo_running";
+const LEASE_MS = 90_000;
+
+/** Take the lease: its token, or null while another re-check holds it. */
+export async function claimRedoLease(): Promise<string | null> {
+  const token = `${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+  const r = await db
+    .prepare(
+      `INSERT INTO settings (key, value) VALUES (?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+        WHERE CASE WHEN settings.value ~ '^[0-9]{1,15}:' THEN split_part(settings.value, ':', 1)::bigint < (?)::bigint ELSE true END
+       RETURNING value`
+    )
+    .get<{ value: string }>(LEASE_KEY, token, Date.now() - LEASE_MS);
+  return r?.value === token ? token : null;
+}
+
+/** Give the lease back (only while it is still ours). Never throws. */
+export async function releaseRedoLease(token: string): Promise<void> {
+  await db
+    .prepare(`UPDATE settings SET value = '0:free' WHERE key = ? AND value = ?`)
+    .run(LEASE_KEY, token)
+    .catch(() => null);
+}
+
 /** Is any re-check waiting (cheap: the dispatcher asks before it starts the run)? */
 export async function redoPending(): Promise<boolean> {
   const r = await db

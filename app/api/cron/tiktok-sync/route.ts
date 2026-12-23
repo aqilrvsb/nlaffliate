@@ -4,7 +4,7 @@ import { flushApiCalls, groupConfig, pruneRateTables, recoverFuse, reportDayStat
 import { getSetting } from "@/lib/settings";
 import { CRE_DRAIN_BRAND_MS, CRE_DRAIN_SLOT_MS, creDrainOrder, gapActiveBrand, repairDue, syncBrand } from "@/lib/tiktokSync";
 import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
-import { markRedo, nextRedoWindow, redoPending, redoSlotOpen } from "@/lib/reconRedo";
+import { claimRedoLease, markRedo, nextRedoWindow, redoPending, redoSlotOpen, releaseRedoLease } from "@/lib/reconRedo";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
@@ -479,15 +479,22 @@ const REDO_BUDGET_MS = 42_000;
 /** One spend re-check window (lib/reconRedo.ts) — a run of its own, started by the history dispatcher. */
 async function workRedo(level: Level): Promise<JobResult[]> {
   if (atLeast(level, "amber") || !redoSlotOpen()) return [];
-  const w = await nextRedoWindow().catch(() => null);
-  if (!w) return [];
-  const s = Date.now();
-  const r = await runSpendRecon(w.bid, w.from, w.to, REDO_BUDGET_MS, { markRun: false })
-    .catch((e) => ({ rows: 0, error: String(e?.message || e).slice(0, 200) }));
-  await markRedo(w.bid, w.from, w.to, s, r.error).catch(() => null);
-  const ms = Date.now() - s;
-  await logRun(w.bid, "recon", 0, null, ms, !r.error, r.error ? `semak semula ${w.from}..${w.to}: ${r.error}` : undefined);
-  return [{ brand: w.bid, source: "recon", ok: !r.error, ms, error: r.error, redo: `${w.from}..${w.to}`, recon_rows: r.rows }];
+  // One re-check at a time: a slow window never overlaps the next slot's (its queries run one after another).
+  const lease = await claimRedoLease().catch(() => null);
+  if (!lease) return [];
+  try {
+    const w = await nextRedoWindow().catch(() => null);
+    if (!w) return [];
+    const s = Date.now();
+    const r = await runSpendRecon(w.bid, w.from, w.to, REDO_BUDGET_MS, { markRun: false })
+      .catch((e) => ({ rows: 0, error: String(e?.message || e).slice(0, 200) }));
+    await markRedo(w.bid, w.from, w.to, s, r.error).catch(() => null);
+    const ms = Date.now() - s;
+    await logRun(w.bid, "recon", 0, null, ms, !r.error, r.error ? `semak semula ${w.from}..${w.to}: ${r.error}` : undefined);
+    return [{ brand: w.bid, source: "recon", ok: !r.error, ms, error: r.error, redo: `${w.from}..${w.to}`, recon_rows: r.rows }];
+  } finally {
+    await releaseRedoLease(lease);
+  }
 }
 
 async function handle(req: Request) {

@@ -64,6 +64,52 @@ export function readInfo(d: any, prev?: CampInfo | null): CampInfo {
 
 export const infoKey = (adv: string, cid: string) => `${adv}:cinfo:${cid}`;
 
+/**
+ * TikTok's answer when the brand's token may not read /campaign/gmv_max/info/ ("advertiser does not grant you
+ * /campaign/gmv_max/info/:GET permission"): the brand connected before the app asked for that permission. The ad
+ * account is then not asked again for INFO_DENIED_HOURS, or until the brand reconnects (connected_at after the
+ * marker). Marker key "<advertiser_id>:cinfo_denied" in ads_account_cache; the cached infos are left as they are.
+ * Used by the history lane (lib/tiktokSync refreshCampInfo) and the ui lane (lib/livePacing, lib/adsGmv).
+ */
+export const INFO_DENIED_CODE = 40001;
+const INFO_DENIED_HOURS = 24;
+const deniedKey = (adv: string) => `${adv}:cinfo_denied`;
+export const isInfoDenied = (e: unknown) => Number((e as { code?: unknown } | null)?.code) === INFO_DENIED_CODE;
+
+/** The brand's ad accounts whose campaign info TikTok refuses right now (see INFO_DENIED_CODE). */
+export async function infoDeniedSet(bid: number): Promise<Set<string>> {
+  const rows = await db
+    .prepare(
+      `SELECT split_part(k.advertiser_id, ':', 1) AS adv FROM ads_account_cache k
+         JOIN tiktok_ads_connections c ON c.brand_user_id = k.brand_user_id
+        WHERE k.brand_user_id = ? AND k.advertiser_id LIKE '%:cinfo_denied'
+          AND k.fetched_at > now() - make_interval(hours => ?)
+          AND (c.connected_at IS NULL OR k.fetched_at > c.connected_at)`
+    )
+    .all<{ adv: string }>(bid, INFO_DENIED_HOURS);
+  return new Set(rows.map((r) => String(r.adv)));
+}
+
+/** Record that TikTok refused this ad account's campaign info (40001). */
+export async function markInfoDenied(bid: number, adv: string, message: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
+       ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
+    )
+    .run(bid, deniedKey(adv), JSON.stringify({ code: INFO_DENIED_CODE, message: String(message).slice(0, 200) }));
+}
+
+/** History lane: a campaign whose info read failed for another reason (not rate, not 40001) waits 12 h. */
+export async function markInfoError(bid: number, adv: string, cid: string, message: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
+       ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
+    )
+    .run(bid, `${adv}:cinfo_err:${cid}`, JSON.stringify({ message: String(message).slice(0, 200) }));
+}
+
 export async function putInfo(bid: number, adv: string, cid: string, info: CampInfo): Promise<void> {
   await db
     .prepare(

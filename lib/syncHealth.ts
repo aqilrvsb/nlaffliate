@@ -16,7 +16,7 @@ import db from "@/lib/db";
  */
 export type HealthSource = "gmvmax" | "shop";
 /** week / deep / recent: passes inside a full run that are due again until they finish (leak guard). */
-export type HealthJob = "full" | "live" | "history" | "repair" | "recon" | "week" | "deep" | "recent" | "gap" | "cre_backlog";
+export type HealthJob = "full" | "live" | "history" | "repair" | "recon" | "week" | "deep" | "recent" | "gap" | "cre_backlog" | "cinfo";
 export type FailKind = "token" | "scope" | "rate" | "other";
 
 export const FAILS_TO_ALERT = 3;
@@ -77,7 +77,12 @@ export function classify(error: string, codes: number[] = []): { kind: FailKind;
  */
 export async function recordSync(
   bid: number, source: HealthSource, job: HealthJob,
-  r: { ok: boolean; error?: string | null; codes?: number[] }
+  r: {
+    ok: boolean; error?: string | null; codes?: number[];
+    /** A row that proves nothing about the token (a DB-only step, or a note): it never resolves an alert or an access
+     *  incident, and never opens one. */
+    noResolve?: boolean;
+  }
 ): Promise<void> {
   try {
     const err = (r.error ?? "").trim();
@@ -111,7 +116,9 @@ export async function recordSync(
     const codes = r.codes ?? [];
     const tokenCode = codes.find((x) => TOKEN_CODES.has(x));
     const scopeCode = codes.find((x) => SCOPE_CODES.has(x));
-    if (!ok && (tokenCode || scopeCode)) {
+    if (r.noResolve) {
+      /* a note, not proof of anything about the token */
+    } else if (!ok && (tokenCode || scopeCode)) {
       const { accessLost } = await import("@/lib/accessAlerts");
       await accessLost(bid, source, tokenCode ? "token" : "scope", { code: tokenCode ?? scopeCode, detail: msg });
     } else if (ok && !tokenCode && !scopeCode) {
@@ -124,7 +131,7 @@ export async function recordSync(
         .run(bid, source, job, c?.kind ?? "other", c?.code ?? null, msg);
       if ((row?.consec_fails ?? 0) >= FAILS_TO_ALERT)
         await openAlert(bid, source, job, "fails", `${row?.consec_fails} kali gagal berturut-turut (${c?.kind ?? "other"}): ${msg ?? ""}`);
-    } else {
+    } else if (!r.noResolve) {
       await db
         .prepare(
           `UPDATE sync_alerts SET resolved_at = now()

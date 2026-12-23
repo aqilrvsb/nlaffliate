@@ -1,4 +1,4 @@
-import { putInfo, readInfo } from "@/lib/campInfo";
+import { infoDeniedSet, isInfoDenied, markInfoDenied, markInfoError, putInfo, readInfo } from "@/lib/campInfo";
 import db from "@/lib/db";
 import { CRE_RATES } from "@/lib/adsRules";
 import { recordSyncSample } from "@/lib/syncProgress";
@@ -1470,6 +1470,9 @@ async function syncReal(
  * (≈2 reads per campaign a day; the wall, the settings dialog and our own writes refresh it in between).
  */
 async function refreshCampInfo(c: SyncCtx) {
+  // Ad accounts whose token may not read campaign info (40001) are left out until the marker expires or the brand
+  // reconnects; a campaign whose read failed otherwise waits 12 h (lib/campInfo).
+  const denied = await infoDeniedSet(c.bid).catch(() => new Set<string>());
   const due = await db
     .prepare(
       `SELECT x.advertiser_id, x.campaign_id FROM (
@@ -1479,20 +1482,49 @@ async function refreshCampInfo(c: SyncCtx) {
           ORDER BY campaign_id, stat_date DESC) x
          LEFT JOIN ads_account_cache k
            ON k.brand_user_id = ? AND k.advertiser_id = x.advertiser_id || ':cinfo:' || x.campaign_id
+        LEFT JOIN ads_account_cache e
+           ON e.brand_user_id = ? AND e.advertiser_id = x.advertiser_id || ':cinfo_err:' || x.campaign_id
         WHERE x.operation_status = 'ENABLE' AND x.bid_type IS DISTINCT FROM 'NO_BID'
           AND (k.fetched_at IS NULL OR k.fetched_at < now() - interval '12 hours')
+          AND (e.fetched_at IS NULL OR e.fetched_at < now() - interval '12 hours')
+          AND NOT (x.advertiser_id = ANY(?::text[]))
         ORDER BY k.fetched_at NULLS FIRST
         LIMIT 20`
     )
-    .all<{ advertiser_id: string; campaign_id: string }>(c.bid, c.bid);
+    .all<{ advertiser_id: string; campaign_id: string }>(c.bid, c.bid, c.bid, `{${[...denied].map((a) => `"${a}"`).join(",")}}`);
+  const deniedNow = new Set<string>();
+  let read = 0;
   for (const r of due) {
+    if (deniedNow.has(r.advertiser_id)) continue;
     if (left(c) < 6000) break;
     try {
       const d = await ttFetch("/campaign/gmv_max/info/", { token: c.token, bigIntSafe: true, query: { advertiser_id: r.advertiser_id, campaign_id: r.campaign_id } });
       await putInfo(c.bid, r.advertiser_id, r.campaign_id, readInfo(d));
+      read += 1;
     } catch (e) {
       if (isRateErr(e)) { c.limited = true; break; }
+      if (isInfoDenied(e)) {
+        deniedNow.add(r.advertiser_id);
+        await markInfoDenied(c.bid, r.advertiser_id, String((e as Error)?.message || e)).catch(() => null);
+      } else {
+        await markInfoError(c.bid, r.advertiser_id, r.campaign_id, String((e as Error)?.message || e)).catch(() => null);
+      }
     }
+  }
+  // Admin-only note (Kesihatan Sync "Info kempen"): Amaran while TikTok refuses it, OK again once a read works.
+  // Never a brand notice, never an alert, never resolves one (noResolve).
+  if (deniedNow.size) {
+    const n = new Set([...denied, ...deniedNow]).size;
+    await recordSync(c.bid, "gmvmax", "cinfo", {
+      ok: true, noResolve: true,
+      error: `Info kempen: tiada kebenaran (40001) — ${n} akaun iklan; sambung semula diperlukan untuk Base ROI, hari promosi dan bajet automatik`,
+    });
+  } else if (read && !denied.size) {
+    const h = await db
+      .prepare("SELECT partial FROM sync_health WHERE brand_user_id = ? AND source = 'gmvmax' AND job = 'cinfo'")
+      .get<{ partial: boolean }>(c.bid)
+      .catch(() => null);
+    if (h?.partial) await recordSync(c.bid, "gmvmax", "cinfo", { ok: true, noResolve: true, error: null });
   }
 }
 
@@ -2114,7 +2146,7 @@ export async function seedCreBacklog(bid: number): Promise<number> {
        RETURNING 1 AS x`
     )
     .all<{ x: number }>(bid, CRE_SEED_FROM, last, bid, CRE_SEED_FROM, last, bid, bid);
-  await creBacklogHealth(bid).catch(() => null);
+  await creBacklogHealth(bid, true).catch(() => null);
   return rows.length;
 }
 
@@ -2124,7 +2156,7 @@ export async function seedCreBacklog(bid: number): Promise<number> {
  * Amaran (ok with a note): never a consecutive fail, never an alert. Gagal only when a pair-day's last attempt hit a
  * real error (a TikTok error other than rate / time, or a write error).
  */
-async function creBacklogHealth(bid: number) {
+async function creBacklogHealth(bid: number, dbOnly = false) {
   const rows = await db
     .prepare(
       `SELECT status, to_char(stat_date, 'YYYY-MM-DD') AS d,
@@ -2148,7 +2180,8 @@ async function creBacklogHealth(bid: number) {
   if (short.length) parts.push(`dibaca, masih kurang: ${list(short.map((r) => `${r.d} RM${r.short.toFixed(2)}`))}`);
   if (nofit.length) parts.push(`tidak muat (3 cubaan): ${list(nofit.map((r) => r.d))}`);
   if (real) parts.push(`ralat ${real.d}: ${real.last_error ?? "?"}`);
-  await recordSync(bid, "gmvmax", "cre_backlog", { ok: !real, error: parts.length ? parts.join(" · ").slice(0, 300) : null });
+  // dbOnly (the seed): no TikTok call was made, so the row must not resolve a token alert (noResolve).
+  await recordSync(bid, "gmvmax", "cre_backlog", { ok: !real, error: parts.length ? parts.join(" · ").slice(0, 300) : null, noResolve: dbOnly });
 }
 
 /** Brands with a waiting pair-day, least-recently drained first (the history slot's drain order). */

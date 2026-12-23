@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 export type HealthRow = {
   brand_user_id: number; brand: string; staff_id: string | null;
-  source: "gmvmax" | "shop"; job: "full" | "live" | "history" | "repair" | "recon" | "week" | "deep" | "recent" | "gap" | "cre_backlog";
+  source: "gmvmax" | "shop"; job: "full" | "live" | "history" | "repair" | "recon" | "week" | "deep" | "recent" | "gap" | "cre_backlog" | "cinfo";
   last_ok: string | null; last_run: string | null; last_fail: string | null;
   consec_fails: number; partial: boolean;
   last_kind: "token" | "scope" | "rate" | "other" | null; last_code: string | null; last_error: string | null;
@@ -27,6 +27,7 @@ const JOB: Record<HealthRow["job"], string> = {
   recent: "Hari terkini",
   gap: "Tarik semula jurang",
   cre_backlog: "Kreatif tertunggak",
+  cinfo: "Info kempen",
 };
 const KIND: Record<NonNullable<HealthRow["last_kind"]>, string> = {
   token: "Token", scope: "Skop", rate: "Had kadar", other: "Lain-lain",

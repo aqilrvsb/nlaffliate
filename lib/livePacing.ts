@@ -4,7 +4,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { protectionDays } from "@/lib/roiProtection";
 import { NO_COUNTS, type ProtCounts } from "@/lib/roiProtectionRules";
 import { writeGate } from "@/lib/adsWrite";
-import { type CampInfo, getInfos, putInfo, readInfo, splitTarget } from "@/lib/campInfo";
+import { type CampInfo, getInfos, infoDeniedSet, isInfoDenied, markInfoDenied, putInfo, readInfo, splitTarget } from "@/lib/campInfo";
 import { demoOnAirCard } from "@/lib/demoPersona";
 import { CARD_AUTO, CARD_PROMO, cardMaxToday } from "@/lib/liveCardSpec";
 
@@ -201,7 +201,9 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
 /** On-air campaigns → their /campaign/gmv_max/info/ facts, from a 10-minute cache or TikTok (≤10 reads a call). */
 async function campaignInfo(bid: number, list: { campaign_id: string; advertiser_id: string }[]): Promise<Map<string, CampInfo>> {
   const out = await getInfos(bid, list, SCHED_TTL_MIN);
-  const need = list.filter((p) => !out.has(p.campaign_id));
+  // Ad accounts whose token may not read campaign info (40001, lib/campInfo) are not asked: no chip, as before.
+  const denied = await infoDeniedSet(bid).catch(() => new Set<string>());
+  const need = list.filter((p) => !out.has(p.campaign_id) && !denied.has(p.advertiser_id));
   if (!need.length) return out;
 
   const conn = await db
@@ -212,13 +214,19 @@ async function campaignInfo(bid: number, list: { campaign_id: string; advertiser
   try { token = decryptToken(conn.access_token_enc); } catch { return out; }
   await withTtContext(bid, "ui", 8_000, async () => {
     for (const p of need.slice(0, 10)) {
+      if (denied.has(p.advertiser_id)) continue;
       let info: CampInfo = { no_end: null, base: null, promo: false };
       try {
         info = readInfo(await ttFetch("/campaign/gmv_max/info/", {
           token, bigIntSafe: true, query: { advertiser_id: p.advertiser_id, campaign_id: p.campaign_id },
         }));
-      } catch {
+      } catch (e) {
         // unreadable now: no chip, the synced target stays; retried after the cache window
+        if (isInfoDenied(e)) {
+          denied.add(p.advertiser_id);
+          await markInfoDenied(bid, p.advertiser_id, String((e as Error)?.message || e)).catch(() => null);
+          continue; // no empty entry over a good cached one
+        }
       }
       out.set(p.campaign_id, info);
       await putInfo(bid, p.advertiser_id, p.campaign_id, info);

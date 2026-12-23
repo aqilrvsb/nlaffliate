@@ -1,4 +1,4 @@
-import { putInfo, readInfo } from "@/lib/campInfo";
+import { infoDeniedSet, isInfoDenied, markInfoDenied, putInfo, readInfo } from "@/lib/campInfo";
 import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
@@ -130,11 +130,13 @@ export async function campaignInfoRaw(bid: number, adv: string, cid: string): Pr
     .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
     .get<{ demo: boolean; access_token_enc: string | null }>(bid);
   if (!conn || conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return null;
+  if ((await infoDeniedSet(bid).catch(() => new Set<string>())).has(adv)) return null; // 40001: lib/campInfo
   try {
     const token = decryptToken(conn.access_token_enc);
     return await withTtContext(bid, "ui", 15_000, () =>
       ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } }));
-  } catch {
+  } catch (e) {
+    if (isInfoDenied(e)) await markInfoDenied(bid, adv, String((e as Error)?.message || e)).catch(() => null);
     return null;
   }
 }
@@ -179,6 +181,11 @@ export async function campaignState(bid: number, adv: string, cid: string, keep?
     .get(bid, cid));
   if (gone && keep) keep.deleted = true;
   if (conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return synced;
+  if ((await infoDeniedSet(bid).catch(() => new Set<string>())).has(adv)) {
+    // 40001 (lib/campInfo): the same answer a failed read gives, without the call.
+    if (keep) keep.failed = true;
+    return synced;
+  }
   try {
     const token = decryptToken(conn.access_token_enc);
     const info = () => withTtContext(bid, "ui", 15_000, () =>
@@ -215,7 +222,8 @@ export async function campaignState(bid: number, adv: string, cid: string, keep?
       schedule_type: d.schedule_type ? String(d.schedule_type) : null,
       ...(gone || String(d.secondary_status ?? "") === "CAMPAIGN_STATUS_DELETE" ? { status: "DELETE" } : {}),
     };
-  } catch {
+  } catch (e) {
+    if (isInfoDenied(e)) await markInfoDenied(bid, adv, String((e as Error)?.message || e)).catch(() => null);
     if (keep) keep.failed = true;
     return synced;
   }

@@ -12,7 +12,9 @@ type Row = {
   brand_user_id: number; brand: string; staff_id: string | null; advertiser_id: string; advertiser_name: string | null;
   stat_date: string; kind: "live_day" | "live_7d" | "product_day" | "total_day";
   ours: number; tiktok: number; diff: number; pct: number | null; status: "ok" | "warn" | "bad";
-  detail: { product_card?: number; video_unmatched?: number; live_unmatched?: number; data_diff?: number } | null; checked_at: string;
+  /** total_day: product_card, video_unmatched, live_unmatched, data_diff, no_creatives; LIVE day edge: edge, diff,
+   *  allowance, tol, edge_out, edge_in, src (hourly | bound | mixed); product_day before the creative floor: src "produk". */
+  detail: Record<string, number | string> | null; checked_at: string;
 };
 type Run = { brand_user_id: number; brand: string; last_run_at: string | null; error: string | null };
 
@@ -29,12 +31,28 @@ const STATUS: Record<Row["status"], { label: string; cls: string }> = {
 };
 const PAGE = 100;
 
+const n = (v: number | string | undefined) => Number(v ?? 0) || 0;
+const EDGE_SRC: Record<string, string> = {
+  hourly: "ikut jam sebenar (data LIVE per jam)",
+  bound: "had kos room (tiada data jam)",
+  mixed: "jam sebenar + had kos room",
+};
+
 function note(r: Row): string {
-  if (r.kind === "total_day" && r.detail) {
-    const d = r.detail;
-    const base = `Tidak dikira dalam tab Laporan Affiliate: kad produk ${fmtRM(d.product_card ?? 0)} · video tanpa akaun ${fmtRM(d.video_unmatched ?? 0)} · room tanpa padanan LIVE ${fmtRM(d.live_unmatched ?? 0)}`;
-    return d.data_diff ? `${base} · beza data akaun (lihat baris LIVE/produk) ${fmtRM(d.data_diff)}` : base;
+  const d = r.detail;
+  // lib/spendRecon.ts day-edge rule: what LIVEs crossing midnight moved (edge 1: explains the row; 0: it does not).
+  if (d && d.edge !== undefined) {
+    const nums = `beza ${fmtRM(n(d.diff))}, dijangka ${fmtRM(n(d.expected))}, had ${fmtRM(n(d.lo))} hingga ${fmtRM(n(d.hi))} `
+      + `(termasuk toleransi ${fmtRM(n(d.tol))}; lepas tengah malam ${fmtRM(n(d.edge_out))} · dari hari sebelum ${fmtRM(n(d.edge_in))}), `
+      + `${EDGE_SRC[String(d.src)] ?? String(d.src)}.`;
+    return n(d.edge) ? `LIVE melintasi tengah malam: ${nums}` : `LIVE melintasi tengah malam, tetapi beza di luar had — bukan sebab tengah malam sahaja: ${nums}`;
   }
+  if (r.kind === "total_day" && d) {
+    const base = `Tidak dikira dalam tab Laporan Affiliate: kad produk ${fmtRM(n(d.product_card))} · video tanpa akaun ${fmtRM(n(d.video_unmatched))} · room tanpa padanan LIVE ${fmtRM(n(d.live_unmatched))}`;
+    const all = d.data_diff ? `${base} · beza data akaun (lihat baris LIVE/produk) ${fmtRM(n(d.data_diff))}` : base;
+    return d.no_creatives ? `Sebelum data kreatif bermula: tab Affiliate tiada spend video untuk hari ini (baris produk menyemak hari ini). ${all}` : all;
+  }
+  if (r.kind === "product_day" && d?.src === "produk") return "Sebelum data kreatif bermula: dibanding dengan jadual produk, bukan kreatif.";
   if (r.kind === "live_day" && r.status === "warn") return "Beza sehari sahaja — jumlah 7 hari sepadan (LIVE melintasi tengah malam).";
   return "";
 }
@@ -110,6 +128,13 @@ export default function DataCheckTab() {
           <p className="text-sm text-muted-fg">
             Setiap pagi (selepas 07:00) spend yang kami simpan dibandingkan dengan kos kempen TikTok sendiri, bagi semalam
             dan 7 hari sebelumnya. Merah = beza lebih 2% <b>dan</b> lebih RM20. Brand tidak nampak halaman ini.
+          </p>
+          <p className="mt-1 text-sm text-muted-fg">
+            Setiap akaun iklan disemak dari hari pertama data kempennya; hari sebelum itu tiada baris. LIVE yang melintasi
+            tengah malam boleh jadi Kuning (beza dalam had yang ditunjukkan), tidak pernah OK.
+          </p>
+          <p className="mt-1 text-sm text-muted-fg">
+            Hari yang ditarik semula (jurang, kreatif tertunggak) disemak semula sendiri — baris lama ditulis ganti, tidak dipadam.
           </p>
         </div>
         <button className="btn-ghost !py-2" onClick={load} disabled={loading}>

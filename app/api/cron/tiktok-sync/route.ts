@@ -4,6 +4,7 @@ import { flushApiCalls, groupConfig, pruneRateTables, recoverFuse, reportDayStat
 import { getSetting } from "@/lib/settings";
 import { CRE_DRAIN_BRAND_MS, CRE_DRAIN_SLOT_MS, creDrainOrder, gapActiveBrand, repairDue, syncBrand } from "@/lib/tiktokSync";
 import { reconDue, reconWindow, runSpendRecon } from "@/lib/spendRecon";
+import { markRedo, nextRedoWindow, redoPending, redoSlotOpen } from "@/lib/reconRedo";
 import { syncShop } from "@/lib/tiktokShopSync";
 import { brandsOnAir, pullLiveNow } from "@/lib/livePull";
 import { refreshBrandAgg, staleAggBrands } from "@/lib/brandAgg";
@@ -192,6 +193,8 @@ type JobResult = {
   paused?: boolean;
   /** Pre-aggregate refresh after the job: "built 840ms", "fresh", "locked", "moved"… */
   agg?: string;
+  /** A spend re-check (lib/reconRedo.ts): its days, and the rows written. */
+  redo?: string; recon_rows?: number;
 };
 
 /** Bring a brand's pre-aggregates up to date when there is time left in this run. */
@@ -430,7 +433,8 @@ async function workRepair(t0: number): Promise<JobResult[]> {
       const left = 50_000 - (Date.now() - t0);
       if (left > 12_000) {
         const to = after.prev.to < after.job_to ? after.prev.to : after.job_to;
-        await runSpendRecon(bid, after.prev.from, to, left - 4_000).catch(() => null);
+        // markRun false: the day's own daily check (tiktok_recon_runs) still runs.
+        await runSpendRecon(bid, after.prev.from, to, left - 4_000, { markRun: false }).catch(() => null);
       }
     }
   }
@@ -469,6 +473,23 @@ async function workRecon(t0: number): Promise<JobResult[]> {
   return out;
 }
 
+/** Budget of one spend re-check window (its own function run, maxDuration 60 s). */
+const REDO_BUDGET_MS = 42_000;
+
+/** One spend re-check window (lib/reconRedo.ts) — a run of its own, started by the history dispatcher. */
+async function workRedo(level: Level): Promise<JobResult[]> {
+  if (atLeast(level, "amber") || !redoSlotOpen()) return [];
+  const w = await nextRedoWindow().catch(() => null);
+  if (!w) return [];
+  const s = Date.now();
+  const r = await runSpendRecon(w.bid, w.from, w.to, REDO_BUDGET_MS, { markRun: false })
+    .catch((e) => ({ rows: 0, error: String(e?.message || e).slice(0, 200) }));
+  await markRedo(w.bid, w.from, w.to, s, r.error).catch(() => null);
+  const ms = Date.now() - s;
+  await logRun(w.bid, "recon", 0, null, ms, !r.error, r.error ? `semak semula ${w.from}..${w.to}: ${r.error}` : undefined);
+  return [{ brand: w.bid, source: "recon", ok: !r.error, ms, error: r.error, redo: `${w.from}..${w.to}`, recon_rows: r.rows }];
+}
+
 async function handle(req: Request) {
   const auth = req.headers.get("authorization") || "";
   const given = auth.replace(/^Bearer\s+/i, "").trim();
@@ -480,6 +501,14 @@ async function handle(req: Request) {
 
   const t0 = Date.now();
   const url = new URL(req.url);
+  // Spend re-checks (lib/reconRedo.ts): a run of their own, started by the history dispatcher.
+  if (url.searchParams.get("redo") === "1") {
+    const lr = url.searchParams.get("lvl") as Level | null;
+    const lv: Level = lr && LEVELS.includes(lr) ? lr : await currentLevel();
+    const redo = await workRedo(lv);
+    await flushApiCalls();
+    return NextResponse.json({ ok: true, kind: "redo", level: lv, ms: Date.now() - t0, results: redo });
+  }
   const kind: Kind = url.searchParams.get("live") === "1" ? "live" : url.searchParams.get("history") === "1" ? "history" : "full";
   const isWorker = url.searchParams.has("worker");
   const worker = isWorker ? Math.max(1, Math.min((kind === "full" ? MAX_FULL_WORKERS : MAX_WORKERS) - 1, Number(url.searchParams.get("worker")) || 1)) : 0;
@@ -554,6 +583,19 @@ async function handle(req: Request) {
           .then((r) => r.json())
           .then((j) => ({ worker: k, ms: j?.ms, results: j?.results ?? [], error: j?.error }))
           .catch((e) => ({ worker: k, error: String(e?.message || e).slice(0, 120) }))
+      );
+    }
+    // Spend re-checks: their own run with its own time budget, so the gap re-pull and the creative drain keep theirs.
+    if (kind === "history" && !atLeast(level, "amber") && redoSlotOpen() && (await redoPending().catch(() => false))) {
+      const q = new URLSearchParams({ redo: "1" });
+      if (level !== "green") q.set("lvl", level);
+      spawned.push(
+        fetch(`${url.origin}${url.pathname}?${q}`, {
+          method: "POST", headers: { authorization: auth }, cache: "no-store", signal: AbortSignal.timeout(57_000),
+        })
+          .then((r) => r.json())
+          .then((j) => ({ redo: j?.results ?? [], ms: j?.ms }))
+          .catch((e) => ({ redo: "error", error: String(e?.message || e).slice(0, 120) }))
       );
     }
     // Housekeeping once per 10 minutes (the full cron fires every 2).

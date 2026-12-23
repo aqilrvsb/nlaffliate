@@ -1,4 +1,5 @@
 import { infoDeniedSet, isInfoDenied, markInfoDenied, markInfoError, putInfo, readInfo } from "@/lib/campInfo";
+import { queueRedo } from "@/lib/reconRedo";
 import db from "@/lib/db";
 import { CRE_RATES } from "@/lib/adsRules";
 import { recordSyncSample } from "@/lib/syncProgress";
@@ -1982,6 +1983,8 @@ async function gapRun(c: SyncCtx, s: GapState, links: Link[], today: string, eve
     else await recordSync(c.bid, "gmvmax", "gap", { ok: true });
     // Its creatives for the re-read days now have their campaign and product ids: seed the creative backlog.
     await seedCreBacklog(c.bid).catch(() => null);
+    // The re-read days changed after their spend check: re-check them (lib/reconRedo.ts).
+    await queueRedo(c.bid, s.from, today);
   }
   return ran;
 }
@@ -2281,6 +2284,8 @@ async function drainCreBacklog(c: SyncCtx, links: Link[], capMs: number): Promis
         await save(r, `status = ?, tries = 0, product_cost = ?, cre_cost_after = ?, spu_done = ?, spu_total = ?, done_at = now(),
                        last_error = NULL, err_real = false`,
           creShort(pcost, ccost) ? "short" : "done", pcost, ccost, gids.length, gids.length);
+        // The day's creatives changed after its spend check: re-check it (lib/reconRedo.ts; recent days: the daily check).
+        await queueRedo(c.bid, r.d, r.d);
         changed = true;
         break;
       }

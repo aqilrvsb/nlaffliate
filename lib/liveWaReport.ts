@@ -35,8 +35,9 @@ import { DEVICE_SQL } from "@/lib/waDefaultDevice";
  *
  * kind (owner 27-12-2026): "list" = the above (listed accounts + LIVE schedule, QASTCADE).
  * "all" = "Semua LIVE": EVERY LIVE of the brand's shop, no account list and no schedule (HARIKA:
- * 37–71 affiliate accounts a day, almost round the clock). When a LIVE starts it gets 4 report
- * times of its own — 30 min, 1 h, 1 h 30, 2 h after its start — and REPORT TAMAT when it ends; a
+ * 37–71 affiliate accounts a day, almost round the clock). When a LIVE starts it gets 6 report
+ * times of its own — 30 min, 1 h, 1 h 30, 2 h, 2 h 30, 3 h after its start (owner: up to 3 h) — and
+ * REPORT TAMAT when it ends; a
  * LIVE that ends early cancels its remaining times. Light by design: each brand is looked at once
  * per 10 minutes (allTick, offset by brand id so brands don't share a minute), from rows the LIVE
  * pull already wrote (wa_live_jobs = each LIVE's next report time); nothing due → nothing built.
@@ -732,9 +733,9 @@ async function runOne(deadline: number, cfg: WaReportCfg): Promise<RunResult> {
 
 /* ── "Semua LIVE" (kind "all"): each LIVE's own report times ─────────── */
 
-/** A LIVE's report times: 30 min, 1 h, 1 h 30, 2 h after its start; after that only its TAMAT. */
+/** A LIVE's report times: every 30 min after its start up to 3 h (owner 27-12-2026); after that only its TAMAT. */
 const ALL_STEP_MS = 30 * 60_000;
-const ALL_STEPS = 4;
+const ALL_STEPS = 6;
 /** Each brand is looked at once per 10 minutes; report times inside the same 10 minutes share a message. */
 const ALL_TICK_MS = 10 * 60_000;
 /** A report time missed by more than this (cron down, report just switched on) is skipped, never sent late in a burst. */
@@ -742,7 +743,7 @@ const ALL_LATE_MS = 15 * 60_000;
 /** TAMAT still goes out up to this long after the LIVE ended (else it is closed quietly). */
 const ALL_END_MS = 30 * 60_000;
 
-/** "30 MINIT", "1 JAM", "1 JAM 30 MINIT", "2 JAM": report time k (1–4) of a LIVE. */
+/** "30 MINIT", "1 JAM", "1 JAM 30 MINIT" … "3 JAM": report time k (1–6) of a LIVE. */
 export function stepLabel(k: number): string {
   const m = k * 30, h = Math.floor(m / 60), r = m % 60;
   return [h ? `${h} JAM` : "", r ? `${r} MINIT` : ""].filter(Boolean).join(" ");

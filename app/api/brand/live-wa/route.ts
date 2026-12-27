@@ -24,7 +24,7 @@ export const maxDuration = 60;
  *   - its WhatsApp groups, added / removed one by one by FULL group name: the name is looked up in
  *     the groups its instance is in (gateway /api/groups) and the group id kept server-side.
  *   - its kind: "list" (the accounts + schedule above) or "all" = "Semua LIVE": every LIVE of the
- *     shop, each reported 30 min / 1 h / 1 h 30 / 2 h after its start and at its end (TAMAT); no
+ *     shop, each reported every 30 min after its start up to 3 h and at its end (TAMAT); no
  *     accounts or schedule needed (lib/liveWaReport.ts runAll).
  * A brand with no wa_live_reports row gets one on its first change.
  */

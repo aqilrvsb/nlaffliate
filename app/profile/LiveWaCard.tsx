@@ -16,7 +16,7 @@ import { alertDialog, confirmDialog } from "@/lib/swal";
  *     report goes to the brand's WhatsApp groups every 30 minutes, and REPORT TAMAT LIVE at its end
  *     (lib/liveWaReport.ts). TikTok accounts added / removed one by one; preview and one test post.
  *   - Or "Semua LIVE": every LIVE of the brand's shop, no accounts or schedule — each LIVE is
- *     reported 30 min / 1 h / 1 h 30 / 2 h after its start and at its end (TAMAT); ending early
+ *     reported every 30 min after its start up to 3 h and at its end (TAMAT); ending early
  *     cancels the rest. Report times in the same 10 minutes share one message.
  */
 
@@ -123,7 +123,7 @@ export default function LiveWaCard() {
       const go = await confirmDialog({
         title: "Hidupkan report automatik?",
         text: isAll
-          ? `Setiap akaun yang LIVE di kedai anda dilaporkan ke ${cfg.groups.join(" dan ")} pada minit ke-30, 1 jam, 1 jam 30 minit dan 2 jam selepas mula, dan sekali lagi bila LIVE tamat.`
+          ? `Setiap akaun yang LIVE di kedai anda dilaporkan ke ${cfg.groups.join(" dan ")} setiap 30 minit selepas mula (hingga 3 jam), dan sekali lagi bila LIVE tamat.`
           : `Dalam setiap sesi jadual, report dihantar setiap 30 minit ke ${cfg.groups.join(" dan ")}, dan REPORT TAMAT LIVE di hujung sesi.`,
         confirmText: "Ya, hidupkan",
       });
@@ -137,7 +137,7 @@ export default function LiveWaCard() {
     const go = await confirmDialog({
       title: kind === "all" ? "Tukar ke Semua LIVE?" : "Tukar ke Akaun & jadual tetap?",
       text: kind === "all"
-        ? "Setiap akaun yang LIVE di kedai anda akan dilaporkan sendiri: minit ke-30, 1 jam, 1 jam 30 minit, 2 jam, dan TAMAT. Senarai akaun dan jadual tidak digunakan."
+        ? "Setiap akaun yang LIVE di kedai anda akan dilaporkan sendiri: setiap 30 minit selepas mula hingga 3 jam, dan TAMAT. Senarai akaun dan jadual tidak digunakan."
         : "Hanya akaun dalam senarai, dalam sesi jadual LIVE, akan dilaporkan.",
       confirmText: "Ya, tukar",
     });
@@ -303,7 +303,7 @@ export default function LiveWaCard() {
       </div>
       <p className="mb-4 text-xs text-muted-fg">
         {isAll ? (
-          <>Bila ON, setiap akaun yang LIVE di kedai anda dilaporkan ke group WhatsApp pada minit ke-30, 1 jam, 1 jam 30 minit dan 2 jam selepas ia mula,
+          <>Bila ON, setiap akaun yang LIVE di kedai anda dilaporkan ke group WhatsApp setiap 30 minit selepas ia mula (hingga 3 jam),
           dan <b className="text-ink">LIVE TAMAT</b> bila ia habis.</>
         ) : (
           <>Bila ON, dalam setiap sesi jadual di bawah, report akaun yang sedang LIVE dihantar ke group WhatsApp setiap 30 minit,
@@ -456,11 +456,11 @@ export default function LiveWaCard() {
         <div className="mb-5 rounded-xl border border-line bg-white px-3 py-2.5 text-xs text-muted-fg">
           <p className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
             <Activity className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-            Setiap LIVE: mula → 30 minit → 1 jam → 1 jam 30 minit → 2 jam → TAMAT
+            Setiap LIVE: mula → 30 minit → 1 jam → 1 jam 30 minit → 2 jam → 2 jam 30 minit → 3 jam → TAMAT
           </p>
           <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
             <li>Bila akaun tamat awal, baki report untuk LIVE itu dibatalkan. Hanya <b className="text-ink">LIVE TAMAT</b> dihantar.</li>
-            <li>Lebih 2 jam: tiada report lagi sehingga LIVE TAMAT.</li>
+            <li>Lebih 3 jam: tiada report lagi sehingga LIVE TAMAT.</li>
             <li>Report yang jatuh dalam 10 minit yang sama digabung dalam satu mesej. Kalau satu akaun sahaja, tajuknya ringkas, contoh &quot;LIVE 1 JAM&quot;.</li>
           </ul>
           {on && cfg.watch && data.gate?.ok !== false && (

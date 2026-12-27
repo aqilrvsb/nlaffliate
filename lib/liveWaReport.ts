@@ -6,6 +6,7 @@ import { WA_GATEWAY_DEFAULT, waGateway } from "@/lib/waGateway";
 import { decryptToken } from "@/lib/tiktokAds";
 import { freshenLiveRooms, type RoomTarget } from "@/lib/tiktokSync";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
+import { DEVICE_SQL } from "@/lib/waDefaultDevice";
 
 /**
  * "Report LIVE" to WhatsApp groups through the PeningBot gateway (its admin device).
@@ -29,7 +30,8 @@ import { liveRoas, liveRoasText } from "@/lib/liveRoas";
  * Gateway rules (PeningBot): POST /api/send device_id + number (group JID) + message; status:false
  * = failure; retry only "device not connected" / "device is starting", never a timeout (a send
  * is not idempotent). Each brand's report sends from its own PeningBot instance (device_enc,
- * AES-GCM; set by the brand in Profile, shown only to that brand); never logged.
+ * AES-GCM; set by the brand in Profile, shown only to that brand), or with default_device from
+ * QASTCADE's instance (lib/waDefaultDevice.ts, read at send time, never shown); never logged.
  */
 
 /** Gateway base URL (lib/waGateway.ts, shared with the account messages); re-exported unchanged. */
@@ -45,7 +47,8 @@ export type WaReportCfg = {
   mode: "off" | "preview" | "send"; schedule: WaWindow[]; last_slot: string | null;
   /** "Produk" for every block; empty = the catalogue brand named in the campaign (as Report LIVE). */
   product: string | null;
-  /** The brand's PeningBot instance (device) id, encrypted; null = not set (nothing is sent). */
+  /** The PeningBot instance (device) id it sends from, encrypted: its own, or the default one
+   *  (DEVICE_SQL); null = not set (nothing is sent). */
   device_enc: string | null;
 };
 type DataCfg = Pick<WaReportCfg, "brand_user_id" | "accounts" | "product">;
@@ -545,7 +548,7 @@ export function gateText(g: ReportGate): string {
 export async function runLiveWaReports(): Promise<RunResult[]> {
   const cfgs = await db
     .prepare(
-      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, device_enc,
+      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, ${DEVICE_SQL("r")} AS device_enc,
               to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
          FROM wa_live_reports r
         WHERE r.mode <> 'off'
@@ -582,7 +585,7 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
 export async function waPending(): Promise<{ id: number; bid: number; slot: string; late_s: number; final: boolean }[]> {
   const cfgs = await db
     .prepare(
-      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, device_enc,
+      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, ${DEVICE_SQL("r")} AS device_enc,
               to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
          FROM wa_live_reports r
         WHERE r.mode = 'send' AND ${ADS_OK_SQL("r.brand_user_id")} AND ${SHOP_OK_SQL("r.brand_user_id")}

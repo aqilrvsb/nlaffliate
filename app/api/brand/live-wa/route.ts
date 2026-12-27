@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { accKey } from "@/lib/affiliateLabels";
 import { encryptToken } from "@/lib/tiktokAds";
 import { cfgDevice, cleanSchedule, deviceStatus, findGroups, gateText, nextSlot, previewNow, reportGate, sendToGroup, windowSlots, type WaGroup, type WaWindow } from "@/lib/liveWaReport";
+import { DEFAULT_DEVICE_BRAND, DEFAULT_DEVICE_LABEL, DEVICE_SQL } from "@/lib/waDefaultDevice";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,9 @@ export const maxDuration = 60;
  *   - its PeningBot instance (device id), like the PeningBot device card: shown to the brand,
  *     check status, update (verified with the gateway — unknown ids rejected), delete. Stored
  *     encrypted; there is no QR scan here (the brand scans in PeningBot and pastes the id).
+ *     Or "Guna device default": the brand sends from QASTCADE's instance (the admin PeningBot device,
+ *     lib/waDefaultDevice.ts), read at send time; its id is never shown to the brand, and its group
+ *     list is not offered (the brand types its group's full name).
  *   - its report: automatic switch (on = send, off), LIVE schedule by session (add / edit / delete,
  *     e.g. 08:00–10:00: reports 08:30, 09:00, 09:30 and REPORT TAMAT LIVE at 10:00), TikTok accounts
  *     added / removed one by one, "Produk" line, preview and one test post.
@@ -28,21 +32,27 @@ const DEV_RE = /^[A-Za-z0-9-]{8,80}$/;
 type Cfg = {
   id: number | null; accounts: string[]; groups: WaGroup[]; mode: "off" | "preview" | "send";
   schedule: WaWindow[]; last_at: string | null; last_ok: boolean | null; last_error: string | null;
-  product: string | null; device_enc: string | null;
+  product: string | null;
+  /** The instance it sends from (encrypted): its own, or the default one (DEVICE_SQL). */
+  device_enc: string | null;
+  default_device: boolean;
+  /** An own instance is stored (kept while the default is used, so switching back restores it). */
+  own_device: boolean;
 };
 
 const EMPTY: Cfg = {
   id: null, accounts: [], groups: [], mode: "off", schedule: [], last_at: null, last_ok: null,
-  last_error: null, product: null, device_enc: null,
+  last_error: null, product: null, device_enc: null, default_device: false, own_device: false,
 };
 
 async function cfgFor(bid: number): Promise<Cfg | null> {
   const r = await db
     .prepare(
-      `SELECT id, accounts, groups, mode, schedule,
-              to_char(last_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS last_at,
-              last_ok, last_error, product, device_enc
-         FROM wa_live_reports WHERE brand_user_id = ?`
+      `SELECT r.id, r.accounts, r.groups, r.mode, r.schedule,
+              to_char(r.last_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS last_at,
+              r.last_ok, r.last_error, r.product, ${DEVICE_SQL("r")} AS device_enc,
+              r.default_device, (r.device_enc IS NOT NULL) AS own_device
+         FROM wa_live_reports r WHERE r.brand_user_id = ?`
     )
     .get<Cfg>(bid);
   if (!r) return null;
@@ -58,13 +68,30 @@ async function ensureCfg(bid: number): Promise<Cfg & { id: number }> {
   return (await cfgFor(bid)) as Cfg & { id: number };
 }
 
-/** The device card: instance id (to its own brand), WhatsApp name / number and connection. */
-async function deviceCard(cfg: Cfg) {
+/** Can other brands use the default instance (QASTCADE has its own one stored)? */
+async function defaultAvailable(): Promise<boolean> {
+  const r = await db
+    .prepare("SELECT 1 AS x FROM wa_live_reports WHERE brand_user_id = ? AND NOT default_device AND device_enc IS NOT NULL")
+    .get(DEFAULT_DEVICE_BRAND);
+  return !!r;
+}
+
+/** The device card: instance id (its own only), WhatsApp name / number and connection, default or own. */
+async function deviceCard(cfg: Cfg, bid: number) {
+  const base = {
+    default: cfg.default_device,
+    can_default: bid !== DEFAULT_DEVICE_BRAND && (cfg.default_device || (await defaultAvailable())),
+    source: DEFAULT_DEVICE_LABEL,
+    own: cfg.own_device,
+  };
   const instance = cfgDevice(cfg);
-  if (!instance) return { instance: null, name: null, number: null, status: null, connected: null };
+  if (!instance) return { ...base, has: false, instance: null, name: null, number: null, status: null, connected: null };
   const st = await deviceStatus(instance);
   return {
-    instance,
+    ...base,
+    has: true,
+    // The default instance is QASTCADE's (the admin device): its id never goes to another brand.
+    instance: cfg.default_device ? null : instance,
     name: st.name ?? null,
     number: st.number ?? null,
     status: st.ok ? st.status ?? null : st.error ?? null,
@@ -96,7 +123,7 @@ export async function GET() {
   const groupName = new Map(cfg.groups.map((g) => [g.jid, g.name]));
   // Paused unless BOTH TikTok Ads (GMV Max) and TikTok Shop (Seller Center) are connected (runLiveWaReports skips it).
   const gate = await reportGate(ctx.brandUserId);
-  const { device_enc, id, ...pub } = cfg;
+  const { device_enc, id, default_device, own_device, ...pub } = cfg;
   return NextResponse.json({
     config: {
       ...pub,
@@ -108,7 +135,7 @@ export async function GET() {
       log: log.map(({ group_jid, ...l }) => ({ ...l, group: group_jid ? groupName.get(group_jid) ?? "group" : null })),
     },
     suggestions: seen.map((s) => s.u).filter((u) => ACC_RE.test(u) && !cfg.accounts.includes(u)),
-    device: await deviceCard(cfg),
+    device: await deviceCard(cfg, ctx.brandUserId),
     gate,
   });
 }
@@ -129,8 +156,34 @@ export async function POST(req: Request) {
       if (!DEV_RE.test(d)) return NextResponse.json({ error: "Instance ID tidak sah." }, { status: 400 });
       const st = await deviceStatus(d);
       if (!st.ok) return NextResponse.json({ error: st.error || "Instance ID tidak dikenali oleh PeningBot." }, { status: 400 });
-      await db.prepare("UPDATE wa_live_reports SET device_enc = ?, updated_at = now() WHERE id = ?").run(encryptToken(d), id);
+      // Its own instance from now on (the default is no longer used).
+      await db.prepare("UPDATE wa_live_reports SET device_enc = ?, default_device = false, updated_at = now() WHERE id = ?").run(encryptToken(d), id);
       return NextResponse.json({ ok: true, status: st.status ?? null });
+    }
+    case "device_default": {
+      if (body.on === true) {
+        if (ctx.brandUserId === DEFAULT_DEVICE_BRAND)
+          return NextResponse.json({ error: `Device default ialah instance ${DEFAULT_DEVICE_LABEL} sendiri.` }, { status: 400 });
+        if (!(await defaultAvailable())) return NextResponse.json({ error: "Device default belum tersedia." }, { status: 400 });
+        await db.prepare("UPDATE wa_live_reports SET default_device = true, updated_at = now() WHERE id = ?").run(id);
+        // Groups added through another number: name the ones the default number is not in.
+        const now = await cfgFor(ctx.brandUserId);
+        const dev = now ? cfgDevice(now) : null;
+        let missing: string[] = [];
+        if (dev && cfg.groups.length) {
+          const r = await findGroups(dev, "");
+          if (r.ok) {
+            const member = new Set(r.groups.filter((g) => g.member).map((g) => g.jid));
+            missing = cfg.groups.filter((g) => !member.has(g.jid)).map((g) => g.name);
+          }
+        }
+        return NextResponse.json({ ok: true, missing });
+      }
+      // Back to its own instance; none stored = nothing can be sent, so the automatic report goes off.
+      await db
+        .prepare("UPDATE wa_live_reports SET default_device = false, mode = CASE WHEN device_enc IS NULL THEN 'off' ELSE mode END, updated_at = now() WHERE id = ?")
+        .run(id);
+      return NextResponse.json({ ok: true });
     }
     case "device_check": {
       const dev = cfgDevice(cfg);
@@ -139,8 +192,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, status: st.ok ? st.status : st.error, connected: st.ok && /^connected$/i.test(st.status ?? "") });
     }
     case "device_delete": {
-      // No instance = nothing can be sent, so the automatic report goes off too.
-      await db.prepare("UPDATE wa_live_reports SET device_enc = NULL, mode = 'off', updated_at = now() WHERE id = ?").run(id);
+      // No instance = nothing can be sent, so the automatic report goes off too (not while the default is used).
+      await db
+        .prepare("UPDATE wa_live_reports SET device_enc = NULL, mode = CASE WHEN default_device THEN mode ELSE 'off' END, updated_at = now() WHERE id = ?")
+        .run(id);
       return NextResponse.json({ ok: true });
     }
     case "add_account": {
@@ -162,7 +217,7 @@ export async function POST(req: Request) {
       const mode = String(body.mode);
       if (!["off", "preview", "send"].includes(mode)) return NextResponse.json({ error: "Mod tidak sah." }, { status: 400 });
       if (mode === "send") {
-        if (!cfgDevice(cfg)) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
+        if (!cfgDevice(cfg)) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu, atau pilih Guna device default." }, { status: 400 });
         if (!cfg.schedule.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu sesi jadual LIVE." }, { status: 400 });
         if (!cfg.groups.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu group WhatsApp." }, { status: 400 });
         if (!cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
@@ -174,6 +229,8 @@ export async function POST(req: Request) {
       // Names of the groups this brand's instance is in (suggestions for "Tambah group").
       const dev = cfgDevice(cfg);
       if (!dev) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
+      // The default number's groups belong to the admin: not listed (the brand types its group's full name).
+      if (cfg.default_device) return NextResponse.json({ ok: true, names: [] });
       const r = await findGroups(dev, "");
       if (!r.ok) return NextResponse.json({ error: r.error || "Tidak dapat baca group." }, { status: 400 });
       const have = new Set(cfg.groups.map((g) => g.jid));

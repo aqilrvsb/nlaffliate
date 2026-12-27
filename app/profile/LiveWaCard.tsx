@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  MessageCircle, Loader2, Check, Plus, X, Send, Eye, Users, AlertCircle, KeyRound, Wifi, WifiOff, Activity, Pencil, Trash2, CalendarClock,
+  MessageCircle, Loader2, Check, Plus, X, Send, Eye, Users, AlertCircle, KeyRound, Wifi, WifiOff, Activity, Pencil, Trash2, CalendarClock, Smartphone,
 } from "lucide-react";
 import { alertDialog, confirmDialog } from "@/lib/swal";
 
 /**
  * Profile → "Report LIVE WhatsApp" (every brand login).
  *   - Device card like PeningBot's (name, Instance, Connected; Check Status / update instance /
- *     Delete — no QR: the brand scans in PeningBot and pastes the instance id).
+ *     Delete — no QR: the brand scans in PeningBot and pastes the instance id), or "Guna device
+ *     default": the same device as QASTCADE (the admin PeningBot number; its id is not shown).
  *   - Report automatik ON/OFF + LIVE schedule by session (add / edit / delete). Inside a session a
  *     report goes to the brand's WhatsApp groups every 30 minutes, and REPORT TAMAT LIVE at its end
  *     (lib/liveWaReport.ts). TikTok accounts added / removed one by one; preview and one test post.
@@ -21,7 +22,13 @@ type Cfg = {
   accounts: string[]; groups: string[]; mode: "off" | "preview" | "send"; schedule: Session[];
   next: { at: string; final: boolean } | null; product: string | null; log: Log[];
 };
-type Device = { instance: string | null; name: string | null; number: string | null; status: string | null; connected: boolean | null };
+type Device = {
+  instance: string | null; name: string | null; number: string | null; status: string | null; connected: boolean | null;
+  /** A device it sends from exists (own or default). */
+  has?: boolean;
+  /** Sends from the default device (QASTCADE's); can pick it; the brand it comes from; an own instance is stored. */
+  default?: boolean; can_default?: boolean; source?: string; own?: boolean;
+};
 type Gate = { ok: boolean; ads: null | "paused" | "missing"; ads_at: string | null; shop: null | "missing" | "reauth" | "no_shop" };
 type Data = { config: Cfg | null; suggestions?: string[]; device?: Device; gate?: Gate };
 
@@ -88,7 +95,9 @@ export default function LiveWaCard() {
   const cfg = data.config;
   const dev: Device = data.device ?? { instance: null, name: null, number: null, status: null, connected: null };
   const on = cfg.mode === "send";
-  const noDevice = !dev.instance;
+  const noDevice = !(dev.has ?? !!dev.instance);
+  const isDefault = !!dev.default;
+  const src = dev.source || "QASTCADE";
 
   async function run(key: string, body: Record<string, unknown>, after?: (r: any) => void) {
     setBusy(key);
@@ -150,7 +159,8 @@ export default function LiveWaCard() {
   }
   /** The instance's group names, fetched once when the group field is first used. */
   async function loadGroupNames() {
-    if (grpNames || noDevice) return;
+    // The default number's groups are the admin's: not listed (type the group's full name).
+    if (grpNames || noDevice || isDefault) return;
     const r = await post({ action: "group_list" });
     setGrpNames(r.ok ? r.names ?? [] : []);
   }
@@ -167,6 +177,33 @@ export default function LiveWaCard() {
       if (!go) return;
     }
     await run("device", { action: "device", device: d }, () => { setDevice(""); setEditDev(false); });
+  }
+  async function useDefault() {
+    const go = await confirmDialog({
+      title: `Guna device default (sama seperti ${src})?`,
+      text: `Report akan dihantar dari nombor WhatsApp yang sama dengan ${src}. Nombor itu mesti ahli setiap group WhatsApp anda.`,
+      confirmText: "Guna device default",
+    });
+    if (!go) return;
+    await run("devdef", { action: "device_default", on: true }, (r) => {
+      setEditDev(false);
+      if (r.missing?.length)
+        alertDialog({
+          title: "Tambah nombor ke group",
+          text: `Nombor device default belum ahli group: ${r.missing.join(", ")}. Tambah nombor itu ke group tersebut, jika tidak report ke group itu akan gagal.`,
+          variant: "warning",
+        });
+    });
+  }
+  async function useOwn() {
+    // No own instance stored yet: paste one (saving it switches off the default).
+    if (!dev.own) { setEditDev(true); setDevice(""); return; }
+    const go = await confirmDialog({
+      title: "Guna Instance ID sendiri?",
+      text: "Report akan dihantar semula dari instance anda sendiri. Pastikan nombornya ahli group.",
+      confirmText: "Ya, guna instance sendiri",
+    });
+    if (go) await run("devdef", { action: "device_default", on: false });
   }
   async function checkDevice() {
     setBusy("devchk");
@@ -272,7 +309,7 @@ export default function LiveWaCard() {
 
       {/* Device — like the PeningBot device card (no QR: paste the instance id) */}
       <div className="mb-5 rounded-2xl border border-line bg-white p-4">
-        {dev.instance && !editDev ? (
+        {!noDevice && !editDev ? (
           <>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
@@ -281,7 +318,11 @@ export default function LiveWaCard() {
                 </span>
                 <div className="min-w-0">
                   <p className="truncate font-bold text-ink">{dev.name || "Device PeningBot"}{dev.number ? <span className="ml-2 font-mono text-xs font-normal text-muted-fg">+{dev.number}</span> : null}</p>
-                  <p className="text-xs text-muted-fg">Instance: <span className="break-all font-mono text-[11px]">{dev.instance}</span></p>
+                  {isDefault ? (
+                    <p className="text-xs text-muted-fg">Device default — sama seperti <b className="text-ink">{src}</b></p>
+                  ) : (
+                    <p className="text-xs text-muted-fg">Instance: <span className="break-all font-mono text-[11px]">{dev.instance}</span></p>
+                  )}
                 </div>
               </div>
               <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${dev.connected ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-danger/30 bg-danger/10 text-danger"}`}>
@@ -294,15 +335,35 @@ export default function LiveWaCard() {
                 {spin("devchk") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Activity className="h-4 w-4 text-sky-600" aria-hidden="true" />}
                 Check Status
               </button>
-              <button className="btn-ghost" onClick={() => { setEditDev(true); setDevice(""); }} disabled={!!busy}>
-                <Pencil className="h-4 w-4" aria-hidden="true" />
-                Kemas kini Instance
-              </button>
-              <button className="btn-ghost !border-danger/30 !text-danger hover:!bg-danger/10" onClick={deleteDevice} disabled={!!busy}>
-                {spin("devdel") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
-                Delete
-              </button>
+              {isDefault ? (
+                <button className="btn-ghost" onClick={useOwn} disabled={!!busy}>
+                  {spin("devdef") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <KeyRound className="h-4 w-4" aria-hidden="true" />}
+                  Guna Instance ID sendiri
+                </button>
+              ) : (
+                <>
+                  <button className="btn-ghost" onClick={() => { setEditDev(true); setDevice(""); }} disabled={!!busy}>
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
+                    Kemas kini Instance
+                  </button>
+                  <button className="btn-ghost !border-danger/30 !text-danger hover:!bg-danger/10" onClick={deleteDevice} disabled={!!busy}>
+                    {spin("devdel") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+                    Delete
+                  </button>
+                  {dev.can_default && (
+                    <button className="btn-ghost" onClick={useDefault} disabled={!!busy}>
+                      {spin("devdef") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Smartphone className="h-4 w-4" aria-hidden="true" />}
+                      Guna device default
+                    </button>
+                  )}
+                </>
+              )}
             </div>
+            {isDefault && (
+              <p className="mt-2 text-[11px] text-muted-fg">
+                Report dihantar dari device PeningBot yang sama dengan {src}{dev.number ? <> (+{dev.number})</> : null}. Tambah nombor ini ke setiap group WhatsApp anda.
+              </p>
+            )}
           </>
         ) : (
           <>
@@ -323,6 +384,15 @@ export default function LiveWaCard() {
             <p className="mt-1.5 text-[11px] text-muted-fg">
               Scan WhatsApp di PeningBot, salin Instance / Device ID, tampal di sini. Ia disemak dengan PeningBot sebelum disimpan.
             </p>
+            {dev.can_default && !isDefault && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                <span className="text-xs text-muted-fg">Atau</span>
+                <button className="btn-ghost" onClick={useDefault} disabled={!!busy}>
+                  {spin("devdef") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Smartphone className="h-4 w-4" aria-hidden="true" />}
+                  Guna device default (sama seperti {src})
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>

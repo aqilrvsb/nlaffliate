@@ -1,5 +1,6 @@
 import db from "@/lib/db";
 import { backfillQueue } from "@/lib/backfill";
+import { DEVICE_SQL } from "@/lib/waDefaultDevice";
 
 /**
  * Onboarding status of brand logins: the "Mula di sini" checklist on the brand dashboard and the
@@ -60,7 +61,7 @@ const STATUS_SQL = `
          (SELECT COUNT(*) FROM wa_live_reports w WHERE w.brand_user_id = u.id)::int AS wa_rows,
          EXISTS (SELECT 1 FROM wa_live_reports w WHERE w.brand_user_id = u.id AND w.mode <> 'off') AS wa_on,
          EXISTS (SELECT 1 FROM wa_live_reports w
-                  WHERE w.brand_user_id = u.id AND w.mode <> 'off' AND w.device_enc IS NOT NULL
+                  WHERE w.brand_user_id = u.id AND w.mode <> 'off' AND ${DEVICE_SQL("w")} IS NOT NULL
                     AND jsonb_typeof(w.groups) = 'array' AND jsonb_array_length(w.groups) > 0) AS wa_ready
     FROM users u
     LEFT JOIN tiktok_shop_connections s ON s.brand_user_id = u.id

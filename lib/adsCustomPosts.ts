@@ -73,6 +73,39 @@ function identityInfo(i: any): Record<string, string> {
 
 /* ── Demo ───────────────────────────────────────────────────────── */
 
+/**
+ * Video identities seen in TikTok's eligible lists, kept server-side for 2 hours ("<adv>:cpost_ids", key item:spu).
+ * TikTok's eligible list for a product can run to 100 pages in an order that changes between calls, and its exact
+ * post-ID search misses some posts, so a re-read at Sahkan cannot be relied on. The values only ever come from
+ * TikTok's own response — never from the browser.
+ */
+const idsKey = (adv: string) => `${adv}:cpost_ids`;
+const IDS_TTL_MIN = 120;
+const IDS_MAX = 1500;
+async function recalledIdentities(bid: number, adv: string): Promise<Record<string, Record<string, string>>> {
+  const row = await db
+    .prepare(`SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ? AND fetched_at > now() - make_interval(mins => ?)`)
+    .get<{ data: any }>(bid, idsKey(adv), IDS_TTL_MIN)
+    .catch(() => null);
+  const v = row?.data ? (typeof row.data === "string" ? JSON.parse(row.data) : row.data) : null;
+  return v?.ids && typeof v.ids === "object" ? v.ids : {};
+}
+async function rememberIdentities(bid: number, adv: string, spu: string, videos: CustomPost[]): Promise<void> {
+  const fresh = videos.filter((v) => v.identity);
+  if (!fresh.length) return;
+  const ids = await recalledIdentities(bid, adv);
+  for (const v of fresh) { delete ids[`${v.item_id}:${spu}`]; ids[`${v.item_id}:${spu}`] = v.identity!; }
+  const keys = Object.keys(ids);
+  const keep = keys.length > IDS_MAX ? Object.fromEntries(keys.slice(-IDS_MAX).map((k) => [k, ids[k]])) : ids;
+  await db
+    .prepare(
+      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
+       ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
+    )
+    .run(bid, idsKey(adv), JSON.stringify({ ids: keep }))
+    .catch(() => null);
+}
+
 /** Demo brands: rehearsed posts are kept in ads_account_cache under "<adv>:demo_custom_posts" (sample data only). */
 const demoKey = (adv: string) => `${adv}:demo_custom_posts`;
 async function demoPosts(bid: number, adv: string): Promise<{ posts: CustomPost[]; eligible: CustomPost[] }> {
@@ -137,10 +170,9 @@ export async function listEligible(bid: number, adv: string, c: PostsCtx, opts: 
       keyword: opts.keyword?.trim() || undefined, sort_type: "DESC", page, page_size: 50,
     },
   }));
-  return {
-    videos: (d.item_list ?? []).filter((p: any) => p?.item_id).map((p: any) => toPost(p, true)),
-    page, total_page: Number(d.page_info?.total_page ?? 1),
-  };
+  const videos: CustomPost[] = (d.item_list ?? []).filter((p: any) => p?.item_id).map((p: any) => toPost(p, true));
+  await rememberIdentities(bid, adv, opts.spu, videos);
+  return { videos, page, total_page: Number(d.page_info?.total_page ?? 1) };
 }
 
 /** One page of the shop's products for the product picker (NOT_AVAILABLE ones are shown but cannot be linked). */
@@ -178,11 +210,19 @@ function readItems(raw: unknown): { item_id: string; spu: string }[] {
 export async function planCreatePosts(bid: number, adv: string, c: PostsCtx, raw: unknown): Promise<PostsPlan> {
   if (!c.store || (!c.conn.demo && !c.store.bc_id)) throw new Error("Tiada kedai GMV Max yang layak untuk akaun iklan ini.");
   const items = readItems(raw);
-  // Eligibility is per product (TikTok): re-read each picked product's eligible videos.
+  // Eligibility is per product (TikTok). The identity comes from TikTok's own eligible list: the one this person's
+  // page just read (kept server-side, 2 h), else a fresh read of the product's first page / an exact post-ID search.
   const idOf = new Map<string, CustomPost>();
   const spuList = [...new Set(items.map((x) => x.spu))];
   if (spuList.length > 5) throw new Error("Maksimum 5 produk dalam satu hantaran.");
+  const recalled = c.conn.demo ? {} : await recalledIdentities(bid, adv);
+  for (const x of items) {
+    const idn = recalled[`${x.item_id}:${x.spu}`];
+    if (idn?.identity_id && idn?.identity_type)
+      idOf.set(`${x.item_id}:${x.spu}`, { item_id: x.item_id, text: null, cover: null, user_name: null, spus: [], identity: idn, gmv: null, views: null, post_time: null });
+  }
   for (const spu of spuList) {
+    if (!c.conn.demo && items.every((x) => x.spu !== spu || idOf.has(`${x.item_id}:${spu}`))) continue;
     const pool = await listEligible(bid, adv, c, { spu, page: 1 });
     for (const v of pool.videos) idOf.set(`${v.item_id}:${spu}`, v);
   }

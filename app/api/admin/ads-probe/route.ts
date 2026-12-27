@@ -244,6 +244,17 @@ export async function GET(req: Request) {
 
   // ?set=cinfo[&cids=a,b]: /campaign/gmv_max/info/ SHAPE (keys only) for up to 10 of the brand's Product campaigns
   // (default: its latest synced ones), plus the video-selection mode and list length. READ only.
+  // ?set=spquota[&adv=]: the Upgraded Smart+ active-campaign quota of one ad account (numbers only). READ only.
+  if (url.searchParams.get("set") === "spquota") {
+    const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
+    const d = await withTtContext(bid, "ui", 20_000, () => run("sp_quota", "/smart_plus/campaign/quota/get/", { advertiser_id: adv2 }));
+    out.quota = d && typeof d === "object"
+      ? Object.fromEntries(Object.entries(d).filter(([, v]) => v == null || ["number", "boolean", "string"].includes(typeof v)))
+      : null;
+    out.advertiser_id = adv2;
+    return NextResponse.json(out);
+  }
+
   if (url.searchParams.get("set") === "cinfo") {
     const asked = (url.searchParams.get("cids") ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{5,25}$/.test(x)).slice(0, 10);
     const rows = await db

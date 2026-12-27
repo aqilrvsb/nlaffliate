@@ -11,7 +11,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock, Plus, RefreshCw, Search, Pencil, Trash2, CopyPlus, Play, Pause, X, SlidersHorizontal, ChevronLeft, ChevronRight,
-  ChevronDown, Loader2, AlertTriangle, Package, Film, LayoutGrid, CircleHelp, ArrowUp, ArrowDown, ArrowUpDown,
+  ChevronDown, Loader2, AlertTriangle, Package, Film, LayoutGrid, CircleHelp, ArrowUp, ArrowDown, ArrowUpDown, Sparkles, FlaskConical,
 } from "lucide-react";
 import { fmtRM, fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
@@ -773,6 +773,12 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "rename")}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}</button>
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "end_time")}><CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />{t("Masa tamat")}</button>
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "budget_roi")}><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />{t("Bajet & ROI")}</button>
+            {c.type === "PRODUCT" && (
+              <>
+                <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "affiliate_posts")}><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />{t("Video affiliate")}</button>
+                <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "accelerate_testing")}><FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />{t("Uji video baru")}</button>
+              </>
+            )}
             {brandOnly && c.type === "PRODUCT" && c.bid_type !== "NO_BID" && (
               <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onCopy(c)}><CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin & Bina Semula")}</button>
             )}

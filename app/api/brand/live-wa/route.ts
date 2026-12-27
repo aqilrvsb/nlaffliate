@@ -4,7 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { accKey } from "@/lib/affiliateLabels";
 import { encryptToken } from "@/lib/tiktokAds";
 import { cfgDevice, cleanSchedule, deviceStatus, findGroups, gateText, nextSlot, previewNow, reportGate, sendToGroup, windowSlots, type WaGroup, type WaWindow } from "@/lib/liveWaReport";
-import { DEFAULT_DEVICE_BRAND, DEFAULT_DEVICE_LABEL, DEVICE_SQL } from "@/lib/waDefaultDevice";
+import { DEFAULT_DEVICE_BRAND, DEVICE_SQL } from "@/lib/waDefaultDevice";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -81,7 +81,6 @@ async function deviceCard(cfg: Cfg, bid: number) {
   const base = {
     default: cfg.default_device,
     can_default: bid !== DEFAULT_DEVICE_BRAND && (cfg.default_device || (await defaultAvailable())),
-    source: DEFAULT_DEVICE_LABEL,
     own: cfg.own_device,
   };
   const instance = cfgDevice(cfg);
@@ -163,7 +162,7 @@ export async function POST(req: Request) {
     case "device_default": {
       if (body.on === true) {
         if (ctx.brandUserId === DEFAULT_DEVICE_BRAND)
-          return NextResponse.json({ error: `Device default ialah instance ${DEFAULT_DEVICE_LABEL} sendiri.` }, { status: 400 });
+          return NextResponse.json({ error: "Akaun ini ialah sumber device default." }, { status: 400 });
         if (!(await defaultAvailable())) return NextResponse.json({ error: "Device default belum tersedia." }, { status: 400 });
         await db.prepare("UPDATE wa_live_reports SET default_device = true, updated_at = now() WHERE id = ?").run(id);
         // Groups added through another number: name the ones the default number is not in.

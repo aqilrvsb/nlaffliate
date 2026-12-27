@@ -5,10 +5,10 @@
  * default_device: it then sends from the instance of DEFAULT_DEVICE_BRAND (QASTCADE, whose instance
  * is the admin PeningBot device). It is read at send time, never copied: when QASTCADE updates its
  * instance, every default brand follows on its next report. The default instance id never leaves the
- * server (the card shows only its WhatsApp name / number and connection).
+ * server, and the card never names the brand it comes from (it shows only "Device default PeningBot",
+ * its WhatsApp name / number and connection).
  */
 export const DEFAULT_DEVICE_BRAND = 112;
-export const DEFAULT_DEVICE_LABEL = "QASTCADE";
 
 /** The instance a report row sends from (encrypted), as SQL on the row alias `r`: its own, or the default. */
 export const DEVICE_SQL = (r: string) =>

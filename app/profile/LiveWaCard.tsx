@@ -10,7 +10,8 @@ import { alertDialog, confirmDialog } from "@/lib/swal";
  * Profile → "Report LIVE WhatsApp" (every brand login).
  *   - Device card like PeningBot's (name, Instance, Connected; Check Status / update instance /
  *     Delete — no QR: the brand scans in PeningBot and pastes the instance id), or "Guna device
- *     default": the same device as QASTCADE (the admin PeningBot number; its id is not shown).
+ *     default": the default device (QASTCADE's instance, the admin PeningBot number; neither its id nor
+ *     that brand is named on the card).
  *   - Report automatik ON/OFF + LIVE schedule by session (add / edit / delete). Inside a session a
  *     report goes to the brand's WhatsApp groups every 30 minutes, and REPORT TAMAT LIVE at its end
  *     (lib/liveWaReport.ts). TikTok accounts added / removed one by one; preview and one test post.
@@ -26,8 +27,8 @@ type Device = {
   instance: string | null; name: string | null; number: string | null; status: string | null; connected: boolean | null;
   /** A device it sends from exists (own or default). */
   has?: boolean;
-  /** Sends from the default device (QASTCADE's); can pick it; the brand it comes from; an own instance is stored. */
-  default?: boolean; can_default?: boolean; source?: string; own?: boolean;
+  /** Sends from the default device; can pick it; an own instance is stored. */
+  default?: boolean; can_default?: boolean; own?: boolean;
 };
 type Gate = { ok: boolean; ads: null | "paused" | "missing"; ads_at: string | null; shop: null | "missing" | "reauth" | "no_shop" };
 type Data = { config: Cfg | null; suggestions?: string[]; device?: Device; gate?: Gate };
@@ -97,7 +98,6 @@ export default function LiveWaCard() {
   const on = cfg.mode === "send";
   const noDevice = !(dev.has ?? !!dev.instance);
   const isDefault = !!dev.default;
-  const src = dev.source || "QASTCADE";
 
   async function run(key: string, body: Record<string, unknown>, after?: (r: any) => void) {
     setBusy(key);
@@ -180,8 +180,8 @@ export default function LiveWaCard() {
   }
   async function useDefault() {
     const go = await confirmDialog({
-      title: `Guna device default (sama seperti ${src})?`,
-      text: `Report akan dihantar dari nombor WhatsApp yang sama dengan ${src}. Nombor itu mesti ahli setiap group WhatsApp anda.`,
+      title: "Guna device default?",
+      text: "Report akan dihantar dari nombor WhatsApp device default PeningBot. Nombor itu mesti ahli setiap group WhatsApp anda.",
       confirmText: "Guna device default",
     });
     if (!go) return;
@@ -319,7 +319,7 @@ export default function LiveWaCard() {
                 <div className="min-w-0">
                   <p className="truncate font-bold text-ink">{dev.name || "Device PeningBot"}{dev.number ? <span className="ml-2 font-mono text-xs font-normal text-muted-fg">+{dev.number}</span> : null}</p>
                   {isDefault ? (
-                    <p className="text-xs text-muted-fg">Device default — sama seperti <b className="text-ink">{src}</b></p>
+                    <p className="text-xs text-muted-fg">Device default PeningBot</p>
                   ) : (
                     <p className="text-xs text-muted-fg">Instance: <span className="break-all font-mono text-[11px]">{dev.instance}</span></p>
                   )}
@@ -361,7 +361,7 @@ export default function LiveWaCard() {
             </div>
             {isDefault && (
               <p className="mt-2 text-[11px] text-muted-fg">
-                Report dihantar dari device PeningBot yang sama dengan {src}{dev.number ? <> (+{dev.number})</> : null}. Tambah nombor ini ke setiap group WhatsApp anda.
+                Report dihantar dari device default PeningBot{dev.number ? <> (+{dev.number})</> : null}. Tambah nombor ini ke setiap group WhatsApp anda.
               </p>
             )}
           </>
@@ -389,7 +389,7 @@ export default function LiveWaCard() {
                 <span className="text-xs text-muted-fg">Atau</span>
                 <button className="btn-ghost" onClick={useDefault} disabled={!!busy}>
                   {spin("devdef") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Smartphone className="h-4 w-4" aria-hidden="true" />}
-                  Guna device default (sama seperti {src})
+                  Guna device default
                 </button>
               </div>
             )}

@@ -839,6 +839,23 @@ export async function allWatch(cfg: Pick<WaReportCfg, "id" | "brand_user_id">): 
   return { open: jobs.length, next: best == null ? null : wallStr(best).slice(0, 16) };
 }
 
+type JobUpd = { id: string; step: number; done: boolean };
+
+/** Set each LIVE's progress (step -1 = keep). Text arrays only: postgres.js sends a JS boolean / number
+ *  array as a scalar ("cannot cast type boolean to boolean[]", 27-12-2026), so step and done travel as
+ *  text and are cast in SQL. */
+async function setJobs(reportId: number, upd: JobUpd[]) {
+  if (!upd.length) return;
+  await db
+    .prepare(
+      `UPDATE wa_live_jobs j
+          SET step = CASE WHEN x.step < 0 THEN j.step ELSE x.step END, done = x.done, updated_at = now()
+         FROM (SELECT unnest(?::text[]) AS live_id, unnest(?::text[])::int AS step, unnest(?::text[])::boolean AS done) x
+        WHERE j.report_id = ? AND j.live_id = x.live_id`
+    )
+    .run(upd.map((u) => u.id), upd.map((u) => String(u.step)), upd.map((u) => (u.done ? "true" : "false")), reportId);
+}
+
 /**
  * One 10-minute pass of a "Semua LIVE" brand: claim the mark, register new LIVEs, send what is due
  * (one message for the 30-min reports, one for the TAMATs), then move each LIVE on. A LIVE that
@@ -861,9 +878,18 @@ async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, de
   await registerLives(cfg);
   const jobs = await openJobs(cfg);
   const plan = planAll(jobs, now);
-  const held = new Set<string>(); // due but not sent this pass (no time left): stays due for the next mark
   const details: string[] = [];
   let ok = true, sent = 0;
+
+  // Move every LIVE on FIRST (to send, skipped, closed), then send: a message is sent at most once —
+  // a failure after this point loses that message (it is logged), it never repeats on the next mark.
+  const upd: JobUpd[] = [];
+  for (const [id, k] of plan.skip) upd.push({ id, step: k, done: false });
+  for (const [id, k] of plan.steps) upd.push({ id, step: k, done: false });
+  for (const id of plan.close) upd.push({ id, step: -1, done: true });
+  for (const id of plan.ends) upd.push({ id, step: -1, done: true });
+  await setJobs(cfg.id, upd);
+  const before = new Map(jobs.map((j) => [j.live_id, j.step]));
 
   if (plan.steps.size || plan.ends.size) {
     const pick = (items: Item[], ids: { has(id: string): boolean }) => items.filter((i) => i.key.startsWith("s") && ids.has(i.key.slice(1)));
@@ -899,8 +925,13 @@ async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, de
     ];
     for (const m of msgs) {
       const blocks = byAccount(m.items).filter((i) => !notLive(i));
-      if (!blocks.length) continue; // a blip / not in the shop list: nothing to say, moved on below
-      if (Date.now() > deadline - 12_000) { m.ids.forEach((id) => held.add(id)); continue; }
+      if (!blocks.length) continue; // a blip / not in the shop list: nothing to say (already moved on)
+      if (Date.now() > deadline - 12_000) {
+        // No time left in this call: put these LIVEs back as they were, the next mark sends them.
+        await setJobs(cfg.id, m.ids.map((id) => ({ id, step: before.get(id) ?? 0, done: false })));
+        details.push(`${m.final ? "TAMAT" : "report"} ditangguh`);
+        continue;
+      }
       const age = {
         kind: "all", final: m.final,
         pull: { ...pull, errors: pull.errors.slice(0, 3), ms: Date.now() - t0 },
@@ -913,26 +944,10 @@ async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, de
     }
   }
 
-  // Move every LIVE on (sent, skipped, closed); one sent message never repeats on the next mark.
-  const upd: { id: string; step: number; done: boolean }[] = [];
-  for (const [id, k] of plan.skip) upd.push({ id, step: k, done: false });
-  for (const [id, k] of plan.steps) if (!held.has(id)) upd.push({ id, step: k, done: false });
-  for (const id of plan.close) upd.push({ id, step: -1, done: true });
-  for (const id of plan.ends) if (!held.has(id)) upd.push({ id, step: -1, done: true });
-  if (upd.length) {
-    await db
-      .prepare(
-        `UPDATE wa_live_jobs j
-            SET step = CASE WHEN x.step < 0 THEN j.step ELSE x.step END, done = x.done, updated_at = now()
-           FROM (SELECT unnest(?::text[]) AS live_id, unnest(?::int[]) AS step, unnest(?::boolean[]) AS done) x
-          WHERE j.report_id = ? AND j.live_id = x.live_id`
-      )
-      .run(upd.map((u) => u.id), upd.map((u) => u.step), upd.map((u) => u.done), cfg.id);
-  }
   // Closed LIVEs are kept 2 days (the card / a check), then dropped.
   await db.prepare("DELETE FROM wa_live_jobs WHERE report_id = ? AND done AND updated_at < now() - interval '2 days'").run(cfg.id).catch(() => null);
   if (sent) await done(ok, details.join("; "));
-  const open = jobs.length - plan.close.size - [...plan.ends].filter((id) => !held.has(id)).length;
+  const open = jobs.length - plan.close.size - plan.ends.size;
   return {
     id: cfg.id,
     action: sent ? (cfg.mode === "send" ? "sent-all" : "preview-all") : "tick",

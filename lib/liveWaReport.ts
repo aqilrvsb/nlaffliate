@@ -42,7 +42,8 @@ import { DEVICE_SQL } from "@/lib/waDefaultDevice";
  * per 10 minutes (allTick, offset by brand id so brands don't share a minute), from rows the LIVE
  * pull already wrote (wa_live_jobs = each LIVE's next report time); nothing due → nothing built.
  * Report times that fall in the same 10 minutes go out as ONE message (same blocks as above);
- * a single account gets a short title ("LIVE 1 JAM", "LIVE TAMAT"). See runAll().
+ * a single account gets a short title ("UPDATE LIVE", "LIVE TAMAT"); each block also has
+ * "Start Pukul" and "Tempoh Live". See runAll().
  */
 
 /** Gateway base URL (lib/waGateway.ts, shared with the account messages); re-exported unchanged. */
@@ -83,11 +84,12 @@ const wallMs = (s: string) => Date.parse(`${s.replace(" ", "T").slice(0, 19)}Z`)
 const nowWall = () => Date.now() + 8 * 3600_000;
 const wallStr = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 
-/** "8:30 MALAM", "10 PAGI", "12:30 TENGAH HARI", "2 PETANG" — Malaysia time of a slot. */
-export function slotLabel(ms: number): string {
+/** "8:30 MALAM", "10 PAGI", "12:30 TENGAH HARI", "2 PETANG" — Malaysia time of a slot.
+ *  `minutes`: always with minutes ("2:00 PETANG", the "Start Pukul" line). */
+export function slotLabel(ms: number, minutes = false): string {
   const d = new Date(ms);
   const h = d.getUTCHours(), m = d.getUTCMinutes();
-  const hm = (x: number) => (m ? `${x}:${String(m).padStart(2, "0")}` : `${x}`);
+  const hm = (x: number) => (m || minutes ? `${x}:${String(m).padStart(2, "0")}` : `${x}`);
   if (h === 0) return `${hm(12)} TENGAH MALAM`;
   if (h < 12) return `${hm(h)} PAGI`;
   if (h === 12) return `${hm(12)} TENGAH HARI`;
@@ -151,8 +153,10 @@ function byAccount(items: Item[]): Item[] {
 const notLive = (i: Item) =>
   !i.onAir && i.secs < 60 && i.views < 1 && i.spend < 0.005 && i.gmv < 0.005 && i.gross < 0.005;
 
-/** `short`: the title when the report has ONE account ("Semua LIVE": "LIVE 1 JAM", "LIVE TAMAT"). */
-export function reportText(slotMs: number, items: Item[], final = false, short?: string): string {
+/** `short`: the title when the report has ONE account ("Semua LIVE": "UPDATE LIVE", "LIVE TAMAT").
+ *  `withStart` ("Semua LIVE", owner 27-12-2026: "LIVE 1 JAM" read as a LIVE at 1 o'clock): each block
+ *  also says when the LIVE started, and its duration line reads "Tempoh Live". */
+export function reportText(slotMs: number, items: Item[], final = false, short?: string, withStart = false): string {
   const d = new Date(slotMs);
   const list = byAccount(items).filter((i) => !notLive(i));
   const title = short && list.length === 1
@@ -162,8 +166,9 @@ export function reportText(slotMs: number, items: Item[], final = false, short?:
     [
       `Produk: ${i.product}`,
       `Acc : ${i.acc}`,
-      `Views : ${viewsFmt(i.views)}`,
-      `Tempoh: ${durFmt(i.secs)}`,
+      ...(withStart
+        ? [`Start Pukul: ${slotLabel(wallMs(i.start), true)}`, `Tempoh Live: ${durFmt(i.secs)}`, `Views : ${viewsFmt(i.views)}`]
+        : [`Views : ${viewsFmt(i.views)}`, `Tempoh: ${durFmt(i.secs)}`]),
       `Spend: ${spendFmt(i.spend)}`,
       `GMV: ${money(i.gmv)}`,
       `ROAS: ${liveRoasText(liveRoas(i.gross, i.gmv, i.spend))}`,
@@ -921,7 +926,7 @@ async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, de
     const stepItems = pick(items, plan.steps);
     const endItems = pick(items, plan.ends);
     const msgs = [
-      { ids: [...plan.steps.keys()], items: stepItems, final: false, short: stepItems.length ? `LIVE ${stepLabel(plan.steps.get(stepItems[0].key.slice(1)) ?? 1)}` : "" },
+      { ids: [...plan.steps.keys()], items: stepItems, final: false, short: "UPDATE LIVE" },
       { ids: [...plan.ends], items: endItems, final: true, short: "LIVE TAMAT" },
     ];
     for (const m of msgs) {
@@ -938,7 +943,7 @@ async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, de
         pull: { ...pull, errors: pull.errors.slice(0, 3), ms: Date.now() - t0 },
         blocks: blocks.map((b) => ({ acc: b.acc, age_s: b.age == null ? null : Math.round(b.age), spend: +b.spend.toFixed(2), gross: +b.gross.toFixed(2), gmv: +b.gmv.toFixed(2) })),
       };
-      const r = await deliver(cfg, slot, reportText(tick, m.items, m.final, m.short), blocks.length, cfg.groups, 1, age);
+      const r = await deliver(cfg, slot, reportText(tick, m.items, m.final, m.short, true), blocks.length, cfg.groups, 1, age);
       ok &&= r.ok;
       sent++;
       details.push(`${m.final ? "TAMAT" : "report"} ${blocks.length} akaun · ${r.detail}`);
@@ -966,5 +971,5 @@ export async function previewNow(cfg: DataCfg): Promise<{ text: string; lives: n
   const today = wallStr(now).slice(0, 10), yest = wallStr(now - DAY_MS).slice(0, 10);
   const day = items.some((i) => i.start.startsWith(today)) ? today : yest;
   const show = onAir.length ? items.filter((i) => i.onAir || (i.end && wallMs(i.end) > now - SLOT_MS)) : items.filter((i) => i.start.startsWith(day));
-  return { text: reportText(slotMs, show), lives: byAccount(show).length, onAir: byAccount(onAir).length, slot: wallStr(slotMs) };
+  return { text: reportText(slotMs, show, false, undefined, cfg.kind === "all"), lives: byAccount(show).length, onAir: byAccount(onAir).length, slot: wallStr(slotMs) };
 }

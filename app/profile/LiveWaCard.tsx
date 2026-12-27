@@ -461,7 +461,7 @@ export default function LiveWaCard() {
           <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
             <li>Bila akaun tamat awal, baki report untuk LIVE itu dibatalkan. Hanya <b className="text-ink">LIVE TAMAT</b> dihantar.</li>
             <li>Lebih 3 jam: tiada report lagi sehingga LIVE TAMAT.</li>
-            <li>Report yang jatuh dalam 10 minit yang sama digabung dalam satu mesej. Kalau satu akaun sahaja, tajuknya ringkas, contoh &quot;LIVE 1 JAM&quot;.</li>
+            <li>Report yang jatuh dalam 10 minit yang sama digabung dalam satu mesej. Kalau satu akaun sahaja, tajuknya ringkas: &quot;UPDATE LIVE&quot; atau &quot;LIVE TAMAT&quot;. Setiap blok ada &quot;Start Pukul&quot; dan &quot;Tempoh Live&quot;.</li>
           </ul>
           {on && cfg.watch && data.gate?.ok !== false && (
             <p className="mt-1.5">

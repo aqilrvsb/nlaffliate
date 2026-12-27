@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Film, Link2, Loader2, Plus, RefreshCw, Search, Trash2, X, XCircle } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import type { ProductOpt } from "@/lib/adsCreate";
@@ -166,44 +166,47 @@ export function GmvPostsTab({ goTab }: { goTab: (k: string) => void }) {
   );
 }
 
-/* ── Create: pick videos, one product each ───────────────────────── */
+/* ── Create: pick ONE product, then its eligible videos (TikTok lists eligibility per product) ── */
 
 function CreateModal({ adv, perSubmit, onClose, onDone }: { adv: string; perSubmit: number; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const tx = useText();
-  const [videos, setVideos] = useState<VideosResp | null>(null);
   const [products, setProducts] = useState<ProductsResp | null>(null);
+  const [prod, setProd] = useState<ProductOpt | null>(null);
+  const [videos, setVideos] = useState<VideosResp | null>(null);
   const [vkw, setVkw] = useState("");
   const [pkw, setPkw] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [picked, setPicked] = useState<string[]>([]);
   const [review, setReview] = useState(false);
   useEscClose(onClose, busy);
 
-  const loadVideos = useCallback(async (keyword = "") => {
+  const loadProducts = useCallback(async (keyword = "") => {
     setBusy(true); setErr("");
     try {
-      setVideos(await getJson<VideosResp>(`/api/brand/ads/gmv/custom-posts?part=eligible&advertiser_id=${encodeURIComponent(adv)}&keyword=${encodeURIComponent(keyword)}`));
+      setProducts(await getJson<ProductsResp>(`/api/brand/ads/gmv/custom-posts?part=products&advertiser_id=${encodeURIComponent(adv)}&keyword=${encodeURIComponent(keyword)}`));
     } catch (e: any) {
       setErr(e?.message ? tx(e.message) : t("Tidak dapat membaca data TikTok. Cuba lagi sebentar."));
     } finally {
       setBusy(false);
     }
   }, [adv, t, tx]);
-  const loadProducts = useCallback(async (keyword = "") => {
+  const loadVideos = useCallback(async (spu: string, keyword = "") => {
+    setBusy(true); setErr("");
     try {
-      setProducts(await getJson<ProductsResp>(`/api/brand/ads/gmv/custom-posts?part=products&advertiser_id=${encodeURIComponent(adv)}&keyword=${encodeURIComponent(keyword)}`));
+      setVideos(await getJson<VideosResp>(`/api/brand/ads/gmv/custom-posts?part=eligible&advertiser_id=${encodeURIComponent(adv)}&spu=${encodeURIComponent(spu)}&keyword=${encodeURIComponent(keyword)}`));
     } catch (e: any) {
       setErr(e?.message ? tx(e.message) : t("Tidak dapat membaca data TikTok. Cuba lagi sebentar."));
+    } finally {
+      setBusy(false);
     }
   }, [adv, t, tx]);
-  useEffect(() => { loadVideos(); loadProducts(); }, [loadVideos, loadProducts]);
+  useEffect(() => { loadProducts(); }, [loadProducts]);
 
-  const usable = useMemo(() => (products?.products ?? []).filter((p) => p.reason !== "NOT_AVAILABLE"), [products]);
-  const items = Object.entries(picked).filter(([, spu]) => !!spu).map(([item_id, spu]) => ({ item_id, spu }));
-  const count = Object.keys(picked).length;
-  const ready = items.length > 0 && items.length === count && items.length <= perSubmit;
+  const choose = (p: ProductOpt) => { setProd(p); setPicked([]); setVideos(null); setVkw(""); loadVideos(p.spu); };
+  const items = prod ? picked.map((item_id) => ({ item_id, spu: prod.spu })) : [];
+  const ready = items.length > 0 && items.length <= perSubmit;
 
   if (review) return <ReviewModal adv={adv} op="create" items={items} title={t("Cipta post khas")} onClose={() => setReview(false)} onDone={() => { onDone(); onClose(); }} />;
   return (
@@ -214,55 +217,82 @@ function CreateModal({ adv, perSubmit, onClose, onDone }: { adv: string; perSubm
           <button type="button" className="btn-ghost !p-1.5" onClick={onClose} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>
         </div>
         <div className="flex-1 space-y-3 overflow-y-auto p-4 text-sm">
-          <p className="text-muted-fg">{t("Tanda video, kemudian pilih SATU produk untuk setiap video. Maksimum {n} video sekali hantar.", { n: perSubmit })}</p>
-          <div className="flex flex-wrap gap-2">
-            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); loadVideos(vkw); }}>
-              <input className="input !w-56" placeholder={t("Cari kapsyen atau ID post")} value={vkw} onChange={(e) => setVkw(e.target.value)} />
-              <button type="submit" className="btn-ghost" disabled={busy}><Search className="h-4 w-4" aria-hidden="true" />{t("Cari video")}</button>
-            </form>
-            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); loadProducts(pkw); }}>
-              <input className="input !w-56" placeholder={t("Cari produk (nama atau SPU)")} value={pkw} onChange={(e) => setPkw(e.target.value)} />
-              <button type="submit" className="btn-ghost"><Search className="h-4 w-4" aria-hidden="true" />{t("Cari produk")}</button>
-            </form>
-          </div>
-          {err && <ErrorBox text={err} retry={() => loadVideos(vkw)} />}
-          {busy && !videos ? <Loading /> : !videos?.videos.length ? (
-            <p className="text-muted-fg">{t("Tiada video yang layak untuk post khas. Video mesti dari akaun TikTok kedai (atau kod video) dan layak menurut TikTok.")}</p>
+          {!prod ? (
+            <>
+              <p className="font-medium text-ink">{t("1. Pilih SATU produk")}</p>
+              <p className="text-muted-fg">{t("TikTok menyenaraikan video yang layak untuk post khas mengikut produk. Pilih produk dahulu, kemudian tanda video.")}</p>
+              <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); loadProducts(pkw); }}>
+                <input className="input !w-64" placeholder={t("Cari produk (nama atau SPU)")} value={pkw} onChange={(e) => setPkw(e.target.value)} />
+                <button type="submit" className="btn-ghost" disabled={busy}><Search className="h-4 w-4" aria-hidden="true" />{t("Cari produk")}</button>
+              </form>
+              {err && <ErrorBox text={err} retry={() => loadProducts(pkw)} />}
+              {busy && !products ? <Loading /> : !products?.products.length ? (
+                <p className="text-muted-fg">{t("Tiada produk dijumpai.")}</p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {products.products.map((p) => {
+                    const off = p.reason === "NOT_AVAILABLE";
+                    return (
+                      <li key={p.spu}>
+                        <button type="button" disabled={off} onClick={() => choose(p)}
+                          className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                          {p.image
+                            // eslint-disable-next-line @next/next/no-img-element
+                            ? <img src={p.image} alt="" className="h-10 w-10 shrink-0 rounded-md bg-slate-100 object-cover" loading="lazy" referrerPolicy="no-referrer" />
+                            : <span className="h-10 w-10 shrink-0 rounded-md bg-slate-100" />}
+                          <span className="min-w-0 flex-1">
+                            <span className="pv block truncate font-medium text-ink">{p.title}</span>
+                            <span className="block text-xs text-muted-fg">
+                              {p.price ? `${p.currency ?? ""} ${p.price} · ` : ""}{t("Terjual")} {fmtN(p.sales)}{off ? ` · ${t("Tidak tersedia")}` : ""}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           ) : (
-            <ul className="divide-y divide-line">
-              {videos.videos.map((v) => {
-                const on = v.item_id in picked;
-                return (
-                  <li key={v.item_id} className="flex items-start gap-3 py-2.5">
-                    <input type="checkbox" className="mt-1 h-4 w-4" checked={on} aria-label={t("Pilih video")}
-                      onChange={(e) => setPicked((p) => {
-                        const n = { ...p };
-                        if (e.target.checked) n[v.item_id] = v.spus.find((s) => usable.some((u) => u.spu === s)) ?? ""; else delete n[v.item_id];
-                        return n;
-                      })} />
-                    <Cover src={v.cover} />
-                    <div className="min-w-0 flex-1">
-                      <p className="pv line-clamp-2 break-words font-medium text-ink">{v.text || v.item_id}</p>
-                      <p className="text-xs text-muted-fg">{v.user_name ? `@${v.user_name} · ` : ""}{t("Tontonan")} {fmtN(v.views)}{v.gmv != null ? ` · GMV ${fmtN(v.gmv)}` : ""}</p>
-                      {on && (
-                        <label className="mt-1.5 flex items-center gap-2">
-                          <Link2 className="h-3.5 w-3.5 shrink-0 text-muted-fg" aria-hidden="true" />
-                          <select className="input !py-1 text-xs" value={picked[v.item_id]} onChange={(e) => setPicked((p) => ({ ...p, [v.item_id]: e.target.value }))}>
-                            <option value="">{t("Pilih produk")}</option>
-                            {usable.map((p) => <option key={p.spu} value={p.spu}>{p.title}{p.price ? ` · ${p.currency ?? ""} ${p.price}` : ""}</option>)}
-                          </select>
+            <>
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-slate-50 px-3 py-2">
+                <Link2 className="h-4 w-4 shrink-0 text-muted-fg" aria-hidden="true" />
+                <span className="pv min-w-0 flex-1 truncate font-medium text-ink">{prod.title}</span>
+                <button type="button" className="btn-ghost !py-1 text-xs" disabled={busy} onClick={() => { setProd(null); setPicked([]); setVideos(null); setErr(""); }}>{t("Tukar produk")}</button>
+              </div>
+              <p className="font-medium text-ink">{t("2. Tanda video untuk produk ini (maksimum {n})", { n: perSubmit })}</p>
+              <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); loadVideos(prod.spu, vkw); }}>
+                <input className="input !w-64" placeholder={t("Cari kapsyen atau ID post")} value={vkw} onChange={(e) => setVkw(e.target.value)} />
+                <button type="submit" className="btn-ghost" disabled={busy}><Search className="h-4 w-4" aria-hidden="true" />{t("Cari video")}</button>
+              </form>
+              {err && <ErrorBox text={err} retry={() => loadVideos(prod.spu, vkw)} />}
+              {busy && !videos ? <Loading /> : !videos?.videos.length ? (
+                <p className="text-muted-fg">{t("Tiada video yang layak untuk post khas. Video mesti dari akaun TikTok kedai (atau kod video) dan layak menurut TikTok.")}</p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {videos.videos.map((v) => {
+                    const on = picked.includes(v.item_id);
+                    return (
+                      <li key={v.item_id}>
+                        <label className="flex cursor-pointer items-start gap-3 py-2.5">
+                          <input type="checkbox" className="mt-1 h-4 w-4" checked={on} aria-label={t("Pilih video")}
+                            onChange={(e) => setPicked((p) => (e.target.checked ? [...p, v.item_id] : p.filter((x) => x !== v.item_id)))} />
+                          <Cover src={v.cover} />
+                          <span className="min-w-0 flex-1">
+                            <span className="pv line-clamp-2 block break-words font-medium text-ink">{v.text || v.item_id}</span>
+                            <span className="block text-xs text-muted-fg">{v.user_name ? `@${v.user_name} · ` : ""}{t("Tontonan")} {fmtN(v.views)}{v.gmv != null ? ` · GMV ${fmtN(v.gmv)}` : ""}</span>
+                          </span>
                         </label>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           )}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3">
-          {count > perSubmit && <p className="mr-auto text-xs text-red-700">{t("Maksimum {n} video sekali hantar.", { n: perSubmit })}</p>}
-          {count > 0 && items.length < count && <p className="mr-auto text-xs text-muted-fg">{t("Pilih produk untuk setiap video yang ditanda.")}</p>}
+          {items.length > perSubmit && <p className="mr-auto text-xs text-red-700">{t("Maksimum {n} video sekali hantar.", { n: perSubmit })}</p>}
           <button type="button" className="btn-ghost" onClick={onClose}>{t("Batal")}</button>
           <button type="button" className="btn" disabled={!ready} onClick={() => setReview(true)}>{t("Semak ({n})", { n: items.length })}</button>
         </div>

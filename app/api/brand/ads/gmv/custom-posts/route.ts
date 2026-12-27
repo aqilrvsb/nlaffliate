@@ -4,6 +4,7 @@ import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import { runWrite, writeGate } from "@/lib/adsWrite";
 import { decideAccess } from "@/lib/adsAccess";
+import { TikTokError } from "@/lib/tiktokAds";
 import {
   POSTS_PER_SUBMIT, demoApply, listCustomPosts, listEligible, planCreatePosts, planDeletePosts, postProducts, postsContext, verifyPosts,
 } from "@/lib/adsCustomPosts";
@@ -15,7 +16,7 @@ export const maxDuration = 60;
 /**
  * GMV Max → Post Khas (shop-level customized posts, lib/adsCustomPosts.ts).
  *   GET  ?advertiser_id&part=posts[&keyword&page]     → the shop's customized posts made from this ad account
- *   GET  ?advertiser_id&part=eligible[&keyword&page]  → videos a post may be built from (identity stays on the server)
+ *   GET  ?advertiser_id&part=eligible&spu[&keyword&page] → videos a post may be built from, for ONE product (identity stays on the server)
  *   GET  ?advertiser_id&part=products[&keyword&page]  → the shop's products for the picker
  *   POST { step: "preview" | "commit", advertiser_id, op: "create" | "delete", items: [{ item_id, spu }] }
  * Reads happen only when a person opens the page. Writes only on "Sahkan", through lib/adsWrite.ts.
@@ -44,14 +45,21 @@ export async function GET(req: Request) {
     return NextResponse.json({ ...info, posts: [], note: info.note ?? t("Tiada kedai GMV Max yang layak untuk akaun iklan ini.") });
   try {
     if (part === "eligible") {
-      const r = await listEligible(bid, adv, c, { keyword, page });
+      // TikTok lists customized-post-eligible videos for exactly ONE product.
+      const spu = (u.searchParams.get("spu") ?? "").trim();
+      if (!/^[\w-]{3,40}$/.test(spu)) return NextResponse.json({ ...info, videos: [], error: t("Pilih produk dahulu.") }, { status: 400 });
+      const r = await listEligible(bid, adv, c, { spu, keyword, page });
       // TikTok's identity_info is never sent to the browser.
       return NextResponse.json({ ...info, ...r, videos: r.videos.map(({ identity: _i, ...v }) => v) });
     }
     if (part === "products") return NextResponse.json({ ...info, ...(await postProducts(bid, adv, c, { keyword, page })) });
     return NextResponse.json({ ...info, ...(await listCustomPosts(bid, adv, c, { keyword, page })) });
-  } catch {
-    return NextResponse.json({ ...info, error: t("Tidak dapat membaca data TikTok. Cuba lagi sebentar.") }, { status: 502 });
+  } catch (e: any) {
+    // TikTok's own code + message (never the token) so a refusal can be read, not guessed.
+    const tiktok = { code: e instanceof TikTokError ? e.code : null, message: String(e?.message || e).slice(0, 300),
+      request_id: e instanceof TikTokError ? e.requestId ?? null : null };
+    console.error("[custom-posts GET]", part, adv, JSON.stringify(tiktok));
+    return NextResponse.json({ ...info, error: t("Tidak dapat membaca data TikTok. Cuba lagi sebentar."), tiktok }, { status: 502 });
   }
 }
 

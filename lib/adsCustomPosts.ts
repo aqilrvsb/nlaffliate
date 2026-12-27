@@ -117,9 +117,13 @@ export async function listCustomPosts(bid: number, adv: string, c: PostsCtx, opt
   };
 }
 
-/** Videos a customized post may be built from (custom_posts_eligible), best GMV first; identity kept server-side. */
-export async function listEligible(bid: number, adv: string, c: PostsCtx, opts: { keyword?: string; page?: number } = {}):
+/**
+ * Videos a customized post may be built from, for ONE product (identity kept server-side).
+ * TikTok: custom_posts_eligible=true needs exactly one SPU in spu_id_list and NO sort_field (newest post first).
+ */
+export async function listEligible(bid: number, adv: string, c: PostsCtx, opts: { spu: string; keyword?: string; page?: number }):
   Promise<{ videos: CustomPost[]; page: number; total_page: number }> {
+  if (!SPU_RX.test(String(opts.spu ?? ""))) throw new Error("Pilih produk dahulu.");
   if (c.conn.demo) return { videos: (await demoPosts(bid, adv)).eligible, page: 1, total_page: 1 };
   if (!c.conn.token || !c.store?.bc_id) return { videos: [], page: 1, total_page: 0 };
   const ids = await videoIdentityRefs(bid, adv, c.conn, c.store);
@@ -128,8 +132,8 @@ export async function listEligible(bid: number, adv: string, c: PostsCtx, opts: 
     token: c.conn.token!, bigIntSafe: true,
     query: {
       advertiser_id: adv, store_id: c.store!.store_id, store_authorized_bc_id: c.store!.bc_id, need_auth_code_video: true,
-      identity_list: ids.length ? ids : undefined, custom_posts_eligible: true,
-      keyword: opts.keyword?.trim() || undefined, sort_field: "GMV", sort_type: "DESC", page, page_size: 50,
+      identity_list: ids.length ? ids : undefined, custom_posts_eligible: true, spu_id_list: [opts.spu],
+      keyword: opts.keyword?.trim() || undefined, sort_type: "DESC", page, page_size: 50,
     },
   }));
   return {
@@ -173,16 +177,22 @@ function readItems(raw: unknown): { item_id: string; spu: string }[] {
 export async function planCreatePosts(bid: number, adv: string, c: PostsCtx, raw: unknown): Promise<PostsPlan> {
   if (!c.store || (!c.conn.demo && !c.store.bc_id)) throw new Error("Tiada kedai GMV Max yang layak untuk akaun iklan ini.");
   const items = readItems(raw);
+  // Eligibility is per product (TikTok): re-read each picked product's eligible videos.
   const idOf = new Map<string, CustomPost>();
-  const pool = await listEligible(bid, adv, c, { page: 1 });
-  for (const v of pool.videos) idOf.set(v.item_id, v);
+  const spuList = [...new Set(items.map((x) => x.spu))];
+  if (spuList.length > 5) throw new Error("Maksimum 5 produk dalam satu hantaran.");
+  for (const spu of spuList) {
+    const pool = await listEligible(bid, adv, c, { spu, page: 1 });
+    for (const v of pool.videos) idOf.set(`${v.item_id}:${spu}`, v);
+  }
   // Picked from a later page or a search: look each missing one up by its exact post ID.
   for (const x of items) {
-    if (idOf.has(x.item_id) || c.conn.demo) continue;
-    const hit = await listEligible(bid, adv, c, { keyword: x.item_id });
-    for (const v of hit.videos) idOf.set(v.item_id, v);
+    if (idOf.has(`${x.item_id}:${x.spu}`) || c.conn.demo) continue;
+    const hit = await listEligible(bid, adv, c, { spu: x.spu, keyword: x.item_id });
+    for (const v of hit.videos) idOf.set(`${v.item_id}:${x.spu}`, v);
   }
-  const missing = items.filter((x) => !idOf.get(x.item_id)?.identity);
+  const vid = (x: { item_id: string; spu: string }) => idOf.get(`${x.item_id}:${x.spu}`);
+  const missing = items.filter((x) => !vid(x)?.identity);
   if (missing.length) throw new Error("Sebahagian video tidak lagi layak untuk post khas — muat semula senarai video.");
   // Product check: available in the shop (a product already in a campaign is fine — that is the point).
   const spus = [...new Set(items.map((x) => x.spu))];
@@ -198,12 +208,12 @@ export async function planCreatePosts(bid: number, adv: string, c: PostsCtx, raw
     "Post khas dicipta di peringkat kedai. Jika produknya ada dalam kempen Product GMV Max yang AKTIF (pilihan video automatik), TikTok terus menambah video itu ke kempen tersebut dan ia boleh mula berbelanja.",
     "Post khas tidak mengubah video asal di TikTok — ia hanya menambah pautan produk untuk iklan.",
   ];
-  const list = items.map((x) => ({ identity_info: idOf.get(x.item_id)!.identity!, item_id: x.item_id, spu_id_list: [x.spu] }));
+  const list = items.map((x) => ({ identity_info: vid(x)!.identity!, item_id: x.item_id, spu_id_list: [x.spu] }));
   return {
     before: {}, after: { posts: items.length, products: spus.map(name) }, warnings,
     path: "/gmv_max/creation/custom_anchor_video_list/create/",
     body: { advertiser_id: adv, store_id: c.store.store_id, store_authorized_bc_id: c.store.bc_id ?? "DEMO-BC-1", custom_anchor_video_list: list },
-    objectName: items.length === 1 ? (idOf.get(items[0].item_id)?.text ?? items[0].item_id) : `${items.length} post khas`, items,
+    objectName: items.length === 1 ? (vid(items[0])?.text ?? items[0].item_id) : `${items.length} post khas`, items,
   };
 }
 

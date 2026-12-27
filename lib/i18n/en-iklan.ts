@@ -2276,4 +2276,11 @@ export const EN_IKLAN: Record<string, string> = {
   "Post khas tidak mengubah video asal di TikTok — ia hanya menambah pautan produk untuk iklan.": "A customized post doesn't change the original TikTok video — it only adds a product link for ads.",
   "Post khas akan dibuang dari kedai dan dari semua kempen yang menggunakannya. Video asal di TikTok tidak dipadam.": "The customized post will be removed from the shop and from every campaign using it. The original TikTok video is not deleted.",
   "TikTok menguji video yang baru dimuat naik atau dibenarkan (7 hari lepas) dengan lebih cepat. Jualan boleh turun sedikit buat sementara; ROI kekal dalam julat target.": "TikTok tests videos uploaded or authorized in the last 7 days faster. Sales may dip a little for a while; ROI stays within the target range.",
+  "1. Pilih SATU produk": "1. Pick ONE product",
+  "TikTok menyenaraikan video yang layak untuk post khas mengikut produk. Pilih produk dahulu, kemudian tanda video.": "TikTok lists the videos eligible for customized posts per product. Pick a product first, then tick videos.",
+  "Terjual": "Sold",
+  "Tukar produk": "Change product",
+  "2. Tanda video untuk produk ini (maksimum {n})": "2. Tick videos for this product (up to {n})",
+  "Pilih produk dahulu.": "Pick a product first.",
+  "Maksimum 5 produk dalam satu hantaran.": "Up to 5 products per submit.",
 };

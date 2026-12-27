@@ -76,6 +76,8 @@ export const LIVE_ACTIONS: Record<string, string> = {
   "gmv_max:campaign:auto_budget": "Auto bajet",
   "gmv_max:campaign:promotion_days": "Hari promosi",
   "gmv_max:campaign:delete": "Padam",
+  // GMV Max — 112 / kooreydhab1 "test 245" (stopped), 27 Dec 2026 (audit #630 off, #631 back on; read-back matched)
+  "gmv_max:campaign:affiliate_posts": "Video affiliate",
   // TTAM — 129 / AITHI, 17 Dec 2026 (audit #87–#93, #271) and 22 Dec 2026 (#589–#594)
   "ttam:campaign:create": "Cipta kempen",
   "ttam:adgroup:create": "Cipta ad group",

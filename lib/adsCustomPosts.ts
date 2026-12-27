@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
-import { createContext, listStores, productPage, videoIdentityRefs, type ProductOpt, type StoreOpt } from "@/lib/adsCreate";
+import { createContext, listStores, productPage, videoIdentityBatches, type ProductOpt, type StoreOpt } from "@/lib/adsCreate";
 
 /**
  * "Post Khas" — shop-level customized posts for GMV Max. They replace the campaign-level customized posts TikTok
@@ -11,7 +11,9 @@ import { createContext, listStores, productPage, videoIdentityRefs, type Product
  * picks videos automatically and includes that product — so a post can start spending as soon as it is created.
  *
  *   list      GET  /gmv_max/creation/custom_anchor_video_list/get/  creative_source CUSTOMIZED, no campaign_id = shop level;
- *                  identity_list (≤20) and/or need_auth_code_video, else TikTok answers an empty list; page_size ≤50
+ *                  identity_list (≤20) and/or need_auth_code_video, else TikTok answers an empty list; page_size ≤50.
+ *                  Every read goes over ALL the shop's identities in fixed batches of 20 (acrossBatches): identity/get
+ *                  answers in a different order each call, so one batch was a different subset on every reload.
  *   eligible  GET  /gmv_max/video/get/  custom_posts_eligible true (the videos a post may be built from)
  *   create    POST /gmv_max/creation/custom_anchor_video_list/create/  ≤200 × {identity_info, item_id, spu_id_list[1]}
  *   delete    POST /gmv_max/creation/custom_anchor_video_list/delete/  ≤200 × {item_id, spu_id_list}
@@ -125,6 +127,51 @@ async function demoPosts(bid: number, adv: string): Promise<{ posts: CustomPost[
 
 /* ── Reads ──────────────────────────────────────────────────────── */
 
+const postTime = (p: any) => {
+  const v = p?.post_time;
+  if (v == null || v === "") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n * (n < 1e12 ? 1000 : 1) : Date.parse(String(v)) || 0;
+};
+
+/**
+ * One page of a TikTok video read over every identity batch (fixed order; AUTH_CODE posts with the first batch),
+ * merged by post + products and sorted newest first. A batch TikTok refuses is skipped; all refused → TikTok's error.
+ * total = the batches' totals added up (an identity's posts belong to that identity only); total_page = the largest.
+ */
+async function acrossBatches(
+  bid: number, adv: string, c: PostsCtx,
+  read: (ids: Record<string, string>[] | undefined, authCode: boolean) => Promise<any>,
+  pick: (d: any) => any[],
+): Promise<{ items: any[]; total_page: number; total: number | null }> {
+  const batches = await videoIdentityBatches(bid, adv, c.conn, c.store!);
+  if (!batches.length) batches.push([]);
+  const items = new Map<string, any>();
+  let totalPage = 0;
+  let total: number | null = null;
+  let ok = 0;
+  let refused: unknown = null;
+  await tt(bid, async () => {
+    for (let b = 0; b < batches.length; b++) {
+      try {
+        const d = await read(batches[b].length ? batches[b] : undefined, b === 0);
+        for (const it of pick(d)) {
+          if (!it?.item_id) continue;
+          const k = `${it.item_id}:${Array.isArray(it.spu_id_list) ? it.spu_id_list.map(String).sort().join(",") : ""}`;
+          if (!items.has(k)) items.set(k, it);
+        }
+        totalPage = Math.max(totalPage, Number(d?.page_info?.total_page ?? 1));
+        if (d?.page_info?.total_number != null) total = (total ?? 0) + Number(d.page_info.total_number);
+        ok++;
+      } catch (e) {
+        refused ??= e;
+      }
+    }
+  });
+  if (!ok && refused) throw refused;
+  return { items: [...items.values()].sort((a, b) => postTime(b) - postTime(a)), total_page: totalPage, total };
+}
+
 /** The shop-level customized posts made from this ad account (newest first, one TikTok page of ≤50). */
 export async function listCustomPosts(bid: number, adv: string, c: PostsCtx, opts: { keyword?: string; page?: number } = {}):
   Promise<{ posts: CustomPost[]; page: number; total_page: number; total: number | null }> {
@@ -133,22 +180,17 @@ export async function listCustomPosts(bid: number, adv: string, c: PostsCtx, opt
     return { posts, page: 1, total_page: 1, total: posts.length };
   }
   if (!c.conn.token || !c.store?.bc_id) return { posts: [], page: 1, total_page: 0, total: 0 };
-  const ids = await videoIdentityRefs(bid, adv, c.conn, c.store);
   const page = Math.max(1, Math.min(200, Math.floor(Number(opts.page) || 1)));
   // A POST despite its name: TikTok answers GET with HTTP 405 (seen on QASTCADE, 27 Dec 2026).
-  const d = await tt(bid, () => ttFetch("/gmv_max/creation/custom_anchor_video_list/get/", {
+  const r = await acrossBatches(bid, adv, c, (ids, authCode) => ttFetch("/gmv_max/creation/custom_anchor_video_list/get/", {
     token: c.conn.token!, bigIntSafe: true, method: "POST",
     body: {
       advertiser_id: adv, store_id: c.store!.store_id, store_authorized_bc_id: c.store!.bc_id, creative_source: "CUSTOMIZED",
-      identity_list: ids.length ? ids : undefined, need_auth_code_video: true,
+      identity_list: ids, need_auth_code_video: authCode,
       keyword: opts.keyword?.trim() || undefined, sort_field: "POST_TIME", sort_type: "DESC", page, page_size: 50,
     },
-  }));
-  const list: any[] = d.custom_anchor_video_list ?? d.item_list ?? d.video_list ?? d.list ?? [];
-  return {
-    posts: list.filter((p) => p?.item_id).map((p) => toPost(p, false)),
-    page, total_page: Number(d.page_info?.total_page ?? 1), total: d.page_info?.total_number == null ? null : Number(d.page_info.total_number),
-  };
+  }), (d) => d?.custom_anchor_video_list ?? d?.item_list ?? d?.video_list ?? d?.list ?? []);
+  return { posts: r.items.map((p) => toPost(p, false)), page, total_page: r.total_page, total: r.total };
 }
 
 /**
@@ -160,19 +202,18 @@ export async function listEligible(bid: number, adv: string, c: PostsCtx, opts: 
   if (!SPU_RX.test(String(opts.spu ?? ""))) throw new Error("Pilih produk dahulu.");
   if (c.conn.demo) return { videos: (await demoPosts(bid, adv)).eligible, page: 1, total_page: 1 };
   if (!c.conn.token || !c.store?.bc_id) return { videos: [], page: 1, total_page: 0 };
-  const ids = await videoIdentityRefs(bid, adv, c.conn, c.store);
   const page = Math.max(1, Math.min(200, Math.floor(Number(opts.page) || 1)));
-  const d = await tt(bid, () => ttFetch("/gmv_max/video/get/", {
+  const r = await acrossBatches(bid, adv, c, (ids, authCode) => ttFetch("/gmv_max/video/get/", {
     token: c.conn.token!, bigIntSafe: true,
     query: {
-      advertiser_id: adv, store_id: c.store!.store_id, store_authorized_bc_id: c.store!.bc_id, need_auth_code_video: true,
-      identity_list: ids.length ? ids : undefined, custom_posts_eligible: true, spu_id_list: [opts.spu],
+      advertiser_id: adv, store_id: c.store!.store_id, store_authorized_bc_id: c.store!.bc_id, need_auth_code_video: authCode,
+      identity_list: ids, custom_posts_eligible: true, spu_id_list: [opts.spu],
       keyword: opts.keyword?.trim() || undefined, sort_type: "DESC", page, page_size: 50,
     },
-  }));
-  const videos: CustomPost[] = (d.item_list ?? []).filter((p: any) => p?.item_id).map((p: any) => toPost(p, true));
+  }), (d) => d?.item_list ?? []);
+  const videos: CustomPost[] = r.items.map((p: any) => toPost(p, true));
   await rememberIdentities(bid, adv, opts.spu, videos);
-  return { videos, page, total_page: Number(d.page_info?.total_page ?? 1) };
+  return { videos, page, total_page: r.total_page };
 }
 
 /** One page of the shop's products for the product picker (NOT_AVAILABLE ones are shown but cannot be linked). */

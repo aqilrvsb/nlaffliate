@@ -325,9 +325,9 @@ async function demoPosts(bid: number, spus: string[]): Promise<any[]> {
 }
 
 /**
- * The shop's posts that a Product GMV Max campaign may use (GMV first, up to 200), from the store's own TikTok
- * accounts and video-code posts. `spus` limits them to posts featuring those products; `keyword` is TikTok's
- * caption / exact post-ID search.
+ * The shop's posts that a Product GMV Max campaign may use (GMV first within each identity batch), from every one of
+ * the store's TikTok accounts (fixed batches of 20, videoIdentityBatches) and video-code posts. `spus` limits them to
+ * posts featuring those products; `keyword` is TikTok's caption / exact post-ID search.
  */
 async function rawPosts(bid: number, adv: string, conn: Conn, store: StoreOpt, spus: string[], keyword = ""): Promise<any[]> {
   if (conn.demo) {
@@ -336,25 +336,35 @@ async function rawPosts(bid: number, adv: string, conn: Conn, store: StoreOpt, s
     return k ? list.filter((p) => p.item_id.toLowerCase() === k || String(p.text).toLowerCase().includes(k)) : list;
   }
   if (!conn.token || !store.bc_id) return [];
-  const ids = (await rawIdentities(bid, adv, conn, store))
-    .filter((i) => i.product_gmv_max_available === true && VIDEO_IDENTITY_TYPES.includes(String(i.identity_type)))
-    .slice(0, 20)
-    .map((i) => identityRef(i, store.store_id));
+  // Every identity batch (fixed order), AUTH_CODE posts with the first one — the same read as the daily "Beg Kuning" sync.
+  const batches = await videoIdentityBatches(bid, adv, conn, store);
+  if (!batches.length) batches.push([]);
+  const pages = batches.length > 2 ? 2 : 4; // ≤ 20 TikTok reads per wizard load
   const out = new Map<string, any>();
+  let refused: unknown = null;
+  let ok = 0;
   await tt(bid, async () => {
-    for (let page = 1; page <= 4; page++) {
-      const d = await ttFetch("/gmv_max/video/get/", {
-        token: conn.token!, bigIntSafe: true,
-        query: {
-          advertiser_id: adv, store_id: store.store_id, store_authorized_bc_id: store.bc_id, need_auth_code_video: true,
-          identity_list: ids.length ? ids : undefined, spu_id_list: spus.length ? spus.slice(0, 50) : undefined,
-          keyword: keyword.trim() || undefined, sort_field: "GMV", sort_type: "DESC", page, page_size: 50,
-        },
-      });
-      for (const it of d.item_list ?? []) if (it?.item_id) out.set(String(it.item_id), it);
-      if (Number(d.page_info?.total_page ?? 1) <= page) break;
+    for (let b = 0; b < batches.length; b++) {
+      try {
+        for (let page = 1; page <= pages; page++) {
+          const d = await ttFetch("/gmv_max/video/get/", {
+            token: conn.token!, bigIntSafe: true,
+            query: {
+              advertiser_id: adv, store_id: store.store_id, store_authorized_bc_id: store.bc_id, need_auth_code_video: b === 0,
+              identity_list: batches[b].length ? batches[b] : undefined, spu_id_list: spus.length ? spus.slice(0, 50) : undefined,
+              keyword: keyword.trim() || undefined, sort_field: "GMV", sort_type: "DESC", page, page_size: 50,
+            },
+          });
+          for (const it of d.item_list ?? []) if (it?.item_id && !out.has(String(it.item_id))) out.set(String(it.item_id), it);
+          if (Number(d.page_info?.total_page ?? 1) <= page) break;
+        }
+        ok++;
+      } catch (e) {
+        refused ??= e; // one batch refused: keep the others' videos
+      }
     }
   });
+  if (!ok && refused) throw refused;
   return [...out.values()];
 }
 
@@ -381,13 +391,27 @@ export async function createdToday(bid: number): Promise<{ n: number; tests: num
   return { n: r?.n ?? 0, tests: r?.tests ?? 0 };
 }
 
-/** The shop's video-source identities (Product GMV Max, TT_USER / BC_AUTH_TT / TTS_TT, ≤20) as TikTok's identity_list refs. */
-export async function videoIdentityRefs(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<Record<string, string>[]> {
+/** TikTok takes at most 20 identities per video read; we read at most 10 batches (200 identities) per request. */
+const ID_BATCH = 20;
+const ID_BATCHES_MAX = 10;
+const ID_RANK: Record<string, number> = { TTS_TT: 0, BC_AUTH_TT: 1, TT_USER: 2 };
+
+/**
+ * The shop's video-source identities (Product GMV Max, TT_USER / BC_AUTH_TT / TTS_TT) as TikTok's identity_list refs,
+ * in a FIXED order and in TikTok's batches of 20. identity/get answers in a different order on every call (QASTCADE:
+ * 103–104 identities, 27 Dec 2026), so "the first 20" was a different subset each time and the video and post lists
+ * changed on every reload. The shop's own accounts come first, then creators; ties by identity_id.
+ */
+export async function videoIdentityBatches(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<Record<string, string>[][]> {
   if (conn.demo || !conn.token) return [];
-  return (await rawIdentities(bid, adv, conn, store))
+  const usable = (await rawIdentities(bid, adv, conn, store))
     .filter((i) => i.product_gmv_max_available === true && VIDEO_IDENTITY_TYPES.includes(String(i.identity_type)))
-    .slice(0, 20)
-    .map((i) => identityRef(i, store.store_id));
+    .sort((a, b) => (ID_RANK[String(a.identity_type)] ?? 9) - (ID_RANK[String(b.identity_type)] ?? 9)
+      || String(a.identity_id).localeCompare(String(b.identity_id)));
+  const out: Record<string, string>[][] = [];
+  for (let i = 0; i < usable.length && out.length < ID_BATCHES_MAX; i += ID_BATCH)
+    out.push(usable.slice(i, i + ID_BATCH).map((x) => identityRef(x, store.store_id)));
+  return out;
 }
 
 /** Identities as the wizard shows them (fresh read). */

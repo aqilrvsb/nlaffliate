@@ -784,7 +784,11 @@ export function planAll(jobs: AllJob[], now: number): AllPlan {
   return p;
 }
 
-/** The shop's LIVEs started in the last 2 h 30 that have no job yet get one (step 0 = nothing sent). */
+/**
+ * The shop's LIVEs with no job yet get one (step 0 = nothing sent): on air (started in the last 12 h —
+ * also the ones already running when the report is switched on: their passed report times are skipped,
+ * their TAMAT still comes), or ended in the last 30 min (a short LIVE between two passes: its TAMAT).
+ */
 async function registerLives(cfg: WaReportCfg) {
   await db
     .prepare(
@@ -795,7 +799,8 @@ async function registerLives(cfg: WaReportCfg) {
          FROM tiktok_shop_lives l
         WHERE l.brand_user_id = ? AND NOT l.demo
           AND l.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
-          AND l.started_at > (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '150 minutes'
+          AND l.started_at > (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '12 hours'
+          AND (l.ended_at IS NULL OR l.ended_at > (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '30 minutes')
           AND NOT EXISTS (SELECT 1 FROM wa_live_jobs j WHERE j.report_id = ? AND j.live_id = l.live_id)
         ORDER BY l.live_id, l.started_at
        ON CONFLICT DO NOTHING`

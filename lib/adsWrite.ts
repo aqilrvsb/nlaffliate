@@ -107,6 +107,16 @@ export const LIVE_ACTIONS: Record<string, string> = {
   "smart_plus:ad:create": "Cipta iklan Smart+",
   "smart_plus:campaign:status": "Hidupkan / henti sementara kempen Smart+",
   "smart_plus:campaign:delete": "Padam kempen Smart+ (termasuk pembersihan selepas langkah gagal)",
+  // Smart+ edits — 129 / AITHI, 28 Dec 2026: job #86 built a stopped campaign (audit #636–#640), then #641–#643 rename
+  // campaign / ad group / ad, #644 ad group budget 20→21, #645/#646 ad group on/off, #647/#648 ad off/on (each read
+  // back from TikTok), #649 delete. The campaign stayed stopped throughout (no spend). Campaign budget (CBO), creative
+  // on/off, ad edit and appeal are not in this test and stay closed.
+  "smart_plus:campaign:rename": "Nama kempen Smart+",
+  "smart_plus:adgroup:rename": "Nama ad group Smart+",
+  "smart_plus:ad:rename": "Nama iklan Smart+",
+  "smart_plus:adgroup:budget": "Bajet ad group Smart+",
+  "smart_plus:adgroup:status": "Hidupkan / henti sementara ad group Smart+",
+  "smart_plus:ad:status": "Hidupkan / henti sementara iklan Smart+",
   // Steps inside that chain: Dynamic CTA portfolio (/creative/portfolio/create/, #616/#621) and the video's own cover
   // image (/file/image/ad/upload/ from the video's cover URL, #622). Other image uploads stay closed.
   "ttam:asset:create": "Portfolio CTA dinamik",

@@ -78,6 +78,12 @@ export const LIVE_ACTIONS: Record<string, string> = {
   "gmv_max:campaign:delete": "Padam",
   // GMV Max — 112 / kooreydhab1 "test 245" (stopped), 27 Dec 2026 (audit #630 off, #631 back on; read-back matched)
   "gmv_max:campaign:affiliate_posts": "Video affiliate",
+  // GMV Max — 112 / EVPO-7 "8/11/25" (stopped), 27 Dec 2026 (audit #632 ON, #633 back OFF; read-back matched)
+  "gmv_max:campaign:accelerate_testing": "Uji video baru",
+  // Post Khas (shop level) — 112 / COMEBACK 1, 27 Dec 2026: #634 created post 7723467267639446805, #635 deleted it;
+  // the fixed-batch list then showed it gone 3/3 while a real post was found 3/3.
+  "gmv_max:custom_post:create": "Cipta post khas",
+  "gmv_max:custom_post:delete": "Buang post khas",
   // TTAM — 129 / AITHI, 17 Dec 2026 (audit #87–#93, #271) and 22 Dec 2026 (#589–#594)
   "ttam:campaign:create": "Cipta kempen",
   "ttam:adgroup:create": "Cipta ad group",

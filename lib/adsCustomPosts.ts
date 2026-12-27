@@ -102,9 +102,10 @@ export async function listCustomPosts(bid: number, adv: string, c: PostsCtx, opt
   if (!c.conn.token || !c.store?.bc_id) return { posts: [], page: 1, total_page: 0, total: 0 };
   const ids = await videoIdentityRefs(bid, adv, c.conn, c.store);
   const page = Math.max(1, Math.min(200, Math.floor(Number(opts.page) || 1)));
+  // A POST despite its name: TikTok answers GET with HTTP 405 (seen on QASTCADE, 27 Dec 2026).
   const d = await tt(bid, () => ttFetch("/gmv_max/creation/custom_anchor_video_list/get/", {
-    token: c.conn.token!, bigIntSafe: true,
-    query: {
+    token: c.conn.token!, bigIntSafe: true, method: "POST",
+    body: {
       advertiser_id: adv, store_id: c.store!.store_id, store_authorized_bc_id: c.store!.bc_id, creative_source: "CUSTOMIZED",
       identity_list: ids.length ? ids : undefined, need_auth_code_video: true,
       keyword: opts.keyword?.trim() || undefined, sort_field: "POST_TIME", sort_type: "DESC", page, page_size: 50,

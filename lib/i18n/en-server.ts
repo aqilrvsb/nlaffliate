@@ -538,6 +538,11 @@ export const EN_SERVER_PATTERNS: [RegExp, string][] = [
   ...ADS_STEP_LABELS.map(([bm, en]): [RegExp, string] => [new RegExp(`^${bm}: `), `${en}: `]),
   // Shop sync steps keep their English label: "<label>: masa tamat"
   [/^([A-Za-z_ ]+): masa tamat$/, "$1: timed out"],
+  // GMV Max Salin & Bina Semula (lib/adsBatch.ts): a source with more hand-picked posts than a new campaign takes
+  [/^Video pilihan manual: hanya 50 daripada (\d+) disalin \(had TikTok untuk kempen baharu\)$/, "Manually picked videos: only 50 of $1 copied (TikTok's limit for a new campaign)"],
+  // Smart+ active-campaign quota (lib/adsSmartQuota.ts) — Salin Iklan / Batch Cipta / Cipta Iklan previews
+  [/^Kuota kempen Smart\+ aktif: baki (\d+) daripada (\d+) — (\d+) salinan akan dihidupkan\. Yang melebihi baki gagal dihidupkan; hentikan sementara kempen Smart\+ lama dahulu, atau cipta salinan dalam keadaan tidak aktif\.$/, "Smart+ active campaign quota: $1 of $2 free — $3 copies will be turned on. Those over the free quota fail to turn on; pause an older Smart+ campaign first, or create the copies turned off."],
+  [/^Kuota kempen Smart\+ aktif: baki (\d+) daripada (\d+) — salinan yang tidak aktif hanya boleh dihidupkan selepas ada ruang\.$/, "Smart+ active campaign quota: $1 of $2 free — copies created turned off can only be turned on once there is room."],
   // TikTok Manual sunset (lib/adsSunset.ts) — countdown warnings in Cipta Iklan / Salin Iklan previews
   [/^TikTok berhenti menerima kempen Manual \(legacy\) untuk objektif Jualan, Aplikasi dan Prospek mulai 1 Jan 2027 \((\d+) hari lagi\) — selepas tarikh itu gunakan Smart\+\.$/, "TikTok stops accepting Manual (legacy) campaigns for the Sales, App and Lead objectives from 1 Jan 2027 ($1 days left) — after that, use Smart+."],
   [/^Kempen Manual Jualan\/Prospek\/Aplikasi: TikTok berhenti menerima salinan mulai 1 Jan 2027 \((\d+) hari lagi\) — selepas itu cipta semula sebagai Smart\+\.$/, "Manual Sales/Lead/App campaign: TikTok stops accepting copies from 1 Jan 2027 ($1 days left) — after that, recreate it as Smart+."],

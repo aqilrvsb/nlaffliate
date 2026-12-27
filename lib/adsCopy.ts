@@ -12,6 +12,7 @@ import { NAME_MAX } from "@/lib/adsWizardSpec";
 import { SUNSET_COPY_MSG, SUNSET_SKIP_MSG, isSunsetCampaign, manualSunset } from "@/lib/adsSunset";
 import { knownCopies, libraryTargets, type BatchAsset } from "@/lib/adsBatchCreate";
 import { sparkPosts } from "@/lib/adsSpark";
+import { smartQuotaWarnings } from "@/lib/adsSmartQuota";
 
 /**
  * IKLAN → Ads → Salin Iklan (key ads-copy): copy TTAM campaigns (Manual or Smart+) within or across ad accounts.
@@ -1100,6 +1101,10 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
     if (m.checks.size) identity.push({ adv: tg.advertiser_id, adv_name: tgtName, items: [...m.checks.values()] });
     if (m.pageChecks.size) pageOut.push({ adv: tg.advertiser_id, adv_name: tgtName, items: [...m.pageChecks.values()] });
   }
+  // Smart+ active-campaign quota per target account (new Smart+ campaigns only; read only, never blocks).
+  if (!conn.demo)
+    for (const w of await smartQuotaWarnings(bid, units.filter((u) => u.ctype === "SMART" && !u.existing)
+      .map((u) => ({ adv: u.adv, name: u.adv_name, on: status === "ENABLE" })))) acc.warnings.add(w);
   const assets = [...acc.assets.values()];
   const ctas = [...acc.ctas.values()];
   const items = assets.length + ctas.length + units.reduce((s, x) => s + x.steps.length, 0);

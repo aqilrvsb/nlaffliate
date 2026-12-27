@@ -19,6 +19,7 @@ import { manualSunset } from "@/lib/adsSunset";
 import { planWizard, startRequest, wizardContext, wizardLookup, wizStepRequest, type LookupPart } from "@/lib/adsWizard";
 import { LIB_PH, resolveLibraryPicks } from "@/lib/adsVideos";
 import { assetStepRequest, type BatchAsset } from "@/lib/adsBatchCreate";
+import { smartQuotaWarnings } from "@/lib/adsSmartQuota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -156,7 +157,13 @@ export async function POST(req: Request) {
       ? t("1 video Pustaka Video belum ada dalam akaun iklan ini — ia dimuat naik dahulu (melalui URL), kemudian iklan menggunakannya.")
       : t("{n} video Pustaka Video belum ada dalam akaun iklan ini — ia dimuat naik dahulu (melalui URL), kemudian iklan menggunakannya.", { n: libAssets.length })] : []),
     ...libFlagged.map((f) => t("{name} tidak patuh spesifikasi video TikTok ({note}) — TikTok mungkin menolak iklan ini.", { name: f.name, note: serverText(f.note) ?? f.note })),
-    ...plan.warnings.map((w) => serverText(w) ?? w), ...access.notes,
+    ...plan.warnings.map((w) => serverText(w) ?? w),
+    // Smart+ active-campaign quota of this account (read only — a warning, never a block).
+    ...(plan.value.ad_type === "SMART_PLUS"
+      ? (await smartQuotaWarnings(bid, [{ adv: plan.value.advertiser_id, name: plan.value.advertiser_id, on: plan.value.campaign.enable }]))
+          .map((w) => serverText(w) ?? w)
+      : []),
+    ...access.notes,
   ];
   if (!commit) {
     const requests = [];

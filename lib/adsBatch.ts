@@ -1420,6 +1420,8 @@ export async function planCopy(bid: number, adv: string, cid: string, newName: s
           src: idn?.identity_id && idn?.identity_type && vid ? { identity_info: idn, video_id: vid } : null,
         });
       }
+      // TikTok's create takes ≤50 hand-picked posts; a source made elsewhere can hold more (QASTCADE: 75). Say so.
+      if (items.length > 50) notCopied.push(`Video pilihan manual: hanya 50 daripada ${items.length} disalin (had TikTok untuk kempen baharu)`);
       items = items.slice(0, 50);
       if (!items.length) notCopied.push("Video pilihan manual (salinan guna pemilihan video automatik)");
     }

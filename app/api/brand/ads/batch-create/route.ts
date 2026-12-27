@@ -8,6 +8,7 @@ import { decideAccess } from "@/lib/adsAccess";
 import { createBatchWizardJob, runJob } from "@/lib/adsBatch";
 import { startRequest, wizStepRequest, type WizChain } from "@/lib/adsWizard";
 import { assetRequests, matchAccounts, planBatch, type BatchAccountIn } from "@/lib/adsBatchCreate";
+import { smartQuotaWarnings } from "@/lib/adsSmartQuota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,6 +71,9 @@ export async function POST(req: Request) {
     currency: first.currency, lifetime: top.access.lifetime,
   }, t);
   const n = batch.plans.length;
+  // Smart+ active-campaign quota per account (read only — a warning, never a block).
+  const quota = await smartQuotaWarnings(bid, batch.plans.filter((p) => p.plan.value.ad_type === "SMART_PLUS")
+    .map((p) => ({ adv: p.copy.adv, name: p.copy.adv_name, on: p.plan.value.campaign.enable })));
   const media = batch.assets.filter((a) => a.kind === "video" || a.kind === "image").length;
   const setup = batch.assets.length - media;
   const kinds = new Set(batch.assets.map((a) => a.kind));
@@ -84,6 +88,7 @@ export async function POST(req: Request) {
     ...(setup ? [t("{n} langkah persediaan ({what}) dijalankan dahulu dalam akaun lain sebelum salinannya.", { n: setup, what })] : []),
     t("Batch yang sudah dihantar tidak boleh dibatalkan."),
     ...first.warnings.map((w) => serverText(w) ?? w),
+    ...quota.map((w) => serverText(w) ?? w),
     ...access.notes,
   ];
 

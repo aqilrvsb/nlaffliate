@@ -43,7 +43,7 @@ function plus2hLocal(tz?: string): string {
   return p.year + "-" + p.month + "-" + p.day + "T" + p.hour + ":" + p.minute;
 }
 
-export type Action = "status" | "delete" | "budget_roi" | "rename" | "end_time" | "auto_budget" | "promotion_days" | "creative" | "session_create" | "session_update" | "session_delete";
+export type Action = "status" | "delete" | "budget_roi" | "rename" | "end_time" | "auto_budget" | "promotion_days" | "creative" | "affiliate_posts" | "accelerate_testing" | "session_create" | "session_update" | "session_delete";
 type PromoDays = {
   is_enabled: boolean; auto_schedule_enabled: boolean; custom: { start: string; end: string }[];
   roas_bid_multiplier: number | null; budget_increase_percentage: number | null; increase_limit: number | null;
@@ -297,6 +297,16 @@ export function CampaignRow({ c, account, can, reloadKey, onAction, onCreative, 
           <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />{t("Hari promosi")}
         </button>
       )}
+      {c.type === "PRODUCT" && (
+        <>
+          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "affiliate_posts")}>
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />{t("Video affiliate")}
+          </button>
+          <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "accelerate_testing")}>
+            <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />{t("Uji video baru")}
+          </button>
+        </>
+      )}
       <button type="button" className={btn} disabled={off} onClick={() => onAction(c, "rename")}>
         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
       </button>
@@ -430,7 +440,7 @@ const FIELD: Record<string, string> = {
   operation_status: "Status", budget: "Bajet harian", budget_tomorrow: "Bajet mulai esok", roas_bid: "ROI target", campaign_name: "Nama kempen", auto_budget: "Auto bajet", promotion_days: "Hari promosi",
   adgroup_name: "Nama ad group", creative: "Kreatif", appeal_reason: "Sebab rayuan", review: "Semakan",
   creative_status: "Status video", boost: "Boost", product: "Produk", end_local: "Tamat",
-  type: "Jenis", store: "Kedai", products: "Produk", identities: "Akaun TikTok", start: "Mula", affiliate_posts: "Video affiliate",
+  type: "Jenis", store: "Kedai", products: "Produk", identities: "Akaun TikTok", start: "Mula", affiliate_posts: "Video affiliate", accelerate_testing: "Uji video baru", posts: "Post khas",
   status_after: "Status selepas dicipta", creative_mode: "Mod kreatif", videos: "Video dipilih",
   objective: "Objektif", goal: "Matlamat", audience: "Sasaran", post: "Siaran TikTok",
   ad_name: "Nama iklan", ad_text: "Teks iklan", call_to_action: "Butang tindakan (CTA)", landing_page_url: "Laman destinasi",
@@ -450,7 +460,7 @@ const GOAL_TXT: Record<string, string> = {
 };
 const AGE_TXT: Record<string, string> = { OVER_EIGHTEEN: "18+", OVER_TWENTY_FIVE: "25+", AGE_55_100: "55+" };
 /** Bookkeeping keys of a write (video id / operation): kept in the audit, never shown as a change. */
-const HIDE = new Set(["item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode", "relation_status"]);
+const HIDE = new Set(["items", "item_id", "creative_op", "video", "kind", "spu_id", "session_id", "start_local", "budget_mode", "relation_status"]);
 const CREATIVE_STATUS: Record<string, string> = {
   DELIVERING: "Sedang berjalan", LEARNING: "Sedang belajar", IN_QUEUE: "Dalam giliran", NOT_DELIVERYING: "Tidak ditayang",
   NOT_ACTIVE: "Tidak aktif", AUTHORIZATION_NEEDED: "Perlu kebenaran", EXCLUDED: "Dibuang", UNAVAILABLE: "Tidak tersedia",
@@ -485,9 +495,11 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "products") return v === "ALL" ? t("Semua produk") : Array.isArray(v) ? shortList(v.map(String), t) : String(v);
   if (k === "identities") return Array.isArray(v) ? (v.length ? shortList(v.map((x) => `@${x}`), t) : t("Tiada (gambar produk)")) : String(v);
   if (k === "affiliate_posts") return v ? t("Ya") : t("Tidak");
+  if (k === "accelerate_testing") return v === "ON" ? t("Hidup") : v === "OFF" ? t("Mati") : String(v);
   if (k === "status_after") return v === "DISABLE" ? t("Berhenti") : t("Aktif");
   if (k === "creative_mode") return v === "MANUAL" ? t("Pilihan manual") : t("Pilihan automatik");
   if (k === "videos") return t("{n} video", { n: Number(v) });
+  if (k === "posts") return t("{n} post", { n: Number(v) });
   if (k === "objective") return v === "VIDEO_VIEWS" ? t("Tontonan video") : String(v);
   if (k === "goal" || k === "optimization_goal") return GOAL_TXT[String(v)] ? t(GOAL_TXT[String(v)]) : String(v);
   if (k === "budget_by") return v === "campaign" ? t("Ikut bajet kempen (CBO)") : String(v);
@@ -775,6 +787,8 @@ type Rec = {
   state: { name: string; type: "LIVE" | "PRODUCT"; status: string; budget: number | null; roas_bid: number | null; bid_type: string | null;
     currency: string; auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
     promotion_days?: PromoDays | null; source: string; roi_protection: boolean | null;
+    /** Product, read live from TikTok: video selection mode, affiliate posts, accelerated testing (null = not offered). */
+    video_mode?: string | null; affiliate_posts?: boolean | null; accelerate_testing?: "ON" | "OFF" | null;
     /** end_time form only: the account zone and the current end ("YYYY-MM-DD HH:MM", null = continuous). */
     tz?: string; end_local?: string | null };
   recommend: { roas_bid: number | null; budget: number | null } | null; roi_changes_today: number;
@@ -823,6 +837,9 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
   const [abOn, setAbOn] = useState(true);
   const [abPct, setAbPct] = useState("100");
   const [abLim, setAbLim] = useState("3");
+  // Affiliate posts / accelerated testing (Product).
+  const [affOn, setAffOn] = useState(true);
+  const [accOn, setAccOn] = useState(false);
   // Promotion days form.
   const [pdOn, setPdOn] = useState(true);
   const [pdAuto, setPdAuto] = useState(true);
@@ -877,7 +894,8 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
     if (action === "status") { preview({ operation_status: c.status === "ENABLE" ? "DISABLE" : "ENABLE" }); return; }
     if (action === "creative" && creative) { preview({ item_id: creative.item_id, op: creative.op }); return; }
     if (action === "session_delete" && session?.session) { preview({ session_id: session.session.session_id }); return; }
-    if (action !== "budget_roi" && action !== "auto_budget" && action !== "promotion_days" && action !== "end_time") return;
+    if (action !== "budget_roi" && action !== "auto_budget" && action !== "promotion_days" && action !== "end_time"
+      && action !== "affiliate_posts" && action !== "accelerate_testing") return;
     let gone = false;
     (async () => {
       setBusy(true);
@@ -905,6 +923,9 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
             setPdRanges(pd.custom);
           }
         }
+        const st = (d as Rec).state;
+        if (action === "affiliate_posts" && typeof st.affiliate_posts === "boolean") setAffOn(!st.affiliate_posts);
+        if (action === "accelerate_testing" && st.accelerate_testing) setAccOn(st.accelerate_testing !== "ON");
         const ab = (d as Rec).state.auto_budget;
         if (ab) {
           setAbOn(ab.auto_budget_enabled);
@@ -942,6 +963,8 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
     else if (action === "end_time") preview({ end_local: untilOn ? until : "" });
     else if (action === "delete") preview({ confirm_name: confirmName });
     else if (action === "auto_budget") preview({ auto_budget_enabled: abOn, budget_increase_percentage: Number(abPct), increase_limit: Number(abLim) });
+    else if (action === "affiliate_posts") preview({ affiliate_posts_enabled: affOn });
+    else if (action === "accelerate_testing") preview({ accelerate_testing: accOn ? "ON" : "OFF" });
     else if (action === "promotion_days")
       preview({ is_enabled: pdOn, auto_schedule_enabled: pdAuto, roas_bid_multiplier: Number(pdMult), budget_increase_percentage: Number(pdPct),
         increase_limit: Number(pdLim), custom: pdRanges.filter((r) => r.start || r.end) });
@@ -958,6 +981,10 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
   const danger = action === "delete" || (action === "status" && c.status === "ENABLE") || (action === "creative" && creative?.op === "REMOVE")
     || action === "session_delete";
   const noForm = action === "status" || action === "creative" || action === "session_delete";
+  // TikTok said this campaign can't take the change (manual video list / setting not offered): no "Semak perubahan".
+  const videoFormBlocked = !!rec && rec.state.source === "tiktok" && (
+    (action === "affiliate_posts" && rec.state.video_mode !== "AUTO_SELECTION")
+    || (action === "accelerate_testing" && rec.state.accelerate_testing == null));
   const sessionForm = action === "session_create" || action === "session_update";
   const title = action === "status" ? (c.status === "ENABLE" ? t("Henti sementara kempen") : t("Aktifkan kempen"))
     : action === "creative" ? (creative?.op === "REMOVE" ? t("Buang video dari kempen") : t("Pulihkan video ke kempen"))
@@ -1133,6 +1160,36 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
                     </div>
                   )}
                   <p className="text-xs text-muted-fg">{t("Auto bajet menaikkan bajet harian sendiri bila kempen perform; baki akaun mesti mencukupi.")}</p>
+                </>
+              )}
+            </>
+          )}
+
+          {phase === "form" && (action === "affiliate_posts" || action === "accelerate_testing") && (
+            <>
+              {busy && !rec && <p className="flex items-center gap-2 text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Membaca kempen…")}</p>}
+              {rec && action === "affiliate_posts" && (
+                <>
+                  <p className="text-muted-fg">{t("Sekarang")}: <b className="text-ink">{rec.state.affiliate_posts == null ? "—" : fmtField("affiliate_posts", rec.state.affiliate_posts, cur, t)}</b></p>
+                  {videoFormBlocked ? <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{t("Video affiliate hanya boleh diubah untuk kempen yang memilih video secara automatik.")}</p> : (
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" className="h-4 w-4" checked={affOn} onChange={(e) => setAffOn(e.target.checked)} />
+                      <span className="font-semibold text-ink">{t("Guna video affiliate (kreator TikTok Shop)")}</span>
+                    </label>
+                  )}
+                  <p className="text-xs text-muted-fg">{t("Video affiliate ialah video kreator TikTok Shop yang dibenarkan untuk iklan. Lebih banyak video = lebih banyak peluang tontonan dan jualan.")}</p>
+                </>
+              )}
+              {rec && action === "accelerate_testing" && (
+                <>
+                  <p className="text-muted-fg">{t("Sekarang")}: <b className="text-ink">{rec.state.accelerate_testing ? fmtField("accelerate_testing", rec.state.accelerate_testing, cur, t) : "—"}</b></p>
+                  {videoFormBlocked ? <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{t("TikTok belum menawarkan tetapan uji video baru untuk akaun iklan ini.")}</p> : (
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" className="h-4 w-4" checked={accOn} onChange={(e) => setAccOn(e.target.checked)} />
+                      <span className="font-semibold text-ink">{t("Utamakan ujian video baru")}</span>
+                    </label>
+                  )}
+                  <p className="text-xs text-muted-fg">{t("TikTok menguji video yang baru dimuat naik atau dibenarkan (7 hari lepas) dengan lebih cepat. Jualan boleh turun sedikit buat sementara; ROI kekal dalam julat target.")}</p>
                 </>
               )}
             </>
@@ -1439,7 +1496,7 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
             <>
               <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("Batal")}</button>
               {!noForm && (
-                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget" || action === "promotion_days" || action === "end_time") && !rec) || (sessionForm && !sessionReady) || !!blockMsg} onClick={submitForm}>
+                <button type="button" className="btn" disabled={busy || ((action === "budget_roi" || action === "auto_budget" || action === "promotion_days" || action === "end_time" || action === "affiliate_posts" || action === "accelerate_testing") && !rec) || videoFormBlocked || (sessionForm && !sessionReady) || !!blockMsg} onClick={submitForm}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{t("Semak perubahan")}
                 </button>
               )}

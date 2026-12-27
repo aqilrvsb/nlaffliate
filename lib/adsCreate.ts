@@ -381,6 +381,15 @@ export async function createdToday(bid: number): Promise<{ n: number; tests: num
   return { n: r?.n ?? 0, tests: r?.tests ?? 0 };
 }
 
+/** The shop's video-source identities (Product GMV Max, TT_USER / BC_AUTH_TT / TTS_TT, ≤20) as TikTok's identity_list refs. */
+export async function videoIdentityRefs(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<Record<string, string>[]> {
+  if (conn.demo || !conn.token) return [];
+  return (await rawIdentities(bid, adv, conn, store))
+    .filter((i) => i.product_gmv_max_available === true && VIDEO_IDENTITY_TYPES.includes(String(i.identity_type)))
+    .slice(0, 20)
+    .map((i) => identityRef(i, store.store_id));
+}
+
 /** Identities as the wizard shows them (fresh read). */
 export async function listIdentities(bid: number, adv: string, conn: Conn, store: StoreOpt): Promise<IdentityOpt[]> {
   return (await rawIdentities(bid, adv, conn, store)).map(toOpt);

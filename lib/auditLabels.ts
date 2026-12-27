@@ -5,7 +5,7 @@
 export const AUDIT_ACTION: Record<string, string> = {
   status: "Status", delete: "Padam", budget_roi: "Bajet & ROI", rename: "Nama", end_time: "Masa tamat", auto_budget: "Auto bajet",
   promotion_days: "Hari promosi", control_toggle: "Suis kawalan iklan", budget: "Bajet", creative_status: "Kreatif", appeal: "Rayuan",
-  creative: "Video kempen", session_create: "Mula boost", session_update: "Ubah boost", session_delete: "Tamat boost", create: "Kempen baharu",
+  creative: "Video kempen", affiliate_posts: "Video affiliate", accelerate_testing: "Uji video baru", session_create: "Mula boost", session_update: "Ubah boost", session_delete: "Tamat boost", create: "Kempen baharu",
   upload: "Muat naik aset", authorize: "Kebenaran Spark Ads", pixel_link: "Pautan Pixel", bc_assign: "Ikat akaun iklan",
   bc_unassign: "Nyahikat akaun iklan", identity_create: "Identiti baharu", audience_share: "Kongsi audiens",
   marketer_grant: "Akses marketer diberi", marketer_revoke: "Akses marketer ditarik balik", guardrails: "Had marketer",

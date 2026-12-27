@@ -22,12 +22,17 @@ import { localParts } from "@/lib/roiProtection";
  *               at 00:00 of end_date, so the UI's inclusive "Hingga" + 1 day), roas_bid_multiplier 90/80/70,
  *               budget_increase_percentage 50–300, increase_limit 1–10 }
  *   creative    POST /campaign/gmv_max/creative/update/  REMOVE / ADD one video (status shows after ~20 min)
+ *   affiliate_posts    POST /campaign/gmv_max/update/  affiliate_posts_enabled (Product + AUTO_SELECTION videos only)
+ *   accelerate_testing POST /campaign/gmv_max/update/  accelerate_testing_for_new_videos "ON" / "OFF" (What's New 6 Mar
+ *               2026; offered only when TikTok's info answer carries the field — not every account has it)
  *
  * statusRequest() is the one place that builds on/off/delete. We never send campaign-level
  * custom_anchor_video_list (sunset 15 Jan 2027) — creatives go through creative/update only.
  */
-export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "end_time" | "auto_budget" | "promotion_days" | "creative" | SessionAction;
-export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "end_time", "auto_budget", "promotion_days", "creative", ...SESSION_ACTIONS];
+export type GmvAction = "status" | "delete" | "budget_roi" | "rename" | "end_time" | "auto_budget" | "promotion_days" | "creative"
+  | "affiliate_posts" | "accelerate_testing" | SessionAction;
+export const GMV_ACTIONS: GmvAction[] = ["status", "delete", "budget_roi", "rename", "end_time", "auto_budget", "promotion_days", "creative",
+  "affiliate_posts", "accelerate_testing", ...SESSION_ACTIONS];
 
 /** Promotion days, normalised for the UI: custom ranges have an inclusive end date. */
 export type PromoDays = {
@@ -115,7 +120,20 @@ export type CampaignState = {
   schedule_end?: string | null;
   /** SCHEDULE_FROM_NOW (no end) | SCHEDULE_START_END, only when read live from TikTok. */
   schedule_type?: string | null;
+  /** Product only, read live from TikTok: AUTO_SELECTION | CUSTOM_SELECTION (video selection mode). */
+  video_mode?: string | null;
+  /** Product only, read live: affiliate posts on (true) / off (false). */
+  affiliate_posts?: boolean | null;
+  /** "ON" / "OFF" when TikTok's info answer carries accelerate_testing_for_new_videos; null = not offered for this account. */
+  accelerate_testing?: "ON" | "OFF" | null;
 };
+
+/** TikTok's accelerate_testing_for_new_videos ("ON" / "OFF"; booleans tolerated) → "ON" | "OFF" | null (absent). */
+export function readAccelerate(v: unknown): "ON" | "OFF" | null {
+  if (v === true || String(v).toUpperCase() === "ON") return "ON";
+  if (v === false || String(v).toUpperCase() === "OFF") return "OFF";
+  return null;
+}
 
 /** The campaign's end time in the account zone ("YYYY-MM-DD HH:MM"), or null when it runs continuously. */
 export function campaignEndLocal(s: CampaignState, tz: string): string | null {
@@ -220,6 +238,9 @@ export async function campaignState(bid: number, adv: string, cid: string, keep?
       schedule_start: d.schedule_start_time ? String(d.schedule_start_time) : null,
       schedule_end: d.schedule_end_time ? String(d.schedule_end_time) : null,
       schedule_type: d.schedule_type ? String(d.schedule_type) : null,
+      video_mode: d.product_video_specific_type ? String(d.product_video_specific_type) : null,
+      affiliate_posts: typeof d.affiliate_posts_enabled === "boolean" ? d.affiliate_posts_enabled : null,
+      accelerate_testing: readAccelerate(d.accelerate_testing_for_new_videos),
       ...(gone || String(d.secondary_status ?? "") === "CAMPAIGN_STATUS_DELETE" ? { status: "DELETE" } : {}),
     };
   } catch (e) {
@@ -429,6 +450,40 @@ export async function planGmvAction(bid: number, adv: string, cid: string, actio
     if (!("budget" in after) && !("roas_bid" in after)) throw new Error("Tiada perubahan.");
     return { before, after, warnings, path: "/campaign/gmv_max/update/", body, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
   }
+
+  // Affiliate posts on a running Product campaign (TikTok: valid only for Product + AUTO_SELECTION videos).
+  if (action === "affiliate_posts") {
+    if (s.type !== "PRODUCT") throw new Error("Video affiliate hanya untuk kempen Product GMV Max.");
+    if (s.source !== "tiktok" && s.source !== "demo") throw new Error("Tetapan video kempen tidak dapat dibaca dari TikTok sekarang — cuba lagi sebentar.");
+    if (s.source === "tiktok" && s.video_mode !== "AUTO_SELECTION")
+      throw new Error("Video affiliate hanya boleh diubah untuk kempen yang memilih video secara automatik.");
+    if (typeof value?.affiliate_posts_enabled !== "boolean") throw new Error("Permintaan tidak sah.");
+    const on = value.affiliate_posts_enabled as boolean;
+    if (s.affiliate_posts != null && s.affiliate_posts === on) throw new Error("Tetapan sama seperti sekarang.");
+    warnings.push(on
+      ? "TikTok boleh menggunakan video affiliate (kreator TikTok Shop) yang dibenarkan untuk produk kempen ini — lebih banyak video, lebih banyak tontonan."
+      : "Video affiliate tidak lagi digunakan dalam kempen ini — hanya video akaun TikTok yang dipilih.");
+    if (!on) warnings.push("Mematikan video affiliate biasanya mengurangkan bilangan kreatif — jualan boleh turun buat sementara.");
+    return { before: { affiliate_posts: s.affiliate_posts ?? "—" }, after: { affiliate_posts: on }, warnings, path: "/campaign/gmv_max/update/",
+      body: { ...base, affiliate_posts_enabled: on }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
+  }
+
+  // Accelerated testing of new videos (What's New 6 Mar 2026). Offered only where TikTok's info answer has the field.
+  if (action === "accelerate_testing") {
+    if (s.type !== "PRODUCT") throw new Error("Uji video baru hanya untuk kempen Product GMV Max.");
+    if (s.source === "synced") throw new Error("Tetapan video kempen tidak dapat dibaca dari TikTok sekarang — cuba lagi sebentar.");
+    if (s.source === "tiktok" && s.accelerate_testing == null)
+      throw new Error("TikTok belum menawarkan tetapan uji video baru untuk akaun iklan ini.");
+    const v = String(value?.accelerate_testing ?? "").toUpperCase();
+    if (v !== "ON" && v !== "OFF") throw new Error("Permintaan tidak sah.");
+    if (s.accelerate_testing === v) throw new Error("Tetapan sama seperti sekarang.");
+    if (v === "ON") {
+      warnings.push("TikTok akan mengutamakan ujian video yang dimuat naik atau dibenarkan dalam 7 hari lepas (termasuk post khas dan video dengan pautan produk baharu).");
+      warnings.push("Jualan kasar mungkin turun buat sementara, tetapi ROI keseluruhan kekal dalam julat ROI target. Kempen masih layak perlindungan ROI.");
+    } else warnings.push("Video baharu akan diuji pada kadar biasa.");
+    return { before: { accelerate_testing: s.accelerate_testing ?? "—" }, after: { accelerate_testing: v }, warnings, path: "/campaign/gmv_max/update/",
+      body: { ...base, accelerate_testing_for_new_videos: v }, objectName: s.name, state: s, roiChangesToday: roiToday, protection };
+  }
   if (action === "creative") {
     const item = String(value?.item_id ?? "");
     const op = String(value?.op ?? "");
@@ -509,5 +564,7 @@ export async function verifyCampaign(token: string, adv: string, cid: string, ac
   }
   const d = await ttFetch("/campaign/gmv_max/info/", { token, bigIntSafe: true, query: { advertiser_id: adv, campaign_id: cid } });
   return { campaign_name: d.campaign_name, budget: d.budget, roas_bid: d.roas_bid, auto_budget: d.auto_budget ?? null, promotion_days: d.promotion_days ?? null,
-    schedule_type: d.schedule_type ?? null, schedule_end_time: d.schedule_end_time ?? null };
+    schedule_type: d.schedule_type ?? null, schedule_end_time: d.schedule_end_time ?? null,
+    ...(action === "affiliate_posts" ? { affiliate_posts_enabled: d.affiliate_posts_enabled ?? null } : {}),
+    ...(action === "accelerate_testing" ? { accelerate_testing_for_new_videos: d.accelerate_testing_for_new_videos ?? null } : {}) };
 }

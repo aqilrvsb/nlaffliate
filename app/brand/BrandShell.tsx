@@ -81,6 +81,7 @@ const AssetBindingTab = lazy(() => import("./assetBc").then((m) => m.AssetBindin
 const AssetPixelTab = lazy(() => import("./assetBc").then((m) => m.AssetPixelTab));
 const AssetCopyTab = lazy(() => import("./assetCopy").then((m) => m.AssetCopyTab));
 const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
+const GmvPostsTab = lazy(() => import("./gmvPosts").then((m) => m.GmvPostsTab));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
 const TAB_PREFETCH: Record<string, string[]> = {
@@ -197,6 +198,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "gmv-reports", label: "Laporan", icon: ChartNoAxesColumn },
           { key: "gmv-create", label: "Cipta Kempen", icon: CirclePlus },
           { key: "gmv-batch", label: "Batch Cipta", icon: Layers },
+          { key: "gmv-posts", label: "Post Khas", icon: Film },
           { key: "gmv-rules", label: "Peraturan Auto", icon: Zap },
           { key: "gmv-log", label: "Tugasan & Log", icon: ListTodo },
         ],
@@ -232,13 +234,14 @@ const TITLES: Record<string, string> = {
   "ads-copy": "Salin Iklan TTAM", "ads-rules": "Peraturan Auto Iklan TTAM", "ads-log": "Log Aktiviti Iklan TTAM",
   "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM",
   "run-gmv": "Kempen GMV Max", "gmv-reports": "Laporan GMV Max", "gmv-create": "Cipta Kempen GMV Max",
-  "gmv-batch": "Batch Cipta GMV Max", "gmv-rules": "Peraturan Auto GMV Max", "gmv-log": "Tugasan & Log GMV Max",
+  "gmv-batch": "Batch Cipta GMV Max", "gmv-posts": "Post Khas GMV Max", "gmv-rules": "Peraturan Auto GMV Max", "gmv-log": "Tugasan & Log GMV Max",
 };
 
 /** One-line page purpose under the title (AdRate's wording, in BM). */
 const PAGE_DESC: Record<string, string> = {
   "run-gmv": "Pantau prestasi dan trend kempen, terokai produk dan kreatif",
   "gmv-reports": "Laporan harian ikut kedai, tapis berbilang kedai dan terokai kempen",
+  "gmv-posts": "Pautkan produk kepada video kedai — TikTok terus menggunakannya dalam kempen Product GMV Max yang aktif",
   "run-smart": "Senarai kempen merentas akaun iklan dengan kawalan status dan bajet secara pukal",
   "ads-templates": "Simpan konfigurasi sebagai templat semasa cipta iklan untuk guna semula dengan cepat",
   "ads-labels": "Kumpul akaun iklan dengan label; Peraturan Auto boleh menyasarkan label",
@@ -615,6 +618,7 @@ export default function BrandShell({
           {active.key === "asset-pixel" && <AssetPixelTab goTab={goTab} />}
           {active.key === "asset-binding" && <AssetBindingTab goTab={goTab} />}
           {active.key === "asset-copy" && <AssetCopyTab goTab={goTab} />}
+          {active.key === "gmv-posts" && <GmvPostsTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}

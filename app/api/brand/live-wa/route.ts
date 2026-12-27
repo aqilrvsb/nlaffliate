@@ -3,7 +3,7 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { accKey } from "@/lib/affiliateLabels";
 import { encryptToken } from "@/lib/tiktokAds";
-import { cfgDevice, cleanSchedule, deviceStatus, findGroups, gateText, nextSlot, previewNow, reportGate, sendToGroup, windowSlots, type WaGroup, type WaWindow } from "@/lib/liveWaReport";
+import { allWatch, cfgDevice, cleanSchedule, deviceStatus, findGroups, gateText, nextSlot, previewNow, reportGate, sendToGroup, windowSlots, type WaGroup, type WaKind, type WaWindow } from "@/lib/liveWaReport";
 import { DEFAULT_DEVICE_BRAND, DEVICE_SQL } from "@/lib/waDefaultDevice";
 
 export const runtime = "nodejs";
@@ -23,6 +23,9 @@ export const maxDuration = 60;
  *     added / removed one by one, "Produk" line, preview and one test post.
  *   - its WhatsApp groups, added / removed one by one by FULL group name: the name is looked up in
  *     the groups its instance is in (gateway /api/groups) and the group id kept server-side.
+ *   - its kind: "list" (the accounts + schedule above) or "all" = "Semua LIVE": every LIVE of the
+ *     shop, each reported 30 min / 1 h / 1 h 30 / 2 h after its start and at its end (TAMAT); no
+ *     accounts or schedule needed (lib/liveWaReport.ts runAll).
  * A brand with no wa_live_reports row gets one on its first change.
  */
 
@@ -32,7 +35,7 @@ const DEV_RE = /^[A-Za-z0-9-]{8,80}$/;
 type Cfg = {
   id: number | null; accounts: string[]; groups: WaGroup[]; mode: "off" | "preview" | "send";
   schedule: WaWindow[]; last_at: string | null; last_ok: boolean | null; last_error: string | null;
-  product: string | null;
+  product: string | null; kind: WaKind;
   /** The instance it sends from (encrypted): its own, or the default one (DEVICE_SQL). */
   device_enc: string | null;
   default_device: boolean;
@@ -42,7 +45,7 @@ type Cfg = {
 
 const EMPTY: Cfg = {
   id: null, accounts: [], groups: [], mode: "off", schedule: [], last_at: null, last_ok: null,
-  last_error: null, product: null, device_enc: null, default_device: false, own_device: false,
+  last_error: null, product: null, kind: "list", device_enc: null, default_device: false, own_device: false,
 };
 
 async function cfgFor(bid: number): Promise<Cfg | null> {
@@ -50,7 +53,7 @@ async function cfgFor(bid: number): Promise<Cfg | null> {
     .prepare(
       `SELECT r.id, r.accounts, r.groups, r.mode, r.schedule,
               to_char(r.last_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS last_at,
-              r.last_ok, r.last_error, r.product, ${DEVICE_SQL("r")} AS device_enc,
+              r.last_ok, r.last_error, r.product, r.kind, ${DEVICE_SQL("r")} AS device_enc,
               r.default_device, (r.device_enc IS NOT NULL) AS own_device
          FROM wa_live_reports r WHERE r.brand_user_id = ?`
     )
@@ -58,7 +61,7 @@ async function cfgFor(bid: number): Promise<Cfg | null> {
   if (!r) return null;
   return {
     ...r, id: Number(r.id), groups: Array.isArray(r.groups) ? r.groups : [], accounts: r.accounts ?? [],
-    schedule: Array.isArray(r.schedule) ? r.schedule : [],
+    schedule: Array.isArray(r.schedule) ? r.schedule : [], kind: r.kind === "all" ? "all" : "list",
   };
 }
 
@@ -130,7 +133,9 @@ export async function GET() {
       groups: cfg.groups.map((g) => g.name),
       // Each session with its report times (every 30 min, TAMAT at the end).
       schedule: cfg.schedule.map((w) => ({ ...w, slots: windowSlots(w) })),
-      next: nextSlot(cfg.schedule),
+      next: cfg.kind === "all" ? null : nextSlot(cfg.schedule),
+      // "Semua LIVE": the LIVEs being followed now and the next report time.
+      watch: cfg.kind === "all" && cfg.id ? await allWatch({ id: cfg.id, brand_user_id: ctx.brandUserId }) : null,
       log: log.map(({ group_jid, ...l }) => ({ ...l, group: group_jid ? groupName.get(group_jid) ?? "group" : null })),
     },
     suggestions: seen.map((s) => s.u).filter((u) => ACC_RE.test(u) && !cfg.accounts.includes(u)),
@@ -217,12 +222,26 @@ export async function POST(req: Request) {
       if (!["off", "preview", "send"].includes(mode)) return NextResponse.json({ error: "Mod tidak sah." }, { status: 400 });
       if (mode === "send") {
         if (!cfgDevice(cfg)) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu, atau pilih Guna device default." }, { status: 400 });
-        if (!cfg.schedule.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu sesi jadual LIVE." }, { status: 400 });
         if (!cfg.groups.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu group WhatsApp." }, { status: 400 });
-        if (!cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
+        // "Semua LIVE" follows every LIVE of the shop: no schedule or account list.
+        if (cfg.kind === "list") {
+          if (!cfg.schedule.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu sesi jadual LIVE." }, { status: 400 });
+          if (!cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
+        }
       }
       await db.prepare("UPDATE wa_live_reports SET mode = ?, updated_at = now() WHERE id = ?").run(mode, id);
       return NextResponse.json({ ok: true });
+    }
+    case "kind": {
+      const kind = body.kind === "all" ? "all" : body.kind === "list" ? "list" : null;
+      if (!kind) return NextResponse.json({ error: "Jenis report tidak sah." }, { status: 400 });
+      if (kind === cfg.kind) return NextResponse.json({ ok: true });
+      if (kind === "list" && cfg.mode === "send" && (!cfg.schedule.length || !cfg.accounts.length))
+        return NextResponse.json({ error: "Tambah sesi jadual dan akaun dahulu, atau matikan report automatik sebelum tukar." }, { status: 400 });
+      // A fresh start for the new kind: report times / followed LIVEs of the other kind are dropped.
+      await db.prepare("UPDATE wa_live_reports SET kind = ?, last_slot = NULL, updated_at = now() WHERE id = ?").run(kind, id);
+      await db.prepare("DELETE FROM wa_live_jobs WHERE report_id = ?").run(id);
+      return NextResponse.json({ ok: true, kind });
     }
     case "group_list": {
       // Names of the groups this brand's instance is in (suggestions for "Tambah group").
@@ -288,11 +307,12 @@ export async function POST(req: Request) {
       const device = cfgDevice(cfg);
       if (!device) return NextResponse.json({ error: "Tetapkan Instance ID PeningBot dahulu." }, { status: 400 });
       if (!cfg.groups.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu group WhatsApp." }, { status: 400 });
-      if (!cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
+      if (cfg.kind === "list" && !cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
       const gate = await reportGate(ctx.brandUserId);
       if (!gate.ok) return NextResponse.json({ error: gateText(gate) }, { status: 400 });
       const p = await previewNow(data);
-      const text = `(TEST) ${p.lives ? p.text : `${p.text}\n\nTiada LIVE untuk akaun dalam senarai (hari ini / semalam).`}`;
+      const none = cfg.kind === "all" ? "Tiada LIVE di kedai ini (hari ini / semalam)." : "Tiada LIVE untuk akaun dalam senarai (hari ini / semalam).";
+      const text = `(TEST) ${p.lives ? p.text : `${p.text}\n\n${none}`}`;
       const all = await Promise.all(cfg.groups.map((g) => sendToGroup(device, g.jid, text).then((r) => ({ g, r }))));
       for (const { g, r } of all) {
         await db

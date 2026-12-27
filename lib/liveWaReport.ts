@@ -32,6 +32,16 @@ import { DEVICE_SQL } from "@/lib/waDefaultDevice";
  * is not idempotent). Each brand's report sends from its own PeningBot instance (device_enc,
  * AES-GCM; set by the brand in Profile, shown only to that brand), or with default_device from
  * QASTCADE's instance (lib/waDefaultDevice.ts, read at send time, never shown); never logged.
+ *
+ * kind (owner 27-12-2026): "list" = the above (listed accounts + LIVE schedule, QASTCADE).
+ * "all" = "Semua LIVE": EVERY LIVE of the brand's shop, no account list and no schedule (HARIKA:
+ * 37–71 affiliate accounts a day, almost round the clock). When a LIVE starts it gets 4 report
+ * times of its own — 30 min, 1 h, 1 h 30, 2 h after its start — and REPORT TAMAT when it ends; a
+ * LIVE that ends early cancels its remaining times. Light by design: each brand is looked at once
+ * per 10 minutes (allTick, offset by brand id so brands don't share a minute), from rows the LIVE
+ * pull already wrote (wa_live_jobs = each LIVE's next report time); nothing due → nothing built.
+ * Report times that fall in the same 10 minutes go out as ONE message (same blocks as above);
+ * a single account gets a short title ("LIVE 1 JAM", "LIVE TAMAT"). See runAll().
  */
 
 /** Gateway base URL (lib/waGateway.ts, shared with the account messages); re-exported unchanged. */
@@ -45,13 +55,16 @@ export type WaGroup = { jid: string; name: string };
 export type WaReportCfg = {
   id: number; brand_user_id: number; name: string; accounts: string[]; groups: WaGroup[];
   mode: "off" | "preview" | "send"; schedule: WaWindow[]; last_slot: string | null;
+  /** "list" = listed accounts on a LIVE schedule; "all" = every LIVE of the shop (runAll). */
+  kind: WaKind;
   /** "Produk" for every block; empty = the catalogue brand named in the campaign (as Report LIVE). */
   product: string | null;
   /** The PeningBot instance (device) id it sends from, encrypted: its own, or the default one
    *  (DEVICE_SQL); null = not set (nothing is sent). */
   device_enc: string | null;
 };
-type DataCfg = Pick<WaReportCfg, "brand_user_id" | "accounts" | "product">;
+export type WaKind = "list" | "all";
+type DataCfg = Pick<WaReportCfg, "brand_user_id" | "accounts" | "product"> & { kind?: WaKind };
 export type Item = {
   key: string; acc: string; start: string; end: string | null; onAir: boolean;
   views: number; spend: number; gross: number; gmv: number; product: string;
@@ -137,10 +150,14 @@ function byAccount(items: Item[]): Item[] {
 const notLive = (i: Item) =>
   !i.onAir && i.secs < 60 && i.views < 1 && i.spend < 0.005 && i.gmv < 0.005 && i.gross < 0.005;
 
-export function reportText(slotMs: number, items: Item[], final = false): string {
+/** `short`: the title when the report has ONE account ("Semua LIVE": "LIVE 1 JAM", "LIVE TAMAT"). */
+export function reportText(slotMs: number, items: Item[], final = false, short?: string): string {
   const d = new Date(slotMs);
-  const title = `REPORT ${final ? "TAMAT " : ""}LIVE ${slotLabel(slotMs)} (${d.getUTCDate()}/${d.getUTCMonth() + 1})`;
-  const blocks = byAccount(items).filter((i) => !notLive(i)).map((i) =>
+  const list = byAccount(items).filter((i) => !notLive(i));
+  const title = short && list.length === 1
+    ? short
+    : `REPORT ${final ? "TAMAT " : ""}LIVE ${slotLabel(slotMs)} (${d.getUTCDate()}/${d.getUTCMonth() + 1})`;
+  const blocks = list.map((i) =>
     [
       `Produk: ${i.product}`,
       `Acc : ${i.acc}`,
@@ -164,15 +181,18 @@ function productName(name: string | null | undefined, catalogue: { name: string;
   return (hit ?? real[0])?.name?.toUpperCase() ?? "—";
 }
 
+/** kind "all": every account of the shop's LIVEs (no list); else only the listed accounts. */
 export async function liveItems(cfg: DataCfg): Promise<Item[]> {
+  const all = cfg.kind === "all";
   const want = new Set(cfg.accounts.map(accKey).filter(Boolean));
-  if (!want.size) return [];
+  if (!all && !want.size) return [];
   const now = nowWall();
   const today = wallStr(now).slice(0, 10), yest = wallStr(now - 86_400_000).slice(0, 10);
   const fixed = (cfg.product || "").trim().toUpperCase();
   const catalogue = fixed ? [{ name: fixed }] : await brandCatalogue(cfg.brand_user_id);
   const lives = (await joinedLives(cfg.brand_user_id, yest, today))
-    .filter((l) => want.has(accKey(l.creator_username)) || want.has(accKey(l.creator_nickname)));
+    .filter((l) => all || want.has(accKey(l.creator_username)) || want.has(accKey(l.creator_nickname)));
+  if (all) for (const l of lives) { const u = accKey(l.creator_username) || accKey(l.creator_nickname); if (u) want.add(u); }
   // GMV Max rooms on air (near real time; the shop list lags a few minutes and its GMV more).
   // One row per LIVE: TikTok reports a room once per campaign / ad account running on it (often an
   // idle RM0 row beside the one that spends), so spend / gross are summed and the spending
@@ -226,7 +246,7 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
   // A room the shop list has not caught up with yet (first minutes of a LIVE).
   for (const r of rooms) {
     if (used.has(r.room_id) || !r.start) continue;
-    const acc = alias.get(accKey(r.tt_account_name));
+    const acc = alias.get(accKey(r.tt_account_name)) ?? (all ? accKey(r.tt_account_name) || undefined : undefined);
     if (!acc) continue;
     out.push({
       key: `r${r.room_id}`, acc, start: r.start, end: null, onAir: true,
@@ -390,8 +410,9 @@ export function cleanSchedule(raw: unknown): { ok: true; windows: WaWindow[] } |
  * reads fresh rooms (the report also pulls its own rooms just before sending).
  */
 export async function waSlotSoon(bid: number, mins = 10): Promise<boolean> {
+  // "Semua LIVE" brands have no report times to prepare for (runAll reads what the pull already has).
   const rows = await db
-    .prepare("SELECT schedule FROM wa_live_reports WHERE brand_user_id = ? AND mode <> 'off'")
+    .prepare("SELECT schedule FROM wa_live_reports WHERE brand_user_id = ? AND mode <> 'off' AND kind = 'list'")
     .all<{ schedule: unknown }>(bid);
   const now = nowWall();
   const near = (t: number) => t >= now - 2 * 60_000 && t - now <= mins * 60_000;
@@ -548,7 +569,7 @@ export function gateText(g: ReportGate): string {
 export async function runLiveWaReports(): Promise<RunResult[]> {
   const cfgs = await db
     .prepare(
-      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, ${DEVICE_SQL("r")} AS device_enc,
+      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, kind, ${DEVICE_SQL("r")} AS device_enc,
               to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
          FROM wa_live_reports r
         WHERE r.mode <> 'off'
@@ -564,7 +585,10 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
   const deadline = Date.now() + 50_000;
   for (const cfg of cfgs) {
     try {
-      out.push(await runOne(deadline, { ...cfg, groups: Array.isArray(cfg.groups) ? cfg.groups : [], schedule: Array.isArray(cfg.schedule) ? cfg.schedule : [] }));
+      out.push(await runOne(deadline, {
+        ...cfg, groups: Array.isArray(cfg.groups) ? cfg.groups : [], schedule: Array.isArray(cfg.schedule) ? cfg.schedule : [],
+        kind: cfg.kind === "all" ? "all" : "list",
+      }));
       // A check that failed earlier is cleared once one goes through (no write when there was none).
       await db.prepare("UPDATE wa_live_reports SET check_error = NULL WHERE id = ? AND check_error IS NOT NULL").run(cfg.id).catch(() => null);
     } catch (e: any) {
@@ -585,10 +609,10 @@ export async function runLiveWaReports(): Promise<RunResult[]> {
 export async function waPending(): Promise<{ id: number; bid: number; slot: string; late_s: number; final: boolean }[]> {
   const cfgs = await db
     .prepare(
-      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, ${DEVICE_SQL("r")} AS device_enc,
+      `SELECT id, brand_user_id, name, accounts, groups, mode, schedule, product, kind, ${DEVICE_SQL("r")} AS device_enc,
               to_char(last_slot, 'YYYY-MM-DD HH24:MI:SS') AS last_slot
          FROM wa_live_reports r
-        WHERE r.mode = 'send' AND ${ADS_OK_SQL("r.brand_user_id")} AND ${SHOP_OK_SQL("r.brand_user_id")}
+        WHERE r.mode = 'send' AND r.kind = 'list' AND ${ADS_OK_SQL("r.brand_user_id")} AND ${SHOP_OK_SQL("r.brand_user_id")}
         ORDER BY r.id`
     )
     .all<WaReportCfg>();
@@ -610,19 +634,19 @@ async function runOne(deadline: number, cfg: WaReportCfg): Promise<RunResult> {
   const done = (ok: boolean, detail: string) =>
     db.prepare("UPDATE wa_live_reports SET last_at = now(), last_ok = ?, last_error = ? WHERE id = ?").run(ok, ok ? null : detail, cfg.id);
 
-  // Retry a retryable group failure of the last report (once, same text, within 10 min).
+  // Retry a retryable group failure of the last report (once, same text, within 10 min). A report
+  // time can carry more than one message ("Semua LIVE": the 30-min reports and a TAMAT): per message.
   if (cfg.mode === "send" && last != null && now - last < RETRY_WINDOW_MS + FINAL_CATCHUP_MS) {
     const rows = await db
       .prepare(
-        `SELECT DISTINCT ON (group_jid) group_jid, ok, retryable, attempt, lives, body,
+        `SELECT DISTINCT ON (group_jid, md5(body)) group_jid, ok, retryable, attempt, lives, body,
                 EXTRACT(EPOCH FROM now() - created_at)::int AS age
            FROM wa_live_report_log WHERE report_id = ? AND slot = ?::timestamp AND group_jid IS NOT NULL AND mode = 'send'
-          ORDER BY group_jid, created_at DESC`
+          ORDER BY group_jid, md5(body), created_at DESC`
       )
       .all<{ group_jid: string; ok: boolean; retryable: boolean; attempt: number; lives: number; body: string; age: number }>(cfg.id, cfg.last_slot);
     const redo = rows.filter((x) => !x.ok && x.retryable && x.attempt < MAX_ATTEMPTS && x.age >= 25 && x.age < RETRY_WINDOW_MS / 1000);
-    const groups = cfg.groups.filter((g) => redo.some((x) => x.group_jid === g.jid));
-    if (groups.length) {
+    if (redo.some((x) => cfg.groups.some((g) => g.jid === x.group_jid))) {
       // Two triggers run every minute (pg_cron + Vercel Cron): only one of them may retry.
       const mine = await db
         .prepare(
@@ -631,12 +655,22 @@ async function runOne(deadline: number, cfg: WaReportCfg): Promise<RunResult> {
         )
         .get(cfg.id);
       if (!mine) return { id: cfg.id, action: "retry-claimed-elsewhere" };
-      const r = await deliver(cfg, cfg.last_slot!, redo[0].body, redo[0].lives, groups, 2);
-      await done(r.ok, r.detail);
-      return { id: cfg.id, action: "retry", detail: r.detail };
+      let ok = true;
+      const detail: string[] = [];
+      for (const body of [...new Set(redo.map((x) => x.body))]) {
+        const mineRows = redo.filter((x) => x.body === body);
+        const groups = cfg.groups.filter((g) => mineRows.some((x) => x.group_jid === g.jid));
+        if (!groups.length) continue;
+        const r = await deliver(cfg, cfg.last_slot!, body, mineRows[0].lives, groups, 2);
+        ok &&= r.ok;
+        detail.push(r.detail);
+      }
+      await done(ok, detail.join("; "));
+      return { id: cfg.id, action: "retry", detail: detail.join("; ") };
     }
   }
 
+  if (cfg.kind === "all") return runAll(deadline, cfg, done);
   if (!scheduleActive(cfg.schedule, now)) return { id: cfg.id, action: "outside-schedule" };
   const items = await liveItems(cfg);
   const d = decide(cfg.schedule, last, items, now);
@@ -694,6 +728,211 @@ async function runOne(deadline: number, cfg: WaReportCfg): Promise<RunResult> {
   const r = await deliver(cfg, slot, reportText(d.slotMs, show, d.final), n, cfg.groups, 1, age);
   await done(r.ok, r.detail);
   return { id: cfg.id, action: `${cfg.mode === "send" ? "sent" : "preview"}${d.final ? "-final" : ""}`, detail: `${slot.slice(11, 16)} · ${n} akaun · ${r.detail}` };
+}
+
+/* ── "Semua LIVE" (kind "all"): each LIVE's own report times ─────────── */
+
+/** A LIVE's report times: 30 min, 1 h, 1 h 30, 2 h after its start; after that only its TAMAT. */
+const ALL_STEP_MS = 30 * 60_000;
+const ALL_STEPS = 4;
+/** Each brand is looked at once per 10 minutes; report times inside the same 10 minutes share a message. */
+const ALL_TICK_MS = 10 * 60_000;
+/** A report time missed by more than this (cron down, report just switched on) is skipped, never sent late in a burst. */
+const ALL_LATE_MS = 15 * 60_000;
+/** TAMAT still goes out up to this long after the LIVE ended (else it is closed quietly). */
+const ALL_END_MS = 30 * 60_000;
+
+/** "30 MINIT", "1 JAM", "1 JAM 30 MINIT", "2 JAM": report time k (1–4) of a LIVE. */
+export function stepLabel(k: number): string {
+  const m = k * 30, h = Math.floor(m / 60), r = m % 60;
+  return [h ? `${h} JAM` : "", r ? `${r} MINIT` : ""].filter(Boolean).join(" ");
+}
+
+/** The brand's latest 10-minute mark (wall ms), offset by its id so brands don't all build in the same minute. */
+export function allTick(now: number, bid: number): number {
+  const off = (bid % 10) * 60_000;
+  return Math.floor((now - off) / ALL_TICK_MS) * ALL_TICK_MS + off;
+}
+
+export type AllJob = { live_id: string; acc: string; start: string; step: number; ended: string | null };
+export type AllPlan = {
+  /** live → report time k to send now. */
+  steps: Map<string, number>;
+  /** lives to send TAMAT for (ended; their remaining report times are cancelled). */
+  ends: Set<string>;
+  /** live → report time k passed too long ago: moved on without sending. */
+  skip: Map<string, number>;
+  /** lives closed without a message (ended long ago, or never ended in the shop list after 12 h). */
+  close: Set<string>;
+};
+
+/** What each open LIVE is due for at wall time `now` (pure). */
+export function planAll(jobs: AllJob[], now: number): AllPlan {
+  const p: AllPlan = { steps: new Map(), ends: new Set(), skip: new Map(), close: new Set() };
+  for (const j of jobs) {
+    const s = wallMs(j.start);
+    if (j.ended) {
+      (now - wallMs(j.ended) <= ALL_END_MS ? p.ends : p.close).add(j.live_id);
+      continue;
+    }
+    if (now - s > 12 * 3600_000) { p.close.add(j.live_id); continue; }
+    const k = Math.min(ALL_STEPS, Math.floor((now - s) / ALL_STEP_MS));
+    if (k <= j.step) continue;
+    if (now - (s + k * ALL_STEP_MS) <= ALL_LATE_MS) p.steps.set(j.live_id, k);
+    else p.skip.set(j.live_id, k);
+  }
+  return p;
+}
+
+/** The shop's LIVEs started in the last 2 h 30 that have no job yet get one (step 0 = nothing sent). */
+async function registerLives(cfg: WaReportCfg) {
+  await db
+    .prepare(
+      `INSERT INTO wa_live_jobs (report_id, live_id, acc, started_at)
+       SELECT DISTINCT ON (l.live_id) ?, l.live_id,
+              COALESCE(NULLIF(lower(btrim(l.creator_username)), ''), NULLIF(lower(btrim(l.creator_nickname)), ''), '-'),
+              l.started_at
+         FROM tiktok_shop_lives l
+        WHERE l.brand_user_id = ? AND NOT l.demo
+          AND l.stat_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - 1
+          AND l.started_at > (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '150 minutes'
+          AND NOT EXISTS (SELECT 1 FROM wa_live_jobs j WHERE j.report_id = ? AND j.live_id = l.live_id)
+        ORDER BY l.live_id, l.started_at
+       ON CONFLICT DO NOTHING`
+    )
+    .run(cfg.id, cfg.brand_user_id, cfg.id);
+}
+
+/** Open jobs with their LIVE's end as the shop list has it now. */
+async function openJobs(cfg: Pick<WaReportCfg, "id" | "brand_user_id">): Promise<AllJob[]> {
+  const rows = await db
+    .prepare(
+      `SELECT j.live_id, j.acc, to_char(j.started_at, 'YYYY-MM-DD HH24:MI:SS') AS start, j.step,
+              (SELECT to_char(MAX(l.ended_at), 'YYYY-MM-DD HH24:MI:SS') FROM tiktok_shop_lives l
+                WHERE l.brand_user_id = ? AND NOT l.demo AND l.live_id = j.live_id
+                  AND l.stat_date BETWEEN j.started_at::date - 1 AND j.started_at::date + 1) AS ended
+         FROM wa_live_jobs j
+        WHERE j.report_id = ? AND NOT j.done`
+    )
+    .all<AllJob>(cfg.brand_user_id, cfg.id);
+  return rows.map((r) => ({ ...r, step: Number(r.step) }));
+}
+
+/** For the Profile card: LIVEs being followed now, and the next report time (wall "YYYY-MM-DD HH:MM"). */
+export async function allWatch(cfg: Pick<WaReportCfg, "id" | "brand_user_id">): Promise<{ open: number; next: string | null }> {
+  const jobs = (await openJobs(cfg)).filter((j) => !j.ended);
+  const now = nowWall();
+  let best: number | null = null;
+  for (const j of jobs) {
+    if (j.step >= ALL_STEPS) continue;
+    const due = Math.max(wallMs(j.start) + (j.step + 1) * ALL_STEP_MS, now);
+    // Sent at the brand's first 10-minute mark at or after the report time.
+    let t = allTick(due, cfg.brand_user_id);
+    if (t < due) t += ALL_TICK_MS;
+    if (best == null || t < best) best = t;
+  }
+  return { open: jobs.length, next: best == null ? null : wallStr(best).slice(0, 16) };
+}
+
+/**
+ * One 10-minute pass of a "Semua LIVE" brand: claim the mark, register new LIVEs, send what is due
+ * (one message for the 30-min reports, one for the TAMATs), then move each LIVE on. A LIVE that
+ * ended (early or not) gets TAMAT and its remaining report times are dropped. Cheap when nothing is
+ * due: three small queries, no LIVE data is built, no TikTok call.
+ */
+async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, detail: string) => Promise<unknown>): Promise<RunResult> {
+  const now = nowWall();
+  const tick = allTick(now, cfg.brand_user_id);
+  if (cfg.last_slot && wallMs(cfg.last_slot) >= tick) return { id: cfg.id, action: "wait" };
+  if (Date.now() > deadline - 25_000) return { id: cfg.id, action: "deferred" };
+  const slot = wallStr(tick);
+  // One runner per mark even when pg_cron and Vercel Cron overlap.
+  const claim = await db
+    .prepare("UPDATE wa_live_reports SET last_slot = ?::timestamp WHERE id = ? AND last_slot IS NOT DISTINCT FROM ?::timestamp RETURNING id")
+    .get(slot, cfg.id, cfg.last_slot);
+  if (!claim) return { id: cfg.id, action: "claimed-elsewhere" };
+
+  const bid = cfg.brand_user_id;
+  await registerLives(cfg);
+  const jobs = await openJobs(cfg);
+  const plan = planAll(jobs, now);
+  const held = new Set<string>(); // due but not sent this pass (no time left): stays due for the next mark
+  const details: string[] = [];
+  let ok = true, sent = 0;
+
+  if (plan.steps.size || plan.ends.size) {
+    const pick = (items: Item[], ids: { has(id: string): boolean }) => items.filter((i) => i.key.startsWith("s") && ids.has(i.key.slice(1)));
+    let items = await liveItems({ ...cfg, kind: "all" });
+    // Fresh GMV Max rooms for the on-air LIVEs that have ads (none → no TikTok call), hard budget.
+    const t0 = Date.now();
+    let pull: { pulled: number; targets: number; errors: string[]; timeout?: boolean } = { pulled: 0, targets: 0, errors: [] };
+    try {
+      const targets = await reportTargets(bid, pick(items, plan.steps));
+      pull.targets = targets.length;
+      const budget = Math.min(FRESH_BUDGET_MS, deadline - Date.now() - 15_000);
+      if (targets.length && budget >= 5_000) {
+        const res = await Promise.race([
+          freshenLiveRooms(bid, targets, budget - 2_000),
+          new Promise<null>((r) => setTimeout(() => r(null), budget)),
+        ]);
+        pull = res ? { ...pull, ...res } : { ...pull, timeout: true };
+        const fresh = await Promise.race([
+          liveItems({ ...cfg, kind: "all" }),
+          new Promise<null>((r) => setTimeout(() => r(null), Math.max(3_000, deadline - Date.now() - 8_000))),
+        ]);
+        if (fresh) items = fresh;
+        else pull.errors.push("rebuild: timeout");
+      }
+    } catch (e: any) {
+      pull.errors.push(String(e?.message || e).slice(0, 140));
+    }
+    const stepItems = pick(items, plan.steps);
+    const endItems = pick(items, plan.ends);
+    const msgs = [
+      { ids: [...plan.steps.keys()], items: stepItems, final: false, short: stepItems.length ? `LIVE ${stepLabel(plan.steps.get(stepItems[0].key.slice(1)) ?? 1)}` : "" },
+      { ids: [...plan.ends], items: endItems, final: true, short: "LIVE TAMAT" },
+    ];
+    for (const m of msgs) {
+      const blocks = byAccount(m.items).filter((i) => !notLive(i));
+      if (!blocks.length) continue; // a blip / not in the shop list: nothing to say, moved on below
+      if (Date.now() > deadline - 12_000) { m.ids.forEach((id) => held.add(id)); continue; }
+      const age = {
+        kind: "all", final: m.final,
+        pull: { ...pull, errors: pull.errors.slice(0, 3), ms: Date.now() - t0 },
+        blocks: blocks.map((b) => ({ acc: b.acc, age_s: b.age == null ? null : Math.round(b.age), spend: +b.spend.toFixed(2), gross: +b.gross.toFixed(2), gmv: +b.gmv.toFixed(2) })),
+      };
+      const r = await deliver(cfg, slot, reportText(tick, m.items, m.final, m.short), blocks.length, cfg.groups, 1, age);
+      ok &&= r.ok;
+      sent++;
+      details.push(`${m.final ? "TAMAT" : "report"} ${blocks.length} akaun · ${r.detail}`);
+    }
+  }
+
+  // Move every LIVE on (sent, skipped, closed); one sent message never repeats on the next mark.
+  const upd: { id: string; step: number; done: boolean }[] = [];
+  for (const [id, k] of plan.skip) upd.push({ id, step: k, done: false });
+  for (const [id, k] of plan.steps) if (!held.has(id)) upd.push({ id, step: k, done: false });
+  for (const id of plan.close) upd.push({ id, step: -1, done: true });
+  for (const id of plan.ends) if (!held.has(id)) upd.push({ id, step: -1, done: true });
+  if (upd.length) {
+    await db
+      .prepare(
+        `UPDATE wa_live_jobs j
+            SET step = CASE WHEN x.step < 0 THEN j.step ELSE x.step END, done = x.done, updated_at = now()
+           FROM (SELECT unnest(?::text[]) AS live_id, unnest(?::int[]) AS step, unnest(?::boolean[]) AS done) x
+          WHERE j.report_id = ? AND j.live_id = x.live_id`
+      )
+      .run(upd.map((u) => u.id), upd.map((u) => u.step), upd.map((u) => u.done), cfg.id);
+  }
+  // Closed LIVEs are kept 2 days (the card / a check), then dropped.
+  await db.prepare("DELETE FROM wa_live_jobs WHERE report_id = ? AND done AND updated_at < now() - interval '2 days'").run(cfg.id).catch(() => null);
+  if (sent) await done(ok, details.join("; "));
+  const open = jobs.length - plan.close.size - [...plan.ends].filter((id) => !held.has(id)).length;
+  return {
+    id: cfg.id,
+    action: sent ? (cfg.mode === "send" ? "sent-all" : "preview-all") : "tick",
+    detail: `${slot.slice(11, 16)} · ${open} LIVE dipantau${details.length ? ` · ${details.join(" | ")}` : ""}`,
+  };
 }
 
 /** The report as it would be right now (preview / manual test post). */

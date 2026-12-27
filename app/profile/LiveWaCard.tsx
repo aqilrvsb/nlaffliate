@@ -15,6 +15,9 @@ import { alertDialog, confirmDialog } from "@/lib/swal";
  *   - Report automatik ON/OFF + LIVE schedule by session (add / edit / delete). Inside a session a
  *     report goes to the brand's WhatsApp groups every 30 minutes, and REPORT TAMAT LIVE at its end
  *     (lib/liveWaReport.ts). TikTok accounts added / removed one by one; preview and one test post.
+ *   - Or "Semua LIVE": every LIVE of the brand's shop, no accounts or schedule — each LIVE is
+ *     reported 30 min / 1 h / 1 h 30 / 2 h after its start and at its end (TAMAT); ending early
+ *     cancels the rest. Report times in the same 10 minutes share one message.
  */
 
 type Log = { at: string; slot: string; mode: string; lives: number; ok: boolean; detail: string | null; group: string | null; attempt: number };
@@ -22,6 +25,10 @@ type Session = { start: string; end: string; slots: { at: string; final: boolean
 type Cfg = {
   accounts: string[]; groups: string[]; mode: "off" | "preview" | "send"; schedule: Session[];
   next: { at: string; final: boolean } | null; product: string | null; log: Log[];
+  /** "list" = accounts + schedule; "all" = every LIVE of the shop. */
+  kind?: "list" | "all";
+  /** "Semua LIVE": LIVEs followed now and the next report time ("YYYY-MM-DD HH:MM"). */
+  watch?: { open: number; next: string | null } | null;
 };
 type Device = {
   instance: string | null; name: string | null; number: string | null; status: string | null; connected: boolean | null;
@@ -98,6 +105,9 @@ export default function LiveWaCard() {
   const on = cfg.mode === "send";
   const noDevice = !(dev.has ?? !!dev.instance);
   const isDefault = !!dev.default;
+  const isAll = cfg.kind === "all";
+  // Ready to switch on: a device and a group, plus (accounts + schedule) unless it is "Semua LIVE".
+  const ready = !noDevice && cfg.groups.length > 0 && (isAll || (cfg.accounts.length > 0 && cfg.schedule.length > 0));
 
   async function run(key: string, body: Record<string, unknown>, after?: (r: any) => void) {
     setBusy(key);
@@ -112,12 +122,26 @@ export default function LiveWaCard() {
     if (!on) {
       const go = await confirmDialog({
         title: "Hidupkan report automatik?",
-        text: `Dalam setiap sesi jadual, report dihantar setiap 30 minit ke ${cfg.groups.join(" dan ")}, dan REPORT TAMAT LIVE di hujung sesi.`,
+        text: isAll
+          ? `Setiap akaun yang LIVE di kedai anda dilaporkan ke ${cfg.groups.join(" dan ")} pada minit ke-30, 1 jam, 1 jam 30 minit dan 2 jam selepas mula, dan sekali lagi bila LIVE tamat.`
+          : `Dalam setiap sesi jadual, report dihantar setiap 30 minit ke ${cfg.groups.join(" dan ")}, dan REPORT TAMAT LIVE di hujung sesi.`,
         confirmText: "Ya, hidupkan",
       });
       if (!go) return;
     }
     await run("mode", { action: "mode", mode: on ? "off" : "send" });
+  }
+
+  async function setKind(kind: "list" | "all") {
+    if (kind === (cfg.kind ?? "list")) return;
+    const go = await confirmDialog({
+      title: kind === "all" ? "Tukar ke Semua LIVE?" : "Tukar ke Akaun & jadual tetap?",
+      text: kind === "all"
+        ? "Setiap akaun yang LIVE di kedai anda akan dilaporkan sendiri: minit ke-30, 1 jam, 1 jam 30 minit, 2 jam, dan TAMAT. Senarai akaun dan jadual tidak digunakan."
+        : "Hanya akaun dalam senarai, dalam sesi jadual LIVE, akan dilaporkan.",
+      confirmText: "Ya, tukar",
+    });
+    if (go) await run("kind", { action: "kind", kind });
   }
 
   /* Schedule — by session */
@@ -267,7 +291,7 @@ export default function LiveWaCard() {
           <h2 className="font-bold text-ink">Report LIVE WhatsApp</h2>
         </div>
         <button role="switch" aria-checked={on} onClick={toggle}
-          disabled={!!busy || (!on && (noDevice || !cfg.accounts.length || !cfg.schedule.length || !cfg.groups.length))}
+          disabled={!!busy || (!on && !ready)}
           className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-line px-3 py-1.5 text-xs font-bold text-ink transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50">
           {spin("mode") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : (
             <span className={`relative h-5 w-9 rounded-full transition ${on ? "bg-emerald-600" : "bg-line"}`}>
@@ -278,8 +302,13 @@ export default function LiveWaCard() {
         </button>
       </div>
       <p className="mb-4 text-xs text-muted-fg">
-        Bila ON, dalam setiap sesi jadual di bawah, report akaun yang sedang LIVE dihantar ke group WhatsApp setiap 30 minit,
-        dan <b className="text-ink">REPORT TAMAT LIVE</b> di hujung sesi. Di luar jadual tiada report.
+        {isAll ? (
+          <>Bila ON, setiap akaun yang LIVE di kedai anda dilaporkan ke group WhatsApp pada minit ke-30, 1 jam, 1 jam 30 minit dan 2 jam selepas ia mula,
+          dan <b className="text-ink">LIVE TAMAT</b> bila ia habis.</>
+        ) : (
+          <>Bila ON, dalam setiap sesi jadual di bawah, report akaun yang sedang LIVE dihantar ke group WhatsApp setiap 30 minit,
+          dan <b className="text-ink">REPORT TAMAT LIVE</b> di hujung sesi. Di luar jadual tiada report.</>
+        )}
         {" "}Syarat: <b className="text-ink">TikTok Ads (GMV Max)</b> dan <b className="text-ink">TikTok Shop (Seller Center)</b> mesti kedua-duanya bersambung.
         {on && cfg.next && data.gate?.ok !== false && <> Report seterusnya: <b className="text-ink">{cfg.next.final ? "TAMAT " : ""}{hmLabel(cfg.next.at.slice(11))}</b>.</>}
       </p>
@@ -397,6 +426,53 @@ export default function LiveWaCard() {
         )}
       </div>
 
+      {/* Kind: listed accounts on a schedule, or every LIVE of the shop */}
+      <div className="mb-5">
+        <p className="label">Cara report</p>
+        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Cara report">
+          {([
+            ["list", "Akaun & jadual tetap", "Akaun yang anda pilih, dalam sesi jadual LIVE (setiap 30 minit + TAMAT di hujung sesi)."],
+            ["all", "Semua LIVE", "Setiap akaun yang LIVE di kedai anda, tanpa senarai akaun atau jadual."],
+          ] as const).map(([k, title, sub]) => {
+            const sel = (cfg.kind ?? "list") === k;
+            return (
+              <button key={k} role="radio" aria-checked={sel} onClick={() => setKind(k)} disabled={!!busy}
+                className={`cursor-pointer rounded-xl border px-3 py-2 text-left transition disabled:cursor-not-allowed ${sel ? "border-emerald-600 bg-emerald-50" : "border-line bg-white hover:bg-primary/5"}`}>
+                <span className="flex items-center gap-2 text-sm font-bold text-ink">
+                  <span className={`flex h-4 w-4 items-center justify-center rounded-full border ${sel ? "border-emerald-600" : "border-line"}`}>
+                    {sel && <span className="h-2 w-2 rounded-full bg-emerald-600" />}
+                  </span>
+                  {spin("kind") && !sel ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                  {title}
+                </span>
+                <span className="mt-0.5 block text-[11px] text-muted-fg">{sub}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {isAll && (
+        <div className="mb-5 rounded-xl border border-line bg-white px-3 py-2.5 text-xs text-muted-fg">
+          <p className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+            <Activity className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+            Setiap LIVE: mula → 30 minit → 1 jam → 1 jam 30 minit → 2 jam → TAMAT
+          </p>
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+            <li>Bila akaun tamat awal, baki report untuk LIVE itu dibatalkan. Hanya <b className="text-ink">LIVE TAMAT</b> dihantar.</li>
+            <li>Lebih 2 jam: tiada report lagi sehingga LIVE TAMAT.</li>
+            <li>Report yang jatuh dalam 10 minit yang sama digabung dalam satu mesej. Kalau satu akaun sahaja, tajuknya ringkas, contoh &quot;LIVE 1 JAM&quot;.</li>
+          </ul>
+          {on && cfg.watch && data.gate?.ok !== false && (
+            <p className="mt-1.5">
+              Sedang dipantau: <b className="text-ink">{cfg.watch.open} LIVE</b>
+              {cfg.watch.next && <> · Report seterusnya: <b className="text-ink">{hmLabel(cfg.watch.next.slice(11))}</b></>}
+            </p>
+          )}
+        </div>
+      )}
+
+      {!isAll && (<>
       {/* Schedule — CRUD by session */}
       <div className="mb-5">
         <p className="label flex items-center gap-1.5"><CalendarClock className="h-4 w-4" aria-hidden="true" />Jadual LIVE ({cfg.schedule.length} sesi)</p>
@@ -473,6 +549,8 @@ export default function LiveWaCard() {
         </div>
       )}
 
+      </>)}
+
       {/* WhatsApp groups — add (full group name) / remove one by one */}
       <div className="mt-5">
         <label className="label" htmlFor="wa-grp">Group WhatsApp ({cfg.groups.length})</label>
@@ -523,7 +601,7 @@ export default function LiveWaCard() {
           {spin("preview") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
           Preview sekarang
         </button>
-        <button className="btn-ghost" onClick={doTest} disabled={!!busy || noDevice || !cfg.groups.length || !cfg.accounts.length || data.gate?.ok === false}
+        <button className="btn-ghost" onClick={doTest} disabled={!!busy || noDevice || !cfg.groups.length || (!isAll && !cfg.accounts.length) || data.gate?.ok === false}
           title={data.gate?.ok === false ? "Sambung TikTok Ads (GMV Max) dan TikTok Shop (Seller Center) dahulu" : undefined}>
           {spin("test") ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
           Hantar test ke group

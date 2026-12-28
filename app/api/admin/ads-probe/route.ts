@@ -5,6 +5,7 @@ import { getSetting } from "@/lib/settings";
 import { TikTokError, decryptToken, getGmvMaxIdentities, integratedAll, listAdvertisers, listGmvMaxStores, reportAll, ttFetchMeta } from "@/lib/tiktokAds";
 import { bcAccounts, bcList } from "@/lib/adsBc";
 import { withTtContext } from "@/lib/ttLimit";
+import { LIVE_ACTIONS, adsWriteMode, allBrandsLive, extraActions, liveBrands, testBrands } from "@/lib/adsWrite";
 import { freshenForRule, gapDryRun, seedCreBacklog, type FreshNeed } from "@/lib/tiktokSync";
 import { createContext, listProducts, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
@@ -42,6 +43,15 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Admin only." }, { status: 403 });
   const url = new URL(req.url);
   const bid = Number(url.searchParams.get("brand"));
+
+  // ?set=writecfg: the ads-write switches as the server sees them (mode, live / test brand ids, extra opened keys).
+  // Brand ids and action names only (no secrets). READ only, no TikTok call.
+  if (url.searchParams.get("set") === "writecfg") {
+    return NextResponse.json({
+      mode: adsWriteMode(), all_live: allBrandsLive(), live_brands: liveBrands(), test_brands: testBrands(), extra_actions: extraActions(),
+      live_actions: Object.keys(LIVE_ACTIONS).length,
+    });
+  }
 
   // ?set=liveprod[&lives=id1,id2]: which products sold in each LIVE — Shop Analytics 202512
   // products_performance and the older 202309 live_rooms product_stats — for up to 5 of the brand's

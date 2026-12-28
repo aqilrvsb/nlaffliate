@@ -1747,6 +1747,7 @@ const CB_ERRORS: Record<string, string> = {
   config: "Integrasi TikTok belum dikonfigurasi di server.",
   token: "TikTok menolak kod kebenaran. Sila cuba sambung semula.",
   other_account: "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang sedang disambung, jadi token lama dikekalkan. Sambung semula guna akaun yang sama (akses Admin/Operator), atau Putuskan dahulu jika mahu tukar akaun.",
+  no_shop: "Sambung TikTok Shop (Langkah 1) dahulu. Akaun iklan GMV Max dipadankan ikut kedai, jadi ia hanya boleh disambung selepas Seller Center bersambung.",
   other_account_paused: "Akaun TikTok for Business ini tiada akses kepada akaun iklan yang disambung sebelum ini, jadi sambungan masih diputuskan (data disimpan). Sambung semula guna akaun yang sama (akses Admin/Operator), atau tekan \"Padam semua data\" dahulu jika mahu tukar kepada akaun lain.",
 };
 
@@ -1764,6 +1765,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
   const shops = data?.shops ?? [];
   const rates = data?.rates ?? [];
   const shopNames = shops.map((s) => s.shop_name || s.shop_id).join(", ");
+  // A first real connection waits for Seller Center (the server says the same: /api/tiktok-ads/connect).
+  const needShop = configured && !conn && !shops.length;
   // This shop's ad accounts first; the rest of the TikTok login (other shops / no GMV Max shop) is listed
   // collapsed, as not counted. No shop connected (e.g. demo) → everything is "this shop".
   // (A demo ads connection is never split: its sample accounts don't carry a real shop id.)
@@ -1994,16 +1997,17 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           </div>
           {!conn ? (
             <>
-              {!shops.length && (
-                <p className="mb-3 rounded-xl border border-line bg-primary/5 px-3 py-2 text-xs text-ink">
-                  {t("Disyorkan: sambung TikTok Shop (Langkah 1) dahulu. Jika akaun iklan disambung dahulu pun tidak mengapa — ia dipadankan sebaik TikTok Shop bersambung.")}
+              {needShop && (
+                <p className="mb-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900" role="status">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {t("Sambung TikTok Shop (Langkah 1) dahulu. Akaun iklan GMV Max dipadankan ikut kedai, jadi ia hanya boleh disambung selepas Seller Center bersambung.")}
                 </p>
               )}
               <p className="mb-4 text-sm text-muted-fg">
                 {t("Sambung akaun iklan TikTok anda untuk laporan GMV Max + TTAM.")}{" "}
                 {inline(
-                  t("Kawalan iklan (henti sementara, bajet, ROI, cipta kempen) {el} secara lalai — hanya berfungsi selepas anda hidupkan suisnya (muncul di sini selepas bersambung), dan setiap tindakan perlu klik pengesahan."),
-                  <b>{t("MATI")}</b>
+                  t("Kawalan iklan (henti sementara, bajet, ROI, cipta kempen) {el} secara automatik selepas bersambung, jika TikTok sahkan token ada kebenarannya. Setiap tindakan tetap perlu klik pengesahan, dan suis boleh dimatikan bila-bila masa."),
+                  <b>{t("DIHIDUPKAN")}</b>
                 )}
               </p>
               {pending ? (
@@ -2018,7 +2022,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
                 </>
               ) : (
                 <>
-                  <button className="btn" onClick={connect} disabled={busy === "connect"}>
+                  <button className="btn" onClick={connect} disabled={busy === "connect" || needShop}
+                    title={needShop ? t("Sambung TikTok Shop (Langkah 1) dahulu") : undefined}>
                     {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Link2 className="h-4 w-4" aria-hidden="true" />}
                     {configured ? t("Sambung Akaun Iklan TikTok") : t("Sambung Akaun Iklan TikTok (MOD DEMO)")}
                   </button>

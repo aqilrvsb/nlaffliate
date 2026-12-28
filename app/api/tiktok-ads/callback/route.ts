@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { encryptToken, exchangeAuthCode, tiktokConfigured, verifyState } from "@/lib/tiktokAds";
 import { purgeBrandData, relinkAdAccounts, restartHistory, syncBrand } from "@/lib/tiktokSync";
 import { auditWho, logAppEvent } from "@/lib/adsAudit";
+import { autoEnableControls, hasShopConnected } from "@/lib/adsWrite";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -78,6 +79,8 @@ export async function GET(req: Request) {
     // New permissions → the ads-control gate asks TikTok again on the next visit.
     await db.prepare("DELETE FROM ads_scope_checks WHERE brand_user_id = ?").run(bid);
     const rr = await relinkAdAccounts(bid, token, advIds).catch(() => null);
+    // Switches nobody ever flipped go ON when the new token reaches that platform.
+    await autoEnableControls(bid, await auditWho(ctx)).catch(() => null);
     // Back after a "Putuskan" that kept the data: re-pull from the day before it (the 90-day
     // history stays) — the daily + week passes and this short history walk close the gap.
     if (prev.gap_from) await restartHistory(bid, undefined, prev.gap_from).catch(() => null);
@@ -85,6 +88,9 @@ export async function GET(req: Request) {
       after: { ad_accounts: advIds.length, ...(prev.gap_from ? { resumed_from: prev.gap_from } : {}) } });
     return back(`reconnected=1${untickedQ(rr)}`);
   }
+
+  // A FIRST connection needs Seller Center (Langkah 1) — same rule as the connect button.
+  if (!(await hasShopConnected(bid))) return back("err=no_shop");
 
   // A real connection replaces any DEMO data outright.
   await purgeBrandData(bid);
@@ -109,6 +115,8 @@ export async function GET(req: Request) {
   // WP-02: a fresh token closes the brand's open lost-access incidents for GMV Max.
   await import("@/lib/accessAlerts").then((m) => m.accessRestored(bid, "gmvmax", ["token", "scope", "account"])).catch(() => null);
   const r = await relinkAdAccounts(bid, token, advIds).catch(() => null);
+  // New brand: both ads-control switches go ON when TikTok confirms the token reaches them.
+  await autoEnableControls(bid, await auditWho(ctx)).catch(() => null);
   await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "connect", object_type: "connection", object_name: "TikTok Ads",
     after: { ad_accounts: advIds.length } });
   if (r && r.linked > 0) await syncBrand(bid).catch(() => null);

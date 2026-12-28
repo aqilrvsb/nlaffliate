@@ -2626,4 +2626,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Klik ke LIVE": "Clicks to LIVE",
   "Akaun iklan ini belum dipautkan kepada kedai.": "This ad account is not linked to a shop yet.",
   "Pecahan mod tidak dapat dibaca sekarang.": "The mode split could not be read right now.",
+  "Sambung TikTok Shop (Langkah 1) dahulu. Akaun iklan GMV Max dipadankan ikut kedai, jadi ia hanya boleh disambung selepas Seller Center bersambung.": "Connect TikTok Shop (Step 1) first. GMV Max ad accounts are matched by shop, so they can only be connected after Seller Center is connected.",
+  "Kawalan iklan (henti sementara, bajet, ROI, cipta kempen) {el} secara automatik selepas bersambung, jika TikTok sahkan token ada kebenarannya. Setiap tindakan tetap perlu klik pengesahan, dan suis boleh dimatikan bila-bila masa.": "Ads control (pause, budget, ROI, create campaigns) is {el} automatically after connecting, if TikTok confirms the token has the permission. Every action still needs a confirm click, and the switch can be turned off any time.",
+  "DIHIDUPKAN": "TURNED ON",
+  "Sambung TikTok Shop (Langkah 1) dahulu": "Connect TikTok Shop (Step 1) first",
 };

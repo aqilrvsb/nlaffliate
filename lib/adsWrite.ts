@@ -259,6 +259,57 @@ export async function scopeOk(bid: number, platform: Platform, force = false): P
   return { ok, code, message, checked_at: new Date().toISOString() };
 }
 
+/** A Seller Center shop connected (and selected): a FIRST TikTok Ads connection needs it, since ad accounts are matched by its shop id. */
+export async function hasShopConnected(bid: number): Promise<boolean> {
+  const r = await db
+    .prepare(
+      `SELECT 1 AS x FROM tiktok_shop_shops s
+         JOIN tiktok_shop_connections c ON c.brand_user_id = s.brand_user_id AND c.revoked_at IS NULL
+        WHERE s.brand_user_id = ? AND s.selected LIMIT 1`
+    )
+    .get<{ x: number }>(bid);
+  return !!r;
+}
+
+/**
+ * Right after a TikTok Ads (re)connect: each Sambungan switch ("Kawalan iklan GMV Max" / "Kawalan iklan
+ * TTAM") that NO ONE has ever flipped is turned ON, if TikTok confirms the new token reaches that
+ * platform (a fresh scope check, not a guess). A switch a person already set — on or off — is never
+ * touched. Audited as control_toggle with after.auto = "connect". Every write still needs its own click.
+ */
+export async function autoEnableControls(bid: number, who: { id: number | null; name: string | null; role: string | null }): Promise<Platform[]> {
+  const conn = await db.prepare("SELECT demo FROM tiktok_ads_connections WHERE brand_user_id = ?").get<{ demo: boolean }>(bid);
+  if (!conn || conn.demo) return [];
+  const touched = new Set(
+    (await db
+      .prepare("SELECT DISTINCT platform FROM ads_write_audit WHERE brand_user_id = ? AND action = 'control_toggle'")
+      .all<{ platform: string }>(bid)).map((r) => r.platform)
+  );
+  const cur = await brandAdsControl(bid);
+  const done: Platform[] = [];
+  for (const p of Object.keys(SCOPE_PROBE) as Platform[]) {
+    if (touched.has(p) || controlOn(cur, p)) continue;
+    const s = await scopeOk(bid, p, true).catch(() => null);
+    // Only TikTok's own "yes" (a stored verdict); a timeout or rate limit leaves the switch off.
+    if (!s?.ok || !s.checked_at) continue;
+    const col = p === "gmv_max" ? "gmv_enabled" : "smart_enabled";
+    await db
+      .prepare(
+        `INSERT INTO brand_ads_control (brand_user_id, ${col}, updated_at, updated_by) VALUES (?, true, now(), ?)
+         ON CONFLICT (brand_user_id) DO UPDATE SET ${col} = true, updated_at = now(), updated_by = EXCLUDED.updated_by`
+      )
+      .run(bid, who.id);
+    await db
+      .prepare(
+        `INSERT INTO ads_write_audit (brand_user_id, actor_user_id, actor_name, actor_role, platform, action, before, after, mode, status)
+         VALUES (?, ?, ?, ?, ?, 'control_toggle', ?::text::jsonb, ?::text::jsonb, ?, 'ok')`
+      )
+      .run(bid, who.id, who.name, who.role, p, JSON.stringify({ enabled: false }), JSON.stringify({ enabled: true, auto: "connect" }), adsWriteModeFor(bid));
+    done.push(p);
+  }
+  return done;
+}
+
 export type Gate = {
   allowed: boolean; mode: WriteMode; demo: boolean; reason: string | null; reasonKey: string | null;
   /** The brand is live but the asked action(s) are not open yet (blocked, reasonKey "not_open"). */

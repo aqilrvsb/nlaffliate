@@ -24,6 +24,7 @@ import {
 } from "./tabsAds";
 import { MY_FEES } from "@/lib/margin";
 import type { SessionPick } from "./gmvDetail";
+import { LivePromoSection } from "./gmvLiveV2";
 import { CreateWizard } from "./gmvCreate";
 import { ProposalsPanel, useAdsRole } from "./adsAccessUi";
 import { GmvNoAccount, InfoTip, JobDrawer, ScopeBar, ScopeEmpty, type IklanScope, type ScopeMissing } from "./iklan";
@@ -828,6 +829,9 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
             <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-fg"><Film className="h-3.5 w-3.5" aria-hidden="true" />{t("Analisis kreatif")}</h3>
             {one.data ? <CreativeMix rows={one.data.creatives} /> : one.error ? <p className="text-xs text-muted-fg">{t("Gagal memuatkan data.")}</p> : <Loading />}
           </section>
+
+          {/* LIVE: which videos fed the LIVE and the spend per mode — up front, not 3 clicks deep. */}
+          {c.type === "LIVE" && <LivePromoSection advertiserId={c.advertiser_id} campaignId={c.campaign_id} />}
 
           {/* The full controls (videos, LIVE sessions, "Kenapa tak spend?") */}
           <section>

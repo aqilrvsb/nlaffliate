@@ -27,7 +27,7 @@ export function LivePromoSection({ advertiserId, campaignId }: { advertiserId: s
   const load = useCallback(async (fresh = false) => {
     setBusy(true); setErr("");
     try {
-      setData(await getJson<LiveV2>(`/api/brand/ads/gmv/live-v2?advertiser_id=${encodeURIComponent(advertiserId)}&campaign_id=${encodeURIComponent(campaignId)}${fresh ? "&fresh=1" : ""}`));
+      setData(await getJson<LiveV2>(`/api/brand/ads/gmv/live-v2?campaign_id=${encodeURIComponent(campaignId)}&advertiser_id=${encodeURIComponent(advertiserId)}${fresh ? "&fresh=1" : ""}`));
     } catch (e: any) {
       setErr(e?.message ? tx(e.message) : t("Tidak dapat membaca data TikTok. Cuba lagi sebentar."));
     } finally {

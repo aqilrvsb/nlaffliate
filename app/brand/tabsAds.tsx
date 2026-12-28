@@ -129,13 +129,8 @@ export function ModeBanner({ mode, demo, inline, gate, quiet }: { mode: string; 
         )}
       </div>
     );
-  if (mode === "live" && !demo)
-    return (
-      <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-900">
-        <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <p><b>{t("Mod sebenar")}</b> — {t("setiap tindakan yang disahkan dihantar terus ke TikTok.")}</p>
-      </div>
-    );
+  // Real brand, server live: no mode line (owner, 28 Dec — "remove mod ujian"); only a lock is said.
+  if (mode === "live" && !demo) return null;
   return (
     <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
       <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />

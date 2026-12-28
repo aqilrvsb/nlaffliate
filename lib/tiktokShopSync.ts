@@ -891,7 +891,8 @@ export async function seedShopDemo(bid: number): Promise<number> {
     await db.prepare("UPDATE tiktok_shop_shops SET shop_name = ? WHERE brand_user_id = ? AND cipher = 'DEMO'").run(SAMPLE_SHOP, bid);
   }
 
-  for (const t of SHOP_DATA) await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND demo`).run(bid);
+  // tiktok_shop_creator_products has no demo column (real brands only, never seeded): deleting by it failed here and left the demo shop empty.
+  for (const t of SHOP_DATA) if (t !== "tiktok_shop_creator_products") await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND demo`).run(bid);
   await putHourly(bid, true, hourly);
   await putDaily(bid, true, daily);
   await putLives(bid, true, lives);

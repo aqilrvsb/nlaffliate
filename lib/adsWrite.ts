@@ -142,6 +142,10 @@ export const LIVE_ACTIONS: Record<string, string> = {
   // changes until the account owner scans and allows it in the TikTok app. Paut / Nyahpaut (TikTok account to ad
   // account) stay closed until a supervised run on an account that has scanned.
   "ttam:bc:creator_qr": "Jana kod QR akses akaun TikTok creator",
+  // Manual (TTAM) ad edit: live-tested on AITHI 28 Dec 2026 on two paused test campaigns. Audit #695 (/ad/update/, text
+  // only, REACH ad) and #700 (text + CTA LEARN_MORE -> SHOP_NOW + landing URL, TRAFFIC ad): code 0, read-back applied with
+  // no other field changed. Both test campaigns deleted (#701, #702).
+  "ttam:ad:ad_edit": "Edit teks, CTA dan laman destinasi iklan",
 };
 
 /** The allowlist key of one write (see LIVE_ACTIONS). */

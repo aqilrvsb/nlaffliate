@@ -6,7 +6,7 @@ import { TikTokError, decryptToken, getGmvMaxIdentities, integratedAll, listAdve
 import { bcAccounts, bcList } from "@/lib/adsBc";
 import { withTtContext } from "@/lib/ttLimit";
 import { freshenForRule, gapDryRun, seedCreBacklog, type FreshNeed } from "@/lib/tiktokSync";
-import { createContext, listStores, productPage } from "@/lib/adsCreate";
+import { createContext, listProducts, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
 import { bcExtras } from "@/lib/adsAccounts";
 import { amt, int, shopFetch, ShopError } from "@/lib/tiktokShop";
@@ -337,6 +337,42 @@ export async function GET(req: Request) {
       }
     }
     return NextResponse.json(out);
+  }
+
+  // ?set=prodfree: for each linked GMV Max account of the brand, whether a Product GMV Max campaign can be made
+  // (usable store + products not in another campaign): product counts on the first 3 pages (best sellers first) and
+  // the top 5 usable products (SPU, title, sales). READ only, to pick a brand for a supervised create test.
+  if (url.searchParams.get("set") === "prodfree") {
+    const advs = await db
+      .prepare("SELECT advertiser_id, advertiser_name FROM tiktok_ads_links WHERE brand_user_id = ? AND selected AND gmv_max_available ORDER BY advertiser_id")
+      .all<{ advertiser_id: string; advertiser_name: string | null }>(bid);
+    const accounts: Record<string, unknown>[] = [];
+    for (const a of advs.slice(0, 4)) {
+      const row: Record<string, unknown> = { advertiser_id: a.advertiser_id, name: a.advertiser_name };
+      try {
+        const got = await createContext(bid, a.advertiser_id);
+        row.source = got?.ctx.source ?? null;
+        if (got && got.ctx.source !== "none") {
+          const stores = await listStores(bid, a.advertiser_id, got.conn, got.link);
+          row.stores = stores.map((s) => ({ store_id: s.store_id, usable: s.usable, reason: s.reason, exclusive: s.exclusive_name }));
+          const st = stores.find((s) => s.usable && s.bc_id);
+          if (st) {
+            const p = await listProducts(bid, a.advertiser_id, got.conn, st);
+            const usable = p.products.filter((x) => x.usable);
+            row.products = {
+              seen: p.products.length, total: p.total, total_page: p.total_page, usable: usable.length,
+              occupied: p.products.filter((x) => x.reason === "OCCUPIED").length,
+              not_available: p.products.filter((x) => x.reason === "NOT_AVAILABLE").length,
+              top_usable: usable.slice(0, 5).map((x) => ({ spu: x.spu, title: x.title.slice(0, 50), sales: x.sales, price: x.price })),
+            };
+          }
+        }
+      } catch (e: any) {
+        row.error = String(e?.message || e).slice(0, 200);
+      }
+      accounts.push(row);
+    }
+    return NextResponse.json({ brand: bid, accounts });
   }
 
   if (url.searchParams.get("set") === "prodpage") {

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { CheckCircle2, FlaskConical, Inbox, Loader2, Lock, Send, ShieldAlert, X, XCircle, Zap } from "lucide-react";
+import { Bot, CheckCircle2, FlaskConical, Inbox, Loader2, Lock, Send, ShieldAlert, X, XCircle, Zap } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import { confirmDialog, toast } from "@/lib/swal";
@@ -77,6 +77,8 @@ type Proposal = {
   level: string | null; action: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[];
   reason: string | null; status: "pending" | "approved" | "rejected" | "cancelled" | "expired"; created_at: string;
   decided_at: string | null; decided_name: string | null; decision_note: string | null; currency: string | null;
+  /** Filed by the brand's own AI through /api/mcp (Sambungan → Sambungan AI), not by a marketer. */
+  ai?: boolean;
 };
 type Resp = { role: AdsRole; proposals: Proposal[] };
 
@@ -104,7 +106,8 @@ function StatusPill({ s }: { s: Proposal["status"] }) {
 const what = (p: Proposal, t: TFn) => (p.action === "create" ? t("Kempen baharu") : actionLabel(p.action, t));
 /** Why this needed the brand (brand-facing; the stored reason is worded for the marketer). */
 const brandWhy = (p: Proposal, t: TFn) =>
-  p.action === "create" ? t("Sebab perlu kelulusan: kempen baharu oleh marketer")
+  p.ai ? t("Sebab AI: {r}", { r: p.reason || "—" })
+    : p.action === "create" ? t("Sebab perlu kelulusan: kempen baharu oleh marketer")
     : p.action === "auto_budget" ? t("Sebab perlu kelulusan: menghidupkan bajet automatik")
     : p.action === "promotion_days" ? t("Sebab perlu kelulusan: menghidupkan Hari promosi")
     : t("Sebab perlu kelulusan: menaikkan sasaran ROI");
@@ -132,6 +135,8 @@ export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | 
   const pending = d.proposals.filter((p) => p.status === "pending");
   const done = d.proposals.filter((p) => p.status !== "pending");
   const brand = d.role === "brand";
+  const anyAi = d.proposals.some((p) => p.ai);
+  const title = brand ? (anyAi ? t("Cadangan untuk diluluskan") : t("Cadangan marketer")) : t("Cadangan saya kepada brand");
   const list = showAll ? [...pending, ...done] : [...pending, ...done.slice(0, pending.length ? 0 : 3)];
 
   const act = async (p: Proposal, op: "reject" | "cancel") => {
@@ -152,15 +157,17 @@ export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | 
   };
 
   return (
-    <section className="glass space-y-3 rounded-2xl p-4" aria-label={t("Cadangan marketer")}>
+    <section className="glass space-y-3 rounded-2xl p-4" aria-label={title}>
       <div className="flex flex-wrap items-center gap-2">
         <Inbox className="h-5 w-5 text-primary" aria-hidden="true" />
-        <h3 className="font-bold text-ink">{brand ? t("Cadangan marketer") : t("Cadangan saya kepada brand")}</h3>
+        <h3 className="font-bold text-ink">{title}</h3>
         {pending.length > 0 && <span className="chip bg-amber-100 text-amber-900">{t("{n} menunggu", { n: pending.length })}</span>}
       </div>
       <p className="text-xs text-muted-fg">
         {brand
-          ? t("Perubahan yang marketer tidak boleh buat sendiri. Semak keadaan kempen sekarang sebelum meluluskan.")
+          ? anyAi
+            ? t("Cadangan dari AI anda (Sambungan → Sambungan AI). Tiada apa berubah di TikTok sehingga anda semak keadaan kempen sekarang dan tekan Lulus.")
+            : t("Perubahan yang marketer tidak boleh buat sendiri. Semak keadaan kempen sekarang sebelum meluluskan.")
           : t("Perubahan ini dijalankan hanya selepas brand meluluskannya.")}
       </p>
       <ul className="space-y-2">
@@ -176,6 +183,7 @@ export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | 
                   {p.status === "pending" ? (
                     <>
                       <StatusPill s={p.status} />
+                      {p.ai && <span className="chip inline-flex items-center gap-1 bg-violet-100 text-violet-900"><Bot className="h-3 w-3" aria-hidden="true" />AI</span>}
                       <span>{t("dicadang oleh {m} · {w}", { m: p.marketer_name, w: when(p.created_at) })}</span>
                     </>
                   ) : (

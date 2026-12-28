@@ -30,11 +30,11 @@ type Row = {
   advertiser_id: string; object_type: string; object_id: string | null; object_name: string | null; level: string | null;
   action: string; value: any; before: unknown; after: unknown; warnings: string[]; reason: string | null; status: string;
   created_at: string; decided_at: string | null; decided_name: string | null; decision_note: string | null; audit_id: number | null;
-  currency: string | null;
+  currency: string | null; ai: boolean;
 };
 const COLS = `id, brand_user_id, marketer_user_id, marketer_name, platform, advertiser_id, object_type, object_id, object_name, level,
   action, value, before, after, warnings, reason, status, created_at::text AS created_at, decided_at::text AS decided_at,
-  decided_name, decision_note, audit_id, currency`;
+  decided_name, decision_note, audit_id, currency, (mcp_token_id IS NOT NULL) AS ai`;
 
 async function expire(bid: number) {
   await db
@@ -46,8 +46,8 @@ export async function GET(req: Request) {
   const t = serverT();
   const ctx = await getBrandContext({ marketer: true });
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
-  // Marketer access off (lib/brand.ts): no proposals panel at all.
-  if (!MARKETER_ADS_ACCESS) return NextResponse.json({ role: "brand", proposals: [] });
+  // Marketer access off (lib/brand.ts): only proposals from the brand's own AI keys (Sambungan → Sambungan AI).
+  const aiOnly = !MARKETER_ADS_ACCESS;
   const bid = ctx.brandUserId;
   const platform = new URL(req.url).searchParams.get("platform");
   await expire(bid);
@@ -56,10 +56,11 @@ export async function GET(req: Request) {
     .prepare(
       `SELECT ${COLS} FROM ads_proposals
         WHERE brand_user_id = ? AND rule_id IS NULL AND (?::text IS NULL OR platform = ?::text) AND (?::bigint IS NULL OR marketer_user_id = ?::bigint)
+          AND (NOT ?::boolean OR mcp_token_id IS NOT NULL)
           AND (status = 'pending' OR created_at >= now() - interval '14 days')
         ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 40`
     )
-    .all<Row>(bid, platform, platform, mine, mine);
+    .all<Row>(bid, platform, platform, mine, mine, aiOnly);
   return NextResponse.json({
     role: ctx.viaMarketer ? "marketer" : "brand",
     proposals: rows.map((r) => ({ ...r, id: Number(r.id), warnings: (r.warnings ?? []).map((w) => t(w)), reason: r.reason ? t(r.reason) : null, value: undefined })),
@@ -165,7 +166,7 @@ export async function POST(req: Request) {
     actor: { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role },
     advertiserId: plan.adv, objectType: plan.objectType, objectId: plan.objectId, objectName: plan.objectName,
     action: p.action, before: plan.before, after: plan.after,
-    warnings: [...plan.warnings, `Cadangan marketer #${p.id} (${p.marketer_name})`],
+    warnings: [...plan.warnings, `${p.ai ? "Cadangan AI" : "Cadangan marketer"} #${p.id} (${p.marketer_name})`],
     path: plan.path, body: plan.body, verify: plan.verify,
   });
   if (result.status === "ok") await plan.drop();

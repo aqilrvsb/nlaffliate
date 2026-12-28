@@ -88,6 +88,7 @@ const AdsScorecardTab = lazy(() => import("./adsScorecard").then((m) => m.AdsSco
 const MarketTab = lazy(() => import("./marketInsight").then((m) => m.MarketTab));
 const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
 const AssetCommentsTab = lazy(() => import("./assetComments").then((m) => m.AssetCommentsTab));
+const McpCard = lazy(() => import("./mcpCard").then((m) => m.McpCard));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
 const TAB_PREFETCH: Record<string, string[]> = {
@@ -2233,6 +2234,8 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       )}
 
       {conn && <BalanceAlerts />}
+
+      <McpCard />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="glass rounded-2xl p-5 text-sm">

@@ -109,7 +109,7 @@ export default function ProductsTab() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {shown.map((p) => (
-            <div key={p.id} className="card flex items-center gap-3">
+            <div key={p.id} className="card flex min-w-0 items-center gap-3">
               {p.image_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={p.image_url} alt=""

@@ -668,8 +668,9 @@ export default function LiveWaCard() {
             <datalist id="wa-gp-sugg">{(data.products ?? []).map((n) => <option key={n} value={n} />)}</datalist>
             <p className="mt-2 text-[11px] text-muted-fg">
               Kosong = group itu terima semua LIVE. Ada produk (contoh KIYORA) = group itu hanya terima LIVE akaun yang
-              jual produk itu (ikut baris &quot;Produk:&quot; yang dikesan daripada jualan LIVE). Akaun yang produknya
-              belum dikesan dihantar ke semua group.
+              jual produk itu (ikut baris &quot;Produk:&quot; yang dikesan daripada jualan LIVE). LIVE yang tiada group
+              produknya sendiri (produk belum dikesan, atau produk lain) dihantar ke group yang kosong; jika semua group
+              ada produk, ke semua group — tiada LIVE yang tercicir.
             </p>
           </div>
         )}

@@ -6,7 +6,7 @@
  * code × account pairs a few at a time and shows each result; nothing keeps the codes afterwards.
  */
 import { useMemo, useState } from "react";
-import { CheckCircle2, ChevronLeft, ChevronRight, Film, Loader2, Plug, RotateCcw, Search, Sparkle, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Film, Loader2, Plug, RotateCcw, Search, Sparkle, Trash2, XCircle } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import type { Gate } from "@/lib/adsWrite";
 import type { SparkPost, SparkResult } from "@/lib/adsSpark";
@@ -243,6 +243,28 @@ function PostsPanel({ accounts }: { accounts: Acc[] }) {
   const d = res.data;
   const pages = d ? Math.max(1, Math.ceil(d.total / d.page_size)) : 1;
   const search = () => setQuery({ adv, kw: kw.trim(), page: 1 });
+  const [busyId, setBusyId] = useState("");
+  // Days until the authorization ends (negative = already ended); null when TikTok gave no end date.
+  const left = (end: string | null) => { const ms = end ? Date.parse(end) : NaN; return Number.isFinite(ms) ? Math.floor((ms - Date.now()) / 86400_000) : null; };
+  async function unbind(p: SparkPost) {
+    const ok = await confirmDialog({
+      title: t("Buang siaran ini daripada akaun iklan?"),
+      text: t("TikTok tidak boleh membatalkan tindakan ini. Untuk guna semula siaran ini, kreator perlu beri kod kebenaran Spark Ads yang baharu. Iklan yang sedang guna siaran ini mungkin berhenti."),
+      confirmText: t("Buang"), danger: true,
+    });
+    if (!ok) return;
+    setBusyId(p.item_id);
+    try {
+      const r = await post<{ result: { status: string; message: string | null } }>({ op: "unbind", advertiser_id: query.adv, item_id: p.item_id });
+      const st = r.result.status;
+      toast(st === "ok" ? t("Siaran dibuang daripada akaun iklan") : st === "dry_run" ? t("Mod ujian: tiada perubahan dihantar ke TikTok") : r.result.message || t("Gagal"), st === "ok" || st === "dry_run" ? "success" : "error");
+      if (st === "ok") res.reload();
+    } catch (e: any) {
+      toast(String(e?.message || e), "error");
+    } finally {
+      setBusyId("");
+    }
+  }
   return (
     <div className="space-y-3">
       <form className="glass flex flex-wrap items-center gap-2 rounded-2xl p-3" onSubmit={(e) => { e.preventDefault(); search(); }}>
@@ -264,9 +286,9 @@ function PostsPanel({ accounts }: { accounts: Acc[] }) {
       ) : (
         <>
           <div className={`overflow-x-auto rounded-2xl border border-line bg-white ${res.loading ? "opacity-60" : ""}`}>
-            <table className="w-full min-w-[720px] text-left text-sm">
+            <table className="w-full min-w-[800px] text-left text-sm">
               <thead className="bg-slate-50 text-xs text-muted-fg">
-                <tr><th className="px-3 py-2">{t("Siaran")}</th><th className="px-3 py-2">{t("Kreator")}</th><th className="px-3 py-2">{t("Status kebenaran")}</th><th className="px-3 py-2">{t("Tempoh kebenaran")}</th></tr>
+                <tr><th className="px-3 py-2">{t("Siaran")}</th><th className="px-3 py-2">{t("Kreator")}</th><th className="px-3 py-2">{t("Status kebenaran")}</th><th className="px-3 py-2">{t("Tempoh kebenaran")}</th><th className="px-3 py-2"><span className="sr-only">{t("Tindakan")}</span></th></tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {d.posts.map((p) => (
@@ -292,7 +314,19 @@ function PostsPanel({ accounts }: { accounts: Acc[] }) {
                         {p.status === "AUTHORIZED" ? t("Dibenarkan") : p.status === "EXPIRED" ? t("Tamat tempoh") : p.status ?? "—"}
                       </span>
                     </td>
-                    <td className="px-3 py-3 text-xs tabular-nums">{myt(p.auth_start)} – {myt(p.auth_end)}</td>
+                    <td className="px-3 py-3 text-xs tabular-nums">
+                      {myt(p.auth_start)} – {myt(p.auth_end)}
+                      {(() => {
+                        const n = left(p.auth_end);
+                        if (n == null || n > 7) return null;
+                        return <span className={`chip mt-1 block w-fit ${n < 0 ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>{n < 0 ? t("Tamat tempoh") : n === 0 ? t("Tamat hari ini") : t("Tamat dalam {n} hari", { n })}</span>;
+                      })()}
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <button type="button" className="btn-ghost !px-2 !py-1 text-xs text-red-700" disabled={!!busyId} onClick={() => unbind(p)} aria-label={t("Buang siaran {id}", { id: p.item_id })}>
+                        {busyId === p.item_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}{t("Buang")}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

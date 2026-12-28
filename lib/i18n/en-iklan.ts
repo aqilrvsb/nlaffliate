@@ -2464,4 +2464,13 @@ export const EN_IKLAN: Record<string, string> = {
   "Komen yang mengandungi perkataan ini akan dipaparkan secara awam semula.": "Comments containing this word will be shown publicly again.",
   "Pilih ad group.": "Pick an ad group.",
   "Keterlihatan": "Visibility",
+  "Buang siaran ini daripada akaun iklan?": "Remove this post from the ad account?",
+  "TikTok tidak boleh membatalkan tindakan ini. Untuk guna semula siaran ini, kreator perlu beri kod kebenaran Spark Ads yang baharu. Iklan yang sedang guna siaran ini mungkin berhenti.": "TikTok cannot undo this. To use this post again, the creator must give a new Spark Ads authorization code. Ads using this post may stop.",
+  "Siaran dibuang daripada akaun iklan": "Post removed from the ad account",
+  "Mod ujian: tiada perubahan dihantar ke TikTok": "Test mode: no change was sent to TikTok",
+  "Tamat dalam {n} hari": "Ends in {n} days",
+  "Buang siaran {id}": "Remove post {id}",
+  "ID siaran tidak sah.": "Invalid post ID.",
+  "Siaran ini tiada dalam senarai siaran dibenarkan akaun iklan ini.": "This post is not in this ad account's authorized posts.",
+  "Siaran ini dibuang daripada akaun iklan. Untuk guna semula, kreator perlu beri kod kebenaran Spark Ads yang baharu.": "This post is removed from the ad account. To use it again, the creator must give a new Spark Ads authorization code.",
 };

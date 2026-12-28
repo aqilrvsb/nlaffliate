@@ -167,3 +167,30 @@ export async function applySpark(bid: number, actor: Actor, rawPairs: unknown, r
   }
   return { results, gate };
 }
+
+/**
+ * Siaran Dibenarkan → Buang: POST /tt_video/unbind/ removes ONE authorized post from ONE ad account (usually after its
+ * authorization expired or was revoked). TikTok cannot undo it — adding the post back needs a new Spark Ads code. The post
+ * must be in this account's /tt_video/list/ (its item_id; a video_id is refused). Verify: the list searched by the id no
+ * longer has it. Gated + audited by lib/adsWrite.ts like every write (key ttam:spark_post:unbind, closed until tested).
+ */
+export async function unbindSpark(bid: number, actor: Actor, adv: string, rawItem: unknown) {
+  const itemId = str(rawItem).trim();
+  if (!/^\d{10,25}$/.test(itemId)) throw new Error("ID siaran tidak sah.");
+  const demo = await isDemo(bid);
+  const acc = await ownAccount(bid, demo, adv);
+  const found = (await sparkPosts(bid, adv, itemId, 1)).posts.find((x) => x.item_id === itemId);
+  if (!found) throw new Error("Siaran ini tiada dalam senarai siaran dibenarkan akaun iklan ini.");
+  return runWrite({
+    bid, actor, platform: "smart_plus", advertiserId: adv, objectType: "spark_post", objectId: itemId,
+    objectName: found.text ? found.text.slice(0, 120) : itemId, action: "unbind",
+    before: { status: found.status, auth_end: found.auth_end, account: acc.advertiser_name }, after: { removed: true },
+    warnings: ["Siaran ini dibuang daripada akaun iklan. Untuk guna semula, kreator perlu beri kod kebenaran Spark Ads yang baharu."],
+    path: "/tt_video/unbind/", body: { advertiser_id: adv, item_id: itemId },
+    verify: async (tok: string) => {
+      const d = await ttFetch("/tt_video/list/", { token: tok, bigIntSafe: true, query: { advertiser_id: adv, page: 1, page_size: 20, keyword: itemId } });
+      const still = (Array.isArray(d?.list) ? d.list : []).map(toPost).some((x: SparkPost | null) => x?.item_id === itemId);
+      return { ok: !still, still_listed: still };
+    },
+  });
+}

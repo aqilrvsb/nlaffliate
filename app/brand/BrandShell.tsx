@@ -33,6 +33,7 @@ import { AccessBanner, type AccessAlert } from "./accessBanner";
 import { AccLabel, CreatorAvatar } from "./avatar";
 import { SwitchBrand } from "./SwitchBrand";
 import { StartHere } from "./startHere";
+import { NavInfo } from "./navInfo";
 import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./syncProgress";
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
 import type { Pacing } from "@/lib/livePacing";
@@ -267,6 +268,55 @@ const PAGE_DESC: Record<string, string> = {
   "asset-pixel": "Urus aset Pixel Business Center dan kongsi dengan akaun iklan",
   "asset-spark": "Urus kod kebenaran Spark Ads dan siaran yang dibenarkan",
 };
+/** Sidebar ⓘ: one plain sentence per tab on what it is for (hover on desktop, tap on a phone). */
+const NAV_INFO: Record<string, string> = {
+  live: "Akaun yang sedang LIVE sekarang — jualan, penonton, spend iklan dan ROI, dikemas kini setiap beberapa minit",
+  overall: "Ringkasan keseluruhan kedai untuk tarikh dipilih — GMV, spend iklan, ROI dan trend harian",
+  report: "Senarai setiap sesi LIVE — Total Sales, penonton, item, tempoh, spend dan ROI, dengan salinan untuk WhatsApp",
+  ringkasan: "Ringkasan prestasi LIVE ikut tempoh — jumlah sesi, jualan, spend dan ROI",
+  "live-organik": "GMV setiap LIVE dipecah kepada jualan organik dan jualan dari iklan (data TikTok Shop)",
+  "reporting-sheet": "Jadual LIVE ikut jam dan akaun — spend, GMV dan ROI setiap jam, macam sheet laporan harian",
+  ranking: "Susun akaun LIVE ikut Total Sales untuk melihat akaun mana paling banyak menjual",
+  "masa-terbaik": "Hari dan jam yang paling banyak jualan LIVE — untuk pilih jadual LIVE terbaik",
+  "sales-live": "Spend, GMV dan ROI harian kempen GMV Max LIVE",
+  "sales-live-campaign": "Spend, GMV dan ROI setiap kempen GMV Max LIVE",
+  "sales-product": "Spend, GMV dan ROI harian kempen GMV Max Produk",
+  "sales-product-campaign": "Spend, GMV dan ROI setiap kempen GMV Max Produk",
+  "product-card": "Jualan dan spend dari Kad Produk (pembeli beli terus dari halaman produk)",
+  "produk-video": "Produk dan video yang paling banyak menjana GMV dalam kempen GMV Max",
+  "kedai-produk": "Setiap produk kedai — jualan organik dan jualan dari iklan",
+  "kedai-video": "Setiap video kedai — tontonan dan jualan organik berbanding iklan",
+  creator: "Bilangan creator dan video yang berbelanja dalam kempen GMV Max, ikut hari",
+  "data-quality": "Semak produk dan video GMV Max yang rugi (ROAS bawah 1 selepas belanja) dan status penghantaran kreatif",
+  pasaran: "Apa yang laris dan dicari di pasaran — produk, creator, video, LIVE teratas, kata kunci carian, ranking kedai dan promosi",
+  "affiliate-report": "Prestasi affiliate — siapa menjual produk anda, jualan dan komisen",
+  "run-smart": "Semua kempen iklan TTAM — hidup/matikan, ubah bajet dan lihat prestasi",
+  ttam: "Laporan harian iklan TTAM — spend, tera, klik dan penukaran",
+  "ads-create": "Cipta iklan TTAM baharu langkah demi langkah",
+  "ads-batch": "Cipta banyak iklan TTAM sekali gus",
+  "ads-copy": "Salin kempen atau iklan TTAM sedia ada ke akaun lain",
+  "ads-audiences": "Bina kolam audiens — pembeli kedai, penonton LIVE dan video, lookalike — untuk disasarkan dalam ad group",
+  "ads-scorecard": "Nilai setiap iklan — hook 2 saat, tahan 6 saat, tonton habis, CTR dan CPA — berbanding iklan lain dalam akaun",
+  "ads-rules": "Peraturan automatik untuk iklan TTAM — contohnya matikan iklan rugi atau naikkan bajet iklan untung",
+  "ads-log": "Rekod setiap perubahan yang dibuat pada iklan — siapa, bila dan apa",
+  "ads-templates": "Simpan tetapan iklan sebagai templat untuk guna semula dengan cepat",
+  "ads-labels": "Kumpul akaun iklan dengan label; Peraturan Auto boleh menyasarkan label",
+  "run-gmv": "Semua kempen GMV Max — hidup/matikan, ubah bajet dan ROI, lihat produk dan kreatif",
+  "gmv-reports": "Laporan harian GMV Max ikut kedai dan kempen",
+  "gmv-create": "Cipta kempen GMV Max baharu (Produk atau LIVE)",
+  "gmv-batch": "Cipta banyak kempen GMV Max sekali gus",
+  "gmv-posts": "Pautkan produk kepada video kedai supaya TikTok guna video itu dalam kempen Product GMV Max",
+  "gmv-rules": "Peraturan automatik untuk GMV Max — contohnya ubah bajet atau ROI ikut prestasi",
+  "gmv-log": "Tugasan berjadual dan rekod setiap perubahan pada kempen GMV Max",
+  "asset-videos": "Pustaka video pasukan — muat naik dan guna semasa cipta iklan",
+  "asset-copy": "Salin identiti dan video antara akaun iklan",
+  "asset-prereview": "Semak video, gambar, teks dan URL dengan polisi iklan TikTok sebelum digunakan",
+  "asset-comments": "Sembunyi dan balas komen di bawah iklan video, dan sekat perkataan",
+  "asset-binding": "Tetapkan akaun iklan kepada pengguna dalam Business Center",
+  "asset-pixel": "Urus Pixel Business Center dan kongsi dengan akaun iklan",
+  "asset-spark": "Urus kod kebenaran Spark Ads dan siaran creator yang dibenarkan",
+  sambungan: "Sambung atau semak TikTok Shop dan TikTok Ads, serta status tarikan data",
+};
 /** IKLAN / GMV Max / Aset pages: a demo brand gets ONE compact "DEMO · Mod ujian" line (pages drop their own). */
 const IKLAN_KEYS = new Set(GROUPS.filter((g) => ["g-ads", "g-gmv", "g-assets"].includes(g.key)).flatMap((g) => g.children.map((c) => c.key)));
 
@@ -396,14 +446,18 @@ export default function BrandShell({
   const item = (tab: TabDef, child = false) => {
     const Icon = tab.icon;
     const on = tab.key === active.key;
+    const info = NAV_INFO[tab.key];
     return (
-      <button key={tab.key} type="button" onClick={() => goTab(tab.key)} aria-current={on ? "page" : undefined}
-        className={child
-          ? `flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-muted-fg hover:bg-primary/10 hover:text-ink"}`
-          : `flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"}`}>
-        <Icon className={`${child ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0`} aria-hidden="true" />
-        {navLabel(tab)}
-      </button>
+      <div key={tab.key} className="relative">
+        <button type="button" onClick={() => goTab(tab.key)} aria-current={on ? "page" : undefined}
+          className={`w-full ${info ? "pr-8" : ""} ${child
+            ? `flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-muted-fg hover:bg-primary/10 hover:text-ink"}`
+            : `flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors duration-200 ${on ? "bg-primary text-primary-fg shadow-lift" : "text-ink hover:bg-primary/10"}`}`}>
+          <Icon className={`${child ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0`} aria-hidden="true" />
+          {navLabel(tab)}
+        </button>
+        {info && <NavInfo label={navLabel(tab)} text={t(info)} on={on} />}
+      </div>
     );
   };
   const group = (g: NavGroup) => {

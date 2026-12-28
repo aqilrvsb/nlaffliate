@@ -15,7 +15,7 @@ import { localToDate } from "@/lib/adsSession";
  *   POST /changelog/task/create/    { advertiser_id, start_time, end_time, timezone, operation_types } → task_id
  *   GET  /changelog/task/check/     { advertiser_id, task_id } → status PROCESSING | SUCCESS | FAILED
  *   GET  /changelog/task/download/  { advertiser_id, task_id } → changelog: "{'file_data': b'<CSV>', 'file_name': …}"
- * CSV: a few summary lines, then "Time,log_object_type,Object ID,Object,Operator,Source,App ID,Activity details";
+ * CSV: a few summary lines, then "Time,Object type (older: log_object_type),Object ID,Object,Operator,Source,App ID,Activity details";
  * Activity details is JSON: [{"action": "Change ", "name": "Budget", "before_after": [{"before": "b'50.00 USD'", "after": …}]}].
  *
  * Only a human opening Run Iklan GMV triggers a read, at most once per ad account every 10 minutes,
@@ -77,6 +77,10 @@ export function csvText(raw: unknown): string | null {
     return typeof fd === "string" ? csvText(fd) : null;
   }
   if (typeof raw !== "string" || !raw.trim()) return null;
+  // Since Dec 2026 the answer is JSON text: {"file_data":"b'<CSV>'","file_name":"….csv"}.
+  if (raw.trim().startsWith("{")) {
+    try { return csvText(JSON.parse(raw)); } catch { /* the older Python-repr text, below */ }
+  }
   const m = /["']file_data["']\s*:\s*b(['"])/.exec(raw);
   if (m) {
     const q = m[1];
@@ -163,7 +167,7 @@ export function parseChangelog(raw: unknown): ClRow[] | null {
   const head = rows[h].map((x) => x.toLowerCase().replace(/[\s_]+/g, " ").trim());
   const col = (name: string) => head.indexOf(name);
   const ix = {
-    time: col("time"), type: col("log object type"), id: col("object id"), object: col("object"),
+    time: col("time"), type: Math.max(col("log object type"), col("object type")), id: col("object id"), object: col("object"),
     operator: col("operator"), source: col("source"), app: col("app id"), details: col("activity details"),
   };
   const at = (r: string[], i: number) => (i >= 0 ? str(r[i]) : null);

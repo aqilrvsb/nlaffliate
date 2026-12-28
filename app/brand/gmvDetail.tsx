@@ -20,6 +20,7 @@ import type { DetailCreative, GmvDetail } from "@/lib/adsGmvDetail";
 import type { BoostSession, SessionList } from "@/lib/adsSession";
 import { ErrorBox, Loading, fmtRoas, useJson } from "./kit";
 import { type PlayableVideo, VideoModal, VideoStats, VideoThumb, ttUrl } from "./videoPlayer";
+import { LivePromoSection } from "./gmvLiveV2";
 
 const RUNNING = new Set(["DELIVERING", "LEARNING", "IN_QUEUE"]);
 /** Videos TikTok won't boost. */
@@ -529,6 +530,7 @@ export function CampaignDetail({ c, account, can, reloadKey, onCreative, onSessi
       {data && (
         <>
           {data.type === "LIVE" && <LiveSection d={data} />}
+          {data.type === "LIVE" && <LivePromoSection advertiserId={c.advertiser_id} campaignId={c.campaign_id} />}
           {data.type === "PRODUCT" && <ProductsSection d={data} target={target} />}
           {data.type === "PRODUCT" && <BoostSection d={data} c={c} can={can} reloadKey={reloadKey} onSession={onSession} onList={onList} />}
           <CreativesSection d={data} c={c} can={can} onCreative={onCreative} onBoost={boostVideo} />

@@ -82,6 +82,7 @@ const AssetPixelTab = lazy(() => import("./assetBc").then((m) => m.AssetPixelTab
 const AssetCopyTab = lazy(() => import("./assetCopy").then((m) => m.AssetCopyTab));
 const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
 const GmvPostsTab = lazy(() => import("./gmvPosts").then((m) => m.GmvPostsTab));
+const AdsAudiencesTab = lazy(() => import("./adsAudiences").then((m) => m.AdsAudiencesTab));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
 const TAB_PREFETCH: Record<string, string[]> = {
@@ -186,6 +187,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "ads-create", label: "Cipta Iklan", icon: CirclePlus },
           { key: "ads-batch", label: "Batch Cipta", icon: CopyPlus },
           { key: "ads-copy", label: "Salin Iklan", icon: Copy },
+          { key: "ads-audiences", label: "Audiens", icon: Users },
           { key: "ads-rules", label: "Peraturan Auto", icon: Zap },
           { key: "ads-log", label: "Log Aktiviti", icon: ListTodo },
           { key: "ads-templates", label: "Templat", icon: FileText },
@@ -232,7 +234,7 @@ const TITLES: Record<string, string> = {
   // IKLAN: the same item name sits in two groups, so the page title names the group.
   "run-smart": "Kempen TTAM", "ads-create": "Cipta Iklan", "ads-batch": "Batch Cipta Iklan TTAM",
   "ads-copy": "Salin Iklan TTAM", "ads-rules": "Peraturan Auto Iklan TTAM", "ads-log": "Log Aktiviti Iklan TTAM",
-  "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM",
+  "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM", "ads-audiences": "Audiens TTAM",
   "run-gmv": "Kempen GMV Max", "gmv-reports": "Laporan GMV Max", "gmv-create": "Cipta Kempen GMV Max",
   "gmv-batch": "Batch Cipta GMV Max", "gmv-posts": "Post Khas GMV Max", "gmv-rules": "Peraturan Auto GMV Max", "gmv-log": "Tugasan & Log GMV Max",
 };
@@ -243,6 +245,7 @@ const PAGE_DESC: Record<string, string> = {
   "gmv-reports": "Laporan harian ikut kedai, tapis berbilang kedai dan terokai kempen",
   "gmv-posts": "Pautkan produk kepada video kedai — TikTok terus menggunakannya dalam kempen Product GMV Max yang aktif",
   "run-smart": "Senarai kempen merentas akaun iklan dengan kawalan status dan bajet secara pukal",
+  "ads-audiences": "Bina kolam audiens — pembeli kedai, penonton LIVE dan video, lookalike — untuk disasarkan dalam ad group",
   "ads-templates": "Simpan konfigurasi sebagai templat semasa cipta iklan untuk guna semula dengan cepat",
   "ads-labels": "Kumpul akaun iklan dengan label; Peraturan Auto boleh menyasarkan label",
   "asset-videos": "Urus aset video pasukan, muat naik dan guna semasa cipta iklan",
@@ -613,6 +616,7 @@ export default function BrandShell({
           {active.key === "ads-labels" && <AdsLabelsTab goTab={goTab} />}
           {active.key === "ads-log" && <AdsLogTab goTab={goTab} />}
           {active.key === "ads-copy" && <AdsCopyTab goTab={goTab} />}
+          {active.key === "ads-audiences" && <AdsAudiencesTab goTab={goTab} />}
           {active.key === "asset-videos" && <AssetVideosTab goTab={goTab} />}
           {active.key === "asset-spark" && <AssetSparkTab goTab={goTab} />}
           {active.key === "asset-pixel" && <AssetPixelTab goTab={goTab} />}

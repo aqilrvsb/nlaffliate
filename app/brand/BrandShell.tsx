@@ -83,6 +83,7 @@ const AssetCopyTab = lazy(() => import("./assetCopy").then((m) => m.AssetCopyTab
 const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
 const GmvPostsTab = lazy(() => import("./gmvPosts").then((m) => m.GmvPostsTab));
 const AdsAudiencesTab = lazy(() => import("./adsAudiences").then((m) => m.AdsAudiencesTab));
+const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
 const TAB_PREFETCH: Record<string, string[]> = {
@@ -209,6 +210,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
         key: "g-assets", label: "Aset", icon: FolderSearch, children: [
           { key: "asset-videos", label: "Pustaka Video", icon: Film },
           { key: "asset-copy", label: "Salin Bahan", icon: Copy },
+          { key: "asset-prereview", label: "Pra-semak Kreatif", icon: ShieldCheck },
           { key: "asset-binding", label: "Ikatan Akaun Iklan", icon: Building2 },
           { key: "asset-pixel", label: "Pengurusan Pixel", icon: Scan },
           { key: "asset-spark", label: "Spark Ads", icon: Sparkle },
@@ -250,6 +252,7 @@ const PAGE_DESC: Record<string, string> = {
   "ads-labels": "Kumpul akaun iklan dengan label; Peraturan Auto boleh menyasarkan label",
   "asset-videos": "Urus aset video pasukan, muat naik dan guna semasa cipta iklan",
   "asset-copy": "Salin identiti tersuai dan video antara akaun iklan",
+  "asset-prereview": "Semak video, gambar, teks dan URL dengan polisi iklan TikTok sebelum digunakan",
   "asset-binding": "Tetapkan akaun iklan kepada pengguna dalam Business Center",
   "asset-pixel": "Urus aset Pixel Business Center dan kongsi dengan akaun iklan",
   "asset-spark": "Urus kod kebenaran Spark Ads dan siaran yang dibenarkan",
@@ -622,6 +625,7 @@ export default function BrandShell({
           {active.key === "asset-pixel" && <AssetPixelTab goTab={goTab} />}
           {active.key === "asset-binding" && <AssetBindingTab goTab={goTab} />}
           {active.key === "asset-copy" && <AssetCopyTab goTab={goTab} />}
+          {active.key === "asset-prereview" && <AssetPreReviewTab goTab={goTab} />}
           {active.key === "gmv-posts" && <GmvPostsTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}

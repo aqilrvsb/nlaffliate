@@ -54,7 +54,8 @@ const SLOT_MS = 30 * 60_000;
 const RETRY_WINDOW_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 2;
 
-export type WaGroup = { jid: string; name: string };
+/** product ("Semua LIVE"): the group gets only the LIVEs of that product (routeItems); none = every LIVE. */
+export type WaGroup = { jid: string; name: string; product?: string | null };
 export type WaReportCfg = {
   id: number; brand_user_id: number; name: string; accounts: string[]; groups: WaGroup[];
   mode: "off" | "preview" | "send"; schedule: WaWindow[]; last_slot: string | null;
@@ -518,6 +519,42 @@ async function logSend(cfg: WaReportCfg, slot: string, jid: string | null, attem
     .catch(() => null);
 }
 
+/** "KIYORA + GLUVERA" / "Kiyora" → ["KIYORA", "GLUVERA"]: the product names a group's product is matched on. */
+export function productWords(label: string | null | undefined): string[] {
+  return String(label ?? "")
+    .normalize("NFKC")
+    .toUpperCase()
+    .split("+")
+    .map((w) => w.replace(/[^\p{L}\p{N}]+/gu, " ").trim())
+    .filter(Boolean);
+}
+
+/**
+ * Who gets which LIVEs ("Semua LIVE"): a group with no product gets every LIVE; a group with a product
+ * (e.g. KIYORA) the LIVEs whose "Produk" names it ("KIYORA + GLUVERA" goes to both). A LIVE that no
+ * product group takes (product not learned yet, or one with no group) is never lost: it goes to the
+ * groups with no product, or — when every group has a product — to every group. Groups that get the
+ * same LIVEs share one message. No group has a product → one message to all (as before).
+ */
+export function routeItems(groups: WaGroup[], items: Item[]): { groups: WaGroup[]; items: Item[] }[] {
+  const want = groups.map((g) => productWords(g.product)[0] ?? null);
+  if (want.every((w) => !w)) return groups.length ? [{ groups, items }] : [];
+  const tagged = new Set(want.filter((w): w is string => !!w));
+  const catchAll = want.some((w) => !w);
+  // The product groups each LIVE belongs to (empty = none takes it).
+  const taken = items.map((i) => productWords(i.product).filter((w) => tagged.has(w)));
+  const out = new Map<string, { groups: WaGroup[]; items: Item[] }>();
+  groups.forEach((g, gi) => {
+    const w = want[gi];
+    const mine = w ? items.filter((_, k) => taken[k].includes(w) || (!taken[k].length && !catchAll)) : items;
+    const sig = mine.map((i) => i.key).join("|");
+    const cur = out.get(sig);
+    if (cur) cur.groups.push(g);
+    else out.set(sig, { groups: [g], items: mine });
+  });
+  return [...out.values()];
+}
+
 async function deliver(cfg: WaReportCfg, slot: string, text: string, lives: number, groups: WaGroup[], attempt: number, age: unknown = null) {
   if (cfg.mode !== "send") {
     await logSend(cfg, slot, null, attempt, lives, { ok: true, retryable: false, detail: "preview (tidak dihantar)" }, text, cfg.mode, age);
@@ -948,15 +985,20 @@ async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, de
         details.push(`${m.final ? "TAMAT" : "report"} ditangguh`);
         continue;
       }
-      const age = {
-        kind: "all", final: m.final,
-        pull: { ...pull, errors: pull.errors.slice(0, 3), ms: Date.now() - t0 },
-        blocks: blocks.map((b) => ({ acc: b.acc, age_s: b.age == null ? null : Math.round(b.age), spend: +b.spend.toFixed(2), gross: +b.gross.toFixed(2), gmv: +b.gmv.toFixed(2) })),
-      };
-      const r = await deliver(cfg, slot, reportText(tick, m.items, m.final, m.short, true), blocks.length, cfg.groups, 1, age);
-      ok &&= r.ok;
-      sent++;
-      details.push(`${m.final ? "TAMAT" : "report"} ${blocks.length} akaun · ${r.detail}`);
+      // Each group its LIVEs (a product group only its product's); groups that get the same share one message.
+      for (const part of routeItems(cfg.groups, m.items)) {
+        const mine = byAccount(part.items).filter((i) => !notLive(i));
+        if (!mine.length) continue;
+        const age = {
+          kind: "all", final: m.final,
+          pull: { ...pull, errors: pull.errors.slice(0, 3), ms: Date.now() - t0 },
+          blocks: mine.map((b) => ({ acc: b.acc, age_s: b.age == null ? null : Math.round(b.age), spend: +b.spend.toFixed(2), gross: +b.gross.toFixed(2), gmv: +b.gmv.toFixed(2) })),
+        };
+        const r = await deliver(cfg, slot, reportText(tick, part.items, m.final, m.short, true), mine.length, part.groups, 1, age);
+        ok &&= r.ok;
+        sent++;
+        details.push(`${m.final ? "TAMAT" : "report"} ${mine.length} akaun · ${r.detail}`);
+      }
     }
   }
 
@@ -971,8 +1013,8 @@ async function runAll(deadline: number, cfg: WaReportCfg, done: (ok: boolean, de
   };
 }
 
-/** The report as it would be right now (preview / manual test post). */
-export async function previewNow(cfg: DataCfg): Promise<{ text: string; lives: number; onAir: number; slot: string }> {
+/** The LIVEs a preview / test shows now: on air (and just ended), else today's (none yet → yesterday's). */
+async function previewShow(cfg: DataCfg) {
   const items = await liveItems(cfg);
   const onAir = items.filter((i) => i.onAir);
   const now = nowWall();
@@ -981,5 +1023,21 @@ export async function previewNow(cfg: DataCfg): Promise<{ text: string; lives: n
   const today = wallStr(now).slice(0, 10), yest = wallStr(now - DAY_MS).slice(0, 10);
   const day = items.some((i) => i.start.startsWith(today)) ? today : yest;
   const show = onAir.length ? items.filter((i) => i.onAir || (i.end && wallMs(i.end) > now - SLOT_MS)) : items.filter((i) => i.start.startsWith(day));
+  return { show, onAir, slotMs };
+}
+
+/** The report as it would be right now (preview / manual test post). */
+export async function previewNow(cfg: DataCfg): Promise<{ text: string; lives: number; onAir: number; slot: string }> {
+  const { show, onAir, slotMs } = await previewShow(cfg);
   return { text: reportText(slotMs, show, false, undefined, cfg.kind === "all"), lives: byAccount(show).length, onAir: byAccount(onAir).length, slot: wallStr(slotMs) };
+}
+
+/** The test post, per group: in "Semua LIVE" a product group gets only its product's LIVEs (as the automatic report). */
+export async function previewParts(cfg: DataCfg, groups: WaGroup[]): Promise<{ slot: string; parts: { groups: WaGroup[]; text: string; lives: number }[] }> {
+  const { show, slotMs } = await previewShow(cfg);
+  const routes = cfg.kind === "all" ? routeItems(groups, show) : [{ groups, items: show }];
+  return {
+    slot: wallStr(slotMs),
+    parts: routes.map((p) => ({ groups: p.groups, text: reportText(slotMs, p.items, false, undefined, cfg.kind === "all"), lives: byAccount(p.items).length })),
+  };
 }

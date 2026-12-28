@@ -6,7 +6,8 @@
  * is the admin PeningBot device). It is read at send time, never copied: when QASTCADE updates its
  * instance, every default brand follows on its next report. The default instance id never leaves the
  * server, and the card never names the brand it comes from (it shows only "Device default PeningBot",
- * its WhatsApp name / number and connection).
+ * its WhatsApp name / number and connection). It is the instance of that brand's FIRST report
+ * (seq 1): another report of it never changes the default.
  */
 export const DEFAULT_DEVICE_BRAND = 112;
 
@@ -14,5 +15,5 @@ export const DEFAULT_DEVICE_BRAND = 112;
 export const DEVICE_SQL = (r: string) =>
   `(CASE WHEN ${r}.default_device
          THEN (SELECT d.device_enc FROM wa_live_reports d
-                WHERE d.brand_user_id = ${DEFAULT_DEVICE_BRAND} AND NOT d.default_device)
+                WHERE d.brand_user_id = ${DEFAULT_DEVICE_BRAND} AND d.seq = 1 AND NOT d.default_device)
          ELSE ${r}.device_enc END)`;

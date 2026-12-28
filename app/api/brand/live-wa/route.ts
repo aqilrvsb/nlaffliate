@@ -3,7 +3,8 @@ import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { accKey } from "@/lib/affiliateLabels";
 import { encryptToken } from "@/lib/tiktokAds";
-import { allWatch, cfgDevice, cleanSchedule, deviceStatus, findGroups, gateText, nextSlot, previewNow, reportGate, sendToGroup, windowSlots, type WaGroup, type WaKind, type WaWindow } from "@/lib/liveWaReport";
+import { allWatch, cfgDevice, cleanSchedule, deviceStatus, findGroups, gateText, nextSlot, previewNow, previewParts, reportGate, sendToGroup, windowSlots, type WaGroup, type WaKind, type WaWindow } from "@/lib/liveWaReport";
+import { accountProducts } from "@/lib/shopCreatorProducts";
 import { DEFAULT_DEVICE_BRAND, DEVICE_SQL } from "@/lib/waDefaultDevice";
 
 export const runtime = "nodejs";
@@ -26,14 +27,24 @@ export const maxDuration = 60;
  *   - its kind: "list" (the accounts + schedule above) or "all" = "Semua LIVE": every LIVE of the
  *     shop, each reported every 30 min after its start up to 3 h and at its end (TAMAT); no
  *     accounts or schedule needed (lib/liveWaReport.ts runAll).
- * A brand with no wa_live_reports row gets one on its first change.
+ *   - more than one report (up to 3, "Tambah report"; r = its number, 1 = the first one): each its own
+ *     kind, groups and switch. A "Semua LIVE" group can take a product (e.g. KIYORA): it then gets only
+ *     that product's LIVEs (lib/liveWaReport.ts routeItems). A new report starts OFF as "Semua LIVE",
+ *     sending from report 1's device; report 1 never changes because of it.
+ * A brand with no wa_live_reports row gets one (report 1) on its first change.
  */
 
 const ACC_RE = /^[a-z0-9._]{1,40}$/;
 const DEV_RE = /^[A-Za-z0-9-]{8,80}$/;
+/** Reports per brand; r = the report's number (1 = the first one, the default). */
+const MAX_REPORTS = 3;
+const seqOf = (v: unknown) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_REPORTS ? n : 1;
+};
 
 type Cfg = {
-  id: number | null; accounts: string[]; groups: WaGroup[]; mode: "off" | "preview" | "send";
+  id: number | null; seq?: number; accounts: string[]; groups: WaGroup[]; mode: "off" | "preview" | "send";
   schedule: WaWindow[]; last_at: string | null; last_ok: boolean | null; last_error: string | null;
   product: string | null; kind: WaKind;
   /** The instance it sends from (encrypted): its own, or the default one (DEVICE_SQL). */
@@ -48,16 +59,16 @@ const EMPTY: Cfg = {
   last_error: null, product: null, kind: "list", device_enc: null, default_device: false, own_device: false,
 };
 
-async function cfgFor(bid: number): Promise<Cfg | null> {
+async function cfgFor(bid: number, seq = 1): Promise<Cfg | null> {
   const r = await db
     .prepare(
-      `SELECT r.id, r.accounts, r.groups, r.mode, r.schedule,
+      `SELECT r.id, r.seq, r.accounts, r.groups, r.mode, r.schedule,
               to_char(r.last_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI:SS') AS last_at,
               r.last_ok, r.last_error, r.product, r.kind, ${DEVICE_SQL("r")} AS device_enc,
               r.default_device, (r.device_enc IS NOT NULL) AS own_device
-         FROM wa_live_reports r WHERE r.brand_user_id = ?`
+         FROM wa_live_reports r WHERE r.brand_user_id = ? AND r.seq = ?`
     )
-    .get<Cfg>(bid);
+    .get<Cfg>(bid, seq);
   if (!r) return null;
   return {
     ...r, id: Number(r.id), groups: Array.isArray(r.groups) ? r.groups : [], accounts: r.accounts ?? [],
@@ -65,16 +76,16 @@ async function cfgFor(bid: number): Promise<Cfg | null> {
   };
 }
 
-/** The brand's row, created on its first change. */
-async function ensureCfg(bid: number): Promise<Cfg & { id: number }> {
-  await db.prepare("INSERT INTO wa_live_reports (brand_user_id) VALUES (?) ON CONFLICT (brand_user_id) DO NOTHING").run(bid);
-  return (await cfgFor(bid)) as Cfg & { id: number };
+/** The brand's report: the first one is created on its first change, another only by "Tambah report". */
+async function ensureCfg(bid: number, seq = 1): Promise<(Cfg & { id: number }) | null> {
+  if (seq === 1) await db.prepare("INSERT INTO wa_live_reports (brand_user_id) VALUES (?) ON CONFLICT (brand_user_id, seq) DO NOTHING").run(bid);
+  return (await cfgFor(bid, seq)) as (Cfg & { id: number }) | null;
 }
 
 /** Can other brands use the default instance (QASTCADE has its own one stored)? */
 async function defaultAvailable(): Promise<boolean> {
   const r = await db
-    .prepare("SELECT 1 AS x FROM wa_live_reports WHERE brand_user_id = ? AND NOT default_device AND device_enc IS NOT NULL")
+    .prepare("SELECT 1 AS x FROM wa_live_reports WHERE brand_user_id = ? AND seq = 1 AND NOT default_device AND device_enc IS NOT NULL")
     .get(DEFAULT_DEVICE_BRAND);
   return !!r;
 }
@@ -101,10 +112,18 @@ async function deviceCard(cfg: Cfg, bid: number) {
   };
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
-  const cfg = (await cfgFor(ctx.brandUserId)) ?? EMPTY;
+  const seq = seqOf(new URL(req.url).searchParams.get("r"));
+  // A report number that is gone (deleted in another tab) shows report 1.
+  const cfg = (await cfgFor(ctx.brandUserId, seq)) ?? (seq > 1 ? await cfgFor(ctx.brandUserId, 1) : null) ?? EMPTY;
+  const reports = await db
+    .prepare(
+      `SELECT seq, kind, mode, CASE WHEN jsonb_typeof(groups) = 'array' THEN jsonb_array_length(groups) ELSE 0 END AS groups
+         FROM wa_live_reports WHERE brand_user_id = ? ORDER BY seq`
+    )
+    .all<{ seq: number; kind: string; mode: string; groups: number }>(ctx.brandUserId);
   const log = cfg.id
     ? await db
         .prepare(
@@ -131,6 +150,8 @@ export async function GET() {
       ...pub,
       // Group names only (the JIDs stay server-side).
       groups: cfg.groups.map((g) => g.name),
+      // "Semua LIVE": each group's product (null = every LIVE), same order as groups.
+      group_products: cfg.groups.map((g) => g.product ?? null),
       // Each session with its report times (every 30 min, TAMAT at the end).
       schedule: cfg.schedule.map((w) => ({ ...w, slots: windowSlots(w) })),
       next: cfg.kind === "all" ? null : nextSlot(cfg.schedule),
@@ -141,6 +162,11 @@ export async function GET() {
     suggestions: seen.map((s) => s.u).filter((u) => ACC_RE.test(u) && !cfg.accounts.includes(u)),
     device: await deviceCard(cfg, ctx.brandUserId),
     gate,
+    // The brand's reports (tabs on the card) and, for "Semua LIVE", the products learned from its LIVE sales.
+    reports: reports.map((r) => ({ seq: Number(r.seq), kind: r.kind === "all" ? "all" : "list", mode: r.mode, groups: Number(r.groups) })),
+    products: cfg.kind === "all"
+      ? [...new Set([...(await accountProducts(ctx.brandUserId).catch(() => new Map<string, string>())).values()].flatMap((l) => l.split(" + ")))].sort()
+      : [],
   });
 }
 
@@ -149,7 +175,30 @@ export async function POST(req: Request) {
   if (!ctx) return NextResponse.json({ error: "Brand sahaja." }, { status: 403 });
   const body = await req.json().catch(() => ({}));
   const action = String(body.action || "");
-  const cfg = await ensureCfg(ctx.brandUserId);
+  const seq = seqOf(body.r);
+  if (action === "add_report") {
+    // Another report: "Semua LIVE", OFF, sending from the same device as report 1 (which does not change).
+    const have = (await db.prepare("SELECT seq FROM wa_live_reports WHERE brand_user_id = ?").all<{ seq: number }>(ctx.brandUserId)).map((r) => Number(r.seq));
+    if (!have.includes(1)) return NextResponse.json({ error: "Tetapkan report pertama dahulu." }, { status: 400 });
+    const next = [2, 3].find((n) => !have.includes(n));
+    if (!next) return NextResponse.json({ error: `Maksimum ${MAX_REPORTS} report.` }, { status: 400 });
+    await db
+      .prepare(
+        `INSERT INTO wa_live_reports (brand_user_id, seq, kind, mode, default_device, device_enc)
+         SELECT brand_user_id, ?, 'all', 'off', default_device, device_enc FROM wa_live_reports WHERE brand_user_id = ? AND seq = 1
+         ON CONFLICT (brand_user_id, seq) DO NOTHING`
+      )
+      .run(next, ctx.brandUserId);
+    return NextResponse.json({ ok: true, seq: next });
+  }
+  if (action === "delete_report") {
+    if (seq === 1) return NextResponse.json({ error: "Report pertama tidak boleh dipadam." }, { status: 400 });
+    // Its log and followed LIVEs go with it (ON DELETE CASCADE).
+    await db.prepare("DELETE FROM wa_live_reports WHERE brand_user_id = ? AND seq = ?").run(ctx.brandUserId, seq);
+    return NextResponse.json({ ok: true });
+  }
+  const cfg = await ensureCfg(ctx.brandUserId, seq);
+  if (!cfg) return NextResponse.json({ error: "Report ini sudah tiada. Muat semula halaman." }, { status: 404 });
   const id = cfg.id;
   const data = { ...cfg, brand_user_id: ctx.brandUserId };
 
@@ -171,7 +220,7 @@ export async function POST(req: Request) {
         if (!(await defaultAvailable())) return NextResponse.json({ error: "Device default belum tersedia." }, { status: 400 });
         await db.prepare("UPDATE wa_live_reports SET default_device = true, updated_at = now() WHERE id = ?").run(id);
         // Groups added through another number: name the ones the default number is not in.
-        const now = await cfgFor(ctx.brandUserId);
+        const now = await cfgFor(ctx.brandUserId, seq);
         const dev = now ? cfgDevice(now) : null;
         let missing: string[] = [];
         if (dev && cfg.groups.length) {
@@ -276,6 +325,15 @@ export async function POST(req: Request) {
       await db.prepare("UPDATE wa_live_reports SET groups = ?::text::jsonb, updated_at = now() WHERE id = ?").run(JSON.stringify(groups), id);
       return NextResponse.json({ ok: true, name: g.subject });
     }
+    case "group_product": {
+      // "Semua LIVE": this group gets only the LIVEs of this product (empty = every LIVE).
+      const i = Number(body.index);
+      if (!Number.isInteger(i) || i < 0 || i >= cfg.groups.length) return NextResponse.json({ error: "Group tidak dijumpai." }, { status: 400 });
+      const p = String(body.product ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toUpperCase().slice(0, 40);
+      const groups = cfg.groups.map((g, j) => (j === i ? { jid: g.jid, name: g.name, ...(p ? { product: p } : {}) } : g));
+      await db.prepare("UPDATE wa_live_reports SET groups = ?::text::jsonb, updated_at = now() WHERE id = ?").run(JSON.stringify(groups), id);
+      return NextResponse.json({ ok: true, product: p || null });
+    }
     case "remove_group": {
       const i = Number(body.index);
       if (!Number.isInteger(i) || i < 0 || i >= cfg.groups.length) return NextResponse.json({ error: "Group tidak dijumpai." }, { status: 400 });
@@ -310,17 +368,24 @@ export async function POST(req: Request) {
       if (cfg.kind === "list" && !cfg.accounts.length) return NextResponse.json({ error: "Tambah sekurang-kurangnya satu akaun." }, { status: 400 });
       const gate = await reportGate(ctx.brandUserId);
       if (!gate.ok) return NextResponse.json({ error: gateText(gate) }, { status: 400 });
-      const p = await previewNow(data);
+      // Each group its report ("Semua LIVE": a product group only its product's LIVEs), as the automatic one.
+      const p = await previewParts(data, cfg.groups);
       const none = cfg.kind === "all" ? "Tiada LIVE di kedai ini (hari ini / semalam)." : "Tiada LIVE untuk akaun dalam senarai (hari ini / semalam).";
-      const text = `(TEST) ${p.lives ? p.text : `${p.text}\n\n${none}`}`;
-      const all = await Promise.all(cfg.groups.map((g) => sendToGroup(device, g.jid, text).then((r) => ({ g, r }))));
-      for (const { g, r } of all) {
+      const all = (
+        await Promise.all(
+          p.parts.map((part) => {
+            const text = `(TEST) ${part.lives ? part.text : `${part.text}\n\n${none}`}`;
+            return Promise.all(part.groups.map((g) => sendToGroup(device, g.jid, text).then((r) => ({ g, r, text, lives: part.lives }))));
+          })
+        )
+      ).flat();
+      for (const { g, r, text, lives } of all) {
         await db
           .prepare(
             `INSERT INTO wa_live_report_log (report_id, slot, mode, lives, ok, detail, body, group_jid, attempt, retryable)
              VALUES (?, ?::timestamp, 'test', ?, ?, ?, ?, ?, 1, false)`
           )
-          .run(id, p.slot, p.lives, r.ok, r.detail, text, g.jid)
+          .run(id, p.slot, lives, r.ok, r.detail, text, g.jid)
           .catch(() => null);
       }
       const results = all.map(({ g, r }) => ({ name: g.name, ok: r.ok, detail: r.ok ? "" : r.detail }));

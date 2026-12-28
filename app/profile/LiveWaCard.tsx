@@ -23,6 +23,10 @@ import { alertDialog, confirmDialog } from "@/lib/swal";
 type Log = { at: string; slot: string; mode: string; lives: number; ok: boolean; detail: string | null; group: string | null; attempt: number };
 type Session = { start: string; end: string; slots: { at: string; final: boolean }[] };
 type Cfg = {
+  /** Which report this is (1 = the first; a brand can have up to 3). */
+  seq?: number;
+  /** "Semua LIVE": each group's product (null = every LIVE), same order as groups. */
+  group_products?: (string | null)[];
   accounts: string[]; groups: string[]; mode: "off" | "preview" | "send"; schedule: Session[];
   next: { at: string; final: boolean } | null; product: string | null; log: Log[];
   /** "list" = accounts + schedule; "all" = every LIVE of the shop. */
@@ -38,14 +42,16 @@ type Device = {
   default?: boolean; can_default?: boolean; own?: boolean;
 };
 type Gate = { ok: boolean; ads: null | "paused" | "missing"; ads_at: string | null; shop: null | "missing" | "reauth" | "no_shop" };
-type Data = { config: Cfg | null; suggestions?: string[]; device?: Device; gate?: Gate };
+type Report = { seq: number; kind: "list" | "all"; mode: string; groups: number };
+type Data = { config: Cfg | null; suggestions?: string[]; device?: Device; gate?: Gate; reports?: Report[]; products?: string[] };
 
-async function post(body: Record<string, unknown>) {
-  const r = await fetch("/api/brand/live-wa", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+/** One action on report `r` (its number; 1 = the first). */
+async function post(body: Record<string, unknown>, r: number) {
+  const res = await fetch("/api/brand/live-wa", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, r }),
   });
-  const d = await r.json().catch(() => ({}));
-  return { ok: r.ok && !d.error, ...d } as any;
+  const d = await res.json().catch(() => ({}));
+  return { ok: res.ok && !d.error, ...d } as any;
 }
 
 /** "08:30" → "8:30 PAGI" (Malaysia time words, as in the report title). */
@@ -74,21 +80,27 @@ export default function LiveWaCard() {
   const [preview, setPreview] = useState<{ text: string; lives: number; onAir: number } | null>(null);
   const [grp, setGrp] = useState("");
   const [grpNames, setGrpNames] = useState<string[] | null>(null);
+  // Which report the card edits (1 = the first one), and group products typed but not saved yet.
+  const [seq, setSeq] = useState(1);
+  const [gp, setGp] = useState<Record<number, string>>({});
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch("/api/brand/live-wa", { cache: "no-store" });
+      const r = await fetch(`/api/brand/live-wa?r=${seq}`, { cache: "no-store" });
       // Not a brand: the card simply isn't shown.
       if (r.status === 403 || r.status === 404) { setData({ config: null }); return; }
       if (!r.ok) throw new Error();
       const d: Data = await r.json();
+      // The report asked for is gone (deleted in another tab): the server sent report 1.
+      if (d.config?.seq && d.config.seq !== seq) { setSeq(d.config.seq); return; }
       setData(d);
       setProduct(d.config?.product ?? "");
+      setGp({});
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, []);
+  }, [seq]);
   useEffect(() => { load(); }, [load]);
 
   if (failed && !data) {
@@ -112,7 +124,7 @@ export default function LiveWaCard() {
   async function run(key: string, body: Record<string, unknown>, after?: (r: any) => void) {
     setBusy(key);
     try {
-      const r = await post(body);
+      const r = await post(body, seq);
       if (!r.ok) await alertDialog({ title: "Tidak berjaya", text: r.error || "Ralat.", variant: "warning" });
       else { after?.(r); await load(); }
     } finally { setBusy(null); }
@@ -185,7 +197,7 @@ export default function LiveWaCard() {
   async function loadGroupNames() {
     // The default number's groups are the admin's: not listed (type the group's full name).
     if (grpNames || noDevice || isDefault) return;
-    const r = await post({ action: "group_list" });
+    const r = await post({ action: "group_list" }, seq);
     setGrpNames(r.ok ? r.names ?? [] : []);
   }
 
@@ -245,7 +257,7 @@ export default function LiveWaCard() {
   async function doPreview() {
     setBusy("preview");
     try {
-      const r = await post({ action: "preview" });
+      const r = await post({ action: "preview" }, seq);
       if (!r.ok) await alertDialog({ title: "Tidak berjaya", text: r.error || "Ralat.", variant: "warning" });
       else setPreview({ text: r.text, lives: r.lives, onAir: r.onAir });
     } finally { setBusy(null); }
@@ -259,11 +271,49 @@ export default function LiveWaCard() {
     if (!go) return;
     setBusy("test");
     try {
-      const r = await post({ action: "test" });
+      const r = await post({ action: "test" }, seq);
       const lines = (r.results || []).map((x: any) => `${x.ok ? "✔" : "✘"} ${x.name}${x.ok ? "" : ` — ${x.detail}`}`).join("\n");
       await alertDialog({ title: r.ok ? "Test dihantar" : "Test tidak berjaya", text: lines || r.error || "Ralat.", variant: r.ok ? "success" : "warning" });
       await load();
     } finally { setBusy(null); }
+  }
+
+  /* Reports — another one (e.g. "Semua LIVE" by product) next to the first; the first never changes */
+  function pick(n: number) {
+    if (n === seq) return;
+    setPreview(null); setGrpNames(null); setEditIdx(null); setEditDev(false); setGrp(""); setAcc("");
+    setSeq(n);
+  }
+  async function addReport() {
+    const go = await confirmDialog({
+      title: "Tambah report lain?",
+      text: "Report baru jenis Semua LIVE (OFF), dihantar dari device yang sama. Tambah group-nya, dan pilih produk untuk setiap group jika mahu report ikut produk. Report sedia ada tidak berubah.",
+      confirmText: "Tambah report",
+    });
+    if (!go) return;
+    setBusy("addrep");
+    try {
+      const r = await post({ action: "add_report" }, seq);
+      if (!r.ok) await alertDialog({ title: "Tidak berjaya", text: r.error || "Ralat.", variant: "warning" });
+      else pick(Number(r.seq));
+    } finally { setBusy(null); }
+  }
+  async function deleteReport() {
+    const go = await confirmDialog({
+      title: `Padam Report ${seq}?`,
+      text: "Report ini, group dan lognya dipadam. Report lain tidak berubah.",
+      danger: true, confirmText: "Padam",
+    });
+    if (!go) return;
+    setBusy("delrep");
+    try {
+      const r = await post({ action: "delete_report" }, seq);
+      if (!r.ok) await alertDialog({ title: "Tidak berjaya", text: r.error || "Ralat.", variant: "warning" });
+      else pick(1);
+    } finally { setBusy(null); }
+  }
+  async function saveGp(i: number) {
+    await run(`gp-${i}`, { action: "group_product", index: i, product: gp[i] ?? "" });
   }
 
   const spin = (k: string) => busy === k;
@@ -301,6 +351,31 @@ export default function LiveWaCard() {
           Report automatik: <span className={on ? "text-emerald-700" : "text-muted-fg"}>{on ? "ON" : "OFF"}</span>
         </button>
       </div>
+      {/* The brand's reports: pick the one this card edits; "Tambah report" adds a "Semua LIVE" one (max 3). */}
+      {(data.reports ?? []).length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          {(data.reports ?? []).length > 1 && (data.reports ?? []).map((r) => (
+            <button key={r.seq} aria-pressed={r.seq === seq} onClick={() => pick(r.seq)} disabled={!!busy}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition disabled:cursor-not-allowed ${r.seq === seq ? "border-primary bg-primary/10 text-primary" : "border-line text-muted-fg hover:bg-primary/5"}`}>
+              <span className={`h-2 w-2 rounded-full ${r.mode === "send" ? "bg-emerald-500" : "bg-line"}`} aria-hidden="true" />
+              Report {r.seq} · {r.kind === "all" ? "Semua LIVE" : "Akaun & jadual"}
+            </button>
+          ))}
+          {(data.reports ?? []).length < 3 && (
+            <button className="btn-ghost text-xs" onClick={addReport} disabled={!!busy}>
+              {spin("addrep") ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+              Tambah report
+            </button>
+          )}
+          {seq > 1 && (
+            <button className="btn-ghost text-xs text-danger" onClick={deleteReport} disabled={!!busy || on}
+              title={on ? "Matikan report automatik dahulu" : undefined}>
+              {spin("delrep") ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              Padam Report {seq}
+            </button>
+          )}
+        </div>
+      )}
       <p className="mb-4 text-xs text-muted-fg">
         {isAll ? (
           <>Bila ON, setiap akaun yang LIVE di kedai anda dilaporkan ke group WhatsApp setiap 30 minit selepas ia mula (hingga 3 jam),
@@ -559,6 +634,9 @@ export default function LiveWaCard() {
           {cfg.groups.map((g, i) => (
             <span key={`${g}-${i}`} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 py-1 pl-3 pr-1 text-xs font-semibold text-emerald-800">
               <Users className="h-3.5 w-3.5" aria-hidden="true" />{g}
+              {isAll && cfg.group_products?.[i] && (
+                <span className="rounded-full bg-emerald-600 px-1.5 py-px text-[10px] font-bold text-white">{cfg.group_products[i]}</span>
+              )}
               <button onClick={() => removeGroup(i)} disabled={!!busy} aria-label={`Buang ${g}`} title="Buang"
                 className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-emerald-800/70 transition hover:bg-danger/10 hover:text-danger">
                 {spin(`rg-${i}`) ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <X className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -566,6 +644,35 @@ export default function LiveWaCard() {
             </span>
           ))}
         </div>
+        {isAll && cfg.groups.length > 0 && (
+          <div className="mb-3 rounded-xl border border-line p-3">
+            <p className="mb-2 text-xs font-semibold text-ink">Produk untuk setiap group (pilihan)</p>
+            <div className="space-y-1.5">
+              {cfg.groups.map((g, i) => {
+                const cur = cfg.group_products?.[i] ?? "";
+                const val = gp[i] ?? cur;
+                return (
+                  <div key={`gp-${g}-${i}`} className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-xs text-ink" title={g}>{g}</span>
+                    <input className="input !w-40 uppercase" placeholder="Semua produk" maxLength={40} list="wa-gp-sugg"
+                      aria-label={`Produk untuk ${g}`} value={val} onChange={(e) => setGp((m) => ({ ...m, [i]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === "Enter") saveGp(i); }} />
+                    <button className="btn-ghost shrink-0" disabled={!!busy || val.trim().toUpperCase() === cur} onClick={() => saveGp(i)}>
+                      {spin(`gp-${i}`) ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
+                      Simpan
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <datalist id="wa-gp-sugg">{(data.products ?? []).map((n) => <option key={n} value={n} />)}</datalist>
+            <p className="mt-2 text-[11px] text-muted-fg">
+              Kosong = group itu terima semua LIVE. Ada produk (contoh KIYORA) = group itu hanya terima LIVE akaun yang
+              jual produk itu (ikut baris &quot;Produk:&quot; yang dikesan daripada jualan LIVE). Akaun yang produknya
+              belum dikesan dihantar ke semua group.
+            </p>
+          </div>
+        )}
         <div className="flex gap-2">
           <input id="wa-grp" className="input min-w-0 flex-1" placeholder={noDevice ? "Tetapkan Instance ID dahulu" : "Nama penuh group WhatsApp"}
             autoComplete="off" disabled={noDevice} list="wa-grp-sugg" value={grp} onFocus={loadGroupNames}

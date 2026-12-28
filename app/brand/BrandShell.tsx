@@ -9,7 +9,7 @@ import {
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug, Trash2,
   Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
   Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink,
-  CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, ChartNoAxesColumn, Lock, SlidersHorizontal,
+  CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, MessageSquare, ChartNoAxesColumn, Lock, SlidersHorizontal,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate, fmtDmHm } from "@/lib/format";
@@ -84,6 +84,7 @@ const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
 const GmvPostsTab = lazy(() => import("./gmvPosts").then((m) => m.GmvPostsTab));
 const AdsAudiencesTab = lazy(() => import("./adsAudiences").then((m) => m.AdsAudiencesTab));
 const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
+const AssetCommentsTab = lazy(() => import("./assetComments").then((m) => m.AssetCommentsTab));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
 const TAB_PREFETCH: Record<string, string[]> = {
@@ -211,6 +212,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "asset-videos", label: "Pustaka Video", icon: Film },
           { key: "asset-copy", label: "Salin Bahan", icon: Copy },
           { key: "asset-prereview", label: "Pra-semak Kreatif", icon: ShieldCheck },
+          { key: "asset-comments", label: "Komen Iklan", icon: MessageSquare },
           { key: "asset-binding", label: "Ikatan Akaun Iklan", icon: Building2 },
           { key: "asset-pixel", label: "Pengurusan Pixel", icon: Scan },
           { key: "asset-spark", label: "Spark Ads", icon: Sparkle },
@@ -253,6 +255,7 @@ const PAGE_DESC: Record<string, string> = {
   "asset-videos": "Urus aset video pasukan, muat naik dan guna semasa cipta iklan",
   "asset-copy": "Salin identiti tersuai dan video antara akaun iklan",
   "asset-prereview": "Semak video, gambar, teks dan URL dengan polisi iklan TikTok sebelum digunakan",
+  "asset-comments": "Sembunyi dan balas komen di bawah iklan video, dan sekat perkataan",
   "asset-binding": "Tetapkan akaun iklan kepada pengguna dalam Business Center",
   "asset-pixel": "Urus aset Pixel Business Center dan kongsi dengan akaun iklan",
   "asset-spark": "Urus kod kebenaran Spark Ads dan siaran yang dibenarkan",
@@ -626,6 +629,7 @@ export default function BrandShell({
           {active.key === "asset-binding" && <AssetBindingTab goTab={goTab} />}
           {active.key === "asset-copy" && <AssetCopyTab goTab={goTab} />}
           {active.key === "asset-prereview" && <AssetPreReviewTab goTab={goTab} />}
+          {active.key === "asset-comments" && <AssetCommentsTab goTab={goTab} />}
           {active.key === "gmv-posts" && <GmvPostsTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}

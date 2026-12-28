@@ -26,6 +26,8 @@ export type MatResult = { material_type: string; material_id: string; label: str
 export type PreTask = {
   task_id: string; advertiser_id: string; is_ecommerce: boolean; created: string; status: "processing" | "done" | "failed";
   materials: Material[]; results: MatResult[]; raw_status: string | null; error: string | null;
+  /** TikTok's last answer, trimmed (server-side only — the route strips it), to read an unexpected shape. */
+  raw?: string | null;
 };
 
 type Ctx = { demo: boolean; token: string | null; adv: string };
@@ -147,7 +149,7 @@ export async function refreshTask(bid: number, c: Ctx, taskId: string): Promise<
     const d = await withTtContext(bid, "ui", 20_000, () =>
       ttFetch("/creative/pre_review/task/get/", { token: c.token!, bigIntSafe: true, query: { advertiser_id: c.adv, task_id: taskId } }));
     const n = normalize(d, t.materials);
-    const next: PreTask = { ...t, status: n.status, raw_status: n.raw, results: n.results.length ? n.results : t.results, error: null };
+    const next: PreTask = { ...t, status: n.status, raw_status: n.raw, results: n.results.length ? n.results : t.results, error: null, raw: JSON.stringify(d ?? null).slice(0, 4000) };
     await save(bid, next);
     return next;
   } catch (e: any) {

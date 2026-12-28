@@ -44,7 +44,7 @@ export async function GET(req: Request) {
     for (const x of open) fresh.set(x.task_id, await refreshTask(bid, c, x.task_id));
     tasks = tasks.map((x) => fresh.get(x.task_id) ?? x);
   }
-  return NextResponse.json({ tasks, max: PRE_MAX, demo: c.demo });
+  return NextResponse.json({ tasks: tasks.map(({ raw: _raw, ...x }) => x), max: PRE_MAX, demo: c.demo });
 }
 
 export async function POST(req: Request) {

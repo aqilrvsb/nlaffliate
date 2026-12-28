@@ -99,6 +99,7 @@ export const EN_RULES: Record<string, string> = {
   "Belanja heating hari ini": "Heating spend today",
   "Guna bajet heating hari ini (%)": "Heating budget used today (%)",
   "TikTok belum memberikan data ini melalui API — syarat ini tidak akan dipenuhi.": "TikTok does not provide this data through the API yet — this condition will never match.",
+  "Dibaca terus daripada laporan GMV Max TikTok — tempoh harian sahaja (bukan ikut jam).": "Read straight from TikTok's GMV Max report — daily windows only (not hourly).",
   "Metrik ini belum disimpan oleh segerak kami. Peraturan hanya membaca data yang sudah disegerak, jadi syarat ini belum boleh digunakan.": "Our sync does not store this metric yet. Rules only read synced data, so this condition cannot be used yet.",
   "Prestasi": "Performance",
   "Semua kedai": "All shops",

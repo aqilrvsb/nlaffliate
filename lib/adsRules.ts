@@ -237,6 +237,8 @@ export type MetricDef = {
 const PERF: RuleScope[] = ["campaign", "product", "creative", "live_room"];
 /** Rules read the synced tables only; these metrics are not stored by the sync yet. */
 export const NOT_SYNCED_TIP = "Metrik ini belum disimpan oleh segerak kami. Peraturan hanya membaca data yang sudah disegerak, jadi syarat ini belum boleh digunakan.";
+/** LIVE metrics TikTok gives in the GMV Max report (v1.3): rules read them from the report itself, per day. */
+export const LIVE_REPORT_TIP = "Dibaca terus daripada laporan GMV Max TikTok — tempoh harian sahaja (bukan ikut jam).";
 const CAMP_ROOM: RuleScope[] = ["campaign", "live_room"];
 const CRE_RATE_TIP = "Kadar harian dari TikTok; untuk tempoh beberapa hari, purata berwajaran ikut tera iklan produk. Video tanpa tayangan dalam tempoh ini tidak dinilai.";
 const LIVE_ONLY = ["LIVE"] as ("PRODUCT" | "LIVE")[];
@@ -277,13 +279,13 @@ export const METRICS: MetricDef[] = [
   // LIVE
   { key: "live_views", label: "Tontonan LIVE", kind: "count", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live" },
   { key: "cost_per_live_view", label: "Kos setiap tontonan LIVE", kind: "money", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live" },
-  { key: "10_second_live_views", label: "Tontonan LIVE 10s", kind: "count", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "cost_per_10_second_live_view", label: "Kos setiap tontonan LIVE 10s", kind: "money", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "live_follows", label: "Ikutan LIVE", kind: "count", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "all_shops_orders", label: "Pesanan semua kedai", kind: "count", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "all_shops_gross_revenue", label: "Hasil semua kedai", kind: "money", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "all_shops_roi", label: "ROI semua kedai", kind: "ratio", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", unavailable: true, tip: NOT_SYNCED_TIP },
-  { key: "all_shops_cost_per_order", label: "Kos setiap pesanan semua kedai", kind: "money", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", unavailable: true, tip: NOT_SYNCED_TIP },
+  { key: "10_second_live_views", label: "Tontonan LIVE 10s", kind: "count", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live", tip: LIVE_REPORT_TIP },
+  { key: "cost_per_10_second_live_view", label: "Kos setiap tontonan LIVE 10s", kind: "money", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live", tip: LIVE_REPORT_TIP },
+  { key: "live_follows", label: "Ikutan LIVE", kind: "count", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "live", tip: LIVE_REPORT_TIP },
+  { key: "all_shops_orders", label: "Pesanan semua kedai", kind: "count", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", tip: LIVE_REPORT_TIP },
+  { key: "all_shops_gross_revenue", label: "Hasil semua kedai", kind: "money", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", tip: LIVE_REPORT_TIP },
+  { key: "all_shops_roi", label: "ROI semua kedai", kind: "ratio", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", tip: LIVE_REPORT_TIP },
+  { key: "all_shops_cost_per_order", label: "Kos setiap pesanan semua kedai", kind: "money", scopes: CAMP_ROOM, types: LIVE_ONLY, windowed: true, group: "shops", tip: LIVE_REPORT_TIP },
   {
     key: "live_status", label: "Status LIVE", kind: "enum", scopes: ["live_room"], windowed: false, group: "attr",
     enum: [{ value: "ONGOING", label: "Sedang LIVE" }, { value: "END", label: "Tamat" }],

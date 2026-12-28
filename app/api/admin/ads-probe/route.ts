@@ -133,6 +133,32 @@ export async function GET(req: Request) {
     return NextResponse.json({ pulled, products: Object.fromEntries(await accountProducts(bid)) });
   }
 
+  // ?set=shopget&path=/analytics/<6 digits>/...&q=<json>: one READ-only GET against a Shop Analytics path
+  // (Bestsellers, Search rankings, Promotions, Shop ranking...) with the brand's shop token — to learn a
+  // new endpoint's real answer before building on it. GET only; the path must stay under /analytics/.
+  if (url.searchParams.get("set") === "shopget") {
+    const path = url.searchParams.get("path") ?? "";
+    if (!/^\/analytics\/20\d{4}\/[a-z0-9_\/]{3,120}$/.test(path)) return NextResponse.json({ error: "path?" }, { status: 400 });
+    let q: Record<string, unknown> = {};
+    try { q = JSON.parse((url.searchParams.get("q") ?? "{}").slice(0, 2000)); } catch { return NextResponse.json({ error: "q: bad JSON" }, { status: 400 }); }
+    const sc = await db
+      .prepare("SELECT access_token_enc FROM tiktok_shop_connections WHERE brand_user_id = ? AND NOT demo")
+      .get<{ access_token_enc: string | null }>(bid);
+    const shop = await db
+      .prepare("SELECT cipher FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
+      .get<{ cipher: string }>(bid);
+    if (!sc?.access_token_enc || !shop) return NextResponse.json({ error: "No shop token / shop." }, { status: 404 });
+    const r = await withTtContext(bid, "ui", 50_000, async () => {
+      try {
+        return { ok: true, data: await shopFetch(path, { token: decryptToken(sc.access_token_enc!), cipher: shop.cipher, query: q, timeoutMs: 30_000 }) };
+      } catch (e: any) {
+        return { ok: false, code: e instanceof ShopError ? e.code : null, message: String(e?.message || e).slice(0, 400) };
+      }
+    });
+    const txt = JSON.stringify(r);
+    return NextResponse.json(txt.length > 60_000 ? { ok: r.ok, truncated: true, head: txt.slice(0, 60_000) } : r);
+  }
+
   if (url.searchParams.get("set") === "aireport") {
     const EPS: Record<string, { path: string; post: boolean }> = {
       catalog: { path: "catalog", post: false }, rules: { path: "rules", post: false }, campaigns: { path: "campaigns", post: false },

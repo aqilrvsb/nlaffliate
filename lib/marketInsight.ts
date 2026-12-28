@@ -135,14 +135,20 @@ async function get(bid: number, ctx: Extract<Ctx, { demo: false }>, path: string
   return withTtContext(bid, "ui", 40_000, () => shopFetch(path, { token: ctx.token, cipher: ctx.cipher, query, timeoutMs: 25_000 }));
 }
 
+/** The latest available date named in TikTok's refusal. The message repeats the date we sent first ("received
+ *  `2026-12-28`, but date must be on or before 2026-12-27"), so take the newest one that is before it. */
+export function availableDate(message: string, asked: string): string | null {
+  return (String(message).match(/\d{4}-\d{2}-\d{2}/g) ?? []).filter((d) => d < asked).sort().pop() ?? null;
+}
+
 /** A date past TikTok's latest available date is rejected with that date in the message: retry once with it. */
 async function withLatestDate<T>(date: string, run: (d: string) => Promise<T>): Promise<{ v: T; date: string }> {
   try {
     return { v: await run(date), date };
   } catch (e: any) {
-    const m = e instanceof ShopError ? /(\d{4}-\d{2}-\d{2})/.exec(String(e.message)) : null;
-    if (!m || m[1] >= date) throw e;
-    return { v: await run(m[1]), date: m[1] };
+    const last = e instanceof ShopError ? availableDate(e.message, date) : null;
+    if (!last) throw e;
+    return { v: await run(last), date: last };
   }
 }
 

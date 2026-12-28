@@ -141,6 +141,17 @@ function activity(s: string): ClItem[] {
   return out;
 }
 
+/** The outline of an answer we could not read, for the task row: key names, types and the first characters of each
+ *  text with digits and e-mails masked. Never a full value. */
+export function shapeOf(raw: unknown, depth = 0): string {
+  const mask = (t: string) => t.replace(/[^\s"',;:]+@[^\s"',;:]+/g, "@").replace(/\d/g, "9").replace(/\r?\n/g, "¶");
+  if (typeof raw === "string") return `str${raw.length}<${mask(raw.slice(0, depth ? 220 : 420))}>`;
+  if (Array.isArray(raw)) return `arr${raw.length}[${raw.length && depth < 3 ? shapeOf(raw[0], depth + 1) : ""}]`;
+  if (raw && typeof raw === "object")
+    return `{${Object.entries(raw).slice(0, 12).map(([k, v]) => `${k}:${depth < 3 ? shapeOf(v, depth + 1) : typeof v}`).join(",")}}`;
+  return typeof raw;
+}
+
 /** TikTok's download answer → rows (null when the format is not recognised). */
 export function parseChangelog(raw: unknown): ClRow[] | null {
   const text = csvText(raw);
@@ -279,7 +290,7 @@ async function syncOne(bid: number, token: string, adv: string, tz: string): Pro
   const fail = async (e: unknown, code?: number) => {
     const c = code ?? (e instanceof TikTokError ? e.code : null);
     const perm = c === 40001 || /permission/i.test(String((e as any)?.message ?? ""));
-    const msg = String((e as any)?.message ?? e ?? "").slice(0, 200);
+    const msg = String((e as any)?.message ?? e ?? "").slice(0, c === -2 ? 940 : 200);
     await setTask(bid, adv, "status = 'ERROR', error_code = ?, error_message = ?", perm ? 40001 : c, msg);
     return { state: "error" as const, note: noteOf(perm ? 40001 : c), added: 0 };
   };
@@ -332,8 +343,9 @@ async function syncOne(bid: number, token: string, adv: string, tz: string): Pro
     if (String(dl?.status ?? "SUCCESS") === "PROCESSING") return { state: "pending", note: null, added: 0 };
     const rows = parseChangelog(dl?.changelog ?? dl);
     if (rows == null) {
-      console.error("ads changelog: unrecognised format", bid, adv);
-      return fail(new Error("unrecognised change log format"), -2);
+      const shape = shapeOf(dl).slice(0, 900);
+      console.error("ads changelog: unrecognised format", bid, adv, shape);
+      return fail(new Error(`unrecognised change log format ${shape}`), -2);
     }
     const added = await store(bid, adv, toEntries(rows, tz, await knownCampaigns(bid, adv)));
     await setTask(bid, adv, "status = 'SUCCESS', done_at = now(), entries = ?", rows.length);

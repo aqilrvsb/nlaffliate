@@ -17,7 +17,7 @@ const API = "/api/brand/ads/scorecard";
 type ScopeResp = { bid: number; accounts: ScopeAccount[] };
 type Row = {
   ad_id: string; name: string | null; campaign: string | null; adgroup: string | null; spend: number; impressions: number; clicks: number;
-  conversions: number; plays: number; avg_play: number | null; hook: number | null; hold: number | null; finish: number | null; ctr: number | null;
+  conversions: number; plays: number; p25: number; p50: number; p75: number; p100: number; avg_play: number | null; hook: number | null; hold: number | null; finish: number | null; ctr: number | null;
   cpa: number | null; score: number | null; grade: "A" | "B" | "C" | "D" | null; advice: string[];
 };
 type Card = {
@@ -29,6 +29,28 @@ type SortKey = "spend" | "score" | "hook" | "hold" | "finish" | "ctr" | "cpa";
 
 const pct = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`);
 const int = (v: number) => new Intl.NumberFormat("en-MY").format(Math.round(v));
+/**
+ * Watch curve: share of plays still watching at 25 / 50 / 75 / 100% of the video (TikTok's quartile counts).
+ * One series, one hue, bars anchored to the baseline; each bar carries its own tooltip and the strip a text label.
+ */
+function WatchCurve({ r }: { r: Row }) {
+  const t = useT();
+  if (!(r.plays > 0)) return <span className="text-xs text-muted-fg">—</span>;
+  const pts = ([["25%", r.p25], ["50%", r.p50], ["75%", r.p75], ["100%", r.p100]] as const)
+    .map(([k, v]) => ({ k, v: Math.max(0, Math.min(1, (v || 0) / r.plays)) }));
+  const label = pts.map((x) => `${x.k}: ${pct(x.v)}`).join(" · ");
+  return (
+    <span className="inline-flex h-8 items-end gap-[2px]" role="img" aria-label={t("Masih menonton — {x}", { x: label })}>
+      {pts.map((x) => (
+        <span key={x.k} title={t("Tonton {k} video: {v} daripada yang main", { k: x.k, v: pct(x.v) })}
+          className="flex h-8 w-3 cursor-default items-end">
+          <span className="block w-full rounded-t-[4px] bg-primary" style={{ height: `${Math.max(2, Math.round(x.v * 32))}px` }} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
 const GRADE_CLS: Record<string, string> = {
   A: "bg-emerald-100 text-emerald-800", B: "bg-sky-100 text-sky-800", C: "bg-amber-100 text-amber-900", D: "bg-red-100 text-red-800",
 };
@@ -139,7 +161,7 @@ export function AdsScorecardTab({ goTab }: { goTab: (k: string) => void }) {
             </div>
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-line bg-white">
-              <table className="w-full min-w-[980px] text-left text-sm">
+              <table className="w-full min-w-[1060px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs text-muted-fg">
                   <tr>
                     <th className="px-3 py-2">{t("Iklan")}</th>
@@ -149,6 +171,7 @@ export function AdsScorecardTab({ goTab }: { goTab: (k: string) => void }) {
                     {head("hook", t("Hook"), t("Tonton 2 saat ÷ tera"))}
                     {head("hold", t("Tahan 6s"), t("Tonton 6 saat ÷ tonton 2 saat"))}
                     {head("finish", t("Habis"), t("Tonton 100% ÷ main"))}
+                    <th className="px-3 py-2" title={t("Bahagian yang masih menonton pada 25%, 50%, 75% dan 100% video")}>{t("Lengkung tonton")}</th>
                     {head("ctr", t("CTR"))}
                     {head("cpa", t("CPA"))}
                     <th className="px-3 py-2">{t("Langkah seterusnya")}</th>
@@ -169,6 +192,7 @@ export function AdsScorecardTab({ goTab }: { goTab: (k: string) => void }) {
                       <td className="px-3 py-2 text-right tabular-nums">{pct(r.hook)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{pct(r.hold)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{pct(r.finish)}</td>
+                      <td className="px-3 py-2"><WatchCurve r={r} /></td>
                       <td className="px-3 py-2 text-right tabular-nums">{pct(r.ctr)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{r.conversions > 0 ? money(r.cpa) : "—"}</td>
                       <td className="px-3 py-2 text-xs text-ink">

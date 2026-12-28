@@ -2630,4 +2630,8 @@ export const EN_IKLAN: Record<string, string> = {
   "Kawalan iklan (henti sementara, bajet, ROI, cipta kempen) {el} secara automatik selepas bersambung, jika TikTok sahkan token ada kebenarannya. Setiap tindakan tetap perlu klik pengesahan, dan suis boleh dimatikan bila-bila masa.": "Ads control (pause, budget, ROI, create campaigns) is {el} automatically after connecting, if TikTok confirms the token has the permission. Every action still needs a confirm click, and the switch can be turned off any time.",
   "DIHIDUPKAN": "TURNED ON",
   "Sambung TikTok Shop (Langkah 1) dahulu": "Connect TikTok Shop (Step 1) first",
+  "Masih menonton — {x}": "Still watching — {x}",
+  "Tonton {k} video: {v} daripada yang main": "Watched {k} of the video: {v} of plays",
+  "Bahagian yang masih menonton pada 25%, 50%, 75% dan 100% video": "Share still watching at 25%, 50%, 75% and 100% of the video",
+  "Lengkung tonton": "Watch curve",
 };

@@ -7,6 +7,7 @@ import {
   Loader2, KeyRound, Clock, AlertTriangle, CalendarDays, Timer,
   LayoutDashboard, Package, Boxes, Link2, Trash2, Plus, AlertCircle, BarChart3, MessageCircle,
   Tag, Search, UserCheck, UserX, Menu, LogOut, Settings, X, Radio, Crown, Pencil, Phone, Send, Building2, ShieldCheck, Rocket,
+  Newspaper,
 } from "lucide-react";
 import Link from "next/link";
 import type { SessionUser } from "@/lib/session";
@@ -26,6 +27,7 @@ import SamplesTab from "./SamplesTab";
 import DataCheckTab from "./DataCheckTab";
 import AdsControlTab from "./AdsControlTab";
 import McpLogTab from "./McpLogTab";
+import PlatformUpdatesTab from "./PlatformUpdatesTab";
 import AdminReportingTab, { type AdminLive, type AdminLink } from "./ReportingTab";
 import DateRangeFilter from "@/components/DateRangeFilter";
 import Pagination from "@/components/Pagination";
@@ -74,6 +76,7 @@ const ADMIN_TABS = [
   { key: "datacheck", label: "Semakan Data",       icon: ShieldCheck },
   { key: "adsctl",    label: "Kawalan Iklan",      icon: Rocket },
   { key: "mcplog",    label: "Log MCP",            icon: Bot },
+  { key: "ttupdates", label: "Update TikTok",      icon: Newspaper },
 ] as const;
 
 export default function AdminDashboard({
@@ -140,6 +143,15 @@ export default function AdminDashboard({
     const onShow = () => { if (document.visibilityState === "visible") read(); };
     document.addEventListener("visibilitychange", onShow);
     return () => { clearInterval(id); document.removeEventListener("visibilitychange", onShow); };
+  }, []);
+
+  // Badge on "Update TikTok": entries nobody has looked at yet. New ones arrive once a day, so one read is enough.
+  const [updateCount, setUpdateCount] = useState(0);
+  useEffect(() => {
+    fetch("/api/admin/platform-updates?count=1", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setUpdateCount(Number(d.fresh) || 0))
+      .catch(() => null);
   }, []);
 
   function goTab(key: string) {
@@ -295,6 +307,12 @@ export default function AdminDashboard({
                       {checkBadge.count > 99 ? "99+" : checkBadge.count}
                     </span>
                   )}
+                  {t.key === "ttupdates" && updateCount > 0 && (
+                    <span className="rounded-full bg-danger px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
+                      title={`${updateCount} kemas kini TikTok belum disemak`}>
+                      {updateCount > 99 ? "99+" : updateCount}
+                    </span>
+                  )}
                   {t.key === "approvals" && approvalCount > 0 && (
                     <span className="rounded-full bg-danger px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
                       title={`${approvalCount} pendaftaran menunggu kelulusan`}>
@@ -361,6 +379,7 @@ export default function AdminDashboard({
       {tab === "datacheck" && <DataCheckTab />}
       {tab === "adsctl" && <AdsControlTab />}
       {tab === "mcplog" && <McpLogTab />}
+      {tab === "ttupdates" && <PlatformUpdatesTab onCount={setUpdateCount} />}
       {tab === "reporting" && (
         <AdminReportingTab affiliates={affiliates}
           rows={rows as unknown as AdminLive[]} links={links} />

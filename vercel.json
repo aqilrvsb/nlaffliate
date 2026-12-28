@@ -6,6 +6,7 @@
   "regions": ["sin1"],
   "crons": [
     { "path": "/api/cron/live-wa-report", "schedule": "* * * * *" },
-    { "path": "/api/cron/wa-outbox", "schedule": "* * * * *" }
+    { "path": "/api/cron/wa-outbox", "schedule": "* * * * *" },
+    { "path": "/api/cron/platform-updates", "schedule": "15 0 * * *" }
   ]
 }

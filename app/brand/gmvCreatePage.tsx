@@ -582,7 +582,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                     options={[
                       { key: "ALL", label: t("Semua produk"), disabled: !sp.usage?.promote_all,
                         hint: sp.usage?.promote_all ? t("TikTok pilih produk terbaik dari seluruh kedai.") : t("TikTok tidak membenarkan \"Semua produk\" untuk kedai ini sekarang — pilih produk tertentu.") },
-                      { key: "GROUPS", label: t("Kumpulan produk tertentu"), hint: t("Pilih produk (maksimum 50).") },
+                      { key: "GROUPS", label: t("Kumpulan produk tertentu"), hint: t("Pilih produk (maksimum 400).") },
                       { key: "CUSTOM", label: t("Produk + kreatif tersuai"), hint: t("Pilih produk, kemudian video untuk setiap produk.") },
                     ]} />
                 </fieldset>
@@ -594,7 +594,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
                         <input className="input !py-1.5 !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Cari produk")} aria-label={t("Cari produk")} />
                       </label>
-                      <span className="shrink-0 text-xs font-semibold text-muted-fg">{t("{n}/50 dipilih", { n: spus.length })}</span>
+                      <span className="shrink-0 text-xs font-semibold text-muted-fg">{t("{n}/400 dipilih", { n: spus.length })}</span>
                     </div>
                     {!prods.length && !shop.searchBusy && <p className="text-sm text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
                     <div className="grid max-h-80 gap-1 overflow-y-auto pr-1 md:grid-cols-2">

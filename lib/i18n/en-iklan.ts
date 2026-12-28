@@ -366,7 +366,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Kempen dicipta, kemudian dihentikan sementara serta-merta. Aktifkan bila sedia.": "The campaign is created, then paused right away. Turn it on when ready.",
   "Produk & kreatif": "Products & creatives",
   "Kumpulan produk tertentu": "Specific product groups",
-  "Pilih produk (maksimum 50).": "Pick products (up to 50).",
+  "Pilih produk (maksimum 400).": "Pick products (up to 400).",
   "Produk + kreatif tersuai": "Custom products + creatives",
   "Pilih produk, kemudian video untuk setiap produk.": "Pick products, then the videos for each product.",
   "Mod kreatif": "Creative mode",

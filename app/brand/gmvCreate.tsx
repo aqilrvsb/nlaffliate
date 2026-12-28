@@ -346,7 +346,7 @@ export function CreateWizard({ accounts, onClose, onDone, initialType }: {
                       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
                       <input className="input !py-1.5 !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Cari produk")} aria-label={t("Cari produk")} />
                     </label>
-                    <span className="shrink-0 text-xs font-semibold text-muted-fg">{t("{n}/50 dipilih", { n: spus.length })}</span>
+                    <span className="shrink-0 text-xs font-semibold text-muted-fg">{t("{n}/400 dipilih", { n: spus.length })}</span>
                   </div>
                   {!prods.length && !shop.searchBusy && <p className="text-muted-fg">{t("Tiada produk dijumpai.")}</p>}
                   <div className="max-h-72 space-y-1 overflow-y-auto pr-1">

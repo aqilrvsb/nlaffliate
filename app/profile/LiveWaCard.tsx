@@ -593,6 +593,10 @@ export default function LiveWaCard() {
               Simpan
             </button>
           </div>
+          <p className="mt-1 text-xs text-muted-fg">
+            Produk setiap akaun dikesan automatik daripada jualan LIVE akaun itu (data TikTok sehingga semalam); akaun
+            yang jual dua produk ditulis &quot;A + B&quot;. Medan ini hanya dipakai untuk akaun yang belum ada jualan LIVE.
+          </p>
         </div>
       </div>
 

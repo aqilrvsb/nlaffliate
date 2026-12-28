@@ -10,6 +10,7 @@ import { createContext, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
 import { bcExtras } from "@/lib/adsAccounts";
 import { amt, int, shopFetch, ShopError } from "@/lib/tiktokShop";
+import { accountProducts, pullCreatorProducts } from "@/lib/shopCreatorProducts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -113,6 +114,25 @@ export async function GET(req: Request) {
   // ?set=aireport&ep=catalog|rules|campaigns|options|validate|query[&body=<JSON>&page_size=&page_token=]: the Shop
   // AI Report API 202611 (/analytics/202611/ai_report/*), with the SHOP token; body = the POST JSON for options /
   // validate / query. READ only (Analytics); the raw TikTok answer, capped at 60 KB.
+  // ?set=cpull[&write=1]: the learned "Produk" per account (lib/shopCreatorProducts); write=1 first pulls the last
+  // 7 days of LIVE GMV by account × product from the AI Report (writes tiktok_shop_creator_products only).
+  if (url.searchParams.get("set") === "cpull") {
+    let pulled: unknown = null;
+    if (url.searchParams.get("write") === "1") {
+      const sc = await db
+        .prepare("SELECT access_token_enc FROM tiktok_shop_connections WHERE brand_user_id = ? AND NOT demo")
+        .get<{ access_token_enc: string | null }>(bid);
+      const shop = await db
+        .prepare("SELECT cipher FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
+        .get<{ cipher: string }>(bid);
+      if (!sc?.access_token_enc || !shop) return NextResponse.json({ error: "No shop token / shop." }, { status: 404 });
+      pulled = await withTtContext(bid, "ui", 55_000, () =>
+        pullCreatorProducts({ bid, token: decryptToken(sc.access_token_enc!), cipher: shop.cipher })
+          .then((n) => ({ ok: true, rows: n }), (e: any) => ({ ok: false, code: e instanceof ShopError ? e.code : null, message: String(e?.message || e).slice(0, 300) })));
+    }
+    return NextResponse.json({ pulled, products: Object.fromEntries(await accountProducts(bid)) });
+  }
+
   if (url.searchParams.get("set") === "aireport") {
     const EPS: Record<string, { path: string; post: boolean }> = {
       catalog: { path: "catalog", post: false }, rules: { path: "rules", post: false }, campaigns: { path: "campaigns", post: false },

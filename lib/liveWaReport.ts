@@ -7,6 +7,7 @@ import { decryptToken } from "@/lib/tiktokAds";
 import { freshenLiveRooms, type RoomTarget } from "@/lib/tiktokSync";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
 import { DEVICE_SQL } from "@/lib/waDefaultDevice";
+import { accountNickKey, accountProducts } from "@/lib/shopCreatorProducts";
 
 /**
  * "Report LIVE" to WhatsApp groups through the PeningBot gateway (its admin device).
@@ -59,7 +60,8 @@ export type WaReportCfg = {
   mode: "off" | "preview" | "send"; schedule: WaWindow[]; last_slot: string | null;
   /** "list" = listed accounts on a LIVE schedule; "all" = every LIVE of the shop (runAll). */
   kind: WaKind;
-  /** "Produk" for every block; empty = the catalogue brand named in the campaign (as Report LIVE). */
+  /** "Produk" when the account's product is not learned yet (lib/shopCreatorProducts: its LIVE sales by product,
+   *  T+1); empty = the catalogue brand named in the campaign (as Report LIVE). */
   product: string | null;
   /** The PeningBot instance (device) id it sends from, encrypted: its own, or the default one
    *  (DEVICE_SQL); null = not set (nothing is sent). */
@@ -196,6 +198,13 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
   const today = wallStr(now).slice(0, 10), yest = wallStr(now - 86_400_000).slice(0, 10);
   const fixed = (cfg.product || "").trim().toUpperCase();
   const catalogue = fixed ? [{ name: fixed }] : await brandCatalogue(cfg.brand_user_id);
+  // Each account's product from its own LIVE sales (latest day, last 7 days) — wins over the fixed text, which
+  // stays the fallback for a new account / one with no LIVE sales yet.
+  const learned = await accountProducts(cfg.brand_user_id).catch(() => new Map<string, string>());
+  const learnedOf = (...names: (string | null | undefined)[]) => {
+    for (const n of names) { const v = learned.get(accountNickKey(n)); if (v) return v; }
+    return null;
+  };
   const lives = (await joinedLives(cfg.brand_user_id, yest, today))
     .filter((l) => all || want.has(accKey(l.creator_username)) || want.has(accKey(l.creator_nickname)));
   if (all) for (const l of lives) { const u = accKey(l.creator_username) || accKey(l.creator_nickname); if (u) want.add(u); }
@@ -244,7 +253,7 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
       // GMV = Seller Center (= TikTok LIVE Dashboard "Attributed GMV"), on air too: GMV Max gross is
       // the pre-discount price and always ran higher (RM1,000 vs RM800).
       onAir, views, spend, gross, gmv: l.gmv,
-      product: productName(l.campaign_name ?? r?.campaign_name ?? r?.live_name, catalogue),
+      product: learnedOf(l.creator_nickname, r?.tt_account_name) ?? productName(l.campaign_name ?? r?.campaign_name ?? r?.live_name, catalogue),
       nick: l.creator_nickname ?? null, age: r ? Number(r.age) : null,
       secs: liveSecs(l.started_at, l.ended_at, onAir, now),
     });
@@ -256,7 +265,8 @@ export async function liveItems(cfg: DataCfg): Promise<Item[]> {
     if (!acc) continue;
     out.push({
       key: `r${r.room_id}`, acc, start: r.start, end: null, onAir: true,
-      views: r.views, spend: r.cost, gross: r.gross, gmv: r.gross, product: productName(r.campaign_name || r.live_name, catalogue),
+      views: r.views, spend: r.cost, gross: r.gross, gmv: r.gross,
+      product: learnedOf(r.tt_account_name) ?? productName(r.campaign_name || r.live_name, catalogue),
       nick: r.tt_account_name, age: Number(r.age), secs: liveSecs(r.start, null, true, now),
     });
   }

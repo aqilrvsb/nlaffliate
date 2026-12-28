@@ -3,6 +3,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
 import { recordSyncSample } from "@/lib/syncProgress";
+import { creatorProductsDue, pullCreatorProducts } from "@/lib/shopCreatorProducts";
 import { DEMO_ONAIR_ELSEWHERE, DEMO_ONAIR_NO_IDENTITY, SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
 import {
@@ -387,6 +388,10 @@ async function syncShopReal(
     const ok = await pullShopWindow(c, addDays(today, -RECENT_DAYS), today, 2);
     if (ok) await set("last_recent_sync_at = now()");
     await recordSync(c.bid, "shop", "recent", { ok, error: ok ? null : "Hari-hari terkini tidak siap (masa tamat atau dihadkan TikTok)" });
+    // 2b) Which product each account sells in its LIVEs (AI Report, T+1; lib/shopCreatorProducts) — brands with
+    //     a WhatsApp LIVE report, on this ~3-hourly window only (never every run).
+    if (left(c) > 12000 && (await creatorProductsDue(c.bid).catch(() => false)))
+      await step(c, "creator products", () => pullCreatorProducts(c));
   }
 
   // 3) First connection: 90 days back, one 7-day chunk per run — when it is this shop's turn
@@ -514,7 +519,7 @@ export async function syncShop(
 
 const SHOP_DATA = [
   "tiktok_shop_daily", "tiktok_shop_lives", "tiktok_shop_product_daily", "tiktok_shop_video_daily",
-  "tiktok_shop_hourly", "tiktok_shop_live_minutes",
+  "tiktok_shop_hourly", "tiktok_shop_live_minutes", "tiktok_shop_creator_products",
 ];
 
 export async function purgeShopData(bid: number) {

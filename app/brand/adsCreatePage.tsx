@@ -1575,6 +1575,18 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                 </Field>
                 <Field label={t("Acara Pengebilan")}><p className="input bg-slate-50">{goal?.billing === "OCPM" ? "oCPM" : goal?.billing ?? "—"}</p></Field>
               </div>
+              {goal?.goal === "REACH" && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label={t("Had kekerapan (kali)")} hint={t("Paling banyak berapa kali seorang melihat iklan ini. Kosong = 3.")}>
+                    <input className="input" inputMode="numeric" value={v.adgroup.frequency ?? ""} placeholder="3"
+                      onChange={(e) => setG({ frequency: e.target.value.trim() === "" ? null : Math.round(Number(e.target.value)) || null })} />
+                  </Field>
+                  <Field label={t("Setiap (hari)")} hint={t("Tempoh had kekerapan, 1–30 hari. Kosong = 7.")}>
+                    <input className="input" inputMode="numeric" value={v.adgroup.frequency_days ?? ""} placeholder="7"
+                      onChange={(e) => setG({ frequency_days: e.target.value.trim() === "" ? null : Math.round(Number(e.target.value)) || null })} />
+                  </Field>
+                </div>
+              )}
               {goal?.pixel && (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Pixel" req fid="g-pixel">

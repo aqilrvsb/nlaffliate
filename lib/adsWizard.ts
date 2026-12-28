@@ -570,6 +570,7 @@ export function cleanWiz(v: any): WizValue {
     price_max: pmax != null && (PRICE_MAX.includes(pmax) || pmax === PRICE_TOP) ? pmax : null,
     aud_include: strs(g.aud_include, 50), aud_exclude: strs(g.aud_exclude, 50), interests: strs(g.interests, 100, /^\d{3,20}$/),
     auto_targeting: g.auto_targeting !== false,
+    frequency: numOrNull(g.frequency), frequency_days: numOrNull(g.frequency_days),
     budget_mode: (["BUDGET_MODE_DAY", "BUDGET_MODE_TOTAL", "BUDGET_MODE_DYNAMIC_DAILY_BUDGET"] as AgBudgetMode[]).includes(g.budget_mode) ? g.budget_mode : "BUDGET_MODE_DAY",
     budget: numOrNull(g.budget),
     schedule: g.schedule === "SCHEDULE_START_END" ? "SCHEDULE_START_END" : "SCHEDULE_FROM_NOW",
@@ -724,6 +725,15 @@ function promotion(v: WizValue): Record<string, unknown> {
   }
 }
 
+/** Reach frequency cap: 1–1000 times every 1–30 days; empty = TikTok's default 3 / 7. */
+export function freqOf(g: WizValue["adgroup"]): { times: number; days: number } {
+  const t = Number(g.frequency), d = Number(g.frequency_days);
+  return {
+    times: Number.isInteger(t) && t >= 1 && t <= 1000 ? t : 3,
+    days: Number.isInteger(d) && d >= 1 && d <= 30 ? d : 7,
+  };
+}
+
 function adgroupStep(v: WizValue, tz: string): WizStepPlan {
   const g = v.adgroup;
   const smart = v.ad_type === "SMART_PLUS";
@@ -767,9 +777,12 @@ function adgroupStep(v: WizValue, tz: string): WizStepPlan {
   const budget = cbo ? {} : { budget_mode: g.budget_mode, budget: g.budget };
   const schedule = { schedule_type: g.schedule, schedule_start_time: startUtc, ...(endUtc ? { schedule_end_time: endUtc } : {}) };
   const controls = { comment_disabled: !g.comments, share_disabled: !g.share, video_download_disabled: !g.download };
+  // Reach: frequency cap (TikTok default 3 every 7 days). Video views: CPV shown as CPV (as Run Iklan Video Views).
+  const freq = goal.goal === "REACH" ? { frequency: freqOf(g).times, frequency_schedule: freqOf(g).days } : {};
+  const cpv = goal.billing === "CPV" ? { bid_display_mode: "CPV" } : {};
   const common = {
     advertiser_id: v.advertiser_id, campaign_id: NEW_CAMPAIGN, adgroup_name: g.name, request_id: v.rid.adgroup,
-    ...promotion(v), ...placement, optimization_goal: goal.goal, billing_event: goal.billing, ...bid, ...pixel,
+    ...promotion(v), ...placement, optimization_goal: goal.goal, billing_event: goal.billing, ...cpv, ...freq, ...bid, ...pixel,
     ...budget, ...schedule, ...dayparting, ...attribution, ...controls, operation_status: g.enable ? "ENABLE" : "DISABLE",
   };
   if (smart) {
@@ -980,6 +993,12 @@ function validate(v: WizValue, ctx: WizContext | null, cur: string, pending: Wiz
   }
   if ((k.videos.length || k.carousels.length) && !k.texts.length) throw new Error("Teks iklan wajib untuk video dan karusel.");
   if (smart && !k.posts.length && !k.auth_items.length && !k.texts.length) throw new Error("Smart+: tulis sekurang-kurangnya satu teks iklan.");
+  if (g.goal === "REACH") {
+    if (g.frequency != null && !(Number.isInteger(g.frequency) && g.frequency >= 1 && g.frequency <= 1000))
+      throw new Error("Had kekerapan mesti 1–1000 kali.");
+    if (g.frequency_days != null && !(Number.isInteger(g.frequency_days) && g.frequency_days >= 1 && g.frequency_days <= 30))
+      throw new Error("Tempoh had kekerapan mesti 1–30 hari.");
+  }
   if (g.landing === "WEBSITE" && !URL_RX.test(k.landing_url)) throw new Error("Masukkan URL laman web penuh (bermula dengan https://).");
   if (g.landing === "INSTANT_PAGE" || g.landing === "INSTANT_FORM") {
     if (!k.page_id) throw new Error(g.landing === "INSTANT_PAGE" ? "Pilih Instant Page." : "Pilih Instant Form.");

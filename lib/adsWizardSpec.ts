@@ -6,7 +6,7 @@
  */
 
 export type AdType = "MANUAL" | "SMART_PLUS";
-export type ObjKey = "SALES_WEB" | "WEB_CONV" | "LEAD" | "COMMUNITY" | "TRAFFIC" | "APP" | "GROWTH_MAX";
+export type ObjKey = "SALES_WEB" | "WEB_CONV" | "LEAD" | "COMMUNITY" | "TRAFFIC" | "VIDEO_VIEWS" | "REACH" | "APP" | "GROWTH_MAX";
 
 /**
  * Objective cards (AdRate order).
@@ -40,6 +40,16 @@ export const OBJECTIVES: {
   {
     key: "TRAFFIC", label: "Trafik", hint: "Tambah lawatan ke laman web atau aplikasi anda", icon: "globe",
     manual: { objective_type: "TRAFFIC" }, smart: null, sunset: false, aco: true, blocked: null,
+  },
+  // Top of funnel (views, reach): Manual only (no Smart+ objective), ads stay inside TikTok — no URL, no CTA,
+  // as the proven Run Iklan Video Views (lib/adsTtamCreate.ts).
+  {
+    key: "VIDEO_VIEWS", label: "Tontonan Video", hint: "Dapatkan lebih ramai tontonan video (6 atau 15 saat)", icon: "clapper",
+    manual: { objective_type: "VIDEO_VIEWS" }, smart: null, sunset: false, aco: false, blocked: null,
+  },
+  {
+    key: "REACH", label: "Capaian", hint: "Tunjukkan iklan kepada seramai mungkin orang, dengan had kekerapan", icon: "users",
+    manual: { objective_type: "REACH" }, smart: null, sunset: false, aco: false, blocked: null,
   },
   {
     key: "APP", label: "Promosi Aplikasi", hint: "Dapatkan lebih banyak pemasangan aplikasi atau bawa pengguna sedia ada kembali", icon: "phone",
@@ -100,6 +110,8 @@ export const LANDINGS: Record<ObjKey, { key: Landing; label: string; hint: strin
     { key: "WEBSITE", label: "Laman web", hint: "Hantar orang ke URL laman web anda" },
     { key: "INSTANT_PAGE", label: "TikTok Instant Page", hint: "Halaman pantas dalam TikTok" },
   ],
+  VIDEO_VIEWS: [{ key: "PROFILE", label: "Dalam TikTok", hint: "Iklan ditonton dalam TikTok — tiada laman web atau butang CTA" }],
+  REACH: [{ key: "PROFILE", label: "Dalam TikTok", hint: "Iklan dipaparkan dalam TikTok — tiada laman web atau butang CTA" }],
   APP: [{ key: "APP", label: "Aplikasi", hint: "Pemasangan aplikasi daripada kedai aplikasi" }],
   GROWTH_MAX: [],
 };
@@ -131,6 +143,12 @@ export function goalOptions(obj: ObjKey, landing: Landing, adType: AdType): Goal
           { goal: "TRAFFIC_LANDING_PAGE_VIEW", billing: "OCPM", label: "Paparan laman pendaratan", pixel: false },
         ]
       : [{ goal: "CLICK", billing: "CPC", label: "Klik", pixel: false }];
+  if (obj === "VIDEO_VIEWS")
+    return [
+      { goal: "ENGAGED_VIEW", billing: "CPV", label: "Tontonan 6 saat", pixel: false },
+      { goal: "ENGAGED_VIEW_FIFTEEN", billing: "CPV", label: "Tontonan 15 saat", pixel: false },
+    ];
+  if (obj === "REACH") return [{ goal: "REACH", billing: "CPM", label: "Capaian", pixel: false }];
   if (obj === "APP")
     return adType === "SMART_PLUS"
       ? [{ goal: "INSTALL", billing: "OCPM", label: "Pemasangan", pixel: false }]
@@ -396,6 +414,8 @@ export type WizValue = {
     aud_include: string[]; aud_exclude: string[]; interests: string[];
     /** Smart+: TikTok finds the audience (only region / language / OS / excluded audiences are kept). */
     auto_targeting: boolean;
+    /** REACH only: show each person the ad at most `frequency` times every `frequency_days` days (default 3 / 7). */
+    frequency?: number | null; frequency_days?: number | null;
     budget_mode: AgBudgetMode; budget: number | null;
     schedule: ScheduleType; tz: string; start: string; end: string; dayparting: boolean; hours: string;
     click_window: string; view_window: string; comments: boolean; download: boolean; share: boolean;

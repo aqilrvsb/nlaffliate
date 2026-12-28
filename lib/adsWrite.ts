@@ -132,6 +132,11 @@ export const LIVE_ACTIONS: Record<string, string> = {
   // closed: TikTok refused the 1-person seed (40002, seed must be ≥1,000) — open it after a successful run on a real seed.
   "ttam:audience:create": "Cipta audiens (kolam audiens)",
   "ttam:audience:delete": "Padam audiens",
+  // Aset → Komen Iklan, blocked words: live-tested on AITHI 28 Dec 2026 — audit #684 add "qa2812test" (verified in the
+  // list read back), audit #685 delete (verified gone). Comment hide / show / reply stay closed until a supervised run on
+  // an ad that really has comments (AITHI has none).
+  "ttam:blocked_word:create": "Tambah perkataan disekat (komen iklan)",
+  "ttam:blocked_word:delete": "Padam perkataan disekat (komen iklan)",
 };
 
 /** The allowlist key of one write (see LIVE_ACTIONS). */

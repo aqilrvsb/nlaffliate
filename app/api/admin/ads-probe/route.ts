@@ -370,6 +370,42 @@ export async function GET(req: Request) {
   // ?set=cinfo[&cids=a,b]: /campaign/gmv_max/info/ SHAPE (keys only) for up to 10 of the brand's Product campaigns
   // (default: its latest synced ones), plus the video-selection mode and list length. READ only.
   // ?set=spquota[&adv=]: the Upgraded Smart+ active-campaign quota of one ad account (numbers only). READ only.
+  // ?set=audrule&adv=<id>: the stored RULE of up to 10 engagement / LIVE / organic-video audiences of one account
+  // (/dmp/custom_audience/get/) — to learn the event labels TikTok really accepts (its docs and API disagree). READ only;
+  // audience names + rule (event label, days, source count) — no people data exists in these answers.
+  if (url.searchParams.get("set") === "audrule") {
+    const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
+    const rows: { id: string; name: string; type: string }[] = [];
+    await withTtContext(bid, "ui", 50_000, async () => {
+      const l = await run("aud_list", "/dmp/custom_audience/list/", { advertiser_id: adv2, page: 1, page_size: 100 });
+      for (const a of Array.isArray(l?.list) ? l.list : []) {
+        const type = String(a?.audience_type ?? a?.custom_audience_type ?? "");
+        if (/engag|live|video|shop|business/i.test(type)) rows.push({ id: String(a?.audience_id ?? a?.custom_audience_id ?? ""), name: String(a?.name ?? "").slice(0, 60), type });
+      }
+      const ids = rows.map((r) => r.id).filter((x) => /^\d{3,25}$/.test(x)).slice(0, 10);
+      if (!ids.length) return;
+      const g = await run("aud_get", "/dmp/custom_audience/get/", { advertiser_id: adv2, custom_audience_ids: ids, history_size: 0 });
+      out.rules = (Array.isArray(g?.list) ? g.list : []).map((x: any) => {
+        const ca = x?.audience_details ?? x;
+        const rs = ca?.rule_spec ?? ca?.rule ?? null;
+        const rules = Array.isArray(rs?.inclusion_rule_set?.rules) ? rs.inclusion_rule_set.rules : [];
+        return {
+          id: String(ca?.audience_id ?? ""), name: String(ca?.name ?? "").slice(0, 60), type: ca?.audience_type ?? null,
+          identity_type: ca?.identity_type ?? null,
+          rules: rules.map((r: any) => ({
+            days: r?.retention_days ?? null, sources: Array.isArray(r?.event_source_ids) ? r.event_source_ids.length : null,
+            filters: (Array.isArray(r?.filter_set?.filters) ? r.filter_set.filters : []).map((f: any) => ({ field: f?.field, operator: f?.operator, value: f?.value })),
+          })),
+          raw_keys: ca && typeof ca === "object" ? Object.keys(ca) : null,
+          rule_raw: rs ? JSON.stringify(rs).slice(0, 600) : null,
+        };
+      });
+    });
+    out.audiences = rows.slice(0, 40);
+    out.advertiser_id = adv2;
+    return NextResponse.json(out);
+  }
+
   if (url.searchParams.get("set") === "spquota") {
     const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
     const d = await withTtContext(bid, "ui", 20_000, () => run("sp_quota", "/smart_plus/campaign/quota/get/", { advertiser_id: adv2 }));

@@ -66,28 +66,33 @@ export function cleanMaterials(raw: unknown): Material[] {
 
 const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 const strs = (v: unknown): string[] =>
-  arr(v).map((x) => (typeof x === "string" ? x : str(x?.reason ?? x?.content ?? x?.message ?? x?.suggestion ?? x?.desc ?? ""))).map((s) => s.trim()).filter(Boolean).slice(0, 8);
+  arr(v).map((x) => (typeof x === "string" ? x : str(x?.reject_reason ?? x?.reason ?? x?.content ?? x?.message ?? x?.suggestion ?? x?.desc ?? ""))).map((s) => s.trim()).filter(Boolean).slice(0, 8);
+/** Fix hints sit inside each reject_info_list entry on the live API. */
+const hints = (v: unknown): string[] =>
+  arr(v).flatMap((x) => (x && typeof x === "object" ? [x.suggestion, ...(Array.isArray(x.suggestions) ? x.suggestions : [])] : [])).map((s) => str(s ?? "").trim()).filter(Boolean).slice(0, 8);
 
 /** TikTok's answer → one row per material. Field names vary by version, so every known spelling is read. */
 function normalize(d: any, materials: Material[]): { status: PreTask["status"]; raw: string | null; results: MatResult[] } {
   const raw = str(d?.task_status ?? d?.status ?? d?.review_status ?? "") || null;
-  const list = arr(d?.material_results ?? d?.results ?? d?.result ?? d?.material_list ?? d?.list);
+  // Live answer (28 Dec 2026): { task_status, pre_review_result_list: [{ material_type, material_id, pre_review_status, reject_info_list, error_message }] }.
+  // Results arrive per material while the task is still PROCESSING (text first, videos later).
+  const list = arr(d?.pre_review_result_list ?? d?.material_results ?? d?.results ?? d?.result ?? d?.material_list ?? d?.list);
   const labels = new Map(materials.map((m) => [`${m.material_type}:${m.material_id}`, m.label ?? null]));
   const results: MatResult[] = list.map((x: any) => {
     const type = str(x?.material_type ?? x?.type);
     const id = str(x?.material_id ?? x?.id ?? x?.content);
-    const st = str(x?.review_result ?? x?.review_status ?? x?.result ?? x?.status ?? x?.audit_status ?? "").toUpperCase();
+    const st = str(x?.pre_review_status ?? x?.review_result ?? x?.review_status ?? x?.result ?? x?.status ?? x?.audit_status ?? "").toUpperCase();
     const verdict: MatResult["verdict"] = /PASS|APPROV|ACCEPT|SUCCESS/.test(st) ? "pass"
       : /REJECT|FAIL|DENY|NOT_PASS|VIOLAT/.test(st) ? "reject" : /PROCESS|REVIEW|PENDING|AUDIT/.test(st) ? "review" : "unknown";
     return {
       material_type: type, material_id: id, label: labels.get(`${type}:${id}`) ?? null, verdict, status: st || "—",
-      reasons: strs(x?.reject_reasons ?? x?.reasons ?? x?.reject_info ?? x?.violation_reasons ?? x?.reason),
-      suggestions: strs(x?.suggestions ?? x?.suggestion ?? x?.fix_suggestions),
+      reasons: [...strs(x?.reject_info_list ?? x?.reject_reasons ?? x?.reasons ?? x?.reject_info ?? x?.violation_reasons ?? x?.reason), ...(x?.error_message ? [str(x.error_message)] : [])].slice(0, 8),
+      suggestions: [...hints(x?.reject_info_list), ...strs(x?.suggestions ?? x?.suggestion ?? x?.fix_suggestions)].slice(0, 8),
     };
   });
   const rs = raw?.toUpperCase() ?? "";
   const status: PreTask["status"] = /FAIL|ERROR/.test(rs) ? "failed"
-    : /SUCCESS|DONE|FINISH|COMPLETE/.test(rs) || (results.length > 0 && results.every((r) => r.verdict !== "review" && r.verdict !== "unknown")) ? "done"
+    : /SUCCESS|DONE|FINISH|COMPLETE/.test(rs) || (results.length >= materials.length && results.every((r) => r.verdict !== "review" && r.verdict !== "unknown")) ? "done"
     : "processing";
   return { status, raw, results };
 }

@@ -121,6 +121,15 @@ const when = (v: unknown, len: number) => {
   if (Number.isFinite(n) && n > 1e9) return new Date((n > 1e12 ? n : n * 1000) + 8 * 3600_000).toISOString().replace("T", " ").slice(0, len);
   return v ? String(v).slice(0, len) : null;
 };
+/** TikTok video / LIVE ids carry their creation time in the top 32 bits (unix seconds) — used when the list has no date field. */
+const idTime = (id: string): number | null => {
+  try { const t = Number(BigInt(id) >> BigInt(32)); return t > 1.4e9 && t < 2.2e9 ? t : null; } catch { return null; }
+};
+/** First non-empty value whose key matches (field names on the identity lists vary by version). */
+const pick = (x: any, rx: RegExp): unknown => {
+  for (const [k, v] of Object.entries(x && typeof x === "object" ? x : {})) if (rx.test(k) && v != null && v !== "" && typeof v !== "object") return v;
+  return undefined;
+};
 const sizeOf = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
 
 /** Every audience of the account (owned and shared), newest first, ≤300. */
@@ -164,14 +173,16 @@ export async function audSources(bid: number, c: Ctx, kind: "live" | "video", id
       const d = await ttFetch("/identity/live/get/", { token: c.token!, bigIntSafe: true, query: { ...q, cursor: 0 } });
       return arrOf(d, "live_videos", "live_list", "lives", "list").slice(0, 20).map((x: any) => {
         const id = str(x?.live_id ?? x?.live_video_id ?? x?.room_id ?? x?.item_id ?? x?.id);
-        return { id, label: str(x?.live_name ?? x?.title ?? x?.text).trim().slice(0, 80) || `LIVE ${id}`, when: when(x?.live_start_time ?? x?.start_time ?? x?.create_time, 16) };
+        const at = when(x?.live_start_time ?? x?.start_time ?? x?.create_time ?? pick(x, /start.*time|create.*time|_time$/i) ?? idTime(id), 16);
+        const title = str(x?.live_name ?? x?.live_title ?? x?.title ?? x?.text ?? pick(x, /title|desc|name/i) ?? "").trim().slice(0, 80);
+        return { id, label: title || (at ? `LIVE ${at}` : `LIVE ${id}`), when: at };
       }).filter((x) => ID_RX.test(x.id));
     }
     // Public posts only (an organic-video audience counts views of the account's own videos, not ads-only ones).
     const d = await ttFetch("/identity/video/get/", { token: c.token!, bigIntSafe: true, query: { ...q, count: 20, item_type: "VIDEO", exclude_adsonly: true } });
     return arrOf(d, "video_list", "videos", "list").slice(0, 20).map((x: any) => ({
       id: str(x?.item_id ?? x?.video_id), label: (str(x?.text ?? x?.title).trim() || `Video ${str(x?.item_id)}`).slice(0, 80),
-      when: when(x?.item_info?.create_time ?? x?.create_time, 10),
+      when: when(x?.item_info?.create_time ?? x?.create_time ?? idTime(str(x?.item_id ?? x?.video_id)), 10),
     })).filter((x) => ID_RX.test(x.id));
   });
 }

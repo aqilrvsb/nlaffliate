@@ -176,7 +176,11 @@ export function AssetPreReviewTab({ goTab }: { goTab: (k: string) => void }) {
                     {k.error && <span className="text-red-700">· {tx(k.error)}</span>}
                   </p>
                   <ul className="mt-2 space-y-1.5">
-                    {(k.results.length ? k.results : k.materials.map((m) => ({ ...m, label: m.label ?? null, verdict: "review" as const, status: "", reasons: [], suggestions: [] }))).map((r) => (
+                    {/* TikTok answers per material (text first, videos later): show each answer, keep the rest as "in review". */}
+                    {k.materials.map((m) => k.results.find((x) => x.material_type === m.material_type && x.material_id === m.material_id)
+                      ?? { ...m, label: m.label ?? null, verdict: "review" as const, status: "", reasons: [], suggestions: [] })
+                      .concat(k.results.filter((x) => !k.materials.some((m) => m.material_type === x.material_type && m.material_id === x.material_id)))
+                      .map((r) => (
                       <li key={`${r.material_type}:${r.material_id}`} className="text-sm">
                         <p className="flex items-center gap-2">
                           {r.verdict === "pass" ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />

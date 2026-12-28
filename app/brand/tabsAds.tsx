@@ -1762,7 +1762,7 @@ export function ChangelogNote({ s }: { s: ClSync }) {
   if (s.state === "pending") return <Note>{t("Membaca log perubahan TikTok…")}</Note>;
   if (s.note) return <Note>{s.note}</Note>;
   if (!s.updated_at) return null;
-  return <Note>{t("Log perubahan TikTok dikemas kini {at} — perubahan terus di TikTok Ads Manager turut dikira dalam ROI protection.", { at: s.updated_at })}</Note>;
+  return <Note>{t("Kiraan ROI protection adalah dari perubahan melalui app ini. Perubahan GMV Max terus di TikTok Ads Manager biasanya tiada dalam log TikTok, jadi mungkin tidak dikira. (Log disemak {at})", { at: s.updated_at })}</Note>;
 }
 
 /* ── The tab ────────────────────────────────────────────────────── */

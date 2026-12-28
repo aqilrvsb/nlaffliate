@@ -217,7 +217,7 @@ function ProtectionPanel({ c, account }: { c: GmvCampaign; account: GmvAccount |
           <li>{t("Kredit hanya jika ROI hari itu di bawah 90% target dan lebih 20 pesanan.")}</li>
           <li>{t("Max Delivery, Creative Boost dan Viewer Boost tidak dilindungi.")}</li>
           <li>{t("Hari dikira ikut zon waktu akaun iklan ({tz}).", { tz: p.tz })}</li>
-          <li>{t("Perubahan melalui app ini dan perubahan terus di TikTok Ads Manager (dari log perubahan TikTok, dikemas kini setiap ~10 minit) dikira.")}</li>
+          <li>{t("Perubahan melalui app ini dikira. Perubahan terus di TikTok Ads Manager hanya dikira jika TikTok memasukkannya dalam log perubahan, dan untuk GMV Max biasanya tidak.")}</li>
         </ul>
         <a href={HELP_ROI} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 font-semibold underline">
           {t("Baca di TikTok Help")}<ExternalLink className="h-3 w-3" aria-hidden="true" />

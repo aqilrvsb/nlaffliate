@@ -149,6 +149,11 @@ export function verifyShopWebhook(rawBody: string, authorization: string | null)
   return expected.length === got.length && crypto.timingSafeEqual(expected, got);
 }
 
+/** TikTok's codes for a shop / seller that is no longer active (doc p9x5je85: stop calling for it). */
+export const INACTIVE_CODES = new Set([36009043, 36009044]);
+export const INACTIVE_SHOP_MESSAGE =
+  "Kedai ini tidak aktif di TikTok Shop (dinyahaktif, ditolak atau sedang ditutup). Data kedai tidak dapat dikemas kini sehingga kedai aktif semula.";
+
 export async function shopFetch(
   path: string,
   opts: { token: string; cipher?: string; query?: Record<string, unknown>; timeoutMs?: number; body?: unknown }
@@ -179,6 +184,9 @@ export async function shopFetch(
         return { limited: true as const, retryAfter: retryAfterSecs(res.headers.get("retry-after")),
           info: { status: res.status, code: json?.code == null ? null : Number(json.code), message: String(json?.message ?? ""), requestId: json?.request_id ? String(json.request_id) : null } };
       if (!json) throw new ShopError(`TikTok Shop HTTP ${res.status}`, res.status, false);
+      // Since 20 Jul 2026: a DEACTIVATED / REJECTED / WITHDRAW / CLOSING shop (36009043) or seller (36009044)
+      // answers 401 — said plainly, so Kesihatan Sync and the brand see why the shop stopped updating.
+      if (INACTIVE_CODES.has(Number(json.code))) throw new ShopError(INACTIVE_SHOP_MESSAGE, Number(json.code));
       if (json.code !== 0) throw new ShopError(String(json.message || "TikTok Shop error"), Number(json.code));
       return { limited: false as const, value: json.data ?? {} };
     }, path);

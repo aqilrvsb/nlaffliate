@@ -2634,4 +2634,5 @@ export const EN_IKLAN: Record<string, string> = {
   "Tonton {k} video: {v} daripada yang main": "Watched {k} of the video: {v} of plays",
   "Bahagian yang masih menonton pada 25%, 50%, 75% dan 100% video": "Share still watching at 25%, 50%, 75% and 100% of the video",
   "Lengkung tonton": "Watch curve",
+  "Kedai ini tidak aktif di TikTok Shop (dinyahaktif, ditolak atau sedang ditutup). Data kedai tidak dapat dikemas kini sehingga kedai aktif semula.": "This shop is not active on TikTok Shop (deactivated, rejected or closing). Shop data cannot be updated until the shop is active again.",
 };

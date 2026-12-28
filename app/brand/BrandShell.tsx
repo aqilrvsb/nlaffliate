@@ -8,7 +8,7 @@ import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug, Trash2,
   Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
-  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Award,
+  Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Award, Search,
   CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, MessageSquare, ChartNoAxesColumn, Lock, SlidersHorizontal,
 } from "lucide-react";
 import type { BrandContext } from "@/lib/brand";
@@ -84,6 +84,7 @@ const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
 const GmvPostsTab = lazy(() => import("./gmvPosts").then((m) => m.GmvPostsTab));
 const AdsAudiencesTab = lazy(() => import("./adsAudiences").then((m) => m.AdsAudiencesTab));
 const AdsScorecardTab = lazy(() => import("./adsScorecard").then((m) => m.AdsScorecardTab));
+const MarketTab = lazy(() => import("./marketInsight").then((m) => m.MarketTab));
 const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
 const AssetCommentsTab = lazy(() => import("./assetComments").then((m) => m.AssetCommentsTab));
 
@@ -170,6 +171,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "kedai-video", label: "Video Kedai", icon: Video, dated: true },
           { key: "creator", label: "Creator Quantity", icon: Users, dated: true },
           { key: "data-quality", label: "Data Quality", icon: ListChecks, dated: true },
+          { key: "pasaran", label: "Pasaran & Kata Kunci", icon: Search },
         ],
       },
       {
@@ -241,6 +243,7 @@ const TITLES: Record<string, string> = {
   "run-smart": "Kempen TTAM", "ads-create": "Cipta Iklan", "ads-batch": "Batch Cipta Iklan TTAM",
   "ads-copy": "Salin Iklan TTAM", "ads-rules": "Peraturan Auto Iklan TTAM", "ads-log": "Log Aktiviti Iklan TTAM",
   "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM", "ads-audiences": "Audiens TTAM", "ads-scorecard": "Kad Skor Kreatif TTAM",
+  pasaran: "Pasaran & Kata Kunci",
   "run-gmv": "Kempen GMV Max", "gmv-reports": "Laporan GMV Max", "gmv-create": "Cipta Kempen GMV Max",
   "gmv-batch": "Batch Cipta GMV Max", "gmv-posts": "Post Khas GMV Max", "gmv-rules": "Peraturan Auto GMV Max", "gmv-log": "Tugasan & Log GMV Max",
 };
@@ -251,6 +254,7 @@ const PAGE_DESC: Record<string, string> = {
   "gmv-reports": "Laporan harian ikut kedai, tapis berbilang kedai dan terokai kempen",
   "gmv-posts": "Pautkan produk kepada video kedai — TikTok terus menggunakannya dalam kempen Product GMV Max yang aktif",
   "run-smart": "Senarai kempen merentas akaun iklan dengan kawalan status dan bajet secara pukal",
+  pasaran: "Apa yang laris dan dicari di pasaran — produk, creator, video, LIVE teratas, kata kunci carian, ranking kedai dan promosi",
   "ads-scorecard": "Nilai setiap iklan — hook 2 saat, tahan 6 saat, tonton habis, CTR dan CPA — berbanding iklan lain dalam akaun",
   "ads-audiences": "Bina kolam audiens — pembeli kedai, penonton LIVE dan video, lookalike — untuk disasarkan dalam ad group",
   "ads-templates": "Simpan konfigurasi sebagai templat semasa cipta iklan untuk guna semula dengan cepat",
@@ -607,6 +611,7 @@ export default function BrandShell({
           {active.key === "product-card" && <ProductCardTab goTab={goTab} />}
           {active.key === "produk-video" && <ProductsVideosTab goTab={goTab} />}
           {active.key === "data-quality" && <DataQualityTab goTab={goTab} />}
+          {active.key === "pasaran" && <MarketTab goTab={goTab} />}
           {active.key === "creator" && <CreatorsTab goTab={goTab} />}
           {active.key === "kedai-produk" && <ShopProductsTab goTab={goTab} />}
           {active.key === "kedai-video" && <ShopVideosTab goTab={goTab} />}

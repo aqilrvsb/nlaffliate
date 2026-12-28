@@ -476,6 +476,48 @@ export async function GET(req: Request) {
     return NextResponse.json(out);
   }
 
+  // ?set=spguard&adv=…&cid=<Smart+ campaign ids>&ag=<Smart+ ad group ids>&mids=<ad_material_ids of the first ad group>:
+  // READ only — creative fatigue (/creative_fatigue/get/, last 7 days: counts only) and Smart+ bid protection status at
+  // campaign and ad group level (the first item's plain fields: statuses, no spend). Two candidate paths for the latter.
+  if (url.searchParams.get("set") === "spguard") {
+    const ids = (k: string, max: number) => (url.searchParams.get(k) ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{5,25}$/.test(x)).slice(0, max);
+    const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
+    const [cids, ags, mids] = [ids("cid", 20), ids("ag", 20), ids("mids", 100)];
+    const day = (n: number) => new Date(Date.now() + 8 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);
+    const plain = (o: any) => o && typeof o === "object"
+      ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !/spend|cost|credit|amount/i.test(k) && (v == null || ["number", "boolean", "string"].includes(typeof v))))
+      : null;
+    await withTtContext(bid, "ui", 50_000, async () => {
+      if (ags[0] && mids.length) {
+        const d = await run("fatigue", "/creative_fatigue/get/", {
+          advertiser_id: adv2, adgroup_id: ags[0], ad_material_ids: mids, filtering: { start_date: day(7), end_date: day(0) }, page_size: 500,
+        });
+        const list: any[] = Array.isArray(d?.list) ? d.list : [];
+        const ms = list.flatMap((r) => (Array.isArray(r?.metrics) ? r.metrics : []));
+        out.fatigue_counts = {
+          rows: list.length, dates: [...new Set(list.map((r) => String(r?.date ?? "")))].sort(), metrics: ms.length,
+          fatigued: ms.filter((m) => m?.has_fatigue === true).length, not_fatigued: ms.filter((m) => m?.has_fatigue === false).length,
+          first_metric_keys: ms[0] ? Object.keys(ms[0]) : null, page_info: plain(d?.page_info),
+        };
+      }
+      for (const [lvl, q] of [["CAMPAIGN", cids], ["ADGROUP", ags]] as const) {
+        if (!q.length) continue;
+        for (const p of ["/report/bid_protection/status/get/", "/smart_plus/bid_protection/status/get/"]) {
+          const name = `bidprot_${lvl.toLowerCase()}${p.startsWith("/smart_plus/") ? "_sp" : ""}`;
+          const d = await run(name, p, { advertiser_id: adv2, data_level: lvl, query_ids: q });
+          if (d) {
+            const list: any[] = Array.isArray(d?.list) ? d.list : [];
+            out[`${name}_first`] = plain(list[0]);
+            out[`${name}_rows`] = list.length;
+            break;
+          }
+        }
+      }
+    });
+    out.advertiser_id = adv2;
+    return NextResponse.json(out);
+  }
+
   if (url.searchParams.get("set") === "spquota") {
     const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
     const d = await withTtContext(bid, "ui", 20_000, () => run("sp_quota", "/smart_plus/campaign/quota/get/", { advertiser_id: adv2 }));

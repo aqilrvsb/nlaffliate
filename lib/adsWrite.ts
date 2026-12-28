@@ -136,9 +136,11 @@ export const LIVE_ACTIONS: Record<string, string> = {
   "ttam:asset:create": "Portfolio CTA dinamik",
   "ttam:asset:upload_cover": "Kulit video (gambar pertama video)",
   // Kolam Audiens — 129 / AITHI, 28 Dec 2026: audit #680 rule audience (ENGAGEMENT, PLAY 6S, 30 days) created and read
-  // back from TikTok (is_valid false = still filling), then deleted from the page (type-the-name confirm). Lookalike stays
-  // closed: TikTok refused the 1-person seed (40002, seed must be ≥1,000) — open it after a successful run on a real seed.
+  // back from TikTok (is_valid false = still filling), then deleted from the page (type-the-name confirm).
+  // Lookalike — 122 / MEDIPEEL, 29 Dec 2026: audit #724 NARROW lookalike of a 17,181-person shop buyer audience, read back,
+  // then deleted (a seed under 1,000 people is refused, 40002).
   "ttam:audience:create": "Cipta audiens (kolam audiens)",
+  "ttam:audience:lookalike": "Cipta audiens lookalike",
   "ttam:audience:delete": "Padam audiens",
   // Aset → Komen Iklan, blocked words: live-tested on AITHI 28 Dec 2026 — audit #684 add "qa2812test" (verified in the
   // list read back), audit #685 delete (verified gone). Comment hide / show / reply stay closed until a supervised run on
@@ -179,14 +181,10 @@ export function extraActions(): string[] {
     .filter((s) => /^[a-z_]+:[a-z_-]+:[a-z_]+$/.test(s) && !(s in LIVE_ACTIONS));
 }
 
-/** One supervised live test in progress: these keys, for this brand only. Emptied once the test is done. */
-const TRIAL_ACTIONS: Record<number, string[]> = { 122: ["ttam:audience:lookalike"] };
-
 /** May this write go to TikTok (the brand is live)? Proven actions only; never an Auto Rule; test brands send all. */
 export function actionOpen(bid: number, key: string, actorRole?: string): boolean {
   if (actorRole === "rule") return false;
   if (testBrands().includes(Number(bid))) return true;
-  if (TRIAL_ACTIONS[Number(bid)]?.includes(key)) return true;
   return key in LIVE_ACTIONS || extraActions().includes(key);
 }
 

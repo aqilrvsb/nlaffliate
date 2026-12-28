@@ -9,6 +9,7 @@ import { freshenForRule, gapDryRun, seedCreBacklog, type FreshNeed } from "@/lib
 import { createContext, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
 import { bcExtras } from "@/lib/adsAccounts";
+import { amt, int, shopFetch, ShopError } from "@/lib/tiktokShop";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +41,71 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Admin only." }, { status: 403 });
   const url = new URL(req.url);
   const bid = Number(url.searchParams.get("brand"));
+
+  // ?set=liveprod[&lives=id1,id2]: which products sold in each LIVE — Shop Analytics 202512
+  // products_performance and the older 202309 live_rooms product_stats — for up to 5 of the brand's
+  // LIVEs (default: the top 5 by GMV of the last 2 days, one per account). Uses the SHOP token (no ads
+  // token needed). READ only; product names + GMV / units / impressions / clicks (no buyer data exists here).
+  if (url.searchParams.get("set") === "liveprod") {
+    const sc = await db
+      .prepare("SELECT access_token_enc FROM tiktok_shop_connections WHERE brand_user_id = ? AND NOT demo")
+      .get<{ access_token_enc: string | null }>(bid);
+    const shop = await db
+      .prepare("SELECT shop_id, cipher FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
+      .get<{ shop_id: string; cipher: string }>(bid);
+    if (!sc?.access_token_enc || !shop) return NextResponse.json({ error: "No shop token / shop." }, { status: 404 });
+    const stoken = decryptToken(sc.access_token_enc);
+    const asked = (url.searchParams.get("lives") ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{5,25}$/.test(x)).slice(0, 5);
+    type L = { live_id: string; acc: string | null; account_type: string | null; gmv: number; start: string | null; ended: boolean };
+    const lives = asked.length
+      ? await db
+          .prepare(
+            `SELECT live_id, creator_username AS acc, account_type, gmv::float8 AS gmv,
+                    to_char(started_at, 'YYYY-MM-DD HH24:MI') AS start, (ended_at IS NOT NULL) AS ended
+               FROM tiktok_shop_lives WHERE brand_user_id = ? AND NOT demo AND live_id = ANY(?::text[])`
+          )
+          .all<L>(bid, asked)
+      : await db
+          .prepare(
+            `SELECT * FROM (SELECT DISTINCT ON (creator_username) live_id, creator_username AS acc, account_type,
+                    gmv::float8 AS gmv, to_char(started_at, 'YYYY-MM-DD HH24:MI') AS start, (ended_at IS NOT NULL) AS ended
+               FROM tiktok_shop_lives WHERE brand_user_id = ? AND NOT demo AND stat_date >= CURRENT_DATE - 2
+              ORDER BY creator_username, gmv DESC NULLS LAST) x ORDER BY gmv DESC NULLS LAST LIMIT 5`
+          )
+          .all<L>(bid);
+    const call = async (path: string, query: Record<string, unknown>) => {
+      try {
+        return { ok: true as const, data: await shopFetch(path, { token: stoken, cipher: shop.cipher, query, timeoutMs: 15_000 }) };
+      } catch (e: any) {
+        return { ok: false as const, code: e instanceof ShopError ? e.code : null, message: String(e?.message || e).slice(0, 200) };
+      }
+    };
+    const res = await withTtContext(bid, "ui", 55_000, async () => {
+      const rows: unknown[] = [];
+      for (const l of lives) {
+        const a = await call(`/analytics/202512/shop/${encodeURIComponent(l.live_id)}/products_performance`, { currency: "LOCAL" });
+        const b = await call(`/analytics/202309/live_rooms/${encodeURIComponent(l.live_id)}/product_stats`, {});
+        const ap = a.ok ? ((a.data as any)?.products ?? []) : [];
+        const bp = b.ok ? ((b.data as any)?.product_stats ?? []) : [];
+        rows.push({
+          ...l,
+          v202512: a.ok
+            ? { ok: true, n: ap.length, sum_gmv: Math.round(ap.reduce((s: number, p: any) => s + amt(p?.sales?.direct_gmv), 0) * 100) / 100,
+                products: ap.slice(0, 8).map((p: any) => ({ id: String(p?.id ?? ""), name: String(p?.name ?? "").slice(0, 60),
+                  gmv: amt(p?.sales?.direct_gmv), items: int(p?.sales?.items_sold), impressions: int(p?.traffic?.product_impressions),
+                  clicks: int(p?.traffic?.produt_clicks) })) }
+            : a,
+          v202309: b.ok
+            ? { ok: true, n: bp.length, products: bp.slice(0, 8).map((p: any) => ({ id: String(p?.product_id ?? ""),
+                  name: String(p?.product_name ?? "").slice(0, 60), gmv: amt(p?.local_gmv), exposure: int(p?.exposure_count), is_live: !!p?.is_live })) }
+            : b,
+        });
+      }
+      return rows;
+    });
+    return NextResponse.json({ shop_id: shop.shop_id, lives: res });
+  }
+
   const conn = await db
     .prepare("SELECT access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ? AND NOT demo")
     .get<{ access_token_enc: string | null }>(bid);

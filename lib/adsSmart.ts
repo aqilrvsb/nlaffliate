@@ -153,12 +153,14 @@ export type RawCampaign = Omit<SpCampaign, "advertiser_id" | "currency" | "today
 const parseCampaign = (x: any): RawCampaign => {
   const budget = nOrNull(x.budget);
   const mode = x.budget_mode ? str(x.budget_mode) : null;
-  const cbo = x.budget_optimize_on === true || x.budget_optimize_on === "ON"
-    || (x.budget_optimize_on == null && !!mode && mode !== "BUDGET_MODE_INFINITE" && (budget ?? 0) > 0);
+  // CBO only when TikTok says so. Since 27 Feb 2026 a non-CBO Smart+ campaign can also carry a campaign-level cap
+  // (BUDGET_MODE_DAY / _TOTAL): that cap is not CBO — its ad groups keep their own budgets.
+  const cbo = x.budget_optimize_on === true || x.budget_optimize_on === "ON" || x.budget_optimize_on === "true";
+  const capped = !cbo && !!mode && mode !== "BUDGET_MODE_INFINITE" && (budget ?? 0) > 0;
   return {
     campaign_id: str(x.campaign_id), name: str(x.campaign_name) || str(x.campaign_id), objective: str(x.objective_type) || "—",
     status: str(x.operation_status) || "UNKNOWN", secondary_status: x.secondary_status ? str(x.secondary_status) : null,
-    budget: cbo ? budget : null, budget_mode: mode, cbo, modify_time: x.modify_time ? str(x.modify_time) : null,
+    budget: cbo || capped ? budget : null, budget_mode: mode, cbo, modify_time: x.modify_time ? str(x.modify_time) : null,
     create_time: x.create_time ? str(x.create_time) : null,
   };
 };
@@ -676,7 +678,8 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
     const nb = Math.round(b * 100) / 100;
     let cur: number | null;
     if (s.level === "campaign") {
-      if (!s.c.cbo || s.c.budget == null) throw new Error("Bajet kempen ini ditetapkan di peringkat ad group.");
+      if (s.c.budget == null) throw new Error("Bajet kempen ini ditetapkan di peringkat ad group.");
+      if (!s.c.cbo) warnings.push("Ini had bajet peringkat kempen (bukan CBO) — bajet setiap ad group kekal seperti sekarang.");
       cur = s.c.budget;
     } else if (s.level === "adgroup") {
       if (s.campaign?.cbo) throw new Error("Bajet ditetapkan di peringkat kempen (pengoptimuman bajet kempen hidup).");

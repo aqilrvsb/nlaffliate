@@ -2091,6 +2091,7 @@ export const EN_IKLAN: Record<string, string> = {
   "{n} siaran kod kebenaran (Spark) tidak disalin — tambah kod semula di Kreatif Iklan.": "{n} authorization-code (Spark) posts weren't copied — add the codes again in Ad Creative.",
   "{n} iklan imej tidak disalin — Smart+ di sini guna video dan siaran TikTok.": "{n} image ads weren't copied — Smart+ here uses videos and TikTok posts.",
   "Identiti iklan sumber tidak boleh digunakan dalam Smart+ — akaun TikTok pertama yang boleh menyiarkan video dipilih; semak di Kreatif Iklan.": "The source ad identity can't be used in Smart+ — the first TikTok account that can post videos was picked; check it in Ad Creative.",
+  "Had bajet peringkat kempen sumber (bukan CBO) tidak disalin — bajet ditetapkan di Ad Group.": "The source's campaign-level budget cap (not CBO) was not copied — budget is set in the Ad Group.",
   "Tiada video atau siaran untuk disalin — pilih kreatif di Kreatif Iklan.": "No videos or posts to copy — pick creatives in Ad Creative.",
   "Borang Smart+ diisi daripada kempen Manual “{c}” (ad group “{g}”) — kempen baharu dihentikan sementara; semak setiap langkah, kemudian cipta. Tiada apa dihantar sehingga anda sahkan.": "Smart+ form filled from Manual campaign “{c}” (ad group “{g}”) — the new campaign is paused; review each step, then create. Nothing is sent until you confirm.",
   "Matlamat pengoptimuman": "Optimization goal",

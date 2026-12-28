@@ -17,7 +17,7 @@ import {
  */
 
 export type SmartDraftNote = {
-  code: "groups" | "roas" | "auth_code" | "images" | "schedule_end" | "aco" | "custom_identity" | "no_media" | "aco_unread";
+  code: "groups" | "roas" | "auth_code" | "images" | "schedule_end" | "aco" | "custom_identity" | "no_media" | "aco_unread" | "camp_cap";
   n?: number; name?: string;
 };
 export type SmartDraft = {
@@ -177,7 +177,11 @@ export async function smartDraft(bid: number, adv: string, cid: string, gid?: st
   const detailed = aud.length > 0 || interests.length > 0 || gender !== "GENDER_UNLIMITED" || spending === "HIGH" || network.length > 0
     || agesOut.slice().sort().join() !== [...DEFAULT_AGES].sort().join();
   const day = typeof g.dayparting === "string" && /^[01]{336}$/.test(g.dayparting) && g.dayparting.includes("0") ? g.dayparting : null;
-  const campBudget = !!c.budget_mode && str(c.budget_mode) !== "BUDGET_MODE_INFINITE" && posNum(c.budget);
+  // CBO only when the source says budget_optimize_on: a non-CBO campaign with a campaign-level cap stays ad-group
+  // budgeted (its cap is not carried — noted below).
+  const capSet = !!c.budget_mode && str(c.budget_mode) !== "BUDGET_MODE_INFINITE" && posNum(c.budget);
+  const campBudget = capSet && (c.budget_optimize_on === true || c.budget_optimize_on === "ON" || c.budget_optimize_on === "true");
+  if (capSet && !campBudget) notes.push({ code: "camp_cap" });
   const total = (mode: unknown) => /TOTAL/.test(str(mode));
 
   // Identity: the source's TikTok account (BC-authorized or business account) when this account still has it. A custom

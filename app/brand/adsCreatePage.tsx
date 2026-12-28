@@ -76,6 +76,7 @@ function smartNote(x: { code: string; n?: number; name?: string }, t: (s: string
     case "images": return t("{n} iklan imej tidak disalin — Smart+ di sini guna video dan siaran TikTok.", { n });
     case "custom_identity": return t("Identiti iklan sumber tidak boleh digunakan dalam Smart+ — akaun TikTok pertama yang boleh menyiarkan video dipilih; semak di Kreatif Iklan.");
     case "no_media": return t("Tiada video atau siaran untuk disalin — pilih kreatif di Kreatif Iklan.");
+    case "camp_cap": return t("Had bajet peringkat kempen sumber (bukan CBO) tidak disalin — bajet ditetapkan di Ad Group.");
     default: return x.code;
   }
 }

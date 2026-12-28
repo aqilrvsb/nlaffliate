@@ -117,6 +117,12 @@ export const LIVE_ACTIONS: Record<string, string> = {
   "smart_plus:adgroup:budget": "Bajet ad group Smart+",
   "smart_plus:adgroup:status": "Hidupkan / henti sementara ad group Smart+",
   "smart_plus:ad:status": "Hidupkan / henti sementara iklan Smart+",
+  // Smart+ CBO + creatives — 129 / AITHI, 28 Dec 2026: job #88 built a stopped CBO campaign (RM50/day, 2 videos; audit
+  // #659–#665), then #666 campaign budget 50→51, #667/#668 one creative off/on (each read back from TikTok), #669 delete.
+  // The campaign stayed stopped throughout (no spend). Ad edit and appeal stay closed (no test material: appeal needs a
+  // rejected ad).
+  "smart_plus:campaign:budget": "Bajet kempen Smart+ (CBO / had kempen)",
+  "smart_plus:creative:creative_status": "Hidupkan / matikan kreatif Smart+",
   // Steps inside that chain: Dynamic CTA portfolio (/creative/portfolio/create/, #616/#621) and the video's own cover
   // image (/file/image/ad/upload/ from the video's cover URL, #622). Other image uploads stay closed.
   "ttam:asset:create": "Portfolio CTA dinamik",

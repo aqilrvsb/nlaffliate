@@ -260,6 +260,7 @@ export const EN_ADS: Record<string, string> = {
   "Nama tidak boleh mengandungi emoji.": "Name can't contain emoji.",
   "Bajet mesti lebih daripada 0.": "Budget must be more than 0.",
   "Bajet kempen ini ditetapkan di peringkat ad group.": "This campaign's budget is set at ad group level.",
+  "Ini had bajet peringkat kempen (bukan CBO) — bajet setiap ad group kekal seperti sekarang.": "This is a campaign-level budget cap (not CBO) — each ad group keeps its current budget.",
   "Bajet ditetapkan di peringkat kempen (pengoptimuman bajet kempen hidup).": "Budget is set at campaign level (campaign budget optimisation is on).",
   "Ad group ini tiada bajet sendiri.": "This ad group has no budget of its own.",
   "Bajet tiada di peringkat iklan.": "There is no budget at ad level.",

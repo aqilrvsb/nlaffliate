@@ -50,9 +50,11 @@ export async function pullCreatorProducts(
       const dim = Object.fromEntries((r?.dimensions ?? []).map((x: any) => [x?.code, x]));
       const met = Object.fromEntries((r?.metrics ?? []).map((x: any) => [x?.code, x?.value]));
       const gmv = Number(met.pay_amt) || 0;
-      if (gmv <= 0 || !dim.author_id?.value || !dim.product_id?.value) continue;
+      // The account comes as { name, creator: { creator_open_id } } (no "value").
+      const author = String(dim.author_id?.value ?? dim.author_id?.creator?.creator_open_id ?? dim.author_id?.name ?? "");
+      if (gmv <= 0 || !author || !dim.product_id?.value) continue;
       rows.push({
-        author_id: String(dim.author_id.value).slice(0, 64), author_name: String(dim.author_id.name ?? "").slice(0, 120),
+        author_id: author.slice(0, 64), author_name: String(dim.author_id?.name ?? "").slice(0, 120),
         product_id: String(dim.product_id.value).slice(0, 64), product_name: String(dim.product_id.name ?? "").slice(0, 300),
         day: String(r?.start_date ?? "").slice(0, 10), gmv, items: Math.round(Number(met.pay_sub_order_cnt) || 0),
       });

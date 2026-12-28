@@ -2709,4 +2709,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Pilih akaun TikTok.": "Choose a TikTok account.",
   "Akaun TikTok ini bukan dalam Business Center ini.": "This TikTok account is not in this Business Center.",
   "TikTok tidak memulangkan pautan QR.": "TikTok did not return a QR link.",
+  "Kreatif letih": "Creative fatigue",
+  "TikTok mengesan keletihan kreatif: prestasi video ini menurun berbanding hari-hari sebelumnya. Sediakan video baharu atau matikan yang ini.": "TikTok detected creative fatigue: this video is performing worse than on earlier days. Prepare a new video or turn this one off.",
 };

@@ -35,6 +35,8 @@ export type SpCreativeExtra = {
   metrics: SpCrMetric[];
   /** Parts TikTok could not give (plain Malay; the rest still shows). */
   notes: string[];
+  /** Smart+ only: TikTok's Creative Fatigue Detection, latest day of the last 7, by ad_material_id (true = fatigued). */
+  fatigue?: Record<string, boolean>;
 };
 
 export const BUNDLE_TTL_MIN = 15;
@@ -248,11 +250,41 @@ export async function loadSmartCreatives(bid: number, adv: string, cid: string):
     if (refs.size) await part("Nama identiti iklan tidak dapat dibaca dari TikTok.", () => readIdentities(token, adv, [...refs.values()], out));
     if (formIds.size) await part("Nama borang (Instant Form) tidak dapat dibaca dari TikTok.", () => readForms(token, adv, formIds, out));
     await part("Metrik setiap kreatif tidak dapat dibaca dari TikTok.", () => readMetrics(token, adv, cid, from, today, out));
+    // Optional: a fatigue read TikTok refuses (objective, too new) leaves no note, so the bundle still caches.
+    await readFatigue(token, adv, ads, from, today, out).catch(() => undefined);
   }).catch(() => { out.notes.push("TikTok sibuk — sebahagian maklumat kreatif tidak dimuatkan. Cuba lagi sebentar."); });
 
   // Only a complete read is kept; a partial one is retried the next time the campaign is opened.
   if (!out.notes.length) await cachePut(bid, key, out);
   return out;
+}
+
+/**
+ * /creative_fatigue/get/ per ad group (≤100 ad_material_ids a call, last 14 days only). The answer is per day; the latest
+ * day that lists a material decides. end_date is an open interval, so "today" means up to yesterday's full day.
+ */
+async function readFatigue(token: string, adv: string, ads: SpAd[], from: string, today: string, out: SpCreativeExtra) {
+  const byGroup = new Map<string, string[]>();
+  for (const a of ads) for (const c of a.creatives) if (c.material_id) byGroup.set(a.adgroup_id, [...(byGroup.get(a.adgroup_id) ?? []), c.material_id]);
+  const fat: Record<string, boolean> = {};
+  const seen: Record<string, string> = {};
+  for (const [gid, mids] of byGroup) {
+    for (const part of chunks([...new Set(mids)], 100)) {
+      const d = await ttFetch("/creative_fatigue/get/", {
+        token, bigIntSafe: true,
+        query: { advertiser_id: adv, adgroup_id: gid, ad_material_ids: part, filtering: { start_date: from, end_date: today }, page_size: 500 },
+      });
+      for (const row of Array.isArray(d?.list) ? d.list : []) {
+        const day = str(row?.date);
+        for (const m of Array.isArray(row?.metrics) ? row.metrics : []) {
+          const id = str(m?.ad_material_id);
+          if (!id || typeof m?.has_fatigue !== "boolean") continue;
+          if (!seen[id] || day >= seen[id]) { seen[id] = day; fat[id] = m.has_fatigue; }
+        }
+      }
+    }
+  }
+  out.fatigue = fat;
 }
 
 /* ── Official preview link (on click) ───────────────────────────── */

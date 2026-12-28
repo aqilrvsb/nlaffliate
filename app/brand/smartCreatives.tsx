@@ -349,6 +349,12 @@ export function AdCreatives({ a, adv, cur, extra, extraLoading, can, onToggle }:
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2">
                     <p className="pv line-clamp-2 break-words text-xs font-semibold text-ink" title={cr.label}>{cr.label}</p>
                     <p className="text-[11px] text-muted-fg">{kind}</p>
+                    {extra?.fatigue?.[cr.material_id] === true && (
+                      <p className="chip w-fit bg-amber-100 text-amber-900"
+                        title={t("TikTok mengesan keletihan kreatif: prestasi video ini menurun berbanding hari-hari sebelumnya. Sediakan video baharu atau matikan yang ini.")}>
+                        {t("Kreatif letih")}
+                      </p>
+                    )}
                     {extra ? <MetricList m={m} cur={cur} card /> : extraLoading ? <p className="text-xs text-muted-fg">{t("Memuatkan metrik…")}</p> : null}
                     {!a.manual && (
                       <button type="button" className="btn-ghost mt-auto !px-2 !py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100"

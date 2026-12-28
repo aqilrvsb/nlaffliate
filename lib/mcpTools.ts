@@ -77,7 +77,7 @@ export const TOOLS: ToolDef[] = [
         .prepare(
           `SELECT COALESCE(currency, 'MYR') AS currency, promotion_type, SUM(cost) AS spend, SUM(gross_revenue) AS revenue, SUM(orders)::int AS orders
              FROM tiktok_gmv_campaign_daily WHERE brand_user_id = ? AND demo = ? AND stat_date BETWEEN ?::date AND ?::date
-            GROUP BY 1, 2 ORDER BY 1, 2`
+            GROUP BY 1, 2 HAVING SUM(cost) > 0 OR SUM(gross_revenue) > 0 ORDER BY 1, 2`
         )
         .all<{ currency: string; promotion_type: string; spend: number; revenue: number; orders: number }>(k.bid, demo, w.from, w.to);
       return {

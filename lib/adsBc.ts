@@ -340,3 +340,117 @@ export async function bindPairs(
   }
   return { results, gate };
 }
+
+/* ── TikTok accounts in a BC (Aset → Ikatan Akaun Iklan → Akaun TikTok) ─────────────── */
+// Reads: /bc/asset/get/ (TT_ACCOUNT, MANAGED_BUSINESS_ACCOUNT), /bc/asset/advertiser/assigned/ (ad accounts a TikTok
+// account is linked to). Writes, each through lib/adsWrite.ts: /bc/asset/account/authorization/ (a QR link the creator
+// scans to give the BC "Existing posts" + "TikTok posts" — nothing changes until they approve in the TikTok app),
+// /bc/asset/advertiser/assign/ and /unassign/ (TikTok account ↔ ad account, one call per account). BC Admin only.
+
+export const TT_TYPES = ["TT_ACCOUNT", "MANAGED_BUSINESS_ACCOUNT"] as const;
+export type TtType = (typeof TT_TYPES)[number];
+export type BcTtAccount = { asset_id: string; name: string; type: TtType };
+/** The allowlist keys of these writes (LIVE_ACTIONS); the page locks each until its own live test. */
+export const TT_KEYS = { qr: "ttam:bc:creator_qr", link: "ttam:tt_account:tt_link", unlink: "ttam:tt_account:tt_unlink" } as const;
+const ASSET_RX = /^[A-Za-z0-9_.:-]{3,80}$/;
+
+const DEMO_TT: BcTtAccount[] = [
+  { asset_id: "DEMO-TT-1", name: "kedai.demo.official", type: "TT_ACCOUNT" },
+  { asset_id: "DEMO-TT-2", name: "creator.demo", type: "TT_ACCOUNT" },
+];
+
+export async function bcTtAccounts(bid: number, bcId: string): Promise<BcTtAccount[]> {
+  const { demo, tok } = await checkBc(bid, bcId);
+  if (demo) return DEMO_TT;
+  const out: BcTtAccount[] = [];
+  for (const type of TT_TYPES) {
+    let rows: any[] = [];
+    try {
+      rows = await pages(bid, tok, "/bc/asset/get/", { bc_id: bcId, asset_type: type });
+    } catch (e) {
+      if (type === "TT_ACCOUNT") throw e; // Business-account management may be off for this BC: the TikTok accounts still show.
+    }
+    for (const x of rows) {
+      const id = str(x?.asset_id);
+      if (id && !out.some((o) => o.asset_id === id)) out.push({ asset_id: id, name: str(x?.asset_name) || id, type });
+    }
+  }
+  return out;
+}
+
+async function checkTt(bid: number, bcId: string, assetId: string, rawType: unknown): Promise<{ demo: boolean; tok: string; bc: Bc; tt: BcTtAccount }> {
+  const c = await checkBc(bid, bcId);
+  if (!ASSET_RX.test(assetId)) throw new Error("Pilih akaun TikTok.");
+  const type = (TT_TYPES as readonly string[]).includes(String(rawType)) ? (String(rawType) as TtType) : "TT_ACCOUNT";
+  const tt = (await bcTtAccounts(bid, bcId)).find((x) => x.asset_id === assetId && x.type === type);
+  if (!tt) throw new Error("Akaun TikTok ini bukan dalam Business Center ini.");
+  return { ...c, tt };
+}
+
+export async function ttAccountAdvertisers(bid: number, bcId: string, assetId: string, rawType: unknown): Promise<{ advertiser_id: string; name: string }[]> {
+  const { demo, tok, tt } = await checkTt(bid, bcId, assetId, rawType);
+  if (demo) return [];
+  const rows = await pages(bid, tok, "/bc/asset/advertiser/assigned/", { bc_id: bcId, asset_id: tt.asset_id, asset_type: tt.type });
+  return rows.map((x: any) => ({ advertiser_id: str(x?.advertiser_id), name: str(x?.advertiser_name) })).filter((a) => a.advertiser_id);
+}
+
+/** A QR link a TikTok account owner scans to give this BC ad-delivery access. One call, audited; the URL itself is not stored. */
+export async function creatorAuthLink(bid: number, actor: Actor, bcId: string, adsOnly: boolean): Promise<{ url: string | null; status: PairResult["status"]; error: string | null; gate: Gate }> {
+  const { bc } = await checkBc(bid, bcId);
+  adminOnly(bc);
+  const gate = await writeGate(bid, "smart_plus", TT_KEYS.qr);
+  if (!gate.allowed) throw new Error(gate.reason ?? "Dikunci");
+  let url = "";
+  const w = await runWrite({
+    bid, actor, platform: "smart_plus", advertiserId: bcId, objectType: "bc", objectId: bcId, objectName: bc.name,
+    action: "creator_qr", before: null, after: { business_center: bc.name, ads_only: adsOnly },
+    path: "/bc/asset/account/authorization/", body: { bc_id: bcId, is_ads_only_mode: adsOnly },
+    verify: async (_tok, data) => {
+      url = str(data?.bc_auth_qr_code).trim();
+      return { link_received: /^https:\/\//.test(url) };
+    },
+  });
+  const r = resultOf(w);
+  if (r.status === "success" && !/^https:\/\//.test(url)) return { url: null, status: "failed", error: "TikTok tidak memulangkan pautan QR.", gate };
+  return { url: r.status === "success" ? url : null, ...r, gate };
+}
+
+/** TikTok account → ad accounts (assign), or the same links removed (unassign). One call per account, no rollback. */
+export async function linkTtAccount(
+  bid: number, actor: Actor, bcId: string, op: "link" | "unlink", assetId: string, rawType: unknown, rawAdvs: unknown,
+): Promise<{ results: PairResult[]; gate: Gate }> {
+  const { demo, tok, bc, tt } = await checkTt(bid, bcId, assetId, rawType);
+  adminOnly(bc);
+  const advs = [...new Set((Array.isArray(rawAdvs) ? rawAdvs : []).map(str))].filter(Boolean);
+  if (!advs.length) throw new Error("Pilih sekurang-kurangnya satu akaun iklan.");
+  if (advs.length > BC_LIMITS.chunk) throw new Error(`Maksimum ${BC_LIMITS.chunk} akaun iklan setiap permintaan.`);
+  const accounts = new Map((await bcAccounts(bid, bcId)).map((a) => [a.advertiser_id, a.name]));
+  if (advs.some((a) => !accounts.has(a))) throw new Error("Akaun iklan ini bukan dalam Business Center ini.");
+  const gate = await writeGate(bid, "smart_plus", op === "link" ? TT_KEYS.link : TT_KEYS.unlink);
+  if (!gate.allowed) throw new Error(gate.reason ?? "Dikunci");
+  // Already linked → a link is skipped; not linked → an unlink is skipped (TikTok would refuse either).
+  const linked = new Set(demo ? [] : (await pages(bid, tok, "/bc/asset/advertiser/assigned/", { bc_id: bcId, asset_id: tt.asset_id, asset_type: tt.type }))
+    .map((x: any) => str(x?.advertiser_id)));
+  const results: PairResult[] = [];
+  for (const adv of advs) {
+    if (op === "link" && linked.has(adv)) { results.push({ advertiser_id: adv, status: "skipped", error: null, note: "bound" }); continue; }
+    if (op === "unlink" && !demo && !linked.has(adv)) { results.push({ advertiser_id: adv, status: "skipped", error: null, note: "no_access" }); continue; }
+    const w = await runWrite({
+      bid, actor, platform: "smart_plus", advertiserId: adv, objectType: "tt_account", objectId: tt.asset_id, objectName: tt.name,
+      action: op === "link" ? "tt_link" : "tt_unlink", before: null,
+      after: { tiktok_account: tt.name, account: accounts.get(adv) ?? adv, linked: op === "link" },
+      path: op === "link" ? "/bc/asset/advertiser/assign/" : "/bc/asset/advertiser/unassign/",
+      body: { bc_id: bcId, advertiser_id: adv, asset_id: tt.asset_id, asset_type: tt.type },
+      verify: async (vt) => {
+        // runWrite already runs verify inside the brand's TikTok rate-limit context.
+        const now = await ttFetch("/bc/asset/advertiser/assigned/", {
+          token: vt, bigIntSafe: true, query: { bc_id: bcId, asset_id: tt.asset_id, asset_type: tt.type, page: 1, page_size: 50 },
+        }).catch(() => null);
+        const list = Array.isArray(now?.list) ? now.list.map((x: any) => str(x?.advertiser_id)) : null;
+        return list ? { linked_now: list.includes(adv) } : { linked_now: null };
+      },
+    });
+    results.push({ advertiser_id: adv, ...resultOf(w) });
+  }
+  return { results, gate };
+}

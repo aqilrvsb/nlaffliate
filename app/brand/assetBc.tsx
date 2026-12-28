@@ -6,10 +6,11 @@
  * pages share it. Writes go a few pairs at a time from the browser and each pair shows its own result (no rollback).
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Building2, CheckCircle2, Link2, Loader2, Plug, RotateCcw, Search, Unlink, UserPlus, XCircle } from "lucide-react";
+import { Building2, CheckCircle2, Copy, Download, Link2, Loader2, Plug, QrCode, RefreshCw, RotateCcw, Search, Unlink, UserPlus, XCircle } from "lucide-react";
+import qrcode from "qrcode-generator";
 import { useT, useText } from "@/lib/lang";
 import type { Gate } from "@/lib/adsWrite";
-import type { Bc, BcAccount, BcMember, BcPixel, PairResult } from "@/lib/adsBc";
+import type { Bc, BcAccount, BcMember, BcPixel, BcTtAccount, PairResult } from "@/lib/adsBc";
 import { confirmDialog, toast } from "@/lib/swal";
 import { ErrorBox, Loading, useJson } from "./kit";
 import { ModeBanner } from "./tabsAds";
@@ -124,7 +125,7 @@ function StatusChip({ r }: { r: PairResult }) {
     return (
       <>
         <span className="chip bg-slate-100 text-slate-700">{t("Dilangkau")}</span>
-        <p className="mt-1 text-muted-fg">{r.note === "bound" ? t("Sudah diikat · {r}", { r: role(r.role ?? null) }) : t("Tiada akses untuk dinyahikat")}</p>
+        <p className="mt-1 text-muted-fg">{r.note === "bound" ? (r.role ? t("Sudah diikat · {r}", { r: role(r.role) }) : t("Sudah dipautkan")) : t("Tiada akses untuk dinyahikat")}</p>
       </>
     );
   return (
@@ -394,7 +395,7 @@ type Dialog =
 function Binding({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) {
   const t = useT();
   const role = useRoleLabel();
-  const [tab, setTab] = useState<"account" | "user">("account");
+  const [tab, setTab] = useState<"account" | "user" | "tt">("account");
   const [bindRole, setBindRole] = useState("ADMIN");
   const [find, setFind] = useState("");
   const [sel, setSel] = useState<string[]>([]);
@@ -415,20 +416,21 @@ function Binding({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <div role="tablist" className="flex flex-1 gap-1 border-b border-line">
-          {([["account", "Ikut Akaun"], ["user", "Ikut Pengguna"]] as const).map(([k, label]) => (
+          {([["account", "Ikut Akaun"], ["user", "Ikut Pengguna"], ["tt", "Akaun TikTok"]] as const).map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setFind(""); }}
               className={`whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors sm:px-4 ${tab === k ? "border-primary text-primary" : "border-transparent text-muted-fg hover:text-ink"}`}>
               {t(label)}
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-2 text-xs font-semibold text-muted-fg">
+        {tab !== "tt" && <label className="flex items-center gap-2 text-xs font-semibold text-muted-fg">
           {t("Peranan untuk ikatan")}
           <select className="input min-h-[36px] !py-1 text-sm" value={bindRole} onChange={(e) => setBindRole(e.target.value)}>
             {meta.roles.map((r) => <option key={r} value={r}>{role(r)}</option>)}
           </select>
-        </label>
+        </label>}
       </div>
+      {tab === "tt" ? <TtAccounts meta={meta} bc={bc} admin={admin} /> : <>
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative min-w-0 flex-1 basis-56">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
@@ -518,6 +520,7 @@ function Binding({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) {
           </table>
         </div>
       )}
+      </>}
 
       {dlg && (
         <BindDialog dlg={dlg} meta={meta} bc={bc} admin={admin} role={bindRole} accounts={accounts} members={members}
@@ -666,5 +669,219 @@ function BindDialog({ dlg, meta, bc, admin, role, accounts, members, accName, me
       runLabel={t("Nyahikat")} runIcon={<Unlink className="h-4 w-4" aria-hidden="true" />} danger
       preview={unbindPreview("<akaun iklan>", u.user_id)}
     />
+  );
+}
+
+/* ── Akaun TikTok: QR request + TikTok account ↔ ad account links ─────────────────── */
+
+type TtGate = { allowed: boolean; reason: string | null };
+type TtResp = { accounts: BcTtAccount[]; gates: { qr: TtGate; link: TtGate; unlink: TtGate } };
+
+function qrSrc(url: string): string {
+  const qr = qrcode(0, "M");
+  qr.addData(url);
+  qr.make();
+  return qr.createDataURL(6, 4);
+}
+
+function TtQrPanel({ bc, admin, gate }: { bc: Bc; admin: boolean; gate: TtGate | undefined }) {
+  const t = useT();
+  const tx = useText();
+  const [adsOnly, setAdsOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [out, setOut] = useState<{ url: string | null; mode: string; adsOnly: boolean } | null>(null);
+  const can = admin && !!gate?.allowed && !busy;
+
+  async function make() {
+    setBusy(true); setErr(""); setOut(null);
+    try {
+      const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "creator_qr", bc_id: bc.bc_id, ads_only: adsOnly }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+      if (j.status === "failed" || j.status === "blocked") throw new Error(j.error || t("Gagal"));
+      setOut({ url: j.url ?? null, mode: j.demo ? "dry_run" : j.mode, adsOnly });
+    } catch (e: any) {
+      setErr(tx(String(e?.message || e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const copy = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); } catch { /* ignore */ }
+    toast(t("Disalin ke clipboard"));
+  };
+  const src = out?.url ? qrSrc(out.url) : null;
+
+  return (
+    <div className="glass space-y-3 rounded-2xl p-4">
+      <div className="flex flex-wrap items-start gap-3">
+        <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+        <div className="min-w-0 flex-1 basis-64">
+          <p className="font-bold text-ink">{t("Minta akses akaun TikTok creator (kod QR)")}</p>
+          <p className="mt-0.5 text-xs text-muted-fg">
+            {t("Jana kod QR dan hantar kepada pemilik akaun TikTok (creator, affiliate atau akaun brand). Bila mereka imbas dan benarkan, Business Center ini boleh guna post sedia ada mereka (Spark Ads) dan tolak video baharu ke akaun itu. Tiada apa berubah sehingga pemilik akaun benarkan dalam app TikTok.")}
+          </p>
+        </div>
+      </div>
+      <label className="flex items-start gap-2 text-xs text-ink">
+        <input type="checkbox" className="mt-0.5" checked={adsOnly} onChange={(e) => setAdsOnly(e.target.checked)} />
+        <span>
+          <b>{t("Tunjuk sebagai iklan sahaja")}</b>
+          <span className="block text-muted-fg">{t("Video yang ditolak melalui Spark Ads hanya keluar sebagai iklan dan tidak dipaparkan di profil. Biarkan tidak bertanda jika anda mahu video itu turut dapat tontonan organik dan follower.")}</span>
+        </span>
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn" disabled={!can} onClick={() => void make()}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <QrCode className="h-4 w-4" aria-hidden="true" />}{t("Jana kod QR")}
+        </button>
+        {!admin && <span className="text-xs text-muted-fg">{t("Hanya Admin Business Center boleh menjana kod QR.")}</span>}
+        {admin && gate && !gate.allowed && <span className="text-xs text-amber-900">{gate.reason ? tx(gate.reason) : t("Dikunci")}</span>}
+      </div>
+      {err && <p className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">{err}</p>}
+      {out && !out.url && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">{t("Mod ujian — tiada pautan dijana dan tiada apa dihantar ke TikTok.")}</p>
+      )}
+      {out?.url && src && (
+        <div className="flex flex-wrap items-start gap-4 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+          <img src={src} alt={t("Kod QR kebenaran akaun TikTok")} width={220} height={220} className="h-[220px] w-[220px] rounded-lg bg-white p-1" />
+          <div className="min-w-0 flex-1 basis-64 space-y-2 text-xs text-emerald-950">
+            <p className="font-extrabold">{out.adsOnly ? t("Kod QR sedia (iklan sahaja)") : t("Kod QR sedia")}</p>
+            <ol className="list-decimal space-y-0.5 pl-4">
+              <li>{t("Hantar kod QR ini (atau pautan di bawah) kepada pemilik akaun TikTok.")}</li>
+              <li>{t("Pemilik log masuk ke akaun TikTok itu dalam app TikTok, buka Profil → ☰ → Kod QR saya, kemudian tekan ikon imbas dan imbas kod ini.")}</li>
+              <li>{t("Tandakan \"Post sedia ada\" dan \"Terbit dan urus video baharu\", kemudian tekan Benarkan.")}</li>
+              <li>{t("Akaun itu muncul dalam senarai di bawah. Tekan Muat semula, kemudian Paut ke akaun iklan.")}</li>
+            </ol>
+            <p className="break-all rounded-lg bg-white px-2 py-1 font-mono text-[11px] text-ink">{out.url}</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => void copy(out.url!)}><Copy className="h-3.5 w-3.5" aria-hidden="true" />{t("Salin pautan")}</button>
+              <a className="btn-ghost !py-1 text-xs" href={src} download={`qr-${bc.bc_id}.gif`}><Download className="h-3.5 w-3.5" aria-hidden="true" />{t("Muat turun QR")}</a>
+            </div>
+            <p className="text-muted-fg">{t("Satu kod boleh diimbas oleh mana-mana akaun TikTok. Akses kekal sehingga pemilik akaun atau Admin BC membatalkannya.")}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TtLinked({ bc, tt }: { bc: Bc; tt: BcTtAccount }) {
+  const t = useT();
+  const res = useJson<{ accounts: { advertiser_id: string; name: string }[] }>(q({ view: "tt_advertisers", bc_id: bc.bc_id, asset_id: tt.asset_id, asset_type: tt.type }));
+  if (res.loading && !res.data) return <Loading />;
+  if (res.error) return <ErrorBox text={res.error} retry={res.reload} />;
+  const list = res.data?.accounts ?? [];
+  if (!list.length) return <p className="text-xs text-muted-fg">{t("Belum dipautkan ke mana-mana akaun iklan dalam BC ini.")}</p>;
+  return (
+    <ul className="flex flex-wrap gap-1.5">
+      {list.map((a) => <li key={a.advertiser_id} className="pv chip bg-slate-100 text-slate-800">{a.name || a.advertiser_id} <span className="text-muted-fg">· {a.advertiser_id}</span></li>)}
+    </ul>
+  );
+}
+
+function TtLinkDialog({ op, tt, meta, bc, admin, gate, onDone, onClose }: {
+  op: "link" | "unlink"; tt: BcTtAccount; meta: Meta; bc: Bc; admin: boolean; gate: TtGate; onDone: () => void; onClose: () => void;
+}) {
+  const t = useT();
+  const accs = useJson<{ accounts: BcAccount[] }>(q({ view: "accounts", bc_id: bc.bc_id }));
+  const linked = useJson<{ accounts: { advertiser_id: string; name: string }[] }>(q({ view: "tt_advertisers", bc_id: bc.bc_id, asset_id: tt.asset_id, asset_type: tt.type }));
+  const ids = new Set((linked.data?.accounts ?? []).map((a) => a.advertiser_id));
+  const accName = (adv: string) => accs.data?.accounts.find((a) => a.advertiser_id === adv)?.name || adv;
+  const items: Item[] | null = accs.data && linked.data
+    ? accs.data.accounts.map((a) => ({
+        id: a.advertiser_id, name: a.name || a.advertiser_id, sub: a.advertiser_id,
+        ...(op === "link" && ids.has(a.advertiser_id) ? { locked: t("Sudah dipautkan") } : {}),
+        ...(op === "unlink" && !ids.has(a.advertiser_id) ? { disabled: t("Tidak dipautkan") } : {}),
+      }))
+    : null;
+  const m: Meta = { ...meta, gate: { ...meta.gate, allowed: gate.allowed, reason: gate.reason } };
+  const path = op === "link" ? "/bc/asset/advertiser/assign/" : "/bc/asset/advertiser/unassign/";
+  return (
+    <PickRunModal
+      title={op === "link" ? t("Paut akaun TikTok ke akaun iklan") : t("Nyahpaut akaun TikTok dari akaun iklan")}
+      sub={<span className="pv">{tt.name}</span>}
+      pickLabel={t("Akaun iklan")} items={items} error={accs.error || linked.error || undefined} retry={() => { accs.reload(); linked.reload(); }}
+      max={meta.limits.pairs} meta={m} admin={admin}
+      jobs={(sel) => sel.map((id) => ({ advertiser_id: id }))}
+      send={(part) => post({ op: op === "link" ? "tt_link" : "tt_unlink", bc_id: bc.bc_id, asset_id: tt.asset_id, asset_type: tt.type, advertiser_ids: part.map((x) => x.advertiser_id) })}
+      ask={(_sel, n) => op === "link"
+        ? { title: t("Paut ke {n} akaun iklan?", { n }), text: t("Ahli BC yang ada akses ke akaun iklan itu boleh guna akaun TikTok ini untuk iklan (Spark Ads)."), confirmText: t("Paut") }
+        : { title: t("Nyahpaut dari {n} akaun iklan?", { n }), text: t("Akaun iklan itu tidak lagi boleh guna akaun TikTok ini untuk iklan baharu."), confirmText: t("Nyahpaut") }}
+      runLabel={op === "link" ? t("Paut") : t("Nyahpaut")} runIcon={op === "link" ? <Link2 className="h-4 w-4" aria-hidden="true" /> : <Unlink className="h-4 w-4" aria-hidden="true" />}
+      danger={op === "unlink"}
+      preview={{ path, body: { bc_id: bc.bc_id, advertiser_id: "<akaun iklan>", asset_id: tt.asset_id, asset_type: tt.type } }}
+      nameOf={(r) => ({ a: accName(r.advertiser_id), b: r.advertiser_id })}
+      onDone={() => { linked.reload(); onDone(); }} onClose={onClose}
+    />
+  );
+}
+
+function TtAccounts({ meta, bc, admin }: { meta: Meta; bc: Bc; admin: boolean }) {
+  const t = useT();
+  const res = useJson<TtResp>(q({ view: "tt_accounts", bc_id: bc.bc_id }));
+  const [find, setFind] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const [dlg, setDlg] = useState<{ op: "link" | "unlink"; tt: BcTtAccount } | null>(null);
+  const [seen, setSeen] = useState(0);
+  const list = (res.data?.accounts ?? []).filter((a) => has(`${a.name} ${a.asset_id}`, find));
+  const gates = res.data?.gates;
+  const typeLabel = (x: BcTtAccount["type"]) => (x === "MANAGED_BUSINESS_ACCOUNT" ? t("Akaun Business (diurus)") : t("Akaun TikTok"));
+  return (
+    <div className="space-y-3">
+      <TtQrPanel bc={bc} admin={admin} gate={gates?.qr} />
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-0 flex-1 basis-56">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-fg" aria-hidden="true" />
+          <input className="input min-h-[40px] w-full !py-1.5 !pl-9 text-sm" value={find} onChange={(e) => setFind(e.target.value)}
+            placeholder={t("Cari akaun TikTok")} aria-label={t("Cari akaun TikTok")} />
+        </label>
+        <button type="button" className="btn-ghost" disabled={res.loading} onClick={() => { res.reload(); setSeen((n) => n + 1); }}>
+          {res.loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}{t("Muat semula")}
+        </button>
+      </div>
+      <p className="text-xs text-muted-fg">{t("Akaun TikTok yang sudah membenarkan Business Center ini. Paut ke akaun iklan supaya ahli yang ada akses ke akaun iklan itu boleh guna akaun TikTok ini untuk Spark Ads.")}</p>
+      {res.loading && !res.data ? <Loading /> : res.error ? <ErrorBox text={res.error} retry={res.reload} /> : (
+        <div className="relative overflow-x-auto rounded-2xl border border-line bg-white">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="bg-slate-50 text-xs text-muted-fg">
+              <tr><th className="px-3 py-2">{t("Akaun TikTok")}</th><th className="px-3 py-2">{t("Jenis")}</th><th className="px-3 py-2">{t("Akaun iklan dipautkan")}</th><th className="px-3 py-2"><span className="sr-only">{t("Tindakan")}</span></th></tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {list.map((a) => (
+                <tr key={`${a.type}:${a.asset_id}`} className="align-top">
+                  <td className="px-3 py-2.5"><span className="pv font-semibold text-ink">{a.name}</span><span className="block text-xs tabular-nums text-muted-fg">{a.asset_id}</span></td>
+                  <td className="px-3 py-2.5 text-xs">{typeLabel(a.type)}</td>
+                  <td className="px-3 py-2.5">
+                    {open === a.asset_id ? <TtLinked key={seen} bc={bc} tt={a} /> : (
+                      <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setOpen(a.asset_id)}>{t("Lihat")}</button>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                    <button type="button" className="btn-ghost !py-1 text-xs" disabled={!admin || !gates?.link.allowed} title={gates && !gates.link.allowed && gates.link.reason ? gates.link.reason : undefined}
+                      onClick={() => setDlg({ op: "link", tt: a })}>
+                      <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{t("Paut ke akaun iklan")}
+                    </button>
+                    <button type="button" className="btn-ghost !py-1 text-xs" disabled={!admin || !gates?.unlink.allowed} title={gates && !gates.unlink.allowed && gates.unlink.reason ? gates.unlink.reason : undefined}
+                      onClick={() => setDlg({ op: "unlink", tt: a })}>
+                      <Unlink className="h-3.5 w-3.5" aria-hidden="true" />{t("Nyahpaut")}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {!list.length && (
+                <tr><td colSpan={4} className="px-3 py-6 text-center text-xs text-muted-fg">
+                  {find ? t("Tiada padanan.") : t("Belum ada akaun TikTok dalam BC ini. Jana kod QR di atas dan minta pemilik akaun mengimbasnya.")}
+                </td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {dlg && gates && (
+        <TtLinkDialog op={dlg.op} tt={dlg.tt} meta={meta} bc={bc} admin={admin} gate={dlg.op === "link" ? gates.link : gates.unlink}
+          onDone={() => { setOpen(dlg.tt.asset_id); setSeen((n) => n + 1); }} onClose={() => setDlg(null)} />
+      )}
+    </div>
   );
 }

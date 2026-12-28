@@ -3,8 +3,10 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import {
-  BC_LIMITS, BC_ROLES, accountMembers, bcAccounts, boundPairs, bcList, bcMembers, bcPixels, bindPairs, linkPixel, memberAccounts, pixelLinks,
+  BC_LIMITS, BC_ROLES, TT_KEYS, accountMembers, bcAccounts, bcTtAccounts, boundPairs, bcList, bcMembers, bcPixels, bindPairs, creatorAuthLink,
+  linkPixel, linkTtAccount, memberAccounts, pixelLinks, ttAccountAdvertisers,
 } from "@/lib/adsBc";
+import { writeGate } from "@/lib/adsWrite";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +24,10 @@ export const maxDuration = 120;
  *   GET ?view=bound&bc_id=&advertiser_ids=a,b          → existing account × member pairs (a bind skips them)
  *   POST { op: "pixel_link", bc_id, pixel_code, advertiser_ids } → /bc/pixel/link/update/ LINK, one call per account
  *   POST { op: "bind" | "unbind", bc_id, pairs: [{ advertiser_id, user_id }], role } → /bc/asset/assign|unassign/
+ *   GET ?view=tt_accounts&bc_id=                       → TikTok accounts in the BC + the gate of each TikTok-account write
+ *   GET ?view=tt_advertisers&bc_id=&asset_id=&asset_type= → ad accounts one TikTok account is linked to
+ *   POST { op: "creator_qr", bc_id, ads_only }          → /bc/asset/account/authorization/ (a QR link for the creator)
+ *   POST { op: "tt_link" | "tt_unlink", bc_id, asset_id, asset_type, advertiser_ids } → /bc/asset/advertiser/assign|unassign/
  */
 const NO_STORE = { headers: { "Cache-Control": "no-store" } };
 
@@ -41,6 +47,16 @@ export async function GET(req: Request) {
       case "account_members": return NextResponse.json({ members: await accountMembers(bid, bc, String(sp.get("advertiser_id") ?? "")) }, NO_STORE);
       case "bound": return NextResponse.json({ pairs: await boundPairs(bid, bc, String(sp.get("advertiser_ids") ?? "")) }, NO_STORE);
       case "member_accounts": return NextResponse.json({ accounts: await memberAccounts(bid, bc, String(sp.get("user_id") ?? "")) }, NO_STORE);
+      case "tt_accounts": {
+        const [accounts, qr, link, unlink] = await Promise.all([
+          bcTtAccounts(bid, bc),
+          writeGate(bid, "smart_plus", TT_KEYS.qr), writeGate(bid, "smart_plus", TT_KEYS.link), writeGate(bid, "smart_plus", TT_KEYS.unlink),
+        ]);
+        const g = (x: typeof qr) => ({ allowed: x.allowed, reason: x.reason ? t(x.reason) : null });
+        return NextResponse.json({ accounts, gates: { qr: g(qr), link: g(link), unlink: g(unlink) } }, NO_STORE);
+      }
+      case "tt_advertisers":
+        return NextResponse.json({ accounts: await ttAccountAdvertisers(bid, bc, String(sp.get("asset_id") ?? ""), sp.get("asset_type")) }, NO_STORE);
       default: {
         const r = await bcList(bid);
         return NextResponse.json({ ...r, limits: BC_LIMITS, roles: BC_ROLES }, NO_STORE);
@@ -63,6 +79,14 @@ export async function POST(req: Request) {
     let r;
     if (b?.op === "pixel_link") r = await linkPixel(ctx.brandUserId, actor, bc, b?.pixel_code, b?.advertiser_ids);
     else if (b?.op === "bind" || b?.op === "unbind") r = await bindPairs(ctx.brandUserId, actor, bc, b.op, b?.pairs, b?.role);
+    else if (b?.op === "creator_qr") {
+      const q = await creatorAuthLink(ctx.brandUserId, actor, bc, b?.ads_only === true);
+      return NextResponse.json(
+        { mode: q.gate.mode, demo: q.gate.demo, status: q.status, url: q.url, error: q.error ? serverText(q.error) : null },
+        NO_STORE,
+      );
+    } else if (b?.op === "tt_link" || b?.op === "tt_unlink")
+      r = await linkTtAccount(ctx.brandUserId, actor, bc, b.op === "tt_link" ? "link" : "unlink", String(b?.asset_id ?? ""), b?.asset_type, b?.advertiser_ids);
     else return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
     return NextResponse.json({
       mode: r.gate.mode, demo: r.gate.demo,

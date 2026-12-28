@@ -16,6 +16,8 @@ import { shopFetch } from "@/lib/tiktokShop";
 
 const AI_QUERY = "/analytics/202611/ai_report/data/query";
 const DAYS_BACK = 7;
+/** More distinct product words than this across the brand = design names, not sub-brands (accountProducts). */
+const MAX_LABELS = 5;
 
 type AiRow = { author_id: string; author_name: string; product_id: string; product_name: string; day: string; gmv: number; items: number };
 
@@ -154,6 +156,9 @@ export async function accountProducts(bid: number): Promise<Map<string, string>>
   // Letters only (SKIN1004 / SKIN1005 are different lines, not a typo).
   const foldable = (x: string) => x.length >= 5 && /^[A-Z]+$/.test(x);
   for (const w of byWeight) canon.set(w, byWeight.find((x) => foldable(x) && foldable(w) && oneTypo(x, w)) ?? w);
+  // A few words = sub-brands (KIYORA / GLUVERA). Many = each title starts with a design name (HARIKA: MARYSA,
+  // MAHSURI, LUVITA…): not a "Produk", so the fixed text stays.
+  if (new Set(canon.values()).size > MAX_LABELS) return new Map();
   // Latest day per account, then that day's labels.
   const latest = new Map<string, string>();
   for (const r of rows) { const k = nickKey(r.author_name); if (k && (latest.get(k) ?? "") < r.day) latest.set(k, r.day); }

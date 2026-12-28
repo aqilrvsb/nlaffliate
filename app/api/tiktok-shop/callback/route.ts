@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { ShopError, exchangeShopCode, listAuthorizedShops, shopConfigured, verifyShopState } from "@/lib/tiktokShop";
 import { syncShop } from "@/lib/tiktokShopSync";
+import { relinkAfterShop } from "@/lib/tiktokSync";
 import { CLAIM_COOKIE, CLAIM_TTL_MIN, attachShop, createClaim, reauthShop, sealToken, type ClaimShop } from "@/lib/shopConnect";
 import { auditWho, logAppEvent } from "@/lib/adsAudit";
 
@@ -82,6 +83,8 @@ export async function GET(req: Request) {
   if (await reauthShop(bid, sealed, shops)) {
     await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "reconnect", object_type: "connection", object_name: "TikTok Shop",
       after: { shops: shops.length } });
+    // The ad accounts are matched by this shop's id: at once, not at the next ads sync.
+    await relinkAfterShop(bid);
     return back("shop=reconnected");
   }
   // A first / different-shop connection replaces any DEMO (or older) shop data outright.
@@ -89,6 +92,8 @@ export async function GET(req: Request) {
   if (pick)
     await logAppEvent(bid, await auditWho(ctx), { platform: "all", action: "connect", object_type: "connection", object_name: "TikTok Shop",
       after: { shop: pick.name ?? null, shops: shops.length } });
+  // The ad accounts are matched by this shop's id: at once (GMV Max may have been connected first).
+  if (pick) await relinkAfterShop(bid);
   if (pick) await syncShop(bid, 30_000).catch(() => null);
   return back(shops.length ? "shop=connected" : "shop_err=noshop");
 }

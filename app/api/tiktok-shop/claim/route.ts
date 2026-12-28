@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getBrandContext } from "@/lib/brand";
 import { syncShop } from "@/lib/tiktokShopSync";
+import { relinkAfterShop } from "@/lib/tiktokSync";
 import { CLAIM_COOKIE, attachShop, consumeClaim, isClaimId, openClaim, shopTakenBy } from "@/lib/shopConnect";
 import { serverT } from "@/lib/i18nServer";
 import { auditWho, logAppEvent } from "@/lib/adsAudit";
@@ -48,6 +49,8 @@ export async function POST(req: Request) {
   if (pick)
     await logAppEvent(ctx.brandUserId, await auditWho(ctx), { platform: "all", action: "connect", object_type: "connection", object_name: "TikTok Shop",
       after: { shop: pick.name ?? null, shops: claim.shops.length } });
+  // The ad accounts are matched by this shop's id: at once (GMV Max may have been connected first).
+  if (pick) await relinkAfterShop(ctx.brandUserId);
   if (pick) await syncShop(ctx.brandUserId, 30_000).catch(() => null);
   return NextResponse.json({ ok: true, shop: pick?.name ?? null });
 }

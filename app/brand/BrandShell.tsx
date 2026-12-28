@@ -1907,14 +1907,23 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       <AccessBanner alerts={data?.access_alerts ?? []} rulesOff={data?.rules_off ?? null} />
 
       <div className="grid gap-4 lg:grid-cols-2">
-        {/* Ads account card */}
+        {/* Step 1: TikTok Shop (Seller Center) — the ad accounts below are matched by its shop id */}
+        <ShopConnectCard />
+
+        {/* Step 2: Ads account card */}
         <div className="glass rounded-2xl p-5">
           <div className="mb-3 flex items-center gap-2">
             <Plug className="h-5 w-5 text-primary" aria-hidden="true" />
             <h2 className="text-base font-extrabold text-ink">{t("Akaun Iklan TikTok (GMV Max)")}</h2>
+            <span className="chip bg-primary/10 text-primary">{t("Langkah 2")}</span>
           </div>
           {!conn ? (
             <>
+              {!shops.length && (
+                <p className="mb-3 rounded-xl border border-line bg-primary/5 px-3 py-2 text-xs text-ink">
+                  {t("Disyorkan: sambung TikTok Shop (Langkah 1) dahulu. Jika akaun iklan disambung dahulu pun tidak mengapa — ia dipadankan sebaik TikTok Shop bersambung.")}
+                </p>
+              )}
               <p className="mb-4 text-sm text-muted-fg">
                 {t("Sambung akaun iklan TikTok anda untuk laporan GMV Max + TTAM.")}{" "}
                 {inline(
@@ -2072,8 +2081,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           )}
         </div>
 
-        {/* TikTok Shop (Phase 2) — Seller Center analytics */}
-        <ShopConnectCard />
+
       </div>
 
       {conn && (

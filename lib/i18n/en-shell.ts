@@ -397,6 +397,9 @@ export const EN_SHELL: Record<string, string> = {
   "Spend berjalan tetapi ROI di bawah {r}% sasaran — bilik LIVE yang menghadkan.": "Spend is flowing but ROI is under {r}% of target — the LIVE room is the limit.",
   "LIVE sedang menjual tetapi bajet hari ini kurang {u}% digunakan — sasaran ROI mungkin terlalu tinggi.": "The LIVE is selling but under {u}% of today's budget is used — the ROI target may be too high.",
   "boleh naik hingga {x} hari ini": "can rise to {x} today",
+  "Langkah 1": "Step 1",
+  "Langkah 2": "Step 2",
+  "Disyorkan: sambung TikTok Shop (Langkah 1) dahulu. Jika akaun iklan disambung dahulu pun tidak mengapa — ia dipadankan sebaik TikTok Shop bersambung.": "Recommended: connect TikTok Shop (Step 1) first. Connecting the ad account first is fine too — it is matched as soon as TikTok Shop is connected.",
   "Dalam mod sebenar: kempen dicipta, kemudian auto bajet dan hari promosi dipasang.": "In live mode: the campaign is created, then auto budget and promotion days are set.",
   "Dalam mod sebenar: kempen dicipta, kemudian auto bajet dipasang (hari promosi kekal tutup — ROI hari promosi di bawah pulang modal).": "In live mode: the campaign is created, then auto budget is set (promotion days stay off — the promotion-day ROI is below break-even).",
 };

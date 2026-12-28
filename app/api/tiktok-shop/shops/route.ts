@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { restartShopHistory, syncShop } from "@/lib/tiktokShopSync";
+import { relinkAfterShop } from "@/lib/tiktokSync";
 import { serverT } from "@/lib/i18nServer";
 
 export const runtime = "nodejs";
@@ -35,6 +36,8 @@ export async function POST(req: Request) {
 
   await db.prepare("UPDATE tiktok_shop_shops SET selected = (shop_id = ?) WHERE brand_user_id = ?").run(shopId, ctx.brandUserId);
   await restartShopHistory(ctx.brandUserId);
+  // Another shop = other ad accounts match: re-match them at once.
+  await relinkAfterShop(ctx.brandUserId, 10_000);
   await syncShop(ctx.brandUserId, 40_000).catch(() => null);
   return NextResponse.json({ ok: true });
 }

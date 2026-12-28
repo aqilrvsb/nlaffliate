@@ -2576,6 +2576,27 @@ export async function relinkAdAccounts(bid: number, token: string, fallbackIds: 
 }
 
 /**
+ * TikTok Shop just connected / reconnected / changed shop: ad accounts are matched by that shop's id,
+ * so match them NOW. Before this the match waited for the brand's next ads sync (up to ~40 min) and
+ * an account connected before its shop read "no_shop" — its LIVE spend RM0 — meanwhile (BABANYONYA /
+ * MEDIPEEL, 28-12-2026). Best effort with its own time limit: the next ads sync still re-checks
+ * (accounts_checked_at stays NULL if this did not finish).
+ */
+export async function relinkAfterShop(bid: number, budgetMs = 15_000): Promise<void> {
+  if (!tiktokConfigured()) return;
+  const c = await db
+    .prepare(
+      `SELECT access_token_enc FROM tiktok_ads_connections
+        WHERE brand_user_id = ? AND NOT demo AND disconnected_at IS NULL AND access_token_enc IS NOT NULL`
+    )
+    .get<{ access_token_enc: string }>(bid)
+    .catch(() => null);
+  if (!c) return;
+  const run = relinkAdAccounts(bid, decryptToken(c.access_token_enc)).catch(() => null);
+  await Promise.race([run, new Promise((r) => setTimeout(r, budgetMs))]);
+}
+
+/**
  * A brand saved (perMyr > 0) or deleted (null) its fixed rate for one
  * currency: RM figures are re-derived from the stored raw values at once, and
  * that currency's ad accounts are linked / unlinked to match.

@@ -406,6 +406,47 @@ export async function GET(req: Request) {
     return NextResponse.json(out);
   }
 
+  // ?set=creative&adv=<id>: response SHAPES for the creative scorecard — 7-day AUCTION_AD report (top ads by spend),
+  // /report/ad_benchmark/get/ for the top 3 ads, /report/video_performance/get/ (VIDEO, lifetime) for the top ad's video,
+  // and /tool/diagnosis/get/. READ only; numbers + shapes (no people data exists in these answers).
+  if (url.searchParams.get("set") === "creative") {
+    const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
+    const myt = (d: number) => new Date(Date.now() + 8 * 3600_000 - d * 86400_000).toISOString().slice(0, 10);
+    await withTtContext(bid, "ui", 55_000, async () => {
+      const rep = await run("report", "/report/integrated/get/", {
+        advertiser_id: adv2, report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_AD", dimensions: ["ad_id"],
+        metrics: ["spend", "impressions", "clicks", "video_play_actions", "video_watched_2s", "video_watched_6s", "video_views_p100", "average_video_play", "conversion"],
+        start_date: myt(7), end_date: myt(0), page_size: 200,
+      });
+      const rows = (Array.isArray(rep?.list) ? rep.list : []).map((r: any) => ({ ad: String(r?.dimensions?.ad_id ?? ""), m: r?.metrics ?? {} }))
+        .sort((a: any, b: any) => Number(b.m.spend ?? 0) - Number(a.m.spend ?? 0));
+      out.top = rows.slice(0, 5);
+      const big = rows.filter((r: any) => Number(r.m.impressions ?? 0) >= 1000).slice(0, 3).map((r: any) => r.ad);
+      if (big.length) {
+        const bm = await run("benchmark", "/report/ad_benchmark/get/", {
+          advertiser_id: adv2, dimensions: ["LOCATION", "PLACEMENT"], compare_time_window: "7", filtering: { ad_ids: big },
+        });
+        out.benchmark_first = Array.isArray(bm?.list) ? JSON.stringify(bm.list[0] ?? null).slice(0, 1500) : null;
+      }
+      const topAd = rows[0]?.ad;
+      if (topAd) {
+        const ag = await run("ad_get", "/ad/get/", { advertiser_id: adv2, filtering: { ad_ids: [topAd] }, fields: ["ad_id", "video_id", "adgroup_id", "ad_format"] });
+        const a = Array.isArray(ag?.list) ? ag.list[0] : null;
+        out.top_ad = a ? { ad_id: a.ad_id, video_id: a.video_id ?? null, adgroup_id: a.adgroup_id ?? null, ad_format: a.ad_format ?? null } : null;
+        if (a?.video_id) {
+          const vp = await run("video_perf", "/report/video_performance/get/", {
+            advertiser_id: adv2, report_type: "VIDEO", filtering: { video_ids: [String(a.video_id)] }, lifetime: true,
+          });
+          out.video_perf_first = vp ? JSON.stringify(vp).slice(0, 1500) : null;
+        }
+      }
+      const dg = await run("diagnosis", "/tool/diagnosis/get/", { advertiser_id: adv2 });
+      out.diagnosis_first = dg ? JSON.stringify(dg).slice(0, 1500) : null;
+    });
+    out.advertiser_id = adv2;
+    return NextResponse.json(out);
+  }
+
   if (url.searchParams.get("set") === "spquota") {
     const adv2 = /^\d{5,25}$/.test(url.searchParams.get("adv") ?? "") ? String(url.searchParams.get("adv")) : adv;
     const d = await withTtContext(bid, "ui", 20_000, () => run("sp_quota", "/smart_plus/campaign/quota/get/", { advertiser_id: adv2 }));

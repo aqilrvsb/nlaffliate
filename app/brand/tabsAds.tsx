@@ -782,6 +782,8 @@ type Rec = {
   state: { name: string; type: "LIVE" | "PRODUCT"; status: string; budget: number | null; roas_bid: number | null; bid_type: string | null;
     currency: string; auto_budget: { auto_budget_enabled: boolean; budget_increase_percentage: number | null; increase_limit: number | null } | null;
     promotion_days?: PromoDays | null; source: string; roi_protection: boolean | null;
+    /** TikTok's ROI-protection credit status today (budget / ROI form only; null = not read). */
+    roi_compensation?: "IN_EFFECT" | "NOT_ELIGIBLE" | null;
     /** Product, read live from TikTok: video selection mode, affiliate posts, accelerated testing (null = not offered). */
     video_mode?: string | null; affiliate_posts?: boolean | null; accelerate_testing?: "ON" | "OFF" | null;
     /** end_time form only: the account zone and the current end ("YYYY-MM-DD HH:MM", null = continuous). */
@@ -1121,6 +1123,8 @@ export function ActionModal({ c, action, creative, session, prefill, onClose, on
                       ) : null}
                       <p>{t("Kekalkan ROI baharu sekurang-kurangnya 3 hari supaya TikTok sempat belajar.")}</p>
                       {rec.state.roi_protection === false && <p>{t("TikTok: kempen ini tidak layak ROI protection sekarang.")}</p>}
+                      {rec.state.roi_compensation === "IN_EFFECT" && <p>{t("TikTok: kempen ini layak kredit ROI protection hari ini (lebih 20 pesanan dalam 24 jam tetapi ROI di bawah 90% sasaran → TikTok beri kredit iklan).")}</p>}
+                      {rec.state.roi_compensation === "NOT_ELIGIBLE" && <p>{t("TikTok: kempen ini tidak layak kredit ROI protection hari ini (ROI diubah, kempen dihentikan, Max Delivery, atau isu kedai/akaun/LIVE/produk). Status ini diset semula setiap 24 jam.")}</p>}
                       {rec.protection?.rehearsal && <p className="opacity-80">{t("Mod ujian: perubahan melalui app dikira sebagai latihan — tiada perubahan sebenar dihantar ke TikTok.")}</p>}
                     </div>
                   )}

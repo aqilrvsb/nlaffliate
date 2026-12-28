@@ -478,7 +478,7 @@ async function runItem(bid: number, job: JobRow, it: ItemRow, actor: Actor, chai
     const r = await runWrite({
       bid, platform: "gmv_max", actor, advertiserId: it.advertiser_id, objectType: "campaign", objectId: "new", objectName: plan.objectName,
       action: "create", before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body,
-      verify: (token, data) => verifyCreate(token, it.advertiser_id, data), batchId: job.id,
+      verify: (token, data) => verifyCreate(token, it.advertiser_id, data, Array.isArray(plan.body.item_group_ids) ? plan.body.item_group_ids.length : undefined), batchId: job.id,
     });
     if (r.status === "ok") await dropCampaignCache(bid, it.advertiser_id);
     const ok = r.status === "ok" || r.status === "dry_run";

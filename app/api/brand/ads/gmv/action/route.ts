@@ -3,7 +3,7 @@ import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
 import { runWrite, writeGate, writeKey } from "@/lib/adsWrite";
-import { GMV_ACTIONS, bidRecommend, campaignEndLocal, campaignState, planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
+import { GMV_ACTIONS, bidRecommend, campaignEndLocal, campaignState, planGmvAction, roiCompensation, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
 import { accountTz } from "@/lib/adsSession";
 import { dropCampaignCache } from "@/lib/adsControl";
 import { protectionDays } from "@/lib/roiProtection";
@@ -38,15 +38,16 @@ export async function POST(req: Request) {
   if (b?.step === "recommend") {
     const s = await campaignState(bid, adv, cid);
     if (!s) return NextResponse.json({ error: t("Kempen tidak dijumpai dalam akaun iklan brand ini.") }, { status: 400 });
-    const [rec, prot] = await Promise.all([
+    const [rec, prot, comp] = await Promise.all([
       action === "budget_roi" ? bidRecommend(bid, s, b?.identity_id ?? null) : Promise.resolve(null),
       protectionDays(bid, cid),
+      action === "budget_roi" && s.bid_type !== "NO_BID" ? roiCompensation(bid, adv, cid) : Promise.resolve(null),
     ]);
     const counts = prot.days.get(cid)?.counts ?? NO_COUNTS;
     const tz = action === "end_time" ? await accountTz(bid, adv) : null;
     return NextResponse.json({
       state: { name: s.name, type: s.type, status: s.status, budget: s.budget, roas_bid: s.roas_bid, bid_type: s.bid_type,
-        currency: s.currency, auto_budget: s.auto_budget, promotion_days: s.promotion_days, source: s.source, roi_protection: s.roi_protection,
+        currency: s.currency, auto_budget: s.auto_budget, promotion_days: s.promotion_days, source: s.source, roi_protection: s.roi_protection, roi_compensation: comp,
         video_mode: s.video_mode ?? null, affiliate_posts: s.affiliate_posts ?? null, accelerate_testing: s.accelerate_testing ?? null,
         ...(tz ? { tz, end_local: campaignEndLocal(s, tz) } : {}) },
       recommend: rec, roi_changes_today: counts.changes, protection: { counts, rehearsal: prot.rehearsal },

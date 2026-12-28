@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
 import { serverT } from "@/lib/i18nServer";
-import { campaignState } from "@/lib/adsGmv";
+import { campaignState, roiCompensation } from "@/lib/adsGmv";
 import { copyProtectedUntil } from "@/lib/adsBatch";
 
 export const runtime = "nodejs";
@@ -33,7 +33,7 @@ export async function GET(req: Request) {
   if (!ADV_RX.test(adv) || !CID_RX.test(cid)) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
   const bid = ctx.brandUserId;
   const keep: { raw?: any; failed?: boolean; deleted?: boolean } = {};
-  const s = await campaignState(bid, adv, cid, keep);
+  const [s, comp] = await Promise.all([campaignState(bid, adv, cid, keep), roiCompensation(bid, adv, cid)]);
   if (keep.deleted || s?.status === "DELETE") return NextResponse.json({ error: t("Kempen ini telah dipadam."), deleted: true }, { status: 404 });
   if (!s && keep.failed) return NextResponse.json({ error: t("TikTok lambat menjawab — cuba lagi sebentar.") }, { status: 503 });
   if (!s) return NextResponse.json({ error: t("Kempen tidak dijumpai dalam akaun iklan brand ini.") }, { status: 404 });
@@ -69,6 +69,8 @@ export async function GET(req: Request) {
       identities: raw && Array.isArray(raw.identity_list) ? raw.identity_list.length : null,
       video_manual: raw ? String(raw.product_video_specific_type ?? "") === "CUSTOM_SELECTION" : null,
       protected_until: await copyProtectedUntil(bid, cid),
+      // TikTok's ROI-protection credit status today (null = not read / Max Delivery shows its own line).
+      roi_compensation: s.bid_type === "NO_BID" ? null : comp,
     },
     { headers: { "Cache-Control": "no-store" } }
   );

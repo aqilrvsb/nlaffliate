@@ -159,6 +159,31 @@ export async function campaignInfoRaw(bid: number, adv: string, cid: string): Pr
   }
 }
 
+/** TikTok's ROI-protection credit status for one campaign today (/gmv_max/campaign/get/ field
+ *  roi_protection_compensation_status): IN_EFFECT = eligible for an ad credit if >20 conversions in 24 h land
+ *  under 90% of the target; NOT_ELIGIBLE = ROI edited, paused, Max Delivery on, or a shop/account/LIVE/product
+ *  issue. Resets every 24 h. Only read when a person opens a campaign (one call); demo / no scope / error → null. */
+export type RoiCompensation = "IN_EFFECT" | "NOT_ELIGIBLE";
+export async function roiCompensation(bid: number, adv: string, cid: string): Promise<RoiCompensation | null> {
+  const conn = await db
+    .prepare("SELECT demo, access_token_enc FROM tiktok_ads_connections WHERE brand_user_id = ?")
+    .get<{ demo: boolean; access_token_enc: string | null }>(bid);
+  if (!conn || conn.demo || !conn.access_token_enc || !(await scopeOk(bid, "gmv_max")).ok) return null;
+  try {
+    const token = decryptToken(conn.access_token_enc);
+    const d = await withTtContext(bid, "ui", 10_000, () =>
+      ttFetch("/gmv_max/campaign/get/", {
+        token, bigIntSafe: true,
+        query: { advertiser_id: adv, fields: ["campaign_id", "roi_protection_compensation_status"],
+          filtering: { gmv_max_promotion_types: ["LIVE_GMV_MAX", "PRODUCT_GMV_MAX"], campaign_ids: [cid] }, page_size: 1 },
+      }));
+    const v = String(d.list?.[0]?.roi_protection_compensation_status ?? "");
+    return v === "IN_EFFECT" || v === "NOT_ELIGIBLE" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The campaign as TikTok has it now (scope allowing), else our latest synced row. keep.raw = TikTok's full
  *  /campaign/gmv_max/info/ answer when it was read (the campaign drawer shows its configuration from it). */
 export async function campaignState(bid: number, adv: string, cid: string, keep?: { raw?: any; failed?: boolean; deleted?: boolean }): Promise<CampaignState | null> {

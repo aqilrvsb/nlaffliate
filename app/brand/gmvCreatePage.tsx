@@ -602,7 +602,7 @@ export function GmvCreateTab({ goTab }: { goTab: (k: string) => void }) {
                         const on = spus.includes(p.spu);
                         return (
                           <label key={p.spu} className={`flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 ${p.usable ? "cursor-pointer" : "cursor-not-allowed bg-slate-50 opacity-75"} ${on ? "border-primary bg-primary/5" : "border-line bg-white"}`}>
-                            <input type="checkbox" className="h-4 w-4" disabled={!p.usable || (!on && spus.length >= 50)} checked={on}
+                            <input type="checkbox" className="h-4 w-4" disabled={!p.usable || (!on && spus.length >= 400)} checked={on}
                               onChange={(e) => toggleSpu(p.spu, e.target.checked)} />
                             {p.image
                               // eslint-disable-next-line @next/next/no-img-element

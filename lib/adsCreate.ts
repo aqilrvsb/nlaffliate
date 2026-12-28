@@ -19,12 +19,15 @@ import { DEMO_ONAIR_ELSEWHERE, demoPersona, personaHandle } from "@/lib/demoPers
  *     store_id + store_authorized_bc_id always from the same store/list entry;
  *   - LIVE: exactly one identity with live_gmv_max_available (else OCCUPIED / UNAUTHORIZED);
  *   - Product: "Semua produk" only when shop_ad_usage_check says promote_all_products_allowed;
- *     chosen products must be AVAILABLE and UNOCCUPIED (max 50); 0–20 identities with
+ *     chosen products must be AVAILABLE and UNOCCUPIED (max 400 since TikTok's 6 Mar 2026 change; verifyCreate
+ *     re-reads the new campaign and flags a product count that differs from what was sent); 0–20 identities with
  *     product_gmv_max_available as video sources (none = product images);
  *   - ROI target with one decimal (deep_bid_type VO_MIN_ROAS); request_id is a 64-bit integer string.
  */
 
 export type CreateType = "LIVE" | "PRODUCT";
+/** item_group_ids per Product GMV Max campaign (TikTok raised 50 → 400 on create and update, 6 Mar 2026). */
+export const MAX_CAMPAIGN_PRODUCTS = 400;
 export type StoreReason = "not_available" | "no_exclusive" | "other_exclusive" | null;
 export type StoreOpt = {
   store_id: string; store_name: string; bc_id: string | null; thumbnail: string | null;
@@ -252,14 +255,18 @@ async function productsById(bid: number, adv: string, conn: Conn, store: StoreOp
     return m;
   }
   if (!conn.token || !store.bc_id) return m;
+  // TikTok answers 10 SPUs per request; up to 400 SPUs = 40 requests, run 4 at a time so a preview stays
+  // well inside the route's 60 s (the limiter still paces them).
+  const chunks: string[][] = [];
+  for (let i = 0; i < spus.length; i += 10) chunks.push(spus.slice(i, i + 10));
   await tt(bid, async () => {
-    for (let i = 0; i < spus.length; i += 10) {
-      const d = await ttFetch("/store/product/get/", {
+    for (let i = 0; i < chunks.length; i += 4) {
+      const ds = await Promise.all(chunks.slice(i, i + 4).map((ids) => ttFetch("/store/product/get/", {
         token: conn.token!, bigIntSafe: true,
         query: { advertiser_id: adv, bc_id: store.bc_id, store_id: store.store_id,
-          filtering: { ad_creation_eligible: "GMV_MAX", item_group_ids: spus.slice(i, i + 10) }, page_size: 10 },
-      });
-      for (const p of d.store_products ?? []) m.set(String(p.item_group_id), toProduct(p));
+          filtering: { ad_creation_eligible: "GMV_MAX", item_group_ids: ids }, page_size: 10 },
+      })));
+      for (const d of ds) for (const p of d.store_products ?? []) m.set(String(p.item_group_id), toProduct(p));
     }
   });
   return m;
@@ -550,7 +557,7 @@ export async function planCreate(bid: number, v: any, opts: { copyOf?: string; m
     } else {
       spus = Array.isArray(v?.spus) ? [...new Set<string>(v.spus.map((x: unknown) => String(x)))] : [];
       if (!spus.length) throw new Error("Pilih sekurang-kurangnya satu produk.");
-      if (spus.length > 50) throw new Error("Maksimum 50 produk dalam satu kempen.");
+      if (spus.length > MAX_CAMPAIGN_PRODUCTS) throw new Error("Maksimum 400 produk dalam satu kempen.");
       let found: Map<string, ProductOpt>;
       if (memo) {
         const missing = spus.filter((s) => !memo.products.has(s));
@@ -700,8 +707,9 @@ export async function planCreateMany(bid: number, values: any[]): Promise<{ plan
   return out;
 }
 
-/** After a real create: TikTok's campaign as it now stands. */
-export async function verifyCreate(token: string, adv: string, data: any): Promise<unknown> {
+/** After a real create: TikTok's campaign as it now stands. sentSpus = item_group_ids sent (custom products):
+ *  the read-back must hold the same number, else products_mismatch flags it (TikTok's own doc page still said 50). */
+export async function verifyCreate(token: string, adv: string, data: any, sentSpus?: number): Promise<unknown> {
   const cid = data?.campaign_id ? String(data.campaign_id) : null;
   if (!cid) return { error: "Tiada campaign_id dalam jawapan TikTok." };
   try {
@@ -710,6 +718,10 @@ export async function verifyCreate(token: string, adv: string, data: any): Promi
       campaign_id: cid, campaign_name: d.campaign_name ?? null, operation_status: d.operation_status ?? null,
       budget: d.budget ?? null, roas_bid: d.roas_bid ?? null, shopping_ads_type: d.shopping_ads_type ?? null,
       roi_protection_enabled: d.roi_protection_enabled ?? null,
+      ...(sentSpus ? (() => {
+        const got = Array.isArray(d.item_group_ids) ? d.item_group_ids.length : null;
+        return { products_sent: sentSpus, products_on_tiktok: got, ...(got != null && got !== sentSpus ? { products_mismatch: true } : {}) };
+      })() : {}),
     };
   } catch (e: any) {
     // Keep the new campaign's ID even when the read-back fails (the next step of the task needs it).

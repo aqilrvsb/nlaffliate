@@ -47,7 +47,7 @@ type Review = { results: PlanResult[]; gate: Gate; currency: string; tz: string 
 type Filter = "all" | "usable" | "occupied" | "unavailable";
 
 const MAX_PLANS = 100; // = lib/adsBatch.ts MAX_PLANS
-const MAX_PER_PLAN = 50;
+const MAX_PER_PLAN = 400; // TikTok: ≤400 products per Product GMV Max campaign (6 Mar 2026)
 const MAX_BATCH_PRODUCTS = 300; // = lib/adsBatch.ts MAX_BATCH_PRODUCTS
 
 function Steps({ step }: { step: 1 | 2 | 3 }) {
@@ -504,7 +504,7 @@ export function GmvBatchTab({ goTab }: { goTab: (k: string) => void }) {
             {plans.length < MAX_PLANS && sel.length > 0 && batchProducts + sel.length > MAX_BATCH_PRODUCTS && (
               <p className="text-xs text-amber-900">{t("Maksimum {n} produk dalam satu batch.", { n: MAX_BATCH_PRODUCTS })}</p>
             )}
-            {sel.length > MAX_PER_PLAN && <p className="text-xs text-amber-900">{t("Maksimum 50 produk dalam satu kempen.")}</p>}
+            {sel.length > MAX_PER_PLAN && <p className="text-xs text-amber-900">{t("Maksimum 400 produk dalam satu kempen.")}</p>}
           </div>
         ) : null)}
       </section>

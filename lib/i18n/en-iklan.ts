@@ -2712,4 +2712,11 @@ export const EN_IKLAN: Record<string, string> = {
   "Kreatif letih": "Creative fatigue",
   "TikTok mengesan keletihan kreatif: prestasi video ini menurun berbanding hari-hari sebelumnya. Sediakan video baharu atau matikan yang ini.": "TikTok detected creative fatigue: this video is performing worse than on earlier days. Prepare a new video or turn this one off.",
   "Jana kod QR akses akaun TikTok creator": "Generate a TikTok creator account access QR code",
+  "TikTok: kempen ini layak kredit ROI protection hari ini (lebih 20 pesanan dalam 24 jam tetapi ROI di bawah 90% sasaran → TikTok beri kredit iklan).": "TikTok: this campaign is eligible for an ROI protection credit today (more than 20 orders in 24 h but ROI below 90% of target → TikTok gives an ad credit).",
+  "TikTok: kempen ini tidak layak kredit ROI protection hari ini (ROI diubah, kempen dihentikan, Max Delivery, atau isu kedai/akaun/LIVE/produk). Status ini diset semula setiap 24 jam.": "TikTok: this campaign is not eligible for an ROI protection credit today (ROI edited, campaign paused, Max Delivery, or a shop/account/LIVE/product issue). This status resets every 24 hours.",
+  "Maksimum 400 produk. Produk dalam kempen GMV Max lain tidak boleh dipilih.": "Up to 400 products. Products in another GMV Max campaign can't be picked.",
+  "Kredit ROI protection hari ini": "ROI protection credit today",
+  "Layak": "Eligible",
+  "Tidak layak": "Not eligible",
+  "Maksimum 400 produk dalam satu kempen.": "Up to 400 products in one campaign.",
 };

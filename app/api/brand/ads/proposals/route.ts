@@ -74,7 +74,7 @@ async function replan(bid: number, p: Row) {
     return {
       before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body, objectName: plan.objectName,
       currency: plan.ctx.currency, adv, objectType: "campaign", objectId: "new",
-      verify: (token: string, data: any) => verifyCreate(token, adv, data), drop: () => dropCampaignCache(bid, adv),
+      verify: (token: string, data: any) => verifyCreate(token, adv, data, Array.isArray(plan.body.item_group_ids) ? plan.body.item_group_ids.length : undefined), drop: () => dropCampaignCache(bid, adv),
     };
   }
   if (p.platform === "gmv_max") {

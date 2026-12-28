@@ -44,6 +44,8 @@ type Config = {
   schedule_start: string | null; schedule_end: string | null;
   product_scope: { mode: "ALL" | "CUSTOM"; count: number | null } | null;
   affiliate_posts: boolean | null; identities: number | null; video_manual: boolean | null; protected_until: string | null;
+  /** TikTok's ROI-protection credit status today (null = not read, demo, or Max Delivery). */
+  roi_compensation?: "IN_EFFECT" | "NOT_ELIGIBLE" | null;
 };
 
 const ZERO: Sum = { spend: 0, net: 0, orders: 0, gmv: 0 };
@@ -875,6 +877,8 @@ function ConfigGrid({ d }: { d: Config }) {
         ? t("{a} · semasa Hari promosi {b} ({m}%)", { a: String(d.roas_bid), b: String(Math.round(d.roas_bid * d.promotion_days.roas_bid_multiplier / 10) / 10), m: d.promotion_days.roas_bid_multiplier })
         : String(d.roas_bid)],
     [t("Auto bajet"), d.auto_budget ? (d.auto_budget.auto_budget_enabled ? t("Hidup") : t("Mati")) : "—"],
+    ...(d.roi_compensation ? [[t("Kredit ROI protection hari ini"),
+      d.roi_compensation === "IN_EFFECT" ? t("Layak") : t("Tidak layak")] as [string, string]] : []),
     ...(d.type === "PRODUCT" ? [[t("Skop produk"), scope] as [string, string], [t("Post affiliate"), yes(d.affiliate_posts)] as [string, string]] : []),
     ...(d.identities != null ? [[t("Identiti TikTok"), String(d.identities)] as [string, string]] : []),
     ...(d.protected_until ? [[t("Dilindungi (Salin & Bina Semula) sehingga"), d.protected_until.split("-").reverse().join("/")] as [string, string]] : []),

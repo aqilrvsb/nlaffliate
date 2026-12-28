@@ -151,8 +151,10 @@ export function verifyShopWebhook(rawBody: string, authorization: string | null)
 
 export async function shopFetch(
   path: string,
-  opts: { token: string; cipher?: string; query?: Record<string, unknown>; timeoutMs?: number }
+  opts: { token: string; cipher?: string; query?: Record<string, unknown>; timeoutMs?: number; body?: unknown }
 ): Promise<any> {
+  // body: a POST (JSON); the signature covers the exact body string sent.
+  const bodyStr = opts.body === undefined ? "" : JSON.stringify(opts.body);
   const query: Record<string, string> = { app_key: appKey(), timestamp: String(Math.floor(Date.now() / 1000)) };
   if (opts.cipher) query.shop_cipher = opts.cipher;
   for (const [k, v] of Object.entries(opts.query ?? {})) {
@@ -164,8 +166,10 @@ export async function shopFetch(
   try {
     return await ttLimited("shop", opts.cipher || null, async () => {
       query.timestamp = String(Math.floor(Date.now() / 1000));
-      query.sign = signShopRequest(path, query, "", appSecret());
+      query.sign = signShopRequest(path, query, bodyStr, appSecret());
       const res = await fetch(`${SHOP_API}${path}?${new URLSearchParams(query).toString()}`, {
+        method: opts.body === undefined ? "GET" : "POST",
+        body: opts.body === undefined ? undefined : bodyStr,
         headers: { "x-tts-access-token": opts.token, "content-type": "application/json" },
         signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
         cache: "no-store",

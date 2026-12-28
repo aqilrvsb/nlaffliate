@@ -84,7 +84,11 @@ export async function GET(req: Request) {
       const rows: unknown[] = [];
       for (const l of lives) {
         const a = await call(`/analytics/202512/shop/${encodeURIComponent(l.live_id)}/products_performance`, { currency: "LOCAL" });
-        const b = await call(`/analytics/202309/live_rooms/${encodeURIComponent(l.live_id)}/product_stats`, {});
+        // 202309 is creator-side: TikTok answers 36009004 ("shop_cipher not required"), which the limiter counts
+        // as a rate limit and cools the shop for a minute — only on &old=1.
+        const b = url.searchParams.get("old") === "1"
+          ? await call(`/analytics/202309/live_rooms/${encodeURIComponent(l.live_id)}/product_stats`, {})
+          : { ok: false as const, code: null, message: "skipped" };
         const ap = a.ok ? ((a.data as any)?.products ?? []) : [];
         const bp = b.ok ? ((b.data as any)?.product_stats ?? []) : [];
         rows.push({
@@ -104,6 +108,41 @@ export async function GET(req: Request) {
       return rows;
     });
     return NextResponse.json({ shop_id: shop.shop_id, lives: res });
+  }
+
+  // ?set=aireport&ep=catalog|rules|campaigns|options|validate|query[&body=<JSON>&page_size=&page_token=]: the Shop
+  // AI Report API 202611 (/analytics/202611/ai_report/*), with the SHOP token; body = the POST JSON for options /
+  // validate / query. READ only (Analytics); the raw TikTok answer, capped at 60 KB.
+  if (url.searchParams.get("set") === "aireport") {
+    const EPS: Record<string, { path: string; post: boolean }> = {
+      catalog: { path: "catalog", post: false }, rules: { path: "rules", post: false }, campaigns: { path: "campaigns", post: false },
+      options: { path: "dimension_options/search", post: true }, validate: { path: "query_config/validate", post: true },
+      query: { path: "data/query", post: true },
+    };
+    const ep = EPS[url.searchParams.get("ep") ?? ""];
+    if (!ep) return NextResponse.json({ error: "ep?" }, { status: 400 });
+    const sc = await db
+      .prepare("SELECT access_token_enc FROM tiktok_shop_connections WHERE brand_user_id = ? AND NOT demo")
+      .get<{ access_token_enc: string | null }>(bid);
+    const shop = await db
+      .prepare("SELECT shop_id, cipher FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1")
+      .get<{ shop_id: string; cipher: string }>(bid);
+    if (!sc?.access_token_enc || !shop) return NextResponse.json({ error: "No shop token / shop." }, { status: 404 });
+    let body: unknown;
+    if (ep.post) {
+      try { body = JSON.parse((url.searchParams.get("body") ?? "{}").slice(0, 4000)); } catch { return NextResponse.json({ error: "body: bad JSON" }, { status: 400 }); }
+    }
+    const query: Record<string, unknown> = {};
+    for (const k of ["page_size", "page_token"]) if (url.searchParams.get(k)) query[k] = String(url.searchParams.get(k)).slice(0, 300);
+    const r = await withTtContext(bid, "ui", 50_000, async () => {
+      try {
+        return { ok: true, data: await shopFetch(`/analytics/202611/ai_report/${ep.path}`, { token: decryptToken(sc.access_token_enc!), cipher: shop.cipher, query, body, timeoutMs: 30_000 }) };
+      } catch (e: any) {
+        return { ok: false, code: e instanceof ShopError ? e.code : null, message: String(e?.message || e).slice(0, 400) };
+      }
+    });
+    const txt = JSON.stringify(r);
+    return NextResponse.json(txt.length > 60_000 ? { ok: r.ok, truncated: true, head: txt.slice(0, 60_000) } : r);
   }
 
   const conn = await db

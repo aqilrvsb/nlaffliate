@@ -10,6 +10,7 @@ import { freshenForRule, gapDryRun, seedCreBacklog, type FreshNeed } from "@/lib
 import { createContext, listProducts, listStores, productPage } from "@/lib/adsCreate";
 import { unsyncedCampaigns } from "@/lib/adsControl";
 import { bcExtras } from "@/lib/adsAccounts";
+import { csvText, parseChangelog, shapeOf } from "@/lib/adsChangelog";
 import { amt, int, shopFetch, ShopError } from "@/lib/tiktokShop";
 import { accountProducts, pullCreatorProducts } from "@/lib/shopCreatorProducts";
 
@@ -1124,6 +1125,48 @@ export async function GET(req: Request) {
       if (lc) await tryQ("live_room_day", { dimensions: ["room_id"], filtering: { campaign_ids: [lc] } });
     });
     return NextResponse.json(res);
+  }
+
+  // ?set=clog: TikTok's change log asked for in four ways side by side (as the app asks, without operation types,
+  // 28 days, without a time zone): row counts and a masked outline (digits and e-mails hidden). READ only.
+  if (url.searchParams.get("set") === "clog") {
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const at = (ms: number) => {
+      const d = new Date(ms + 8 * 3600_000);
+      return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:00`;
+    };
+    const now = Date.now(), day = 86_400_000, tz = "Asia/Kuala_Lumpur", ops = ["CREATE", "STATUS", "UPDATE", "DELETE"];
+    const ways: Record<string, Record<string, unknown>> = {
+      app: { start_time: at(now - 3 * day), end_time: at(now), timezone: tz, operation_types: ops },
+      no_ops: { start_time: at(now - 3 * day), end_time: at(now), timezone: tz },
+      days28: { start_time: at(now - 28 * day), end_time: at(now), timezone: tz },
+      no_tz: { start_time: at(now - 3 * day), end_time: at(now) },
+    };
+    const res: Record<string, unknown> = {};
+    await withTtContext(bid, "ui", 50_000, async () => {
+      const ids: Record<string, string> = {};
+      for (const [k, body] of Object.entries(ways)) {
+        try {
+          const { data } = await ttFetchMeta("/changelog/task/create/", { token, method: "POST", body: { advertiser_id: adv, ...body }, bigIntSafe: true, timeoutMs: 10_000 });
+          ids[k] = String(data?.task_id ?? "");
+        } catch (e) { res[k] = { step: "create", error: String((e as Error)?.message ?? e).slice(0, 200) }; }
+      }
+      for (let i = 0; i < 6 && Object.keys(ids).length; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        for (const [k, id] of Object.entries(ids)) {
+          try {
+            const { data: c } = await ttFetchMeta("/changelog/task/check/", { token, query: { advertiser_id: adv, task_id: id }, timeoutMs: 10_000 });
+            if (String(c?.status) === "PROCESSING") continue;
+            delete ids[k];
+            const { data: d } = await ttFetchMeta("/changelog/task/download/", { token, query: { advertiser_id: adv, task_id: id }, timeoutMs: 15_000 });
+            const src = d?.changelog ?? d, text = csvText(src);
+            res[k] = { status: c?.status, lines: text?.split("\n").length ?? null, parsed: parseChangelog(src)?.length ?? null, head: text ? shapeOf(text) : shapeOf(d) };
+          } catch (e) { delete ids[k]; res[k] = { step: "read", error: String((e as Error)?.message ?? e).slice(0, 200) }; }
+        }
+      }
+      for (const k of Object.keys(ids)) res[k] = { status: "still processing" };
+    });
+    return NextResponse.json({ adv, ways: res });
   }
 
   if (url.searchParams.get("set") === "create") {

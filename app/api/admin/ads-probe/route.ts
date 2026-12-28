@@ -433,6 +433,9 @@ export async function GET(req: Request) {
         const ag = await run("ad_get", "/ad/get/", { advertiser_id: adv2, filtering: { ad_ids: [topAd] }, fields: ["ad_id", "video_id", "adgroup_id", "ad_format"] });
         const a = Array.isArray(ag?.list) ? ag.list[0] : null;
         out.top_ad = a ? { ad_id: a.ad_id, video_id: a.video_id ?? null, adgroup_id: a.adgroup_id ?? null, ad_format: a.ad_format ?? null } : null;
+        // In-second ad performance (report_type omitted = AD): works for Spark ads too (no video_id needed).
+        const va = await run("video_perf_ad", "/report/video_performance/get/", { advertiser_id: adv2, filtering: { ad_ids: [topAd] }, page_size: 100 });
+        out.video_perf_ad_first = va ? JSON.stringify(va).slice(0, 2000) : null;
         if (a?.video_id) {
           const vp = await run("video_perf", "/report/video_performance/get/", {
             advertiser_id: adv2, report_type: "VIDEO", filtering: { video_ids: [String(a.video_id)] }, lifetime: true,

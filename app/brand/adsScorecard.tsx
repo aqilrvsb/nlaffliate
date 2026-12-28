@@ -104,7 +104,7 @@ export function AdsScorecardTab({ goTab }: { goTab: (k: string) => void }) {
           </label>
           <div className="flex rounded-lg border border-line p-0.5" role="group" aria-label={t("Tempoh")}>
             {([7, 30] as const).map((d) => (
-              <button key={d} type="button" className={`rounded-md px-3 py-1.5 text-sm ${days === d ? "bg-brand text-white" : "text-ink"}`} aria-pressed={days === d} onClick={() => setDays(d)}>
+              <button key={d} type="button" className={`rounded-md px-3 py-1.5 text-sm ${days === d ? "bg-primary text-white" : "text-ink"}`} aria-pressed={days === d} onClick={() => setDays(d)}>
                 {t("{n} hari", { n: d })}
               </button>
             ))}

@@ -219,7 +219,7 @@ export function AssetPreReviewTab({ goTab }: { goTab: (k: string) => void }) {
                       const on = picked.some((m) => m.material_type === "VIDEO" && m.material_id === v.video_id);
                       return (
                         <li key={v.video_id}>
-                          <button type="button" className={`w-full rounded-lg border p-1.5 text-left ${on ? "border-brand bg-brand/5" : "border-line"}`} disabled={on || picked.length >= 5}
+                          <button type="button" className={`w-full rounded-lg border p-1.5 text-left ${on ? "border-primary bg-primary/5" : "border-line"}`} disabled={on || picked.length >= 5}
                             onClick={() => add({ material_type: "VIDEO", material_id: v.video_id, label: v.name })}>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             {v.poster ? <img src={v.poster} alt="" className="aspect-[9/16] w-full rounded object-cover" loading="lazy" referrerPolicy="no-referrer" /> : <span className="flex aspect-[9/16] w-full items-center justify-center rounded bg-slate-100"><Film className="h-5 w-5 text-muted-fg" aria-hidden="true" /></span>}
@@ -237,7 +237,7 @@ export function AssetPreReviewTab({ goTab }: { goTab: (k: string) => void }) {
                       const on = picked.some((m) => m.material_type === "IMAGE" && m.material_id === im.image_id);
                       return (
                         <li key={im.image_id}>
-                          <button type="button" className={`w-full rounded-lg border p-1 ${on ? "border-brand bg-brand/5" : "border-line"}`} disabled={on || picked.length >= 5}
+                          <button type="button" className={`w-full rounded-lg border p-1 ${on ? "border-primary bg-primary/5" : "border-line"}`} disabled={on || picked.length >= 5}
                             onClick={() => add({ material_type: "IMAGE", material_id: im.image_id, label: im.image_id })}>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             {im.url ? <img src={im.url} alt="" className="aspect-square w-full rounded object-cover" loading="lazy" referrerPolicy="no-referrer" /> : <span className="flex aspect-square w-full items-center justify-center rounded bg-slate-100"><ImageIcon className="h-5 w-5 text-muted-fg" aria-hidden="true" /></span>}

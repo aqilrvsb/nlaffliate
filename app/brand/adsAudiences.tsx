@@ -278,7 +278,7 @@ function CreateModal({ adv, list, onClose, onDone }: { adv: string; list: ListRe
       <fieldset className="space-y-1.5">
         <legend className="label">{t("Jenis audiens")}</legend>
         {list.types.map((x) => (
-          <label key={x.key} className={`flex items-start gap-2 rounded-lg border px-3 py-2 ${x.closed ? "cursor-not-allowed" : "cursor-pointer"} ${type === x.key ? "border-brand bg-brand/5" : "border-line"}`}>
+          <label key={x.key} className={`flex items-start gap-2 rounded-lg border px-3 py-2 ${x.closed ? "cursor-not-allowed" : "cursor-pointer"} ${type === x.key ? "border-primary bg-primary/5" : "border-line"}`}>
             <input type="radio" className="mt-1" name="aud-type" checked={type === x.key} disabled={!!x.closed} onChange={() => setType(x.key)} />
             <span className={x.closed ? "opacity-60" : ""}><b className="text-ink">{x.label}</b><span className="block text-xs text-muted-fg">{x.hint}</span>
               {x.closed && <span className="mt-0.5 block text-xs text-amber-800">{x.closed}</span>}</span>

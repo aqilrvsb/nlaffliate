@@ -1915,7 +1915,7 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
           <div className="mb-3 flex items-center gap-2">
             <Plug className="h-5 w-5 text-primary" aria-hidden="true" />
             <h2 className="text-base font-extrabold text-ink">{t("Akaun Iklan TikTok (GMV Max)")}</h2>
-            <span className="chip bg-primary/10 text-primary">{t("Langkah 2")}</span>
+            <span className="chip shrink-0 whitespace-nowrap bg-primary/10 text-primary">{t("Langkah 2")}</span>
           </div>
           {!conn ? (
             <>

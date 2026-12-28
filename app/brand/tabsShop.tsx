@@ -1835,7 +1835,7 @@ export function ShopConnectCard() {
       <div className="mb-3 flex items-center gap-2">
         <Store className="h-5 w-5 text-primary" aria-hidden="true" />
         <h2 className="text-base font-extrabold text-ink">TikTok Shop (Seller Center)</h2>
-        <span className="chip bg-primary/10 text-primary">{t("Langkah 1")}</span>
+        <span className="chip shrink-0 whitespace-nowrap bg-primary/10 text-primary">{t("Langkah 1")}</span>
       </div>
       {params.get("shop") === "reconnected" && (
         <p className="mb-3 flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">

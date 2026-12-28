@@ -137,6 +137,11 @@ export const LIVE_ACTIONS: Record<string, string> = {
   // an ad that really has comments (AITHI has none).
   "ttam:blocked_word:create": "Tambah perkataan disekat (komen iklan)",
   "ttam:blocked_word:delete": "Padam perkataan disekat (komen iklan)",
+  // Aset → Ikatan Akaun Iklan → Akaun TikTok, creator QR: live-tested on AITHI 28 Dec 2026 — audit #690
+  // (/bc/asset/account/authorization/, code 0, link received and drawn as a QR; the link itself is not stored). Nothing
+  // changes until the account owner scans and allows it in the TikTok app. Paut / Nyahpaut (TikTok account to ad
+  // account) stay closed until a supervised run on an account that has scanned.
+  "ttam:bc:creator_qr": "Jana kod QR akses akaun TikTok creator",
 };
 
 /** The allowlist key of one write (see LIVE_ACTIONS). */

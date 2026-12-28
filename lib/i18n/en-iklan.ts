@@ -2711,4 +2711,5 @@ export const EN_IKLAN: Record<string, string> = {
   "TikTok tidak memulangkan pautan QR.": "TikTok did not return a QR link.",
   "Kreatif letih": "Creative fatigue",
   "TikTok mengesan keletihan kreatif: prestasi video ini menurun berbanding hari-hari sebelumnya. Sediakan video baharu atau matikan yang ini.": "TikTok detected creative fatigue: this video is performing worse than on earlier days. Prepare a new video or turn this one off.",
+  "Jana kod QR akses akaun TikTok creator": "Generate a TikTok creator account access QR code",
 };

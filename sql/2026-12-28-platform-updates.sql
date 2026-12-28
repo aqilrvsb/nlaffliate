@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS platform_updates (
   source text NOT NULL,              -- breaking | marketing | mcp | shop
   entry_key text NOT NULL UNIQUE,    -- hash of source + date + text, so an edited entry shows up again
   entry_date date,
+  deadline date,                     -- when it takes effect: breaking changes, and shop notices that name a future date
   category text,
   title text NOT NULL,
   body text NOT NULL DEFAULT '',

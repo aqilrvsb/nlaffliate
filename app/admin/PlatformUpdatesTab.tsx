@@ -8,7 +8,7 @@ import { AlertCircle, CalendarClock, ExternalLink, Loader2, Newspaper, RefreshCw
  * Read automatically at 08:15 every morning; the admin marks each entry (perlu dibuat / siap / tak perlu) with a note.
  */
 type Item = {
-  id: number; source: string; date: string | null; category: string | null; title: string; body: string; action: string | null;
+  id: number; source: string; date: string | null; deadline: string | null; category: string | null; title: string; body: string; action: string | null;
   url: string | null; relevant: boolean; status: string; note: string | null; seen_at: string; days?: number;
 };
 type Source = { source: string; last_try_at: string | null; last_ok_at: string | null; entries: number | null; added: number | null; error: string | null };
@@ -49,7 +49,7 @@ function Entry({ x, onSaved }: { x: Item; onSaved: () => void }) {
         <span className={`rounded-full px-2 py-0.5 font-semibold ${TONE[x.status] ?? ""}`}>{STATUS[x.status] ?? x.status}</span>
         {x.relevant && <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">Berkaitan sistem kita</span>}
         <span>{SOURCE[x.source] ?? x.source}{x.category ? ` · ${x.category}` : ""}</span>
-        <span className="tabular-nums">{x.source === "breaking" ? "Berkuat kuasa " : ""}{dmy(x.date)}</span>
+        <span className="tabular-nums">{x.deadline ? `Berkuat kuasa ${dmy(x.deadline)}` : dmy(x.date)}</span>
         {x.days != null && <b className={x.days <= 30 ? "text-danger" : "text-ink"}>{x.days === 0 ? "hari ini" : `${x.days} hari lagi`}</b>}
       </div>
       <p className="mt-1 font-semibold text-ink [overflow-wrap:anywhere]">{x.title}</p>

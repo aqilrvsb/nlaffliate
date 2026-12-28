@@ -13,7 +13,7 @@ import db from "@/lib/db";
 export type UpdateSource = "breaking" | "marketing" | "mcp" | "shop";
 export const UPDATE_SOURCES: UpdateSource[] = ["breaking", "marketing", "mcp", "shop"];
 export const UPDATE_STATUSES = ["new", "todo", "done", "skip", "old"] as const;
-type Entry = { source: UpdateSource; date: string | null; category: string; title: string; body: string; action: string | null; url: string; relevant: boolean; key: string; docId?: string };
+type Entry = { source: UpdateSource; date: string | null; category: string; title: string; body: string; action: string | null; url: string; relevant: boolean; key: string; docId?: string; deadline?: string | null };
 
 const DOCS = "https://business-api.tiktok.com";
 const SHOP = "https://partner.tiktokshop.com";
@@ -48,6 +48,14 @@ export function docDate(s: string): string | null {
   const mo = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(m[1].slice(0, 3).toLowerCase());
   if (mo < 0) return null;
   return `${m[3]}-${String(mo + 1).padStart(2, "0")}-${String(Number(m[2] ?? 1)).padStart(2, "0")}`;
+}
+
+/** Latest-wins "Effective date: January 31, 2027" of a shop notice about something being retired or limited; null = none ahead. */
+export function shopDeadline(title: string, body: string, today: string): string | null {
+  if (!/retire|sunset|deprecat|mandatory|required action|will no longer|important/i.test(`${title}\n${body}`)) return null;
+  const dates = [...body.matchAll(/(?:effective|starting|from|on|by|before|after|until)[^\n.]{0,40}?((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d{2})/gi)]
+    .map((m) => docDate(m[1])).filter((d): d is string => !!d && d >= today).sort();
+  return dates[0] ?? null;
 }
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
@@ -140,17 +148,20 @@ async function runSource(source: UpdateSource): Promise<{ entries: number; added
   const known = new Set((await db.prepare("SELECT entry_key FROM platform_updates WHERE source = ?").all<{ entry_key: string }>(source)).map((r) => r.entry_key));
   const first = known.size === 0;
   const fresh = keep.filter((e) => !known.has(e.key));
-  if (source === "shop") await fillShopBodies(first ? fresh.filter((e) => (e.date ?? "") >= day(Date.now() - 21 * DAY)) : fresh.slice(0, 40));
+  if (source === "shop") {
+    await fillShopBodies(fresh.slice(0, 80));
+    for (const e of fresh) e.deadline = shopDeadline(e.title, e.body, day(Date.now()));
+  }
   // First run = history: only the last 3 days and breaking changes still ahead count as new.
   const recent = day(Date.now() - 3 * DAY);
   for (const e of fresh) {
-    const status = first && !((e.date ?? "") >= recent) ? "old" : "new";
+    const status = first && !((e.date ?? "") >= recent || (e.deadline && e.relevant)) ? "old" : "new";
     await db
       .prepare(
-        `INSERT INTO platform_updates (source, entry_key, entry_date, category, title, body, action, url, relevant, status)
-         VALUES (?, ?, ?::date, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_key) DO NOTHING`
+        `INSERT INTO platform_updates (source, entry_key, entry_date, category, title, body, action, url, relevant, status, deadline)
+         VALUES (?, ?, ?::date, ?, ?, ?, ?, ?, ?, ?, ?::date) ON CONFLICT (entry_key) DO NOTHING`
       )
-      .run(e.source, e.key, e.date, e.category.slice(0, 160), e.title || "(tanpa tajuk)", e.body, e.action, e.url, e.relevant, status);
+      .run(e.source, e.key, e.date, e.category.slice(0, 160), e.title || "(tanpa tajuk)", e.body, e.action, e.url, e.relevant, status, e.source === "breaking" ? e.date : e.deadline ?? null);
   }
   return { entries: keep.length, added: fresh.length };
 }

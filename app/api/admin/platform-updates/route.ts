@@ -24,12 +24,12 @@ export async function GET(req: Request) {
   if (q.get("count")) return NextResponse.json({ fresh: c?.n ?? 0 });
   const source = UPDATE_SOURCES.find((s) => s === q.get("source")) ?? null;
   const open = q.get("show") !== "all";
-  const cols = `id, source, entry_date::text AS date, category, title, body, action, url, relevant, status, note, first_seen_at::text AS seen_at`;
+  const cols = `id, source, entry_date::text AS date, deadline::text AS deadline, category, title, body, action, url, relevant, status, note, first_seen_at::text AS seen_at`;
   const sources = await db.prepare(
     `SELECT source, last_try_at::text AS last_try_at, last_ok_at::text AS last_ok_at, entries, added, error FROM platform_update_sources`).all();
   const upcoming = await db.prepare(
-    `SELECT ${cols}, (entry_date - (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date)::int AS days FROM platform_updates
-      WHERE source = 'breaking' AND entry_date >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date ORDER BY entry_date, id`).all();
+    `SELECT ${cols}, (deadline - (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date)::int AS days FROM platform_updates
+      WHERE deadline >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date AND (source = 'breaking' OR relevant) ORDER BY deadline, id`).all();
   const items = await db.prepare(
     `SELECT ${cols} FROM platform_updates WHERE (?::text IS NULL OR source = ?) ${open ? "AND status IN ('new', 'todo')" : ""}
       ORDER BY (status = 'new') DESC, relevant DESC, entry_date DESC NULLS LAST, id DESC LIMIT 300`).all(source, source);

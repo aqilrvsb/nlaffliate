@@ -217,7 +217,10 @@ export type IklanScope = { adv: string; store: string | null; from: string; to: 
 
 /** GMV Max pages: nl.iklan.scope.<bid>; TTAM pages (stores "none"): nl.iklan.ttam.<bid>. */
 const scopeKey = (bid: number, ttam = false) => (ttam ? `nl.iklan.ttam.${bid}` : `nl.iklan.scope.${bid}`);
-export const acctLabel = (a: { id: string; name: string | null }) => (a.name ? `${a.name} (${a.id})` : a.id);
+export const acctLabel = (a: { id: string; name: string | null }) => {
+  const n = a.name?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return n ? `${n} (${a.id})` : a.id;
+};
 
 /** Create pages: the saved account if it has a GMV Max-eligible shop (or no account has one); a saved
  *  account without one gives way to the busiest account that has one; with nothing saved, the only account. */

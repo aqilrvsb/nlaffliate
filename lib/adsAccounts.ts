@@ -19,6 +19,9 @@ import { HOME_CURRENCY, rateMap } from "@/lib/fx";
  * cron (hourly) — via relinkAdAccounts() in tiktokSync, which also purges
  * unlinked pairs and back-fills newly linked ones.
  */
+/** A display name without control characters (TikTok sometimes returns e.g. a backspace in an account name). */
+const cleanName = (v: string | null) => (v == null ? v : v.replace(/[\u0000-\u001f\u007f]/g, "").trim() || v);
+
 export type LinkStatus = "linked" | "other_shop" | "no_rate" | "no_store" | "no_shop" | "unknown";
 export type AccountsResult = {
   advertisers: number; stores: number; linked: number; shops: number;
@@ -204,7 +207,8 @@ export async function refreshAdAccounts(bid: number, token: string, fallbackIds:
                timezone = COALESCE(EXCLUDED.timezone, tiktok_ads_links.timezone),
                currency = COALESCE(EXCLUDED.currency, tiktok_ads_links.currency), link_status = EXCLUDED.link_status`
       )
-      .run(bid, p.adv, p.advName, p.store, p.storeName, p.ok, selected, m?.timezone ?? null, cur, status);
+      // TikTok names can carry control characters (one showed as \\b in a picker): stored clean.
+      .run(bid, p.adv, cleanName(p.advName), p.store, cleanName(p.storeName), p.ok, selected, m?.timezone ?? null, cur, status);
   }
   if (advertisers.length) info += ` · ${stores} kedai GMV Max · ${linked} dipadankan dengan kedai anda`;
 

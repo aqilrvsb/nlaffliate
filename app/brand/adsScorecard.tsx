@@ -40,13 +40,17 @@ function WatchCurve({ r }: { r: Row }) {
     .map(([k, v]) => ({ k, v: Math.max(0, Math.min(1, (v || 0) / r.plays)) }));
   const label = pts.map((x) => `${x.k}: ${pct(x.v)}`).join(" · ");
   return (
-    <span className="inline-flex h-8 items-end gap-[2px]" role="img" aria-label={t("Masih menonton — {x}", { x: label })}>
-      {pts.map((x) => (
-        <span key={x.k} title={t("Tonton {k} video: {v} daripada yang main", { k: x.k, v: pct(x.v) })}
-          className="flex h-8 w-3 cursor-default items-end">
-          <span className="block w-full rounded-t-[4px] bg-primary" style={{ height: `${Math.max(2, Math.round(x.v * 32))}px` }} />
-        </span>
-      ))}
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <span className="inline-flex h-8 items-end gap-[2px] border-b border-line" role="img" aria-label={t("Masih menonton — {x}", { x: label })}>
+        {pts.map((x) => (
+          <span key={x.k} title={t("Tonton {k} video: {v} daripada yang main", { k: x.k, v: pct(x.v) })}
+            className="flex h-8 w-3 cursor-default items-end">
+            <span className="block w-full rounded-t-[4px] bg-primary" style={{ height: `${Math.max(2, Math.round(x.v * 32))}px` }} />
+          </span>
+        ))}
+      </span>
+      {/* The two ends as numbers: bars alone are too small to read at a glance. */}
+      <span className="whitespace-nowrap text-[11px] tabular-nums text-muted-fg" aria-hidden="true">{pct(pts[0].v)} → {pct(pts[3].v)}</span>
     </span>
   );
 }

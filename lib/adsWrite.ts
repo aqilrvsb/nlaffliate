@@ -69,6 +69,12 @@ export function adsWriteModeFor(bid: number): WriteMode {
 export const LIVE_ACTIONS: Record<string, string> = {
   // GMV Max — 112 / COMEBACK 1, 22 Dec 2026 (audit #578–#588)
   "gmv_max:campaign:create_live": "Cipta kempen LIVE",
+  // GMV Max Product — 122 / MEDIPEEL, 29 Dec 2026: tasks #94 (1 product) and #96 (4 products) created with a future start
+  // and paused by the task's second step; #95 = Salin & Bina Semula of a stopped campaign. Each read back from TikTok, all
+  // three then deleted. Not covered: hand-picked videos (those products had none) and a source that is still running
+  // (its pause step is "status" below, proven on its own).
+  "gmv_max:campaign:create_product": "Cipta kempen Produk",
+  "gmv_max:campaign:copy": "Salin & Bina Semula kempen Produk",
   "gmv_max:campaign:status": "Hidupkan / henti sementara",
   "gmv_max:campaign:rename": "Nama",
   "gmv_max:campaign:budget_roi": "Bajet & ROI (termasuk edit pukal)",
@@ -173,16 +179,10 @@ export function extraActions(): string[] {
     .filter((s) => /^[a-z_]+:[a-z_-]+:[a-z_]+$/.test(s) && !(s in LIVE_ACTIONS));
 }
 
-/** One supervised live test in progress: these keys, for this brand only. Emptied once the test is done. */
-const TRIAL_ACTIONS: Record<number, string[]> = {
-  122: ["gmv_max:campaign:create_product", "gmv_max:campaign:copy"],
-};
-
 /** May this write go to TikTok (the brand is live)? Proven actions only; never an Auto Rule; test brands send all. */
 export function actionOpen(bid: number, key: string, actorRole?: string): boolean {
   if (actorRole === "rule") return false;
   if (testBrands().includes(Number(bid))) return true;
-  if (TRIAL_ACTIONS[Number(bid)]?.includes(key)) return true;
   return key in LIVE_ACTIONS || extraActions().includes(key);
 }
 

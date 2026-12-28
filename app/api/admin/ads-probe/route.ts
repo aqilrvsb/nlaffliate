@@ -906,6 +906,37 @@ export async function GET(req: Request) {
     return NextResponse.json(res);
   }
 
+  // ?set=gmv2&rt=OVERVIEW|CAMPAIGN|PRODUCT|ROOM|ITEM|SESSION&dims=a,b&m=x,y[&f=<filtering json>][&days=3]:
+  // one READ of the v2.0 GMV Max report on the brand's top shop account — first rows + shape, to learn the
+  // real answer (SESSION split by bid type, LIVE ITEM rows, shop-wide OVERVIEW) before syncing it.
+  if (url.searchParams.get("set") === "gmv2") {
+    if (!store) return NextResponse.json({ error: "No shop-matched ad account." }, { status: 404 });
+    const rt = String(url.searchParams.get("rt") ?? "").toUpperCase();
+    if (!["OVERVIEW", "CAMPAIGN", "PRODUCT", "ROOM", "ITEM", "SESSION"].includes(rt)) return NextResponse.json({ error: "rt?" }, { status: 400 });
+    const list = (k: string) => [...new Set((url.searchParams.get(k) ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9_]{2,60}$/.test(x)))].slice(0, 40);
+    let filtering: unknown;
+    if (url.searchParams.get("f")) {
+      try { filtering = JSON.parse(String(url.searchParams.get("f")).slice(0, 2000)); } catch { return NextResponse.json({ error: "f: bad JSON" }, { status: 400 }); }
+    }
+    const days = Math.min(30, Math.max(1, Number(url.searchParams.get("days")) || 3));
+    const to = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const from = new Date(Date.now() + 8 * 3_600_000 - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+    const r = await withTtContext(bid, "ui", 50_000, async () => {
+      try {
+        const x = await ttFetchMeta("/v2.0/gmv_max/report/get/", {
+          token, bigIntSafe: true, timeoutMs: 25_000,
+          query: { advertiser_id: adv, store_ids: [store], report_type: rt, dimensions: list("dims"), metrics: list("m"),
+            start_date: from, end_date: to, page: 1, page_size: 50, ...(filtering ? { filtering } : {}) },
+        });
+        const rows: any[] = Array.isArray(x.data?.list) ? x.data.list : [];
+        return { ok: true, request_id: x.requestId, shape: shape(x.data), rows: rows.length, page_info: x.data?.page_info ?? null, first: rows.slice(0, 4) };
+      } catch (e: any) {
+        return { ok: false, code: e instanceof TikTokError ? e.code : null, message: String(e?.message || e).slice(0, 400), request_id: e instanceof TikTokError ? e.requestId : null };
+      }
+    });
+    return NextResponse.json({ advertiser_id: adv, report_type: rt, from, to, ...r });
+  }
+
   // ?set=gmvm&level=campaign|creative&m=a,b: are these /gmv_max/report/get/ metrics accepted with the sync's own
   // dimensions (campaign_id × day, or campaign × SPU × post × day) for the account's top Product campaign, last 3 days?
   // Per metric: ok / TikTok message, and how many rows carry a non-null value. Never the values. READ only.

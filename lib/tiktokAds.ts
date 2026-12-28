@@ -19,6 +19,8 @@ import { SignJWT, jwtVerify } from "jose";
  */
 
 export const TT_BASE = "https://business-api.tiktok.com/open_api/v1.3";
+// v2.0 endpoints (e.g. /v2.0/gmv_max/report/get/) carry their own version in the path.
+const TT_ROOT = "https://business-api.tiktok.com/open_api";
 const TT_AUTH = "https://business-api.tiktok.com/portal/auth";
 export const CALLBACK_URL =
   process.env.TIKTOK_ADS_REDIRECT_URI || "https://www.nlaffliatearmy.com/api/tiktok-ads/callback";
@@ -131,7 +133,7 @@ export async function ttFetch(path: string, opts: TtOpts = {}): Promise<any> {
 
 /** ttFetch plus TikTok's request_id (for diagnostics shown in Sambungan). */
 export async function ttFetchMeta(path: string, opts: TtOpts = {}): Promise<{ data: any; requestId: string | null }> {
-  const url = new URL(TT_BASE + path);
+  const url = new URL((path.startsWith("/v2.0/") ? TT_ROOT : TT_BASE) + path);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v === undefined || v === null) continue;
     // TikTok GET endpoints take arrays/objects as JSON-encoded strings.

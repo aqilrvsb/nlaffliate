@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { dbJson } from "@/lib/dbJson";
 import { withTtContext } from "@/lib/ttLimit";
 import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
@@ -46,7 +47,7 @@ async function upsert(
     ON CONFLICT (brand_user_id, ${key.join(", ")})
     DO UPDATE SET ${[...upd, "demo = EXCLUDED.demo", "synced_at = now()"].join(", ")}${guard ? ` WHERE ${guard}` : ""}`;
   for (let i = 0; i < list.length; i += 500) {
-    await db.prepare(sql).run(bid, demo, JSON.stringify(list.slice(i, i + 500)));
+    await db.prepare(sql).run(bid, demo, dbJson(list.slice(i, i + 500)));
   }
   return list.length;
 }

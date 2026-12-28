@@ -1,6 +1,7 @@
 import { infoDeniedSet, isInfoDenied, markInfoDenied, markInfoError, putInfo, readInfo } from "@/lib/campInfo";
 import { queueRedo } from "@/lib/reconRedo";
 import db from "@/lib/db";
+import { dbJson } from "@/lib/dbJson";
 import { CRE_RATES } from "@/lib/adsRules";
 import { recordSyncSample } from "@/lib/syncProgress";
 import { demoOnAirCard, demoPersona, demoText, personaRows, type DemoText } from "@/lib/demoPersona";
@@ -95,7 +96,7 @@ export async function bulkUpsert(
     ${where}
     ON CONFLICT (brand_user_id, ${key.join(", ")}) ${action}`;
   for (let i = 0; i < list.length; i += 500) {
-    const chunk = JSON.stringify(list.slice(i, i + 500));
+    const chunk = dbJson(list.slice(i, i + 500));
     await db.prepare(sql).run(...[bid, demo, chunk, ...(skipSame ? [bid, demo] : []), ...(empty ? [bid] : [])]);
   }
   return list.length;
@@ -523,7 +524,7 @@ async function pullRoomsMulti(c: SyncCtx, l: Link, camps: [string, CampInfo][], 
             AND (r.live_status = 'ONGOING' OR r.ended_at IS NULL
                  OR (r.cost, r.gross_revenue, r.orders, r.live_views) IS DISTINCT FROM (${["cost", "gross_revenue", "orders", "live_views"].map(v).join(", ")}))`
       )
-      .run(JSON.stringify(rows), c.bid, l.advertiser_id);
+      .run(dbJson(rows), c.bid, l.advertiser_id);
     c.rooms += upd.length;
   }
   // On-air rooms of these campaigns: close the ones whose Seller Center LIVE ended; refresh stale ones.
@@ -1573,7 +1574,7 @@ async function syncAvatars(c: SyncCtx, links: Link[]) {
          ON CONFLICT (brand_user_id, username) DO UPDATE
            SET display_name = EXCLUDED.display_name, image_url = EXCLUDED.image_url, fetched_at = EXCLUDED.fetched_at`
       )
-      .run(c.bid, JSON.stringify(rows));
+      .run(c.bid, dbJson(rows));
   }
   // Links past their ~48 h life only break images — drop them.
   await db.prepare(`DELETE FROM brand_creator_avatars WHERE brand_user_id = ? AND fetched_at < now() - interval '2 days'`).run(c.bid);
@@ -3118,7 +3119,7 @@ async function putSnaps(bid: number, demo: boolean, rows: Row[]) {
                 cost numeric, orders int, gross_revenue numeric, live_views numeric)
          ON CONFLICT (brand_user_id, advertiser_id, campaign_id, room_id, captured_at) DO NOTHING`
       )
-      .run(bid, demo, JSON.stringify(rows.slice(i, i + 500)));
+      .run(bid, demo, dbJson(rows.slice(i, i + 500)));
 }
 
 /**

@@ -141,9 +141,11 @@ export const LIVE_ACTIONS: Record<string, string> = {
   "ttam:blocked_word:delete": "Padam perkataan disekat (komen iklan)",
   // Aset → Ikatan Akaun Iklan → Akaun TikTok, creator QR: live-tested on AITHI 28 Dec 2026 — audit #690
   // (/bc/asset/account/authorization/, code 0, link received and drawn as a QR; the link itself is not stored). Nothing
-  // changes until the account owner scans and allows it in the TikTok app. Paut / Nyahpaut (TikTok account to ad
-  // account) stay closed until a supervised run on an account that has scanned.
+  // changes until the account owner scans and allows it in the TikTok app. Paut / Nyahpaut: see below.
   "ttam:bc:creator_qr": "Jana kod QR akses akaun TikTok creator",
+  // 28 Dec 2026, AITHI: #710 unlinked and #711 linked back its own TikTok account; each read back from TikTok.
+  "ttam:tt_account:tt_link": "Pautkan akaun TikTok kepada akaun iklan",
+  "ttam:tt_account:tt_unlink": "Nyahpaut akaun TikTok daripada akaun iklan",
   // Manual (TTAM) ad edit: live-tested on AITHI 28 Dec 2026 on two paused test campaigns. Audit #695 (/ad/update/, text
   // only, REACH ad) and #700 (text + CTA LEARN_MORE -> SHOP_NOW + landing URL, TRAFFIC ad): code 0, read-back applied with
   // no other field changed. Both test campaigns deleted (#701, #702).

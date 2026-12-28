@@ -736,7 +736,7 @@ export const TOOLS: ToolDef[] = [
     propose: true,
     description:
       "Propose ONE change to a Smart+ or Manual campaign (not GMV Max): pause, enable, or a new campaign budget. Nothing is sent to TikTok: the proposal waits in the brand's " +
-      "'Cadangan' panel (Kempen under TikTok Ads) until a person reviews the live campaign and clicks approve. Always give a short reason the brand can judge. " +
+      "'Cadangan' panel (Kempen TTAM) until a person reviews the live campaign and clicks approve. Always give a short reason the brand can judge. " +
       "Get advertiser_id, campaign_id and type from list_ads_campaigns. Requires a key with the 'propose' scope.",
     inputSchema: {
       type: "object",
@@ -778,7 +778,7 @@ export const TOOLS: ToolDef[] = [
       }
       return fileProposal(k, {
         platform: "smart_plus", adv, cid, level: ctype === "MANUAL" ? "manual" : "campaign", action, value, reason, plan,
-        currency: plan.state.currency, where: "Kempen (TikTok Ads) → Cadangan",
+        currency: plan.state.currency, where: "Kempen TTAM → Cadangan",
       });
     },
   },

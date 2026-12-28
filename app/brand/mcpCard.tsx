@@ -96,7 +96,7 @@ export function McpCard() {
     if (scope === "propose") {
       const ok = await confirmDialog({
         title: t("Benarkan AI menghantar cadangan?"),
-        text: t("AI boleh mencadangkan henti sementara, aktifkan, bajet atau ROI kempen GMV Max. Tiada apa berubah di TikTok sehingga anda semak dan tekan Lulus dalam Kempen GMV Max → Cadangan."),
+        text: t("AI boleh mencadangkan henti sementara, aktifkan, bajet atau ROI kempen GMV Max, dan henti sementara, aktifkan atau bajet kempen TTAM. Tiada apa berubah di TikTok sehingga anda semak dan tekan Lulus dalam panel Cadangan."),
         confirmText: t("Cipta kunci"),
       });
       if (!ok) return;
@@ -150,11 +150,11 @@ export function McpCard() {
         {t("Sambungan AI (MCP)")}
       </p>
       <p className="mt-1 text-xs text-muted-fg">
-        {t("Sambungkan AI anda sendiri (Claude Code, Cursor, VS Code, n8n) kepada data brand ini. AI boleh baca jualan Seller Center, LIVE, kempen GMV Max, produk dan video — terus dari pangkalan data kami, tanpa guna had API TikTok anda.")}
+        {t("Sambungkan AI anda sendiri (Claude Code, Cursor, VS Code, n8n) kepada data brand ini. AI boleh baca jualan Seller Center, LIVE, kempen GMV Max, kempen TTAM, produk, video, baki akaun iklan, peraturan auto dan rekod perubahan.")}
       </p>
       <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-muted-fg">
         <li>{t("Baca sahaja: AI hanya membaca data.")}</li>
-        <li>{t("Baca + Cadang: AI juga boleh menghantar cadangan perubahan kempen GMV Max. Setiap cadangan menunggu anda di Kempen GMV Max → Cadangan; tiada apa berubah sehingga anda tekan Lulus.")}</li>
+        <li>{t("Baca + Cadang: AI juga boleh menghantar cadangan perubahan kempen GMV Max dan TTAM. Setiap cadangan menunggu anda di panel Cadangan dalam tab kempen itu; tiada apa berubah sehingga anda tekan Lulus.")}</li>
         {d && <li>{t("Had: {k} kunci aktif, {m} panggilan seminit dan {p} sehari bagi setiap kunci.", { k: d.limits.keys, m: d.limits.per_min, p: d.limits.per_day })}</li>}
         <li>{t("Setiap panggilan AI direkod (alat, butiran dan permintaan anda kepada AI) untuk menambah baik sistem. Anda boleh lihat rekod ini di \"Aktiviti AI\" di bawah.")}</li>
       </ul>

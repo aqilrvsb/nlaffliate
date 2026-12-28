@@ -531,6 +531,8 @@ export type SpState =
       raw?: Record<string, unknown> };
 
 export const NO_SCOPE = "Token TikTok ini belum ada kebenaran Smart+ — sila sambung semula akaun iklan TikTok.";
+/** Never connected (or disconnected): connect, not "reconnect". */
+export const NO_CONN = "Sambung akaun iklan TikTok dahulu di tab Sambungan.";
 
 /** After a delete: TikTok's default list hides deleted campaigns, so ask for every status; not listed = gone. */
 export async function readDeleted(token: string, path: string, adv: string, cid: string): Promise<unknown> {
@@ -588,7 +590,7 @@ export async function smartState(bid: number, adv: string, level: SpLevel, id: s
     }
     throw notFound;
   }
-  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(conn.access_token_enc ? NO_SCOPE : NO_CONN);
   const token = decryptToken(conn.access_token_enc);
   return withTtContext(bid, "ui", 20_000, async (): Promise<SpState> => {
     if (level === "campaign") {
@@ -848,7 +850,7 @@ export async function smartReviewInfo(bid: number, adv: string, adId: string, la
       source: "demo",
     };
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc) throw new Error(NO_CONN);
   const token = decryptToken(conn.access_token_enc);
   const d = await withTtContext(bid, "ui", 20_000, () =>
     ttFetch("/smart_plus/ad/review_info/", {

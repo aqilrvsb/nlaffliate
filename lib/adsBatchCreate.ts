@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { type Actor } from "@/lib/adsWrite";
-import { NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { NO_CONN, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
 import { storageAdmin } from "@/lib/storage";
 import { VIDEO_BUCKET } from "@/lib/adsVideos";
@@ -95,7 +95,7 @@ const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
 async function token(bid: number): Promise<string> {
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc) throw new Error(NO_CONN);
   return decryptToken(conn.access_token_enc);
 }
 

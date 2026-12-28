@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
-import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { NO_CONN, NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
 
 /**
  * Aset → Pra-semak Kreatif: TikTok's creative pre-review (What's New 21 Aug 2026).
@@ -36,7 +36,7 @@ export async function preContext(bid: number, adv: string): Promise<Ctx | null> 
   if (!/^\d{5,25}$/.test(adv) && !/^DEMO-\d+$/.test(adv)) return null;
   const conn = await getConn(bid);
   const demo = !!conn?.demo;
-  if (!demo && (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok)) throw new Error(NO_SCOPE);
+  if (!demo && (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok)) throw new Error(conn?.access_token_enc ? NO_SCOPE : NO_CONN);
   if (!(await smartAccounts(bid, demo)).some((a) => a.advertiser_id === adv)) return null;
   return { demo, token: demo ? null : decryptToken(conn!.access_token_enc!), adv };
 }

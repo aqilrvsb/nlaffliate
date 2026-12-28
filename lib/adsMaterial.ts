@@ -1,7 +1,7 @@
 import { writeError } from "@/lib/ttErrors";
 import db from "@/lib/db";
 import { runWrite, writeGate, type Actor, type Gate } from "@/lib/adsWrite";
-import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { NO_CONN, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { httpsOrNull } from "@/lib/adsSmartCreative";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
@@ -42,7 +42,7 @@ export type MaterialPlan = { source: { advertiser_id: string; name: string }; co
 async function conn(bid: number): Promise<{ demo: boolean; tok: string }> {
   const c = await getConn(bid);
   if (c?.demo) return { demo: true, tok: "" };
-  if (!c?.access_token_enc) throw new Error(NO_SCOPE);
+  if (!c?.access_token_enc) throw new Error(NO_CONN);
   return { demo: false, tok: decryptToken(c.access_token_enc) };
 }
 const read = (bid: number, tok: string, path: string, query: Record<string, unknown>) =>
@@ -213,7 +213,7 @@ export async function copyIdentity(
   let avatar = src.avatar;
   if (live) {
     const c = await getConn(bid);
-    if (!c?.access_token_enc) throw new Error(NO_SCOPE);
+    if (!c?.access_token_enc) throw new Error(NO_CONN);
     const tok = decryptToken(c.access_token_enc);
     // Already in the target (same display name)? Reuse it — a second identity with the same name helps no one.
     const there = (await customIdentities(bid, tok, adv)).find((x) => x.name.trim().toLowerCase() === src.name.trim().toLowerCase());

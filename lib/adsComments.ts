@@ -1,7 +1,7 @@
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
-import { EMOJI, NO_SCOPE, getConn, pages, smartAccounts, str } from "@/lib/adsSmart";
+import { EMOJI, NO_CONN, NO_SCOPE, getConn, pages, smartAccounts, str } from "@/lib/adsSmart";
 import { wizardContext } from "@/lib/adsWizard";
 
 /**
@@ -36,7 +36,7 @@ export async function commentsContext(bid: number, adv: string): Promise<Ctx | n
   if (!ID_RX.test(adv) && !/^DEMO-\d+$/.test(adv)) return null;
   const conn = await getConn(bid);
   const demo = !!conn?.demo;
-  if (!demo && (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok)) throw new Error(NO_SCOPE);
+  if (!demo && (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok)) throw new Error(conn?.access_token_enc ? NO_SCOPE : NO_CONN);
   const acc = (await smartAccounts(bid, demo)).find((a) => a.advertiser_id === adv);
   if (!acc) return null;
   return { demo, token: demo ? null : decryptToken(conn!.access_token_enc!), adv, currency: acc.currency };

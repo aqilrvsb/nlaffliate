@@ -1,7 +1,7 @@
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
-import { EMOJI, NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { EMOJI, NO_CONN, NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { newRequestId } from "@/lib/adsCreate";
 import { readManual } from "@/lib/adsCampaigns";
 import { parseManualAd, parseManualAdgroup, readAdRaw, readAdgroupRaw } from "@/lib/adsManual";
@@ -138,7 +138,7 @@ const demoPosts = (iid: string): TtamPost[] =>
 
 async function liveToken(bid: number): Promise<string> {
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(conn?.access_token_enc ? NO_SCOPE : NO_CONN);
   return decryptToken(conn.access_token_enc);
 }
 
@@ -260,7 +260,7 @@ export async function planTtamCreate(bid: number, raw: any, opts: { check?: bool
   const minBudget = minDailyBudget(cur);
   const low = dailyBudgetError(cur, v.budget);
   if (low) throw new Error(low);
-  if (!demo && !conn.access_token_enc) throw new Error(NO_SCOPE);
+  if (!demo && !conn.access_token_enc) throw new Error(NO_CONN);
 
   if (opts.check) {
     const ctx = await ttamCreateContext(bid, v.advertiser_id);

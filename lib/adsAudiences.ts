@@ -2,7 +2,7 @@ import db from "@/lib/db";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
-import { EMOJI, NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { EMOJI, NO_CONN, NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { wizardContext, type WizIdentity } from "@/lib/adsWizard";
 
 /**
@@ -92,7 +92,7 @@ type Ctx = { demo: boolean; token: string | null; adv: string; name: string; cur
 async function token(bid: number): Promise<{ demo: boolean; token: string | null }> {
   const conn = await getConn(bid);
   if (conn?.demo) return { demo: true, token: null };
-  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(conn?.access_token_enc ? NO_SCOPE : NO_CONN);
   return { demo: false, token: decryptToken(conn.access_token_enc) };
 }
 

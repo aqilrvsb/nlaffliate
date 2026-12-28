@@ -4,7 +4,7 @@ import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { adsWriteMode, adsWriteModeFor, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
 import {
-  NO_SCOPE, ZERO, addDays, cacheGet, cachePut, demoAll, demoMetric, getConn, hash, lastChanges, mytToday, nOrNull, pages,
+  NO_CONN, NO_SCOPE, ZERO, addDays, cacheGet, cachePut, demoAll, demoMetric, getConn, hash, lastChanges, mytToday, nOrNull, pages,
   parseAd, parseCampaignRaw, planDeleteCheck, planSmartAction, readDeleted, reportBy, reviewOf, smartAccounts, smartState, str, verifySmart,
   type SpChange, type SpMetric, type SpPlan, type SpState,
 } from "@/lib/adsSmart";
@@ -247,7 +247,7 @@ export async function adsCampaignState(bid: number, adv: string, ctype: AdsCtype
         budget: c.budget, budget_mode: c.budget_mode, cbo: c.cbo, modify_time: null, create_time: null },
     };
   }
-  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(conn.access_token_enc ? NO_SCOPE : NO_CONN);
   const token = decryptToken(conn.access_token_enc);
   const c = await withTtContext(bid, "ui", 20_000, () => readManual(token, adv, cid));
   if (!c) throw notFound;

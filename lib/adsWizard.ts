@@ -3,7 +3,7 @@ import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
 import { SUNSET_CREATE_MSG, manualSunset } from "@/lib/adsSunset";
-import { EMOJI, NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { EMOJI, NO_CONN, NO_SCOPE, cacheGet, cachePut, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { newRequestId } from "@/lib/adsCreate";
 import { ownerBcPixels } from "@/lib/adsBc";
 import { readManual } from "@/lib/adsCampaigns";
@@ -108,7 +108,7 @@ const DEMO_CTX = (adv = ""): Omit<WizContext, "advertiser_name" | "currency" | "
 
 async function liveToken(bid: number): Promise<string> {
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(conn?.access_token_enc ? NO_SCOPE : NO_CONN);
   return decryptToken(conn.access_token_enc);
 }
 
@@ -358,7 +358,7 @@ export async function vboCheck(bid: number, adv: string, q: { pixel_id: string; 
     await cachePut(bid, key, res);
     return vboReason(res, q.event);
   } catch (e: any) {
-    if (e?.message === NO_SCOPE) throw e;
+    if (e?.message === NO_SCOPE || e?.message === NO_CONN) throw e;
     return { eligible: false, strategies: [], reason: `Tidak dapat menyemak kelayakan Nilai (ROAS) dengan TikTok: ${String(e?.message || e).slice(0, 200)}` };
   }
 }
@@ -1027,7 +1027,7 @@ export async function planWizard(bid: number, raw: any, opts: { check?: boolean;
   const v = cleanWiz(raw);
   const { conn, demo, acc } = await ownAccount(bid, v.advertiser_id);
   const cur = acc.currency || "MYR";
-  if (!demo && !conn.access_token_enc) throw new Error(NO_SCOPE);
+  if (!demo && !conn.access_token_enc) throw new Error(NO_CONN);
   const ctx = opts.check ? await wizardContext(bid, v.advertiser_id) : null;
   if (opts.check && ctx?.errors.length && !ctx.identities.length) throw new Error(ctx.errors[0]);
   validate(v, ctx, cur, opts.pending);

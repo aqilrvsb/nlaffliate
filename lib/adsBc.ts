@@ -1,5 +1,5 @@
 import { runWrite, writeGate, type Actor, type Gate } from "@/lib/adsWrite";
-import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { NO_CONN, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 
@@ -40,7 +40,7 @@ const ID_RX = /^(\d{3,25}|DEMO-([A-Z]+-)?\d+)$/;
 async function conn(bid: number): Promise<{ demo: boolean; tok: string }> {
   const c = await getConn(bid);
   if (c?.demo) return { demo: true, tok: "" };
-  if (!c?.access_token_enc) throw new Error(NO_SCOPE);
+  if (!c?.access_token_enc) throw new Error(NO_CONN);
   return { demo: false, tok: decryptToken(c.access_token_enc) };
 }
 const get = (bid: number, tok: string, path: string, query: Record<string, unknown>) =>

@@ -2,7 +2,7 @@ import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
 import {
-  NO_SCOPE, ZERO, addDays, cacheGet, cachePut, collectReasons, demoMetric, getConn, identityOf, lastChanges, mytToday,
+  NO_CONN, NO_SCOPE, ZERO, addDays, cacheGet, cachePut, collectReasons, demoMetric, getConn, identityOf, lastChanges, mytToday,
   nOrNull, ownsAccount, pages, reportBy, reviewOf, smartAccounts, str,
   type SpAd, type SpAdgroup, type SpAdgroupInfo, type SpDetail, type SpMetric, type SpPlan, type SpReview, type SpState,
 } from "@/lib/adsSmart";
@@ -188,7 +188,7 @@ export async function loadManualDetail(bid: number, adv: string, cid: string): P
     const c = await demoCampaign(bid, adv, cid);
     return c ? { ...demoTree(c), error: null, last_changes: changes } : null;
   }
-  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) return { adgroups: [], ads: [], error: NO_SCOPE, last_changes: changes };
+  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) return { adgroups: [], ads: [], error: conn.access_token_enc ? NO_SCOPE : NO_CONN, last_changes: changes };
   if ((await gmvIds(bid, adv)).has(cid)) return null;
   const key = `${adv}:sp:m:${cid}`;
   const cached = await cacheGet<Omit<SpDetail, "last_changes">>(bid, key, DETAIL_TTL_MIN);
@@ -256,7 +256,7 @@ export async function loadManualCreatives(bid: number, adv: string, cid: string)
     return c ? demoExtra(demoTree(c).ads, from, today) : null;
   }
   const empty: SpCreativeExtra = { demo: false, from, to: today, videos: {}, images: {}, identities: {}, forms: {}, metrics: [], notes: [] };
-  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) return { ...empty, notes: [NO_SCOPE] };
+  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) return { ...empty, notes: [conn.access_token_enc ? NO_SCOPE : NO_CONN] };
   const key = `${adv}:spc:m:${cid}`;
   const cached = await cacheGet<SpCreativeExtra>(bid, key, BUNDLE_TTL_MIN);
   if (cached) return cached;
@@ -294,7 +294,7 @@ export async function manualAdPreview(bid: number, adv: string, adId: string): P
   const demo = !!conn.demo;
   if (!(await ownsAccount(bid, adv, demo))) return null;
   if (demo) return { link: null, note: "Pratonton rasmi tidak tersedia untuk akaun demo." };
-  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) return { link: null, note: NO_SCOPE };
+  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) return { link: null, note: conn.access_token_enc ? NO_SCOPE : NO_CONN };
   const key = `${adv}:spp:m:${adId}`;
   const cached = await cacheGet<{ link: string | null; note: string | null }>(bid, key, PREVIEW_TTL_MIN);
   if (cached?.link) return cached;
@@ -347,7 +347,7 @@ export async function manualState(bid: number, adv: string, level: ManualLevel, 
     if (!a) throw notFound;
     return { level, source: "demo", currency: acc.currency, a, raw: demoAdRaw(a) };
   }
-  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  if (!conn.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(conn.access_token_enc ? NO_SCOPE : NO_CONN);
   const token = decryptToken(conn.access_token_enc);
   const gmv = await gmvIds(bid, adv);
   return withTtContext(bid, "ui", 20_000, async (): Promise<SpState> => {
@@ -549,7 +549,7 @@ export async function manualReviewInfo(bid: number, adv: string, adId: string, l
       source: "demo",
     };
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc) throw new Error(NO_CONN);
   const token = decryptToken(conn.access_token_enc);
   const d = await withTtContext(bid, "ui", 20_000, () =>
     ttFetch("/ad/review_info/", { token, bigIntSafe: true, query: { advertiser_id: adv, ad_ids: [adId], lang } }));
@@ -569,7 +569,7 @@ export async function manualAdgroupReviewInfo(bid: number, adv: string, gid: str
       source: "demo",
     };
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc) throw new Error(NO_CONN);
   const token = decryptToken(conn.access_token_enc);
   const d = await withTtContext(bid, "ui", 20_000, () =>
     ttFetch("/adgroup/review_info/", { token, bigIntSafe: true, query: { advertiser_id: adv, adgroup_ids: [gid], lang } }));

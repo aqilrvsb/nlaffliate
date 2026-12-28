@@ -2,7 +2,7 @@ import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 import { scopeOk } from "@/lib/adsWrite";
 import {
-  NO_SCOPE, addDays, cacheGet, cachePut, demoAll, getConn, mytToday, pages, smartAccounts, str,
+  NO_CONN, NO_SCOPE, addDays, cacheGet, cachePut, demoAll, getConn, mytToday, pages, smartAccounts, str,
 } from "@/lib/adsSmart";
 import { demoManual, loadAdsCampaigns, type AdsCtype } from "@/lib/adsCampaigns";
 import { loadManualDetail } from "@/lib/adsManual";
@@ -278,7 +278,7 @@ const TREE_TTL_MIN = 5;
 
 async function liveToken(bid: number): Promise<string> {
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc || !(await scopeOk(bid, "smart_plus")).ok) throw new Error(conn?.access_token_enc ? NO_SCOPE : NO_CONN);
   return decryptToken(conn.access_token_enc);
 }
 
@@ -357,7 +357,7 @@ async function demoTree(bid: number, adv: string, ctype: AdsCtype, cid: string):
 export async function readTree(bid: number, adv: string, ctype: AdsCtype, cid: string, fresh = false): Promise<SrcTree> {
   if (!/^[\w-]{3,40}$/.test(adv) || !/^[\w-]{3,40}$/.test(cid)) throw new Error("Kempen tidak sah.");
   const conn = await getConn(bid);
-  if (!conn) throw new Error(NO_SCOPE);
+  if (!conn) throw new Error(NO_CONN);
   const accounts = await smartAccounts(bid, !!conn.demo);
   if (!accounts.some((a) => a.advertiser_id === adv)) throw new Error("Akaun iklan ini bukan milik brand ini.");
   if (conn.demo) {
@@ -939,7 +939,7 @@ export async function planCopy(bid: number, raw: any): Promise<CopyPlan> {
   const status: CopyStatus = raw?.status === "ENABLE" ? "ENABLE" : "DISABLE";
   const cleanup = raw?.cleanup !== false;
   const conn = await getConn(bid);
-  if (!conn) throw new Error(NO_SCOPE);
+  if (!conn) throw new Error(NO_CONN);
   const accounts = await smartAccounts(bid, !!conn.demo);
   const accOf = (id: string) => accounts.find((a) => a.advertiser_id === id);
   const src = accOf(srcAdv);

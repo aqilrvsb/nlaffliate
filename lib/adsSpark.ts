@@ -1,5 +1,5 @@
 import { runWrite, writeGate, type Actor, type Gate } from "@/lib/adsWrite";
-import { NO_SCOPE, getConn, smartAccounts, str } from "@/lib/adsSmart";
+import { NO_CONN, getConn, smartAccounts, str } from "@/lib/adsSmart";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
 
@@ -37,7 +37,7 @@ const enc = (code: string) => code.replace(/\+/g, "%2B");
 
 async function token(bid: number): Promise<string> {
   const conn = await getConn(bid);
-  if (!conn?.access_token_enc) throw new Error(NO_SCOPE);
+  if (!conn?.access_token_enc) throw new Error(NO_CONN);
   return decryptToken(conn.access_token_enc);
 }
 async function isDemo(bid: number) {

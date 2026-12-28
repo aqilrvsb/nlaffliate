@@ -2,6 +2,7 @@ import db from "@/lib/db";
 import { HOME_CURRENCY, rateMap } from "@/lib/fx";
 import { decryptToken, ttFetch } from "@/lib/tiktokAds";
 import { withTtContext } from "@/lib/ttLimit";
+import { CTAS } from "@/lib/adsCtas";
 import { adsWriteMode, adsWriteModeFor, scopeOk, writeGate, type Gate } from "@/lib/adsWrite";
 import { brandLinks } from "@/lib/adsControl";
 
@@ -19,6 +20,7 @@ import { brandLinks } from "@/lib/adsControl";
  *   budget           /smart_plus/campaign/update/ (campaign budget)  ·  /smart_plus/adgroup/budget/update/
  *   rename           /smart_plus/campaign/update/  ·  /smart_plus/adgroup/update/  ·  /smart_plus/ad/update/ (ad_name only)
  *   creative_status  /smart_plus/ad/material_status/update/
+ *   ad_edit          /smart_plus/ad/update/ (ad_text_list / call_to_action_list / landing_page_url_list only, incremental)
  *   appeal           /smart_plus/ad/appeal/
  * No lead (PII) download anywhere here.
  */
@@ -712,6 +714,68 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
       ...base, objectType: "creative" };
   }
 
+  if (action === "ad_edit") {
+    if (s.level !== "ad") throw new Error("Teks, CTA dan laman destinasi hanya ada di peringkat iklan.");
+    const a = s.a;
+    // /smart_plus/ad/update/ is incremental for these lists; creative_list / product_info are NOT sent, so they stay.
+    const body: Record<string, unknown> = { advertiser_id: adv, smart_plus_ad_id: id };
+    const before: Record<string, unknown> = {};
+    const after: Record<string, unknown> = {};
+    const set: Record<string, unknown> = {};
+    const same = (x: string[], y: string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+    if (value?.texts != null) {
+      const list = (Array.isArray(value.texts) ? value.texts : [value.texts]).map((t: unknown) => String(t ?? "").trim()).filter(Boolean);
+      if (!list.length) throw new Error("Sekurang-kurangnya satu teks iklan diperlukan.");
+      if (list.length > 5) throw new Error("Maksimum 5 teks iklan.");
+      for (const t of list) {
+        if (t.length > 100) throw new Error("Teks iklan terlalu panjang (maksimum 100 aksara).");
+        if (EMOJI.test(t)) throw new Error("Teks iklan tidak boleh mengandungi emoji.");
+      }
+      if (new Set(list).size !== list.length) throw new Error("Teks iklan tidak boleh berulang.");
+      const cur = a.texts ?? [];
+      if (!same(list, cur)) {
+        body.ad_text_list = list.map((ad_text: string) => ({ ad_text }));
+        before.ad_texts = cur; after.ad_texts = list; set.texts = list;
+        if (a.creatives.length && a.creatives.every((c) => c.tiktok_item_id))
+          warnings.push("Semua kreatif iklan ini siaran Spark — kapsyen siaran itu yang dipaparkan, jadi teks ini mungkin tidak kelihatan.");
+      }
+    }
+    if (value?.ctas != null) {
+      const list = (Array.isArray(value.ctas) ? value.ctas : [value.ctas]).map((c: unknown) => String(c ?? "").trim()).filter(Boolean);
+      if (a.cta_dynamic) throw new Error("Iklan ini guna CTA dinamik (dipilih automatik oleh TikTok) — CTA tetap tidak boleh ditetapkan di sini.");
+      if (!list.length) throw new Error("Pilih sekurang-kurangnya satu butang tindakan (CTA).");
+      if (list.length > 3) throw new Error("Maksimum 3 butang tindakan (CTA).");
+      if (list.some((c: string) => !CTAS.includes(c))) throw new Error("Butang tindakan (CTA) tidak sah.");
+      if (new Set(list).size !== list.length) throw new Error("Butang tindakan (CTA) tidak boleh berulang.");
+      const cur = a.ctas ?? [];
+      if (!cur.length) throw new Error("Iklan ini tiada butang tindakan (CTA) — ia tidak boleh ditambah di sini.");
+      if (!same(list, cur)) {
+        body.call_to_action_list = list.map((call_to_action: string) => ({ call_to_action }));
+        before.ctas = cur; after.ctas = list; set.ctas = list;
+      }
+    }
+    if (value?.landing != null && String(value.landing).trim() !== "") {
+      const url = String(value.landing).trim();
+      let u: URL;
+      try { u = new URL(url); } catch { throw new Error("Laman destinasi mesti URL penuh bermula dengan https://."); }
+      if (u.protocol !== "https:") throw new Error("Laman destinasi mesti URL penuh bermula dengan https://.");
+      if (url.length > 2000) throw new Error("URL laman destinasi terlalu panjang.");
+      const cur = a.landing ?? [];
+      if (!cur.length) throw new Error("Iklan ini tiada laman destinasi (contohnya borang atau profil) — ia tidak boleh ditambah di sini.");
+      if ((a.utm ?? []).length) throw new Error("Iklan ini ada parameter URL (UTM) tersimpan — tukar laman destinasinya di TikTok Ads Manager supaya parameter itu kekal sepadan.");
+      if (cur[0] !== url) {
+        body.landing_page_url_list = [{ landing_page_url: url }];
+        before.landing_page_url = cur[0]; after.landing_page_url = url; set.landing = [url];
+      }
+    }
+    if (!Object.keys(set).length) throw new Error("Tiada perubahan.");
+    warnings.push("TikTok akan menyemak semula iklan ini selepas teks, CTA atau laman destinasi berubah — ia mungkin berhenti ditayang sehingga diluluskan.");
+    warnings.push("TikTok menyemak semula seluruh tetapan iklan setiap kali ia dikemas kini — jika ada tetapan lama yang tidak sah lagi (contohnya siaran Spark yang sudah tiada), TikTok menolak perubahan ini dan menyatakan sebabnya.");
+    warnings.push("Kreatif (video) tidak dihantar semula, jadi ia kekal seperti sekarang. Selepas dihantar, iklan dibaca semula untuk memastikannya.");
+    return { before, after, warnings, path: "/smart_plus/ad/update/", body, ...base,
+      expect: { set, keep: { creatives: a.creatives.map((c) => c.material_id).sort() } } };
+  }
+
   if (action === "appeal") {
     if (s.level !== "ad") throw new Error("Rayuan hanya untuk iklan.");
     if (s.a.review !== "rejected") throw new Error("Hanya iklan yang ditolak boleh dirayu.");
@@ -726,7 +790,8 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
 }
 
 /** Live only: re-read what the write changed. */
-export async function verifySmart(token: string, adv: string, level: SpLevel, id: string, action: SpAction): Promise<unknown> {
+export async function verifySmart(token: string, adv: string, level: SpLevel, id: string, action: SpAction,
+  expect?: { set: Record<string, unknown>; keep: Record<string, unknown> }): Promise<unknown> {
   if (level === "campaign" && action === "delete") return readDeleted(token, "/smart_plus/campaign/get/", adv, id);
   if (level === "campaign") {
     const c = await readCampaign(token, adv, id);
@@ -738,6 +803,15 @@ export async function verifySmart(token: string, adv: string, level: SpLevel, id
   }
   const a = await readAd(token, adv, id);
   if (!a) return { found: false };
+  if (action === "ad_edit" && expect) {
+    const now: Record<string, string[]> = { texts: a.texts ?? [], ctas: a.ctas ?? [], landing: a.landing ?? [] };
+    const not_applied = Object.entries(expect.set)
+      .filter(([k, v]) => JSON.stringify(now[k] ?? []) !== JSON.stringify(v)).map(([k]) => k);
+    const mats = a.creatives.map((c) => c.material_id).sort();
+    const changed = JSON.stringify(mats) === JSON.stringify(expect.keep.creatives ?? mats) ? [] : ["creatives"];
+    return { applied: not_applied.length === 0, not_applied, changed, now, creatives: mats.length,
+      secondary_status: a.secondary_status, review: a.review };
+  }
   return action === "creative_status"
     ? { creatives: a.creatives.map((c) => ({ material_id: c.material_id, status: c.status })) }
     : { operation_status: a.status, ad_name: a.name, secondary_status: a.secondary_status, review: a.review,

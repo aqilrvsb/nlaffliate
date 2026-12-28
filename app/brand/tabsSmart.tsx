@@ -43,6 +43,8 @@ export type Target = {
     scheduled?: number | null;
     /** ad_edit (Manual ad): the ad's text / CTA / landing URL now; spark = a TikTok post (its caption is the text). */
     text?: string; cta?: string; ctaDynamic?: boolean; landing?: string; spark?: boolean;
+    /** ad_edit (Smart+ ad): every text (≤5) and CTA (≤3) of the ad — the whole list is sent back, so none is lost. */
+    smart?: boolean; texts?: string[]; ctas?: string[];
   };
 };
 /** What "Sebab ditolak" opens: an ad, or (Manual) an ad group. */
@@ -249,6 +251,14 @@ function AdBlock({ a, c, parentOn, per, can, change, extra, onAct, onReview }: {
           <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "rename", current: { name: a.name } })}>
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
           </button>
+          {!a.manual && (!a.creatives.every((cr) => cr.tiktok_item_id) || !!a.ctas?.length || !!a.landing?.length) && (
+            <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "ad_edit", current: {
+              smart: true, texts: a.texts ?? [], ctas: a.ctas ?? [], ctaDynamic: !!a.cta_dynamic, landing: a.landing?.[0] ?? "",
+              spark: a.creatives.length > 0 && a.creatives.every((cr) => cr.tiktok_item_id),
+            } })}>
+              <FilePenLine className="h-3.5 w-3.5" aria-hidden="true" />{t("Edit iklan")}
+            </button>
+          )}
           {a.manual && (
             <>
               {/* A Spark post with no CTA and no landing page has nothing editable (its caption belongs to the post). */}
@@ -322,6 +332,8 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
   const [text, setText] = useState(x.current?.text ?? "");
   const [cta, setCta] = useState(x.current?.cta ?? "");
   const [landing, setLanding] = useState(x.current?.landing ?? "");
+  const [textsBlock, setTextsBlock] = useState((x.current?.texts ?? []).join("\n"));
+  const [ctaList, setCtaList] = useState<string[]>(x.current?.ctas ?? []);
   const [confirmName, setConfirmName] = useState("");
   const ids = { advertiser_id: x.adv, level: x.level, object_id: x.id, action: x.action, ...(x.ctype ? { ctype: x.ctype } : {}) };
   // Status switches and an inline budget edit (value given) go straight to the review.
@@ -364,6 +376,10 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
     else if (x.action === "rename") preview({ name });
     else if (x.action === "appeal") preview({ reason });
     else if (x.action === "delete") preview({ confirm_name: confirmName });
+    else if (x.action === "ad_edit" && x.current?.smart) preview({
+      ...(x.current.spark && !(x.current.texts ?? []).length ? {} : { texts: textsBlock.split("\n").map((l) => l.trim()).filter(Boolean) }),
+      ...(ctaList.length ? { ctas: ctaList } : {}), ...(x.current.landing ? { landing } : {}),
+    });
     else if (x.action === "ad_edit") preview({ ...(x.current?.spark ? {} : { text }), ...(cta ? { cta } : {}), ...(x.current?.landing ? { landing } : {}) });
   };
 
@@ -412,7 +428,44 @@ export function SmartModal({ x, onClose, onDone }: { x: Target; onClose: () => v
               <span className="text-xs text-muted-fg">{t("Maksimum 512 aksara, tanpa emoji.")}</span>
             </label>
           )}
-          {phase === "form" && x.action === "ad_edit" && (
+          {phase === "form" && x.action === "ad_edit" && x.current?.smart && (
+            <>
+              {x.current.spark && !(x.current.texts ?? []).length ? (
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-muted-fg">{t("Iklan Spark guna kapsyen siaran TikTok itu sendiri — teksnya tidak boleh diubah melalui iklan.")}</p>
+              ) : (
+                <label className="block">
+                  <span className="label">{t("Teks iklan (satu baris satu teks, maksimum 5)")}</span>
+                  <textarea className="input pv min-h-[90px]" value={textsBlock} onChange={(e) => setTextsBlock(e.target.value)} />
+                  <span className="text-xs text-muted-fg">{t("Setiap teks maksimum 100 aksara, tanpa emoji.")} {t("{n} teks", { n: textsBlock.split("\n").filter((l) => l.trim()).length })}</span>
+                </label>
+              )}
+              {x.current.ctaDynamic ? (
+                <p className="text-xs text-muted-fg">{t("CTA dinamik (dipilih automatik oleh TikTok) — tidak diubah di sini.")}</p>
+              ) : ctaList.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="label">{t("Butang tindakan (CTA)")}</span>
+                  {ctaList.map((c0, i) => (
+                    <select key={i} className="input" value={c0} onChange={(e) => setCtaList(ctaList.map((v, j) => (j === i ? e.target.value : v)))}>
+                      {[...new Set([c0, ...CTAS])].map((c) => (
+                        <option key={c} value={c}>{CTA_LABEL[c] ? `${t(CTA_LABEL[c])} (${c})` : c}</option>
+                      ))}
+                    </select>
+                  ))}
+                </div>
+              )}
+              {x.current.landing ? (
+                <label className="block">
+                  <span className="label">{t("Laman destinasi")}</span>
+                  <input className="input pv" inputMode="url" value={landing} onChange={(e) => setLanding(e.target.value)} />
+                  <span className="text-xs text-muted-fg">{t("URL penuh bermula dengan https://.")}</span>
+                </label>
+              ) : (
+                <p className="text-xs text-muted-fg">{t("Iklan ini tiada laman destinasi (contohnya borang atau profil).")}</p>
+              )}
+              <p className="text-xs text-muted-fg">{t("Hanya teks, CTA dan laman destinasi dihantar; video iklan tidak disentuh.")}</p>
+            </>
+          )}
+          {phase === "form" && x.action === "ad_edit" && !x.current?.smart && (
             <>
               {x.current?.spark ? (
                 <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-muted-fg">{t("Iklan Spark guna kapsyen siaran TikTok itu sendiri — teksnya tidak boleh diubah melalui iklan.")}</p>

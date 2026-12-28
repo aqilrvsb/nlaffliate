@@ -439,6 +439,7 @@ const FIELD: Record<string, string> = {
   status_after: "Status selepas dicipta", creative_mode: "Mod kreatif", videos: "Video dipilih",
   objective: "Objektif", goal: "Matlamat", audience: "Sasaran", post: "Siaran TikTok",
   ad_name: "Nama iklan", ad_text: "Teks iklan", call_to_action: "Butang tindakan (CTA)", landing_page_url: "Laman destinasi",
+  ad_texts: "Teks iklan", ctas: "Butang tindakan (CTA)",
   account: "Akaun iklan", advertiser: "Akaun iklan", member: "Ahli", advertiser_role: "Peranan", pixel_code: "Kod Pixel",
   asset: "Aset", identity: "Identiti", from_advertiser: "Dari akaun iklan", to_advertiser: "Ke akaun iklan", pixel: "Pixel", business_center: "Business Center", audiences: "Audiens",
   method: "Cara muat naik", smart_fix: "Smart Fix", regions: "Lokasi", bid: "Bida", gender: "Jantina", age: "Umur", optimization_goal: "Matlamat pengoptimuman", objective_type: "Objektif", ads: "Iklan", cta_portfolio: "Set CTA dinamik",
@@ -472,6 +473,8 @@ function fmtField(k: string, v: unknown, cur: string, t: TFn): string {
   if (k === "budget" || k === "budget_tomorrow") return money(Number(v), cur);
   if (k === "roas_bid") return roi1(Number(v));
   if (k === "review") return v === "rejected" ? t("Ditolak") : String(v);
+  if (k === "ad_texts") return Array.isArray(v) ? (v.length ? v.map(String).join(" · ") : "—") : String(v);
+  if (k === "ctas") return Array.isArray(v) ? (v.length ? v.map((c) => (CTA_LABEL[String(c)] ? t(CTA_LABEL[String(c)]) : String(c))).join(" · ") : "—") : String(v);
   if (k === "call_to_action") return v === "DYNAMIC" ? t("Dinamik (dipilih TikTok)") : CTA_LABEL[String(v)] ? t(CTA_LABEL[String(v)]) : String(v);
   if (k === "creative_status") return CREATIVE_STATUS[String(v)] ? t(CREATIVE_STATUS[String(v)]) : String(v);
   if (k === "boost") return v === "MAX_DELIVERY" ? t("Max delivery") : v === "CREATIVE_BOOST" ? t("Creative boost") : v === "ENDED" ? t("Ditamatkan") : String(v);

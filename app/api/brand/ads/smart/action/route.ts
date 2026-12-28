@@ -85,7 +85,7 @@ export async function POST(req: Request) {
     action, before: plan.before, after: plan.after, warnings: plan.warnings,
     path: plan.path, body: plan.body,
     verify: (token) => (manualSub ? verifyManual(token, adv, level as ManualLevel, id, plan.expect)
-      : ctype ? verifyAdsCampaign(token, adv, ctype, id, action as AdsAction) : verifySmart(token, adv, level, id, action)),
+      : ctype ? verifyAdsCampaign(token, adv, ctype, id, action as AdsAction) : verifySmart(token, adv, level, id, action, plan.expect)),
   });
   if (result.status === "ok") await dropSmartCache(bid, adv);
   return NextResponse.json({ result, before: plan.before, after: plan.after, warnings },

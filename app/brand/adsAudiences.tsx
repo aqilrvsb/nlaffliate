@@ -19,7 +19,7 @@ const API = "/api/brand/ads/audiences";
 type ScopeResp = { bid: number; auths: { id: string; demo: boolean; connected: string | null }[]; accounts: ScopeAccount[] };
 type Gate = { allowed: boolean; reason: string | null; reasonKey?: string | null; mode: string; demo: boolean };
 type AudRow = { id: string; name: string; type: string; size: number | null; valid: boolean | null; expired: boolean; created: string | null; expires: string | null; owner: boolean };
-type AudType = { key: string; label: string; hint: string; events: { key: string; label: string }[]; days: number[] };
+type AudType = { key: string; label: string; hint: string; events: { key: string; label: string }[]; days: number[]; closed?: string | null };
 type ListResp = {
   advertiser_name: string; currency: string; demo: boolean; shops: number; audiences: AudRow[]; types: AudType[];
   sizes: { key: string; label: string }[]; gates: { create: Gate; lookalike: Gate; delete: Gate };
@@ -194,7 +194,7 @@ export function AdsAudiencesTab({ goTab }: { goTab: (k: string) => void }) {
 function CreateModal({ adv, list, onClose, onDone }: { adv: string; list: ListResp; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const tx = useText();
-  const [type, setType] = useState(list.types[0]?.key ?? "TIKTOK_SHOP");
+  const [type, setType] = useState((list.types.find((x) => !x.closed) ?? list.types[0])?.key ?? "TIKTOK_SHOP");
   const spec = list.types.find((x) => x.key === type) ?? list.types[0];
   const [event, setEvent] = useState(spec?.events[0]?.key ?? "");
   const [days, setDays] = useState(30);
@@ -278,9 +278,10 @@ function CreateModal({ adv, list, onClose, onDone }: { adv: string; list: ListRe
       <fieldset className="space-y-1.5">
         <legend className="label">{t("Jenis audiens")}</legend>
         {list.types.map((x) => (
-          <label key={x.key} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 ${type === x.key ? "border-brand bg-brand/5" : "border-line"}`}>
-            <input type="radio" className="mt-1" name="aud-type" checked={type === x.key} onChange={() => setType(x.key)} />
-            <span><b className="text-ink">{x.label}</b><span className="block text-xs text-muted-fg">{x.hint}</span></span>
+          <label key={x.key} className={`flex items-start gap-2 rounded-lg border px-3 py-2 ${x.closed ? "cursor-not-allowed" : "cursor-pointer"} ${type === x.key ? "border-brand bg-brand/5" : "border-line"}`}>
+            <input type="radio" className="mt-1" name="aud-type" checked={type === x.key} disabled={!!x.closed} onChange={() => setType(x.key)} />
+            <span className={x.closed ? "opacity-60" : ""}><b className="text-ink">{x.label}</b><span className="block text-xs text-muted-fg">{x.hint}</span>
+              {x.closed && <span className="mt-0.5 block text-xs text-amber-800">{x.closed}</span>}</span>
           </label>
         ))}
       </fieldset>

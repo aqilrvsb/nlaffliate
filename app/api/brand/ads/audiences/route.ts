@@ -58,7 +58,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       advertiser_name: c.name, currency: c.currency, demo: c.demo, shops: c.stores.length,
       audiences: await listAudiences(bid, c),
-      types: AUD_TYPES.map((x) => ({ ...x, label: t(x.label), hint: t(x.hint), events: x.events.map((e) => ({ key: e.key, label: t(e.label) })) })),
+      types: AUD_TYPES.map((x) => ({ ...x, label: t(x.label), hint: t(x.hint), closed: x.closed ? t(x.closed) : null, events: x.events.map((e) => ({ key: e.key, label: t(e.label) })) })),
       sizes: LAL_SIZES.map((s) => ({ key: s.key, label: t(s.label) })),
       gates: { create: gc, lookalike: gl, delete: gd },
     });

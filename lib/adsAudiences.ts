@@ -20,7 +20,9 @@ import { wizardContext, type WizIdentity } from "@/lib/adsWizard";
  */
 
 export type AudType = "TIKTOK_SHOP" | "ENGAGEMENT_LIVE_VIDEO" | "ENGAGEMENT_ORGANIC_VIDEO" | "ENGAGEMENT" | "LEAD_GENERATION";
-export const AUD_TYPES: { key: AudType; label: string; hint: string; events: { key: string; label: string }[]; days: number[] }[] = [
+/** Set on a type TikTok refuses through the API today (shown greyed out with this reason, refused on the server). */
+const API_REFUSED = "TikTok belum menerima audiens jenis ini melalui API — cipta di TikTok Ads Manager buat masa ini.";
+export const AUD_TYPES: { key: AudType; label: string; hint: string; events: { key: string; label: string }[]; days: number[]; closed?: string }[] = [
   {
     key: "TIKTOK_SHOP", label: "Aktiviti kedai TikTok Shop", hint: "Orang yang melihat, menambah ke troli atau membeli di kedai anda",
     events: [
@@ -32,7 +34,10 @@ export const AUD_TYPES: { key: AudType; label: string; hint: string; events: { k
     days: [7, 14, 30, 60, 90, 180],
   },
   {
-    key: "ENGAGEMENT_LIVE_VIDEO", label: "Penonton LIVE", hint: "Orang yang menonton atau berinteraksi dalam LIVE akaun TikTok anda",
+    // 28 Dec 2026, AITHI: /dmp/custom_audience/rule/create/ answered 40002 "'value' is invalid" for the documented labels of
+    // both video types (audits #686–#689: LIVE VIDEO VIEW, ORGANIC VIDEO PLAY 6S / 2S / ENGAGEMENT, TT_USER and BC_AUTH_TT).
+    // Closed until TikTok accepts a label; the builder code stays so opening it is one line.
+    key: "ENGAGEMENT_LIVE_VIDEO", label: "Penonton LIVE", hint: "Orang yang menonton atau berinteraksi dalam LIVE akaun TikTok anda", closed: API_REFUSED,
     events: [
       { key: "LIVE VIDEO VIEW", label: "Menonton LIVE" },
       { key: "LIVE VIDEO ENGAGEMENT", label: "Berinteraksi dalam LIVE" },
@@ -40,7 +45,7 @@ export const AUD_TYPES: { key: AudType; label: string; hint: string; events: { k
     days: [7, 14, 30],
   },
   {
-    key: "ENGAGEMENT_ORGANIC_VIDEO", label: "Penonton video organik", hint: "Orang yang menonton video biasa (bukan iklan) akaun TikTok anda",
+    key: "ENGAGEMENT_ORGANIC_VIDEO", label: "Penonton video organik", hint: "Orang yang menonton video biasa (bukan iklan) akaun TikTok anda", closed: API_REFUSED,
     events: [
       { key: "ORGANIC VIDEO PLAY 6S", label: "Menonton 6 saat" },
       { key: "ORGANIC VIDEO PLAY 2S", label: "Menonton 2 saat" },
@@ -206,6 +211,7 @@ export async function planRuleAudience(bid: number, c: Ctx, v: any): Promise<Aud
   const type = String(v?.type ?? "") as AudType;
   const spec = TYPE[type];
   if (!spec) throw new Error("Jenis audiens tidak sah.");
+  if (spec.closed) throw new Error(spec.closed);
   const event = String(v?.event ?? "");
   const ev = spec.events.find((e) => e.key === event);
   if (!ev) throw new Error("Pilih tindakan untuk audiens ini.");

@@ -21,7 +21,7 @@ type BestKind = "products" | "creators" | "videos" | "lives";
 type Category = { id: string; name: string };
 type BestRow = {
   rank: number; id: string; name: string; sub: string | null; img: string | null; gmv_lo: number | null; gmv_hi: number | null; currency: string;
-  stats: Record<string, number | string | null>; mine: boolean;
+  stats: Record<string, number | string | null>; mine: boolean; aff?: boolean;
 };
 type Best = { kind: BestKind; slot: string; date: string; category_id: string | null; rows: BestRow[]; demo: boolean; fetched: string };
 type KwRow = { keyword: string; volume: number | null; ctr: number | null; cvr: number | null; clicks: number | null; orders: number | null; potential: number | null; products: number | null };
@@ -141,8 +141,8 @@ function BestView({ goTab }: { goTab: (k: string) => void }) {
     getJson<{ categories: Category[] }>(`${API}?view=cats`).then((d) => setCats(d.categories ?? []), () => setCats([]));
   }, []);
   const q = useMarket<Best>(`${API}?view=best&kind=${kind}&slot=${slot}${kind === "products" && cat ? `&category=${encodeURIComponent(cat)}` : ""}`);
-  const rows = useMemo(() => (q.data?.rows ?? []).filter((r) => !mineOnly || r.mine), [q.data, mineOnly]);
-  const mine = (q.data?.rows ?? []).filter((r) => r.mine).length;
+  const rows = useMemo(() => (q.data?.rows ?? []).filter((r) => !mineOnly || r.mine || r.aff), [q.data, mineOnly]);
+  const mine = (q.data?.rows ?? []).filter((r) => r.mine || r.aff).length;
   const scopeErr = /Sambungan/.test(q.err);
 
   return (
@@ -183,7 +183,7 @@ function BestView({ goTab }: { goTab: (k: string) => void }) {
           </div>
           {!rows.length ? (
             <div className="card px-4 py-10 text-center text-sm text-muted-fg">
-              {mineOnly ? t("Kedai / akaun LIVE anda belum masuk 100 teratas untuk pilihan ini.") : t("TikTok tiada data untuk pilihan ini.")}
+              {mineOnly ? t("Kedai, akaun LIVE atau affiliate anda belum masuk 100 teratas untuk pilihan ini.") : t("TikTok tiada data untuk pilihan ini.")}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-line bg-white">
@@ -201,13 +201,13 @@ function BestView({ goTab }: { goTab: (k: string) => void }) {
                 </thead>
                 <tbody className="divide-y divide-line">
                   {rows.map((r) => (
-                    <tr key={`${r.rank}-${r.id}`} className={r.mine ? "bg-emerald-50" : undefined}>
+                    <tr key={`${r.rank}-${r.id}`} className={r.mine ? "bg-emerald-50" : r.aff ? "bg-sky-50" : undefined}>
                       <td className="px-3 py-2 text-right font-semibold tabular-nums text-ink">{r.rank}</td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-2">
                           {r.img && <img src={r.img} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" loading="lazy" referrerPolicy="no-referrer" />}
                           <div className="min-w-0">
-                            <p className="line-clamp-2 max-w-[420px] font-semibold text-ink">{r.name}{r.mine && <span className="chip ml-1.5 bg-emerald-100 text-emerald-800">{t("Anda")}</span>}</p>
+                            <p className="line-clamp-2 max-w-[420px] font-semibold text-ink">{r.name}{r.mine && <span className="chip ml-1.5 bg-emerald-100 text-emerald-800">{t("Anda")}</span>}{r.aff && <span className="chip ml-1.5 bg-sky-100 text-sky-800">{t("Affiliate anda")}</span>}</p>
                             {r.sub && <p className="truncate text-xs text-muted-fg">{r.sub}{kind === "videos" && Number(r.stats.products) > 1 ? ` · ${t("+{n} produk lain", { n: Number(r.stats.products) - 1 })}` : ""}</p>}
                           </div>
                         </div>

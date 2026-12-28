@@ -25,8 +25,10 @@ export type BestRow = {
   gmv_lo: number | null; gmv_hi: number | null; currency: string;
   /** Kind-specific numbers (followers, views, duration...). */
   stats: Record<string, number | string | null>;
-  /** The brand's own shop / one of its LIVE accounts. */
+  /** The brand's own shop / one of its official or marketing LIVE accounts. */
   mine: boolean;
+  /** An affiliate that sold the brand's products in a LIVE (last 90 days). */
+  aff: boolean;
 };
 export type Bestsellers = { kind: BestKind; slot: Slot; date: string; category_id: string | null; rows: BestRow[]; demo: boolean; fetched: string };
 
@@ -58,7 +60,7 @@ export type Promotions = {
   list: Promo[]; total: number | null; demo: boolean; fetched: string;
 };
 
-type Ctx = { demo: true } | { demo: false; token: string; cipher: string; shopId: string; shopName: string; scopes: string; accounts: Set<string> };
+type Ctx = { demo: true } | { demo: false; token: string; cipher: string; shopId: string; shopName: string; scopes: string; accounts: Set<string>; affiliates: Set<string> };
 
 const MYT = 8 * 3600_000;
 const today = () => new Date(Date.now() + MYT).toISOString().slice(0, 10);
@@ -99,13 +101,16 @@ async function shopCtx(bid: number): Promise<Ctx> {
   if (!c.access_token_enc || !s?.cipher) throw new MarketError("Sambung TikTok Shop dahulu di tab Sambungan.");
   const acc = await db
     .prepare(
-      `SELECT DISTINCT lower(creator_username) AS u FROM tiktok_shop_lives
-        WHERE brand_user_id = ? AND NOT demo AND stat_date >= CURRENT_DATE - 90 AND creator_username IS NOT NULL`
+      `SELECT lower(creator_username) AS u, bool_or(account_type <> 'AFFILIATE_ACCOUNTS') AS own, COALESCE(SUM(gmv), 0)::float8 AS gmv
+         FROM tiktok_shop_lives
+        WHERE brand_user_id = ? AND NOT demo AND stat_date >= CURRENT_DATE - 90 AND creator_username IS NOT NULL
+        GROUP BY 1`
     )
-    .all<{ u: string }>(bid);
+    .all<{ u: string; own: boolean; gmv: number }>(bid);
   return {
     demo: false, token: decryptToken(c.access_token_enc), cipher: s.cipher, shopId: s.shop_id, shopName: (s.shop_name ?? "").trim().toLowerCase(),
-    scopes: c.scopes, accounts: new Set(acc.map((a) => a.u)),
+    scopes: c.scopes, accounts: new Set(acc.filter((a) => a.own).map((a) => a.u)),
+    affiliates: new Set(acc.filter((a) => !a.own && a.gmv > 0).map((a) => a.u)),
   };
 }
 
@@ -159,7 +164,7 @@ function friendly(e: unknown): Error {
 
 function bestRow(kind: BestKind, r: any, ctx: Extract<Ctx, { demo: false }> | null): BestRow {
   const [lo, hi, cur] = parseRange(r?.gmv_range);
-  const base = { rank: Number(r?.rank) || 0, gmv_lo: lo, gmv_hi: hi, currency: cur };
+  const base = { rank: Number(r?.rank) || 0, gmv_lo: lo, gmv_hi: hi, currency: cur, aff: false };
   if (kind === "products") {
     const shop = str(r?.shop_name, 120);
     return { ...base, id: str(r?.id, 40), name: str(r?.name), sub: shop || null, img: img(r?.product_image),
@@ -168,7 +173,8 @@ function bestRow(kind: BestKind, r: any, ctx: Extract<Ctx, { demo: false }> | nu
   if (kind === "creators") {
     const u = str(r?.user_name, 80);
     return { ...base, id: u || str(r?.open_id, 80), name: str(r?.nick_name, 120) || u, sub: u ? `@${u}` : null, img: null,
-      stats: { followers: num(r?.followers_count), likes: num(r?.likes_count) }, mine: !!ctx && ctx.accounts.has(u.toLowerCase()) };
+      stats: { followers: num(r?.followers_count), likes: num(r?.likes_count) }, mine: !!ctx && ctx.accounts.has(u.toLowerCase()),
+      aff: !!ctx && ctx.affiliates.has(u.toLowerCase()) };
   }
   if (kind === "videos") {
     const p = Array.isArray(r?.product_infos) ? r.product_infos[0] : null;
@@ -179,7 +185,8 @@ function bestRow(kind: BestKind, r: any, ctx: Extract<Ctx, { demo: false }> | nu
   }
   const u = str(r?.creator_name, 80);
   return { ...base, id: str(r?.id, 40), name: str(r?.title) || "LIVE", sub: [str(r?.creator_nick_name, 80), u ? `@${u}` : ""].filter(Boolean).join(" · ") || null,
-    img: null, stats: { secs: num(r?.duration), start: num(r?.start_time) }, mine: !!ctx && ctx.accounts.has(u.toLowerCase()) };
+    img: null, stats: { secs: num(r?.duration), start: num(r?.start_time) }, mine: !!ctx && ctx.accounts.has(u.toLowerCase()),
+    aff: !!ctx && ctx.affiliates.has(u.toLowerCase()) };
 }
 
 export async function bestsellers(bid: number, kindIn: string | null, slotIn: string | null, categoryIn: string | null, fresh: boolean): Promise<Bestsellers> {
@@ -375,7 +382,7 @@ function demoBest(kind: BestKind, slot: Slot, category: string | null): Bestsell
     rank: i + 1, id: `demo-${kind}-${i + 1}`, name, sub: kind === "products" ? "Kedai Contoh" : "@contoh", img: null,
     gmv_lo: 90_000 / (i + 1), gmv_hi: 150_000 / (i + 1), currency: "MYR",
     stats: kind === "creators" ? { followers: 50_000 / (i + 1), likes: 800_000 / (i + 1) } : kind === "videos" ? { views: 300_000 / (i + 1), likes: 9_000 / (i + 1), comments: 120, shares: 80, secs: 30, posted: null, products: 1 } : kind === "lives" ? { secs: 10_800, start: null } : { rating: 4.8 },
-    mine: i === 1,
+    mine: i === 1, aff: false,
   }));
   return { kind, slot, date: addDays(today(), -1), category_id: category, rows, demo: true, fetched: stamp() };
 }

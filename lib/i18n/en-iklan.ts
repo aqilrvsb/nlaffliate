@@ -2572,4 +2572,6 @@ export const EN_IKLAN: Record<string, string> = {
   "Token TikTok Shop tamat — sistem akan memperbaharuinya. Cuba lagi sebentar.": "The TikTok Shop token has expired — the system will renew it. Try again shortly.",
   "Kebenaran TikTok Shop belum termasuk data Bestseller — sambung semula TikTok Shop di tab Sambungan (tanda semua kebenaran).": "Your TikTok Shop permission does not include Bestseller data yet — reconnect TikTok Shop in the Connections tab (tick every permission).",
   "TikTok belum membuka data kata kunci carian untuk pasaran kedai ini.": "TikTok has not opened search keyword data for this shop's market yet.",
+  "Affiliate anda": "Your affiliate",
+  "Kedai, akaun LIVE atau affiliate anda belum masuk 100 teratas untuk pilihan ini.": "Your shop, LIVE accounts or affiliates are not in the top 100 for this selection yet.",
 };

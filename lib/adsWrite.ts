@@ -179,10 +179,14 @@ export function extraActions(): string[] {
     .filter((s) => /^[a-z_]+:[a-z_-]+:[a-z_]+$/.test(s) && !(s in LIVE_ACTIONS));
 }
 
+/** One supervised live test in progress: these keys, for this brand only. Emptied once the test is done. */
+const TRIAL_ACTIONS: Record<number, string[]> = { 122: ["ttam:audience:lookalike"] };
+
 /** May this write go to TikTok (the brand is live)? Proven actions only; never an Auto Rule; test brands send all. */
 export function actionOpen(bid: number, key: string, actorRole?: string): boolean {
   if (actorRole === "rule") return false;
   if (testBrands().includes(Number(bid))) return true;
+  if (TRIAL_ACTIONS[Number(bid)]?.includes(key)) return true;
   return key in LIVE_ACTIONS || extraActions().includes(key);
 }
 

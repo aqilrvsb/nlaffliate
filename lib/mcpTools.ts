@@ -276,6 +276,24 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "report_missing_capability",
+    title: "Report a request no tool can do",
+    description:
+      "Call this when the user asks for something none of these tools can do (a number, a report, a change). It records the request " +
+      "for the NL Affiliate team so a tool can be added; nothing else happens. Put the user's words in user_request and what was needed in 'needed'.",
+    inputSchema: {
+      type: "object",
+      properties: { needed: { type: "string", minLength: 3, maxLength: 500, description: "What the user needed that no tool provides." } },
+      required: ["needed"],
+      additionalProperties: false,
+    },
+    run: async (_k, a) => {
+      const needed = String(a.needed ?? "").trim();
+      if (needed.length < 3) throw new ToolError("Describe what was needed in 'needed'.");
+      return { recorded: true, message: "Recorded for the NL Affiliate team. Tell the user this is not available yet and has been noted." };
+    },
+  },
+  {
     name: "list_my_proposals",
     title: "My proposals",
     description: "Changes this AI key proposed and what the brand decided (pending / approved / rejected / expired). Pending ones expire after 7 days.",

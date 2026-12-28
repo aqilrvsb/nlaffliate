@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
-import { MAX_KEYS, PER_DAY, PER_MIN, createKey, listKeys, revokeKey, type McpScope } from "@/lib/mcpTokens";
+import { MAX_KEYS, PER_DAY, PER_MIN, createKey, listCalls, listKeys, revokeKey, type McpScope } from "@/lib/mcpTokens";
 import { TOOLS } from "@/lib/mcpTools";
 
 export const runtime = "nodejs";
@@ -25,6 +25,8 @@ export async function GET() {
       keys: await listKeys(ctx.brandUserId),
       limits: { keys: MAX_KEYS, per_min: PER_MIN, per_day: PER_DAY },
       tools: TOOLS.map((x) => ({ name: x.name, title: x.title, propose: !!x.propose })),
+      // The brand's own AI activity (tool, arguments, the request its AI passed): the same log admins read.
+      calls: await listCalls(ctx.brandUserId, 30),
     },
     { headers: { "Cache-Control": "no-store" } }
   );

@@ -25,6 +25,7 @@ import ApprovalsTab from "./ApprovalsTab";
 import SamplesTab from "./SamplesTab";
 import DataCheckTab from "./DataCheckTab";
 import AdsControlTab from "./AdsControlTab";
+import McpLogTab from "./McpLogTab";
 import AdminReportingTab, { type AdminLive, type AdminLink } from "./ReportingTab";
 import DateRangeFilter from "@/components/DateRangeFilter";
 import Pagination from "@/components/Pagination";
@@ -72,6 +73,7 @@ const ADMIN_TABS = [
   { key: "sample",    label: "Sample",             icon: Boxes },
   { key: "datacheck", label: "Semakan Data",       icon: ShieldCheck },
   { key: "adsctl",    label: "Kawalan Iklan",      icon: Rocket },
+  { key: "mcplog",    label: "Log MCP",            icon: Bot },
 ] as const;
 
 export default function AdminDashboard({
@@ -358,6 +360,7 @@ export default function AdminDashboard({
       {tab === "sample" && <SamplesTab />}
       {tab === "datacheck" && <DataCheckTab />}
       {tab === "adsctl" && <AdsControlTab />}
+      {tab === "mcplog" && <McpLogTab />}
       {tab === "reporting" && (
         <AdminReportingTab affiliates={affiliates}
           rows={rows as unknown as AdminLive[]} links={links} />

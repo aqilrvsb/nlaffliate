@@ -2719,4 +2719,7 @@ export const EN_IKLAN: Record<string, string> = {
   "Layak": "Eligible",
   "Tidak layak": "Not eligible",
   "Maksimum 400 produk dalam satu kempen.": "Up to 400 products in one campaign.",
+  "Setiap panggilan AI direkod (alat, butiran dan permintaan anda kepada AI) untuk menambah baik sistem. Anda boleh lihat rekod ini di \"Aktiviti AI\" di bawah.": "Every AI call is recorded (the tool, its details and your request to the AI) so we can improve the system. You can see this record under \"AI activity\" below.",
+  "Aktiviti AI ({n} terkini)": "AI activity ({n} latest)",
+  "{n} baris": "{n} rows",
 };

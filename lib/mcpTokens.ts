@@ -7,7 +7,8 @@ import db from "@/lib/db";
  *   scope "read"    → read tools only (numbers the brand already sees on its dashboard).
  *   scope "propose" → read + propose changes; each proposal waits in the Cadangan panel for the brand's
  *                     own "Semak & lulus" click, then runs through lib/adsWrite.ts like any other write.
- * Every call is logged (brand_mcp_calls) and limited per key.
+ * Every call is logged (brand_mcp_calls: tool, arguments, the user's request as the AI passed it, answer size)
+ * and limited per key. Brands see their own log in the MCP card; admins see all of it (Admin → Log MCP).
  */
 export type McpScope = "read" | "propose";
 export type McpKey = { id: number; bid: number; name: string; scope: McpScope };
@@ -101,9 +102,45 @@ export async function rateLimited(k: McpKey): Promise<string | null> {
   return null;
 }
 
-export async function logCall(k: McpKey, tool: string, ok: boolean, ms: number, error: string | null): Promise<void> {
+export type CallExtra = { args?: unknown; request?: string | null; rows?: number | null; bytes?: number | null; client?: string | null };
+/** Arguments as stored: JSON capped at ~2 KB (a longer value keeps its first part, marked truncated). */
+function argsJson(v: unknown): string | null {
+  if (v == null) return null;
+  let s: string;
+  try { s = JSON.stringify(v); } catch { return null; }
+  if (s === "{}") return null;
+  return s.length <= 2000 ? s : JSON.stringify({ truncated: true, head: s.slice(0, 1900) });
+}
+export async function logCall(k: McpKey, tool: string, ok: boolean, ms: number, error: string | null, x: CallExtra = {}): Promise<void> {
   await db
-    .prepare("INSERT INTO brand_mcp_calls (token_id, brand_user_id, tool, ok, ms, error) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(k.id, k.bid, tool.slice(0, 60), ok, Math.round(ms), error ? error.slice(0, 300) : null)
+    .prepare(
+      `INSERT INTO brand_mcp_calls (token_id, brand_user_id, tool, ok, ms, error, args, user_request, result_rows, result_bytes, client)
+       VALUES (?, ?, ?, ?, ?, ?, ?::text::jsonb, ?, ?, ?, ?)`
+    )
+    .run(k.id, k.bid, tool.slice(0, 60), ok, Math.round(ms), error ? error.slice(0, 300) : null, argsJson(x.args),
+      x.request ? x.request.slice(0, 1000) : null, x.rows ?? null, x.bytes ?? null, x.client ? x.client.slice(0, 120) : null)
     .catch(() => null);
+}
+
+export type McpCallRow = {
+  id: number; created_at: string; key_name: string; tool: string; ok: boolean; error: string | null;
+  user_request: string | null; args: unknown; result_rows: number | null; ms: number | null;
+};
+/** The brand's own recent AI calls (newest first) for the MCP card. */
+export async function listCalls(bid: number, limit = 30): Promise<McpCallRow[]> {
+  const rows = await db
+    .prepare(
+      `SELECT c.id, c.created_at::text AS created_at, k.name AS key_name, c.tool, c.ok, c.error, c.user_request, c.args,
+              c.result_rows, c.ms
+         FROM brand_mcp_calls c JOIN brand_mcp_tokens k ON k.id = c.token_id
+        WHERE c.brand_user_id = ? ORDER BY c.created_at DESC LIMIT ?`
+    )
+    .all<McpCallRow>(bid, Math.min(100, Math.max(1, limit)));
+  return rows.map((r) => ({ ...r, id: Number(r.id), args: parseJson(r.args) }));
+}
+
+/** jsonb can arrive as JSON text: hand callers objects. */
+export function parseJson(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  try { return JSON.parse(v); } catch { return v; }
 }

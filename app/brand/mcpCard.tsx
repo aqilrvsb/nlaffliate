@@ -16,7 +16,19 @@ type Key = {
   id: number; name: string; prefix: string; scope: "read" | "propose"; created_at: string;
   last_used_at: string | null; revoked_at: string | null; calls_7d: number;
 };
-type Resp = { keys: Key[]; limits: { keys: number; per_min: number; per_day: number }; tools: { name: string; title: string; propose: boolean }[] };
+type Call = {
+  id: number; created_at: string; key_name: string; tool: string; ok: boolean; error: string | null;
+  user_request: string | null; args: unknown; result_rows: number | null; ms: number | null;
+};
+type Resp = {
+  keys: Key[]; limits: { keys: number; per_min: number; per_day: number }; tools: { name: string; title: string; propose: boolean }[];
+  calls?: Call[];
+};
+/** Arguments as one short line ("days: 7 · campaign_id: 123"), for the activity list. */
+const argLine = (a: unknown) => {
+  if (!a || typeof a !== "object") return "";
+  return Object.entries(a as Record<string, unknown>).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(" · ").slice(0, 160);
+};
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur" });
 const when = (iso: string) => `${fmtDate(new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(0, 10))} ${hm(iso)}`;
@@ -144,6 +156,7 @@ export function McpCard() {
         <li>{t("Baca sahaja: AI hanya membaca data.")}</li>
         <li>{t("Baca + Cadang: AI juga boleh menghantar cadangan perubahan kempen GMV Max. Setiap cadangan menunggu anda di Kempen GMV Max → Cadangan; tiada apa berubah sehingga anda tekan Lulus.")}</li>
         {d && <li>{t("Had: {k} kunci aktif, {m} panggilan seminit dan {p} sehari bagi setiap kunci.", { k: d.limits.keys, m: d.limits.per_min, p: d.limits.per_day })}</li>}
+        <li>{t("Setiap panggilan AI direkod (alat, butiran dan permintaan anda kepada AI) untuk menambah baik sistem. Anda boleh lihat rekod ini di \"Aktiviti AI\" di bawah.")}</li>
       </ul>
 
       {err && (
@@ -244,6 +257,30 @@ export function McpCard() {
               <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
               {t("Had {k} kunci aktif dicapai. Batalkan satu untuk cipta yang baharu.", { k: d.limits.keys })}
             </p>
+          )}
+
+          {(d.calls?.length ?? 0) > 0 && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-xs font-semibold text-muted-fg hover:text-ink">{t("Aktiviti AI ({n} terkini)", { n: d.calls!.length })}</summary>
+              <ul className="mt-2 divide-y divide-line rounded-lg border border-line text-xs">
+                {d.calls!.map((c) => (
+                  <li key={c.id} className="px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-muted-fg tabular-nums">{when(c.created_at)}</span>
+                      <code className="rounded bg-ink/5 px-1.5 py-0.5 text-[11px]">{c.tool}</code>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${c.ok ? "bg-emerald-100 text-emerald-900" : "bg-red-100 text-red-900"}`}>
+                        {c.ok ? t("Berjaya") : t("Gagal")}
+                      </span>
+                      {c.result_rows != null && <span className="text-muted-fg">{t("{n} baris", { n: c.result_rows })}</span>}
+                      <span className="text-muted-fg">· {c.key_name}</span>
+                    </div>
+                    {c.user_request && <p className="pv mt-1 text-ink [overflow-wrap:anywhere]">“{c.user_request}”</p>}
+                    {argLine(c.args) && <p className="mt-0.5 font-mono text-[11px] text-muted-fg [overflow-wrap:anywhere]">{argLine(c.args)}</p>}
+                    {!c.ok && c.error && <p className="mt-0.5 text-[11px] text-danger [overflow-wrap:anywhere]">{c.error}</p>}
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
 
           <details className="mt-3">

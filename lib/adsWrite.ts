@@ -127,6 +127,11 @@ export const LIVE_ACTIONS: Record<string, string> = {
   // image (/file/image/ad/upload/ from the video's cover URL, #622). Other image uploads stay closed.
   "ttam:asset:create": "Portfolio CTA dinamik",
   "ttam:asset:upload_cover": "Kulit video (gambar pertama video)",
+  // Kolam Audiens — 129 / AITHI, 28 Dec 2026: audit #680 rule audience (ENGAGEMENT, PLAY 6S, 30 days) created and read
+  // back from TikTok (is_valid false = still filling), then deleted from the page (type-the-name confirm). Lookalike stays
+  // closed: TikTok refused the 1-person seed (40002, seed must be ≥1,000) — open it after a successful run on a real seed.
+  "ttam:audience:create": "Cipta audiens (kolam audiens)",
+  "ttam:audience:delete": "Padam audiens",
 };
 
 /** The allowlist key of one write (see LIVE_ACTIONS). */

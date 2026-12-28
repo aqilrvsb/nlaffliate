@@ -36,7 +36,13 @@ const TYPE_TXT: Record<string, string> = {
   ENGAGEMENT: "Interaksi iklan", LEAD_GENERATION: "Pengisi Instant Form", LOOKALIKE: "Lookalike", CUSTOMER_FILE: "Fail pelanggan",
   PIXEL: "Pelawat laman web", APP: "Aktiviti aplikasi", BUSINESS_ACCOUNT: "Akaun perniagaan", OFFLINE: "Aktiviti luar talian",
 };
-const typeText = (s: string) => TYPE_TXT[s.toUpperCase().replace(/[\s-]+/g, "_")] ?? (/lookalike/i.test(s) ? "Lookalike" : s);
+/** TikTok's list names types in words ("Engagement Audience", "Lookalike Audience", …), the API in enums. */
+const TYPE_RX: [RegExp, string][] = [
+  [/lookalike/i, "Lookalike"], [/customer|file/i, "Fail pelanggan"], [/shop/i, "Aktiviti kedai TikTok Shop"], [/live/i, "Penonton LIVE"],
+  [/organic|video/i, "Penonton video organik"], [/lead/i, "Pengisi Instant Form"], [/business/i, "Akaun perniagaan"], [/offline/i, "Aktiviti luar talian"],
+  [/pixel|website|web/i, "Pelawat laman web"], [/\bapp\b/i, "Aktiviti aplikasi"], [/engage/i, "Interaksi iklan"],
+];
+const typeText = (s: string) => TYPE_TXT[s.toUpperCase().replace(/[\s-]+/g, "_")] ?? TYPE_RX.find(([rx]) => rx.test(s))?.[1] ?? s;
 const FIELD_TXT: Record<string, string> = {
   name: "Nama audiens", type: "Jenis", event: "Tindakan", days: "Tempoh", shops: "Kedai", identity: "Akaun TikTok", sources: "Sumber dipilih",
   source: "Audiens sumber", size: "Saiz", include_source: "Masukkan audiens sumber", location: "Lokasi", deleted: "Padam",
@@ -95,7 +101,8 @@ export function AdsAudiencesTab({ goTab }: { goTab: (k: string) => void }) {
   const blockOf = (g?: Gate) => (!g ? t("Memuatkan…") : !g.allowed ? gateText(g.reasonKey, g.reason) : "");
   const cBlock = blockOf(list?.gates.create);
   const lBlock = blockOf(list?.gates.lookalike);
-  const seeds = (list?.audiences ?? []).filter((a) => !/lookalike/i.test(a.type) && !a.expired);
+  // A lookalike seed: not itself a lookalike, not expired, and not known to be under TikTok's 1,000-person floor.
+  const seeds = (list?.audiences ?? []).filter((a) => !/lookalike/i.test(a.type) && !a.expired && (a.size == null || a.size >= 1000));
 
   return (
     <div className="space-y-4">
@@ -114,7 +121,7 @@ export function AdsAudiencesTab({ goTab }: { goTab: (k: string) => void }) {
           <button type="button" className="btn" disabled={!list || !!cBlock} title={cBlock || undefined} onClick={() => setModal("create")}>
             <Plus className="h-4 w-4" aria-hidden="true" />{t("Cipta audiens")}
           </button>
-          <button type="button" className="btn-ghost" disabled={!list || !!lBlock || !seeds.length} title={lBlock || (!seeds.length ? t("Cipta audiens sumber dahulu.") : undefined)} onClick={() => setModal("lookalike")}>
+          <button type="button" className="btn-ghost" disabled={!list || !!lBlock || !seeds.length} title={lBlock || (!seeds.length ? t("Lookalike perlukan audiens sumber sekurang-kurangnya 1,000 orang.") : undefined)} onClick={() => setModal("lookalike")}>
             <Users className="h-4 w-4" aria-hidden="true" />{t("Cipta lookalike")}
           </button>
         </div>
@@ -153,7 +160,7 @@ export function AdsAudiencesTab({ goTab }: { goTab: (k: string) => void }) {
                       <td className="py-2 pr-3 text-right tabular-nums">{fmtN(a.size)}</td>
                       <td className="py-2 pr-3">
                         {a.expired ? <span className="text-red-700">{t("Tamat tempoh")}</span>
-                          : a.valid === false ? <span className="text-amber-700">{t("Sedang diisi")}</span>
+                          : a.valid === false ? <span className="text-amber-700" title={t("TikTok belum menandakan audiens ini sedia untuk digunakan (baru dicipta, masih diproses, atau terlalu kecil).")}>{t("Belum sedia")}</span>
                           : <span className="text-emerald-700">{t("Sedia")}</span>}
                       </td>
                       <td className="py-2 pr-3 text-xs text-muted-fg">{a.created ?? "—"}</td>

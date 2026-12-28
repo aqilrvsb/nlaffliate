@@ -73,6 +73,7 @@ export const LAL_SIZES = [
   { key: "BROAD", label: "Luas (capaian terbesar)" },
 ] as const;
 const MALAYSIA = "1733045";
+export const LAL_MIN_SEED = 1000;
 const ID_RX = /^\d{5,25}$/;
 const NAME_MAX = 128;
 
@@ -109,6 +110,17 @@ const demoRows = (): AudRow[] => [
 ];
 
 const listOf = (d: any): any[] => (Array.isArray(d?.list) ? d.list : []);
+/** The named list, else the first array in TikTok's answer (identity LIVE / video lists differ by version). */
+const arrOf = (d: any, ...keys: string[]): any[] => {
+  for (const k of keys) if (Array.isArray(d?.[k])) return d[k];
+  const any = d && typeof d === "object" ? Object.values(d).find((v) => Array.isArray(v)) : null;
+  return Array.isArray(any) ? any : [];
+};
+const when = (v: unknown, len: number) => {
+  const n = Number(v);
+  if (Number.isFinite(n) && n > 1e9) return new Date((n > 1e12 ? n : n * 1000) + 8 * 3600_000).toISOString().replace("T", " ").slice(0, len);
+  return v ? String(v).slice(0, len) : null;
+};
 const sizeOf = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
 
 /** Every audience of the account (owned and shared), newest first, ≤300. */
@@ -150,18 +162,17 @@ export async function audSources(bid: number, c: Ctx, kind: "live" | "video", id
   return withTtContext(bid, "ui", 20_000, async () => {
     if (kind === "live") {
       const d = await ttFetch("/identity/live/get/", { token: c.token!, bigIntSafe: true, query: { ...q, cursor: 0 } });
-      const list: any[] = Array.isArray(d?.live_videos) ? d.live_videos : Array.isArray(d?.list) ? d.list : [];
-      return list.slice(0, 20).map((x: any) => ({
-        id: str(x?.live_id ?? x?.room_id ?? x?.id), label: str(x?.live_name ?? x?.title) || `LIVE ${str(x?.live_id ?? x?.room_id ?? x?.id)}`,
-        when: x?.live_start_time ?? x?.start_time ? str(x.live_start_time ?? x.start_time).slice(0, 16) : null,
-      })).filter((x) => x.id);
+      return arrOf(d, "live_videos", "live_list", "lives", "list").slice(0, 20).map((x: any) => {
+        const id = str(x?.live_id ?? x?.live_video_id ?? x?.room_id ?? x?.item_id ?? x?.id);
+        return { id, label: str(x?.live_name ?? x?.title ?? x?.text).trim().slice(0, 80) || `LIVE ${id}`, when: when(x?.live_start_time ?? x?.start_time ?? x?.create_time, 16) };
+      }).filter((x) => ID_RX.test(x.id));
     }
-    const d = await ttFetch("/identity/video/get/", { token: c.token!, bigIntSafe: true, query: { ...q, count: 20 } });
-    const list: any[] = Array.isArray(d?.videos) ? d.videos : Array.isArray(d?.list) ? d.list : [];
-    return list.slice(0, 20).map((x: any) => ({
+    // Public posts only (an organic-video audience counts views of the account's own videos, not ads-only ones).
+    const d = await ttFetch("/identity/video/get/", { token: c.token!, bigIntSafe: true, query: { ...q, count: 20, item_type: "VIDEO", exclude_adsonly: true } });
+    return arrOf(d, "video_list", "videos", "list").slice(0, 20).map((x: any) => ({
       id: str(x?.item_id ?? x?.video_id), label: (str(x?.text ?? x?.title).trim() || `Video ${str(x?.item_id)}`).slice(0, 80),
-      when: x?.create_time ? str(x.create_time).slice(0, 10) : null,
-    })).filter((x) => x.id);
+      when: when(x?.item_info?.create_time ?? x?.create_time, 10),
+    })).filter((x) => ID_RX.test(x.id));
   });
 }
 
@@ -228,9 +239,10 @@ export async function planLookalike(bid: number, c: Ctx, v: any, rows: AudRow[])
   const size = LAL_SIZES.find((s) => s.key === String(v?.size ?? ""));
   if (!size) throw new Error("Pilih saiz lookalike.");
   const include = v?.include_source === true;
-  const warnings = ["Lookalike mengambil masa sehingga 48 jam untuk diproses. Audiens sumber perlukan sekurang-kurangnya 100 orang."];
-  if (src.valid === false) warnings.push("Audiens sumber belum sedia (masih diisi oleh TikTok) — TikTok mungkin menolak lookalike ini sehingga ia sedia.");
-  if (src.size != null && src.size < 1000) warnings.push("Audiens sumber kecil — lookalike lebih tepat bila sumber ada sekurang-kurangnya 1,000 orang.");
+  // TikTok refuses a seed under 1,000 people (40002 "Seed audience size needs to be at least 1000", AITHI 28 Dec 2026).
+  if (src.size != null && src.size < LAL_MIN_SEED) throw new Error("Audiens sumber perlu sekurang-kurangnya 1,000 orang untuk lookalike.");
+  const warnings = ["Lookalike mengambil masa sehingga 48 jam untuk diproses."];
+  if (src.size == null || src.valid === false) warnings.push("Saiz audiens sumber belum diketahui (masih diisi oleh TikTok) — TikTok menolak lookalike jika sumber kurang daripada 1,000 orang.");
   return {
     path: "/dmp/custom_audience/lookalike/create/", action: "lookalike", objectId: src.id, objectName: name, before: null,
     after: { name, source: src.name, size: size.label, include_source: include, location: "Malaysia" }, warnings,

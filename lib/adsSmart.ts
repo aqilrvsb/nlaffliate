@@ -750,6 +750,8 @@ export async function planSmartAction(bid: number, adv: string, level: SpLevel, 
       const cur = a.ctas ?? [];
       if (!cur.length) throw new Error("Iklan ini tiada butang tindakan (CTA) — ia tidak boleh ditambah di sini.");
       if (!same(list, cur)) {
+        // TikTok ads that run from a real account must use a dynamic CTA, so a fixed list could not be tested live.
+        if (adsWriteModeFor(bid) === "live") throw new Error("Tukar butang tindakan (CTA) iklan Smart+ di TikTok Ads Manager.");
         body.call_to_action_list = list.map((call_to_action: string) => ({ call_to_action }));
         before.ctas = cur; after.ctas = list; set.ctas = list;
       }

@@ -123,6 +123,8 @@ export const LIVE_ACTIONS: Record<string, string> = {
   // rejected ad).
   "smart_plus:campaign:budget": "Bajet kempen Smart+ (CBO / had kempen)",
   "smart_plus:creative:creative_status": "Hidupkan / matikan kreatif Smart+",
+  // Live test 28 Dec 2026 on AITHI (#708: texts + landing page, read back). Fixed CTAs stay refused in lib/adsSmart.ts.
+  "smart_plus:ad:ad_edit": "Edit teks dan laman destinasi iklan Smart+",
   // Steps inside that chain: Dynamic CTA portfolio (/creative/portfolio/create/, #616/#621) and the video's own cover
   // image (/file/image/ad/upload/ from the video's cover URL, #622). Other image uploads stay closed.
   "ttam:asset:create": "Portfolio CTA dinamik",

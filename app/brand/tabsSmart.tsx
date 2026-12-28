@@ -251,9 +251,9 @@ function AdBlock({ a, c, parentOn, per, can, change, extra, onAct, onReview }: {
           <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "rename", current: { name: a.name } })}>
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />{t("Nama")}
           </button>
-          {!a.manual && (!a.creatives.every((cr) => cr.tiktok_item_id) || !!a.ctas?.length || !!a.landing?.length) && (
+          {!a.manual && (!a.creatives.every((cr) => cr.tiktok_item_id) || !!a.landing?.length) && (
             <button type="button" className={BTN} disabled={!can} onClick={() => onAct({ ...base, action: "ad_edit", current: {
-              smart: true, texts: a.texts ?? [], ctas: a.ctas ?? [], ctaDynamic: !!a.cta_dynamic, landing: a.landing?.[0] ?? "",
+              smart: true, texts: a.texts ?? [], ctas: [], ctaDynamic: !!a.cta_dynamic, landing: a.landing?.[0] ?? "",
               spark: a.creatives.length > 0 && a.creatives.every((cr) => cr.tiktok_item_id),
             } })}>
               <FilePenLine className="h-3.5 w-3.5" aria-hidden="true" />{t("Edit iklan")}

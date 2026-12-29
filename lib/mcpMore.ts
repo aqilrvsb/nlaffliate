@@ -66,15 +66,25 @@ const REPORTS: Record<string, { src: "stats" | "shop"; view: string; type?: "LIV
   action_list: { src: "stats", view: "actions", about: "problems and opportunities the dashboard found, with advice" },
 };
 /** Page plumbing and picture links: of no use to an AI, and they fill its answer. */
-const DROP = new Set(["configured", "demo_allowed", "shop_configured", "shop_demo_allowed", "connection", "links", "shop", "shops", "thumb", "cover", "cover_url", "product_image_url", "image", "avatar", "stores", "accounts_list"]);
+const DROP = new Set(["img", "configured", "demo_allowed", "shop_configured", "shop_demo_allowed", "connection", "links", "shop", "shops", "thumb", "cover", "cover_url", "product_image_url", "image", "avatar", "stores", "accounts_list"]);
 function trim(v: unknown, max: number, cut: Record<string, number>, path = ""): unknown {
   if (Array.isArray(v)) {
-    if (v.length > max) cut[path || "rows"] = v.length;
-    return v.slice(0, max).map((x) => trim(x, max, {}, path));
+    if (v.length > max) cut[path || "rows"] = Math.max(cut[path || "rows"] ?? 0, v.length);
+    return v.slice(0, max).map((x) => trim(x, max, cut, path));
   }
   if (v && typeof v === "object")
     return Object.fromEntries(Object.entries(v).filter(([k]) => !DROP.has(k)).map(([k, x]) => [k, trim(x, max, cut, path ? `${path}.${k}` : k)]));
   return v;
+}
+/** An AI client cuts or refuses a very long answer, so lists are shortened until it fits, and the answer says which ones. */
+const MAX_CHARS = 50_000;
+function fit(v: object, max = 200): Json {
+  for (let m = max; ; m = Math.max(3, Math.floor(m / 2))) {
+    const cut: Record<string, number> = {};
+    const out = trim(v, m, cut) as Json;
+    if (JSON.stringify(out).length > MAX_CHARS && m > 3) continue;
+    return Object.keys(cut).length ? { ...out, shortened_lists: cut, shortened_note: `Lists were cut to their first ${m} rows; the numbers are their full lengths. Narrow the question (shorter window, one account or campaign, a keyword) to see the rest.` } : out;
+  }
 }
 
 export const MORE_READ_TOOLS: ToolDef[] = [
@@ -98,9 +108,7 @@ export const MORE_READ_TOOLS: ToolDef[] = [
       const res = r.view === "accvideos" ? await go() : await brandCached(k.bid, req, go);
       const j = await res.json();
       if (!res.ok) throw new ToolError(String(j?.error ?? "This report is not available now."));
-      const cut: Record<string, number> = {};
-      const data = trim(j, Math.min(200, Math.max(1, Number(a.limit) || 50)), cut) as Json;
-      return { report: a.report, from, to, time_zone: "Asia/Kuala_Lumpur", ...data, ...(Object.keys(cut).length ? { shortened_lists: cut, shortened_note: "Full length of each list that was cut; raise limit or shorten the window." } : {}) };
+      return { report: a.report, from, to, time_zone: "Asia/Kuala_Lumpur", ...fit(j, Math.min(200, Math.max(1, Number(a.limit) || 50))) };
     }),
   },
   {
@@ -179,7 +187,7 @@ export const MORE_READ_TOOLS: ToolDef[] = [
     run: (k, a) => read(async () => {
       const MODE: Record<string, string> = { CUSTOM: "Target ROI", NO_BID: "Max Delivery", BOOST: "Viewer Boost", CREATIVE_NO_BID: "Creative Boost" };
       const d = await liveV2(k.bid, needId(a.advertiser_id, "advertiser_id"), needId(a.campaign_id, "campaign_id"), false);
-      return { ...d, modes: d.modes.map(({ bid_type, ...m }) => ({ mode: MODE[bid_type] ?? bid_type, ...m })), notes: "TikTok credits a boost's sales to the campaign, so a boost's own gmv is usually 0." };
+      return fit({ ...d, modes: d.modes.map(({ bid_type, ...m }) => ({ mode: MODE[bid_type] ?? bid_type, ...m })), notes: "TikTok credits a boost's sales to the campaign, so a boost's own gmv is usually 0." });
     }),
   },
   {
@@ -210,10 +218,10 @@ export const MORE_READ_TOOLS: ToolDef[] = [
     run: (k, a) => read(async (): Promise<unknown> => {
       const p = (x: string) => (a[x] == null || a[x] === "" ? null : String(a[x]));
       switch (a.view) {
-        case "bestsellers": return bestsellers(k.bid, p("kind"), p("slot"), p("category_id"), false);
-        case "keywords": return keywords(k.bid, { type: p("type"), window: p("window"), intent: p("intent"), category: p("category_id") }, false);
-        case "shop_ranking": return shopRanking(k.bid, { period: p("period"), type: p("type"), category: p("category_id") }, false);
-        case "promotions": return promotions(k.bid, p("from"), p("to"), false);
+        case "bestsellers": return fit(await bestsellers(k.bid, p("kind"), p("slot"), p("category_id"), false));
+        case "keywords": return fit(await keywords(k.bid, { type: p("type"), window: p("window"), intent: p("intent"), category: p("category_id") }, false));
+        case "shop_ranking": return fit(await shopRanking(k.bid, { period: p("period"), type: p("type"), category: p("category_id") }, false));
+        case "promotions": return fit(await promotions(k.bid, p("from"), p("to"), false));
         case "categories": return marketCategories(k.bid);
         default: throw new ToolError("view must be bestsellers, keywords, shop_ranking, promotions or categories.");
       }
@@ -224,7 +232,7 @@ export const MORE_READ_TOOLS: ToolDef[] = [
     title: "Ad creative scorecard",
     description: "Smart+ / Manual ads of one ad account graded against each other: 2-second hook, 6-second hold, finish rate, CTR, cost per result, with advice.",
     inputSchema: obj({ advertiser_id: ADV, days: { type: "integer", minimum: 1, maximum: 30, description: "Default 7." } }, ["advertiser_id"]),
-    run: (k, a) => read(() => scorecard(k.bid, needId(a.advertiser_id, "advertiser_id"), a.days ?? 7)),
+    run: (k, a) => read(async () => fit(await scorecard(k.bid, needId(a.advertiser_id, "advertiser_id"), a.days ?? 7))),
   },
   {
     name: "gmv_custom_posts",
@@ -235,9 +243,9 @@ export const MORE_READ_TOOLS: ToolDef[] = [
       const adv = needId(a.advertiser_id, "advertiser_id"), c = await postsContext(k.bid, adv);
       if (!c) throw new ToolError("This ad account is not linked to the brand.");
       const q = { keyword: String(a.keyword ?? "").slice(0, 100), page: pageOf(a.page) };
-      if (!a.product_id) return listCustomPosts(k.bid, adv, c, q);
+      if (!a.product_id) return fit(await listCustomPosts(k.bid, adv, c, q));
       const r = await listEligible(k.bid, adv, c, { ...q, spu: String(a.product_id) });
-      return { ...r, videos: r.videos.map(({ identity: _i, ...v }) => v) };
+      return fit({ ...r, videos: r.videos.map(({ identity: _i, ...v }) => v) });
     }),
   },
   {

@@ -5,7 +5,7 @@ import { withTtContext } from "@/lib/ttLimit";
 
 /**
  * Reporting Sheet per LIVE (owner's sheet, 29 Dec 2026): C.Viewers, R.Target, G.Revenue, Cost, ROI, V.Boost, C.V.Boost, D.Time.
- *   C.Viewers          Seller Center per-minute viewers — only the shop's own (official / marketing) LIVEs, after they end.
+ *   C.Viewers          cost per view = Cost ÷ GMV Max LIVE views (owner, 29 Dec 2026: "cost per view", not a viewer count).
  *   Cost / G.Revenue   GMV Max totals of the LIVE recorded every few minutes while it runs (tiktok_live_room_snaps).
  *   V.Boost / C.V.Boost  Viewer Boost budget / cost (v2.0 GMV Max report, SESSION, bid_type BOOST) — already inside Cost.
  * The client cuts these curves into 10 / 15 / 20 / 30 minute rows.
@@ -93,8 +93,10 @@ export type SheetLive = {
   boost: { budget: number; cost: number } | null;
   /** [minutes since start, viewers, GMV that minute] — Seller Center, ended own LIVEs only. */
   minutes: [number, number, number][];
-  /** [minutes since start, cost so far, gross revenue so far] — GMV Max readings. */
-  ads: [number, number, number][];
+  /** [minutes since start, cost so far, gross revenue so far, LIVE views so far] — GMV Max readings. */
+  ads: [number, number, number, number][];
+  /** GMV Max LIVE views of the whole LIVE. */
+  views: number | null;
   /** [minutes since start, boost budget, boost cost so far]. */
   boosts: [number, number, number][];
 };
@@ -104,7 +106,7 @@ const ms = (w: string) => Date.parse(`${w.slice(0, 19).replace(" ", "T")}Z`);
 
 type RoomRow = {
   room_id: string; campaign_id: string; advertiser_id: string; store_id: string | null; acc: string | null; start: string; end: string | null;
-  running: boolean; cost: number; gross: number; target: number | null; demo: boolean;
+  running: boolean; cost: number; gross: number; views: number; target: number | null; demo: boolean;
 };
 
 export async function liveSheet(bid: number, from: string, to: string, want: string | null): Promise<SheetData> {
@@ -134,7 +136,7 @@ export async function liveSheet(bid: number, from: string, to: string, want: str
   const rooms = await db
     .prepare(
       `SELECT r.room_id, r.campaign_id, r.advertiser_id, r.store_id, r.tt_account_name AS acc, r.launched_at::text AS start, r.ended_at::text AS "end",
-              r.live_status = 'ONGOING' AS running, r.cost::float8 AS cost, r.gross_revenue::float8 AS gross, r.demo, c.roas_bid::float8 AS target
+              r.live_status = 'ONGOING' AS running, r.cost::float8 AS cost, r.gross_revenue::float8 AS gross, COALESCE(r.live_views, 0)::float8 AS views, r.demo, c.roas_bid::float8 AS target
          FROM tiktok_live_rooms r
          LEFT JOIN LATERAL (SELECT d.roas_bid FROM tiktok_gmv_campaign_daily d
                              WHERE d.brand_user_id = r.brand_user_id AND d.campaign_id = r.campaign_id AND d.advertiser_id = r.advertiser_id
@@ -171,10 +173,10 @@ export async function liveSheet(bid: number, from: string, to: string, want: str
   const snaps = rids.length
     ? await db
         .prepare(
-          `SELECT room_id, campaign_id, captured_at::text AS at, cost::float8 AS c, gross_revenue::float8 AS g FROM tiktok_live_room_snaps
+          `SELECT room_id, campaign_id, captured_at::text AS at, cost::float8 AS c, gross_revenue::float8 AS g, COALESCE(live_views, 0)::float8 AS v FROM tiktok_live_room_snaps
             WHERE brand_user_id = ? AND room_id = ANY(?::text[]) ORDER BY room_id, captured_at`
         )
-        .all<{ room_id: string; campaign_id: string; at: string; c: number; g: number }>(bid, rids)
+        .all<{ room_id: string; campaign_id: string; at: string; c: number; g: number; v: number }>(bid, rids)
     : [];
   const bsnaps = rids.length
     ? await db
@@ -193,12 +195,12 @@ export async function liveSheet(bid: number, from: string, to: string, want: str
     const at = (w: string) => Math.max(0, Math.round((ms(w) - t0) / 60_000));
     const lead = [...rs].sort((a, b) => b.cost - a.cost)[0];
     // Several campaigns can run one LIVE: at each reading, the latest total of every campaign, added up.
-    const last = new Map<string, [number, number]>();
-    const ads: [number, number, number][] = [];
+    const last = new Map<string, [number, number, number]>();
+    const ads: [number, number, number, number][] = [];
     for (const x of rid ? sm.get(rid) ?? [] : []) {
-      last.set(x.campaign_id, [x.c, x.g]);
-      const row: [number, number, number] = [at(x.at), 0, 0];
-      for (const [c, g] of last.values()) { row[1] += c; row[2] += g; }
+      last.set(x.campaign_id, [x.c, x.g, x.v]);
+      const row: [number, number, number, number] = [at(x.at), 0, 0, 0];
+      for (const [c, g, v] of last.values()) { row[1] += c; row[2] += g; row[3] += v; }
       row[1] = r2(row[1]); row[2] = r2(row[2]);
       if (ads.length && ads[ads.length - 1][0] === row[0]) ads[ads.length - 1] = row; else ads.push(row);
     }
@@ -214,6 +216,7 @@ export async function liveSheet(bid: number, from: string, to: string, want: str
       running: s ? s.running : rs.some((r) => r.running),
       target: lead?.target ?? null,
       gross: rs.length ? r2(rs.reduce((a, r) => a + r.gross, 0)) : null, cost: rs.length ? r2(rs.reduce((a, r) => a + r.cost, 0)) : null,
+      views: rs.length ? rs.reduce((a, r) => a + r.views, 0) : null,
       shop_gmv: s ? s.gmv : null,
       boost: tot || lastB ? { budget: Math.max(tot?.budget ?? 0, lastB?.[1] ?? 0), cost: Math.max(tot?.cost ?? 0, lastB?.[2] ?? 0) } : null,
       minutes: (s ? mm.get(s.live_id) ?? [] : []).map((x) => [at(x.at), x.v, r2(x.g)]),

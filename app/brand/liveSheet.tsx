@@ -18,7 +18,7 @@ const PAGE = 10;
 const READING_MAX_AGE = 15;
 type Mode = "cum" | "slot";
 export type SheetRow = {
-  m0: number; m1: number; viewers: number | null; peak: number | null; gross: number | null; cost: number | null; roi: number | null;
+  m0: number; m1: number; cpv: number | null; views: number | null; gross: number | null; cost: number | null; roi: number | null;
   vb: number | null; cvb: number | null;
 };
 
@@ -26,11 +26,11 @@ const ms = (w: string) => Date.parse(`${w.slice(0, 19).replace(" ", "T")}Z`);
 const lenOf = (l: SheetLive) => Math.min(48 * 60, Math.max(1, Math.round(((l.end ? ms(l.end) : Date.now() + 8 * 3600_000) - ms(l.start)) / 60_000)));
 
 /** The last reading at or before minute m (0 at the start of the LIVE; null when nothing recent enough). */
-function reading(xs: [number, number, number][], m: number, maxAge: number): [number, number] | null {
-  if (m <= 0) return [0, 0];
-  let hit: [number, number, number] | null = null;
+function reading(xs: number[][], m: number, maxAge: number): number[] | null {
+  if (m <= 0) return [0, 0, 0];
+  let hit: number[] | null = null;
   for (const x of xs) { if (x[0] <= m) hit = x; else break; }
-  return hit && m - hit[0] <= maxAge ? [hit[1], hit[2]] : null;
+  return hit && m - hit[0] <= maxAge ? hit.slice(1) : null;
 }
 
 export function sheetRows(l: SheetLive, step: number, mode: Mode): SheetRow[] {
@@ -38,26 +38,21 @@ export function sheetRows(l: SheetLive, step: number, mode: Mode): SheetRow[] {
   const len = lenOf(l), n = Math.ceil(len / step), out: SheetRow[] = [];
   const ended = !l.running;
   // Boosts are stored on change only, so an old reading still holds; before the first one there was no boost yet.
-  const boostAt = (m: number): [number, number] | null =>
+  const boostAt = (m: number): number[] | null =>
     !l.boosts.length ? null : m >= len && ended && l.boost ? [l.boost.budget, l.boost.cost] : reading(l.boosts, m, Infinity) ?? [0, 0];
-  const adsAt = (m: number) => (m >= len && ended && l.cost != null ? ([l.cost, l.gross ?? 0] as [number, number]) : reading(l.ads, m, READING_MAX_AGE));
+  const adsAt = (m: number) => (m >= len && ended && l.cost != null ? [l.cost, l.gross ?? 0, l.views ?? 0] : reading(l.ads, m, READING_MAX_AGE));
   for (let i = 1; i <= n; i++) {
     const m0 = (i - 1) * step, m1 = Math.min(i * step, len);
-    const inSlot = l.minutes.filter((x) => x[0] >= m0 && (x[0] < m1 || (i === n && x[0] >= m0)));
-    // The real count at the row's minute, never an average (owner, 29 Dec 2026). Up to 2 minutes back when that minute is missing.
-    const seen = l.minutes.filter((x) => x[0] <= m1 && m1 - x[0] <= 2).pop();
-    const viewers = seen ? seen[1] : null;
-    const peak = inSlot.length ? Math.max(...inSlot.map((x) => x[1])) : null;
-    let gross: number | null = null, cost: number | null = null;
+    let gross: number | null = null, cost: number | null = null, views: number | null = null;
     if (l.ads.length) {
-      const b = adsAt(m1), a = mode === "slot" ? adsAt(m0) : ([0, 0] as [number, number]);
-      if (a && b) { cost = Math.max(0, b[0] - a[0]); gross = Math.max(0, b[1] - a[1]); }
+      const b = adsAt(m1), a = mode === "slot" ? adsAt(m0) : [0, 0, 0];
+      if (a && b) { cost = Math.max(0, b[0] - a[0]); gross = Math.max(0, b[1] - a[1]); views = Math.max(0, b[2] - a[2]); }
     } else if (l.minutes.length) {
       gross = l.minutes.reduce((s, x) => ((x[0] < m1 || i === n) && (mode === "cum" || x[0] >= m0) ? s + x[2] : s), 0);
     }
     const b1 = boostAt(m1), b0 = mode === "slot" ? boostAt(m0) : null;
     out.push({
-      m0, m1, viewers, peak, gross, cost, roi: cost && cost > 0 && gross != null ? gross / cost : null,
+      m0, m1, cpv: cpvOf(cost, views), views, gross, cost, roi: cost && cost > 0 && gross != null ? gross / cost : null,
       vb: b1 && b1[0] > 0 ? b1[0] : null, cvb: b1 && b1[0] > 0 ? Math.max(0, b1[1] - (b0?.[1] ?? 0)) : null,
     });
   }
@@ -125,8 +120,8 @@ export function LiveSheetSection() {
       const s = `${l.account} ${l.start.slice(11, 16)}-${l.end ? l.end.slice(11, 16) : ""}`;
       const tot = totalOf(l);
       return [
-        ...rows.map((r) => [s, span(r.m1, t), clock(l, r.m1), r.viewers, raw(l.target), raw(r.gross), raw(r.cost), raw(r.roi), raw(r.vb), raw(r.cvb), r.m1]),
-        [s, t("JUMLAH"), "", tot.peak, raw(l.target), raw(tot.gross), raw(l.cost), raw(tot.roi), raw(l.boost?.budget ?? null), raw(l.boost?.cost ?? null), lenOf(l)],
+        ...rows.map((r) => [s, span(r.m1, t), clock(l, r.m1), raw(r.cpv), raw(l.target), raw(r.gross), raw(r.cost), raw(r.roi), raw(r.vb), raw(r.cvb), r.m1]),
+        [s, t("JUMLAH"), "", raw(cpvOf(l.cost, l.views)), raw(l.target), raw(tot.gross), raw(l.cost), raw(tot.roi), raw(l.boost?.budget ?? null), raw(l.boost?.cost ?? null), lenOf(l)],
       ];
     });
     downloadCsv(`reporting-sheet-live-${d.date}-${step}min.csv`, [t("Sesi"), t("Masa"), t("Jam"), ...HEAD.slice(0, 7), "D.Time (min)"], lines);
@@ -194,7 +189,7 @@ export function LiveSheetSection() {
                     <tr key={r.m0} className={i % 2 ? "" : "bg-slate-50/70"}>
                       {i === 0 && host}
                       <td className="whitespace-nowrap border border-line/70 px-2 py-1 text-ink">{span(r.m1, t)} <span className="text-xs tabular-nums text-muted-fg">{clock(l, r.m1)}</span></td>
-                      <td className={R} title={r.peak != null ? t("Puncak {n}", { n: fmtNum(r.peak) }) : undefined}>{r.viewers == null ? "—" : fmtNum(r.viewers)}</td>
+                      <td className={R} title={r.views != null ? `${fmtNum(r.views)} LIVE Views` : undefined}>{rm(r.cpv)}</td>
                       <td className={R}>{l.target ? fmtRoas(l.target) : "—"}</td>
                       <td className={`${R} font-semibold text-ink`}>{rm(r.gross)}</td>
                       <td className={R}>{rm(r.cost)}</td>
@@ -207,7 +202,7 @@ export function LiveSheetSection() {
                   <tr className="bg-sky-100/70 font-bold text-ink">
                     {!rows.length && host}
                     <td className="border border-line/70 px-2 py-1.5">{l.running ? t("SETAKAT INI") : t("JUMLAH")}</td>
-                    <td className={R}>{tot.peak == null ? "—" : t("Puncak {n}", { n: fmtNum(tot.peak) })}</td>
+                    <td className={R} title={l.views ? `${fmtNum(l.views)} LIVE Views` : undefined}>{rm(cpvOf(l.cost, l.views))}</td>
                     <td className={R}>{l.target ? fmtRoas(l.target) : "—"}</td>
                     <td className={R} title={l.shop_gmv != null ? t("Seller Center: {v}", { v: fmtRM(l.shop_gmv) }) : undefined}>{rm(tot.gross)}</td>
                     <td className={R}>{rm(l.cost)}</td>
@@ -226,7 +221,7 @@ export function LiveSheetSection() {
         <button type="button" className="btn-ghost w-full justify-center" onClick={() => setShow((s) => s + PAGE)}>{t("Tunjuk lagi ({n} LIVE)", { n: blocks.length - show })}</button>
       )}
       {without > 0 && blocks.length > 0 && <Note>{t("{n} LIVE lain pada hari ini tidak disenaraikan: tiada iklan GMV Max dan tiada data seminit dari TikTok.", { n: without })}</Note>}
-      <Note>{t("C.Viewers = bilangan penonton sebenar pada minit itu, bukan purata (Seller Center); baris Jumlah = puncak. TikTok hanya beri selepas LIVE tamat, dan hanya untuk akaun rasmi / marketing kedai — LIVE affiliate dan LIVE yang sedang berjalan papar —.")}</Note>
+      <Note>{t("C.Viewers = kos setiap view (Cost ÷ LIVE Views GMV Max); hanya untuk LIVE yang ada iklan.")}</Note>
       <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
       <Note>{t("V.Boost = bajet Viewer Boost, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
     </section>
@@ -234,17 +229,18 @@ export function LiveSheetSection() {
 }
 
 const TIP: Record<string, string> = {
-  "C.Viewers": "Penonton sebenar pada minit itu", "R.Target": "ROI sasaran kempen GMV Max LIVE", "G.Revenue": "Jualan kasar GMV Max LIVE",
+  "C.Viewers": "Kos setiap view (Cost ÷ LIVE Views)", "R.Target": "ROI sasaran kempen GMV Max LIVE", "G.Revenue": "Jualan kasar GMV Max LIVE",
   Cost: "Belanja GMV Max LIVE, termasuk Viewer Boost", ROI: "G.Revenue ÷ Cost", "V.Boost": "Bajet Viewer Boost", "C.V.Boost": "Kos Viewer Boost", "D.Time": "Tempoh LIVE pada saat itu",
 };
 const hm = (m: number, t: TFn) => (m >= 60 ? t("{h}j {m}m", { h: Math.floor(m / 60), m: m % 60 }) : `${m}m`);
+/** Cost per view; null when there is no spend or no view to divide by. */
+const cpvOf = (cost: number | null, views: number | null) => (cost != null && cost > 0 && views ? cost / views : null);
 const hasData = (l: SheetLive) => l.minutes.length > 0 || l.ads.length > 0 || (l.cost ?? 0) > 0;
 function totalOf(l: SheetLive) {
-  const v = l.minutes.map((x) => x[1]);
   // Same source as the rows: GMV Max when the LIVE has ad readings or spend, else Seller Center.
   const gross = l.ads.length || (!l.minutes.length && l.cost) ? l.gross : l.shop_gmv ?? l.gross;
   return {
-    peak: v.length ? Math.max(...v) : null, gross,
+    gross,
     roi: l.cost && l.cost > 0 && l.gross != null ? l.gross / l.cost : null,
   };
 }

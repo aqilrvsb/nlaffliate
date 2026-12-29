@@ -59,7 +59,7 @@ export const DEMO_ONAIR_NO_IDENTITY = "beautybyaina";
 
 /**
  * LIVE Sekarang card QA fixtures (demo only) for the GMV Max LIVEs on air in the demo (lib/tiktokSync.ts
- * buildDemo): today's daily budget is set so `used` of it is spent (the +30% / +50% top-up needs ≥ 60%), and
+ * buildDemo): today's daily budget is set so `used` of it is spent, and
  * the campaign info TikTok would return (lib/livePacing.ts; demo never calls TikTok).
  *  - lovelyn.shop1 (47 min): ROI 4.12 vs target 4 → top-up buttons active; ROI protection on → "Dilindungi";
  *    auto budget on without a maximum_budget (the "boleh naik hingga" line stays hidden); no limiter (first hour).

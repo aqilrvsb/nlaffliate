@@ -12,12 +12,6 @@ import { lostReasons, protectionHint, type ProtCounts } from "@/lib/roiProtectio
 
 /* ── Top-up buttons (+30% / +50% beside Bajet harian) ─────────────────────────────── */
 
-/** A top-up is offered once today's spend reaches this share of the daily budget (%, as the card rounds it). */
-export const TOPUP_MIN_USED_PCT = 60;
-/** …and this LIVE's TikTok ROI (never the sales ÷ spend estimate) is at least this share of today's ROI target. */
-export const TOPUP_MIN_ROI_SHARE = 0.9;
-/** At most this many top-ups (budget increases sent through the app) per campaign per day (ad account time zone). */
-export const TOPUP_MAX_PER_DAY = 3;
 /** The buttons' steps: new budget = current daily budget × step (rounded to 2 decimals). */
 export const TOPUP_STEPS = [1.3, 1.5] as const;
 
@@ -84,69 +78,13 @@ export function budgetLine(i: {
 
 /* ── Top-up ───────────────────────────────────────────────────────────────────────── */
 
-/** Why the buttons are greyed — the first that applies, in this order. */
-export type TopUpBlock = "used" | "early" | "estimate" | "roi" | "max";
 /**
- * One condition of the top-up, as the card's checklist shows it (owner 22-12-2026: "syarat … kelihatan supaya
- * faham"). The buttons are green exactly when every check is ok.
- *  - roi: value null = not known yet (awal state with no day row, or TikTok's ROI not in); day = the campaign's
- *    ROI today is the one judged (awal state). need = TOPUP_MIN_ROI_SHARE × today's target, at cents.
+ * The top-up buttons for one card, or null when the budget is unknown. No conditions (owner, 29-12-2026: "boleh ke
+ * buang syarat … atas kita nk tekan bile"): they were ours, not TikTok's. The change still goes through Sahkan.
  */
-export type TopUpCheck =
-  | { key: "budget"; ok: boolean; used: number; need: number }
-  | { key: "roi"; ok: boolean; value: number | null; need: number; day: boolean }
-  | { key: "topups"; ok: boolean; n: number; max: number };
-export type TopUp = {
-  /** Each button: its % and the budget it fills in. */
-  steps: { pct: number; budget: number }[];
-  ok: boolean;
-  block: TopUpBlock | null;
-  /** Budget used today, % (for the "used" note). */
-  used: number;
-  /** The conditions in order: budget used, ROI (not on Max Delivery), top-ups today. */
-  checks: TopUpCheck[];
-};
-
-/**
- * The top-up buttons for one card, or null when an input is unknown (no budget, no top-up count, or a Target
- * ROI campaign without a target) — then the card shows no buttons at all.
- *  - maxDel (Max Delivery, NO_BID): no ROI target, so the ROI conditions are skipped.
- *  - roiIn: TikTok's own GMV Max ROI has arrived for this LIVE (gross > 0); false while the card shows the
- *    sales ÷ spend estimate (lib/liveRoas.ts) or nothing yet.
- *  - target: today's ROI target (promotion days' adjusted one when it applies, else the base one).
- *  - early: the card's "awal" state (earlyRoas). This LIVE's own ROI isn't judged then; the ROI condition uses
- *    dayRoi (the campaign's ROI today, its synced day gross ÷ day cost) instead, and with no dayRoi the buttons
- *    are greyed "early" (QA 22-12-2026: +30% was live on ROI 78.39 from RM1.99 of spend).
- */
-export function topUpState(i: {
-  budget: number | null; spendToday: number; maxDel: boolean; target: number | null;
-  roi: number; roiIn: boolean; topups: number | null | undefined; early?: boolean; dayRoi?: number | null;
-}): TopUp | null {
-  const used = usedPct(i.spendToday, i.budget);
-  if (used == null || i.topups == null) return null;
-  if (!i.maxDel && !(i.target != null && i.target > 0)) return null;
-  const budget = i.budget!;
-  const steps = TOPUP_STEPS.map((m) => ({ pct: Math.round((m - 1) * 100), budget: cents(budget * m) }));
-  const byDay = !i.maxDel && !!i.early;
-  const roiKnown = byDay ? i.dayRoi != null : i.roiIn;
-  const roi = !roiKnown ? null : byDay ? i.dayRoi! : i.roi;
-  // Compared at cents, as printed, so "ROI 4.50 (perlu ≥4.50)" is always a tick.
-  const need = i.maxDel ? null : cents(i.target! * TOPUP_MIN_ROI_SHARE);
-  const budgetOk = used >= TOPUP_MIN_USED_PCT;
-  const roiOk = need == null || (roi != null && cents(roi) >= need);
-  const topOk = i.topups < TOPUP_MAX_PER_DAY;
-  const checks: TopUpCheck[] = [
-    { key: "budget", ok: budgetOk, used, need: TOPUP_MIN_USED_PCT },
-    ...(need == null ? [] : [{ key: "roi" as const, ok: roiOk, value: roi, need, day: byDay }]),
-    { key: "topups", ok: topOk, n: i.topups, max: TOPUP_MAX_PER_DAY },
-  ];
-  const block: TopUpBlock | null =
-    !budgetOk ? "used"
-    : need != null && roi == null ? (byDay ? "early" : "estimate")
-    : !roiOk ? "roi"
-    : !topOk ? "max"
-    : null;
-  return { steps, ok: block == null, block, used, checks };
+export function topUpSteps(budget: number | null | undefined): { pct: number; budget: number }[] | null {
+  if (!budget || budget <= 0) return null;
+  return TOPUP_STEPS.map((m) => ({ pct: Math.round((m - 1) * 100), budget: cents(budget * m) }));
 }
 
 /* ── ROI protection ───────────────────────────────────────────────────────────────── */

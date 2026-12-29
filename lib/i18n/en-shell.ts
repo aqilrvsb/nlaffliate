@@ -368,14 +368,6 @@ export const EN_SHELL: Record<string, string> = {
   // LIVE card rules (lib/liveCardRules.ts): top-up buttons, ROI-protection strip, first-hour note
   "Tambah bajet {p}% → {b}": "Add {p}% to the budget → {b}",
   // Top-up checklist under the +30% / +50% buttons
-  "Bajet {x}% (perlu ≥{m}%)": "Budget {x}% (needs ≥{m}%)",
-  "ROI {x} (perlu ≥{m})": "ROI {x} (needs ≥{m})",
-  "ROI hari ini {x} (perlu ≥{m})": "ROI today {x} (needs ≥{m})",
-  "ROI TikTok belum masuk (perlu ≥{m})": "TikTok ROI not in yet (needs ≥{m})",
-  "ROI hari ini belum ada (perlu ≥{m})": "No ROI for today yet (needs ≥{m})",
-  "Top-up {n}/{m} hari ini": "Top-up {n}/{m} today",
-  "Butang top-up aktif bila ketiga-tiga syarat dipenuhi. Anda masih boleh taip bajet sendiri bila-bila masa.": "The top-up buttons turn on when all three conditions are met. You can still type your own budget any time.",
-  "Syarat top-up": "Top-up conditions",
   "Dipenuhi": "Met",
   "Belum dipenuhi": "Not met yet",
   "tiada pada kempen ini": "not on this campaign",

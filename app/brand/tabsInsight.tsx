@@ -13,10 +13,11 @@ import {
 } from "./kit";
 import { BADGE } from "./shellBits";
 import {
-  type LivesResp, type ShopLive, ShopBaseHint, ShopFrame, ShopLinks, ShopHourSection, ShopSheetSection, ShopCreatorRanking, ShopTopPV,
+  type LivesResp, type ShopLive, ShopBaseHint, ShopFrame, ShopLinks, ShopHourSection, SheetSessions, ShopCreatorRanking, ShopTopPV,
   accLabel, liveSecs, useShop,
 } from "./tabsShop";
 import { CreatorAvatar } from "./avatar";
+import { LiveSheetSection } from "./liveSheet";
 import { type PlayableVideo, VideoModal, VideoStats, VideoThumb, ttUrl } from "./videoPlayer";
 import type { TFn } from "@/lib/i18n";
 import { PERF } from "@/lib/perfRules";
@@ -546,8 +547,9 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
   ];
   return (
     <div className="space-y-4">
-    {!shopMode(res.data) && <ShopSheetSection goTab={goTab} />}
-    <Frame res={res} from={from} to={to} goTab={goTab} src="hourly" shop={() => <ShopSheetSection goTab={goTab} />}>
+    <LiveSheetSection />
+    {!shopMode(res.data) && <SheetSessions from={from} to={to} />}
+    <Frame res={res} from={from} to={to} goTab={goTab} src="hourly" shop={() => <SheetSessions from={from} to={to} />}>
       {(d) => {
         const rows = (d.rows ?? []).filter((r) => hourInWindow(win, r.hour));
         return (
@@ -557,7 +559,7 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
             <DataTable title={t("Reporting Sheet — LIVE ikut jam & akaun")} rows={rows} cols={cols}
               csvName={`reporting-sheet-${from}_${to}.csv`} minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.hour}`} />
             <Note>
-              {t("Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 20 minit ada di bahagian atas.")}
+              {t("Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 10–30 minit ada di bahagian atas.")}
             </Note>
           </>
         );

@@ -1,0 +1,250 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Download, RefreshCw } from "lucide-react";
+import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
+import { useT } from "@/lib/lang";
+import type { TFn } from "@/lib/i18n";
+import type { SheetData, SheetLive } from "@/lib/liveSheet";
+import { ErrorBox, Loading, Note, downloadCsv, fmtRoas, inWindow, useJson, useRange, useWindow } from "./kit";
+
+/**
+ * Reporting Sheet per LIVE, laid out like the owner's own sheet (29 Dec 2026): one block per LIVE, one row every
+ * 10 / 15 / 20 / 30 minutes since it started. All cutting happens here, so changing the step asks the server nothing.
+ */
+const STEPS = [10, 15, 20, 30] as const;
+const PAGE = 10;
+/** A GMV Max reading older than this says nothing about the row: shown as "—", never guessed. */
+const READING_MAX_AGE = 15;
+type Mode = "cum" | "slot";
+export type SheetRow = {
+  m0: number; m1: number; viewers: number | null; peak: number | null; gross: number | null; cost: number | null; roi: number | null;
+  vb: number | null; cvb: number | null;
+};
+
+const ms = (w: string) => Date.parse(`${w.slice(0, 19).replace(" ", "T")}Z`);
+const lenOf = (l: SheetLive) => Math.min(48 * 60, Math.max(1, Math.round(((l.end ? ms(l.end) : Date.now() + 8 * 3600_000) - ms(l.start)) / 60_000)));
+
+/** The last reading at or before minute m (0 at the start of the LIVE; null when nothing recent enough). */
+function reading(xs: [number, number, number][], m: number, maxAge: number): [number, number] | null {
+  if (m <= 0) return [0, 0];
+  let hit: [number, number, number] | null = null;
+  for (const x of xs) { if (x[0] <= m) hit = x; else break; }
+  return hit && m - hit[0] <= maxAge ? [hit[1], hit[2]] : null;
+}
+
+export function sheetRows(l: SheetLive, step: number, mode: Mode): SheetRow[] {
+  if (!l.minutes.length && !l.ads.length) return [];
+  const len = lenOf(l), n = Math.ceil(len / step), out: SheetRow[] = [];
+  const ended = !l.running;
+  // Boosts are stored on change only, so an old reading still holds; before the first one there was no boost yet.
+  const boostAt = (m: number): [number, number] | null =>
+    !l.boosts.length ? null : m >= len && ended && l.boost ? [l.boost.budget, l.boost.cost] : reading(l.boosts, m, Infinity) ?? [0, 0];
+  const adsAt = (m: number) => (m >= len && ended && l.cost != null ? ([l.cost, l.gross ?? 0] as [number, number]) : reading(l.ads, m, READING_MAX_AGE));
+  for (let i = 1; i <= n; i++) {
+    const m0 = (i - 1) * step, m1 = Math.min(i * step, len);
+    const inSlot = l.minutes.filter((x) => x[0] >= m0 && (x[0] < m1 || (i === n && x[0] >= m0)));
+    // The real count at the row's minute, never an average (owner, 29 Dec 2026). Up to 2 minutes back when that minute is missing.
+    const seen = l.minutes.filter((x) => x[0] <= m1 && m1 - x[0] <= 2).pop();
+    const viewers = seen ? seen[1] : null;
+    const peak = inSlot.length ? Math.max(...inSlot.map((x) => x[1])) : null;
+    let gross: number | null = null, cost: number | null = null;
+    if (l.ads.length) {
+      const b = adsAt(m1), a = mode === "slot" ? adsAt(m0) : ([0, 0] as [number, number]);
+      if (a && b) { cost = Math.max(0, b[0] - a[0]); gross = Math.max(0, b[1] - a[1]); }
+    } else if (l.minutes.length) {
+      gross = l.minutes.reduce((s, x) => ((x[0] < m1 || i === n) && (mode === "cum" || x[0] >= m0) ? s + x[2] : s), 0);
+    }
+    const b1 = boostAt(m1), b0 = mode === "slot" ? boostAt(m0) : null;
+    out.push({
+      m0, m1, viewers, peak, gross, cost, roi: cost && cost > 0 && gross != null ? gross / cost : null,
+      vb: b1 && b1[0] > 0 ? b1[0] : null, cvb: b1 && b1[0] > 0 ? Math.max(0, b1[1] - (b0?.[1] ?? 0)) : null,
+    });
+  }
+  return out;
+}
+
+const span = (m: number, t: TFn) => {
+  const h = Math.floor(m / 60), r = m % 60;
+  return h && r ? t("{h} JAM {m} MIN", { h, m: r }) : h ? t("{h} JAM", { h }) : t("{m} MIN", { m: r });
+};
+const clock = (l: SheetLive, m: number) => new Date(ms(l.start) + m * 60_000).toISOString().slice(11, 16);
+const rm = (v: number | null) => (v == null ? "—" : fmtRM(v));
+const HEAD = ["C.Viewers", "R.Target", "G.Revenue", "Cost", "ROI", "V.Boost", "C.V.Boost", "D.Time"];
+
+function Seg<T extends string | number>({ label, value, set, opts }: { label: string; value: T; set: (v: T) => void; opts: [T, string][] }) {
+  return (
+    <div>
+      <p className="mb-1 text-xs font-semibold text-ink">{label}</p>
+      <div className="inline-flex overflow-hidden rounded-xl border border-line bg-white/70" role="group" aria-label={label}>
+        {opts.map(([v, text]) => (
+          <button key={String(v)} type="button" aria-pressed={v === value} onClick={() => set(v)}
+            className={`px-3 py-1.5 text-sm font-semibold transition-colors ${v === value ? "bg-primary text-primary-fg" : "text-ink hover:bg-primary/10"}`}>{text}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function LiveSheetSection() {
+  const t = useT();
+  const { from, to } = useRange();
+  const { win } = useWindow();
+  const [day, setDay] = useState<string | null>(null);
+  const [step, setStepState] = useState<number>(15);
+  const [mode, setMode] = useState<Mode>("cum");
+  const [acc, setAcc] = useState("");
+  const [show, setShow] = useState(PAGE);
+  useEffect(() => { try { const s = Number(localStorage.getItem("nl-sheet-step")); if ((STEPS as readonly number[]).includes(s)) setStepState(s); } catch {} }, []);
+  const setStep = (s: number) => { setStepState(s); try { localStorage.setItem("nl-sheet-step", String(s)); } catch {} };
+  const pick = day && day >= from && day <= to ? `&date=${day}` : "";
+  const res = useJson<SheetData>(`/api/brand/live-sheet?from=${from}&to=${to}${pick}`);
+  const d = res.data, reload = res.reload;
+  const running = !!d?.lives.some((l) => l.running);
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => { if (!document.hidden) void reload(); }, 120_000);
+    return () => clearInterval(id);
+  }, [running, reload]);
+  useEffect(() => { setShow(PAGE); }, [d?.date, acc]);
+
+  const all = useMemo(() => (d?.lives ?? []).filter((l) => inWindow(win, l.start, l.end)), [d, win]);
+  const accs = useMemo(() => [...new Set(all.filter(hasData).map((l) => l.account))].sort((a, b) => a.localeCompare(b)), [all]);
+  const accOn = accs.includes(acc) ? acc : "";
+  const lives = useMemo(() => all.filter((l) => hasData(l) && (!accOn || l.account === accOn)), [all, accOn]);
+  const blocks = useMemo(() => lives.map((l) => ({ l, rows: sheetRows(l, step, mode) })), [lives, step, mode]);
+  const without = all.filter((l) => !hasData(l)).length;
+
+  if (res.error && !d) return <ErrorBox text={res.error} retry={res.reload} />;
+  if (!d) return <Loading />;
+  const opts = d.days.some((x) => x.date === d.date) ? d.days : [{ date: d.date, lives: 0 }, ...d.days];
+
+  const csv = () => {
+    const raw = (v: number | null) => (v == null ? "" : Math.round(v * 100) / 100);
+    const lines = blocks.flatMap(({ l, rows }) => {
+      const s = `${l.account} ${l.start.slice(11, 16)}-${l.end ? l.end.slice(11, 16) : ""}`;
+      const tot = totalOf(l);
+      return [
+        ...rows.map((r) => [s, span(r.m1, t), clock(l, r.m1), r.viewers, raw(l.target), raw(r.gross), raw(r.cost), raw(r.roi), raw(r.vb), raw(r.cvb), mode === "cum" ? r.m1 : r.m1 - r.m0]),
+        [s, t("JUMLAH"), "", tot.peak, raw(l.target), raw(tot.gross), raw(l.cost), raw(tot.roi), raw(l.boost?.budget ?? null), raw(l.boost?.cost ?? null), lenOf(l)],
+      ];
+    });
+    downloadCsv(`reporting-sheet-live-${d.date}-${step}min.csv`, [t("Sesi"), t("Masa"), t("Jam"), ...HEAD.slice(0, 7), "D.Time (min)"], lines);
+  };
+
+  const R = "whitespace-nowrap border border-line/70 px-2 py-1 text-right tabular-nums";
+  return (
+    <section className="space-y-3" aria-label={t("Reporting Sheet LIVE")}>
+      <h2 className="text-lg font-extrabold text-ink">{t("Reporting Sheet LIVE")}</h2>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-xs font-semibold text-ink">{t("Tarikh")}
+          <select className="input mt-1 block !py-1.5 text-sm" value={d.date} onChange={(e) => setDay(e.target.value)}>
+            {opts.map((x) => <option key={x.date} value={x.date}>{fmtDate(x.date)} · {x.lives} LIVE</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-semibold text-ink">{t("Livehost / akaun")}
+          <select className="input mt-1 block max-w-[220px] !py-1.5 text-sm" value={accOn} onChange={(e) => setAcc(e.target.value)}>
+            <option value="">{t("Semua akaun ({n})", { n: accs.length })}</option>
+            {accs.map((a) => <option key={a} value={a}>@{a}</option>)}
+          </select>
+        </label>
+        <Seg label={t("Setiap")} value={step} set={setStep} opts={STEPS.map((s) => [s, t("{n} minit", { n: s })])} />
+        <Seg<Mode> label={t("Angka")} value={mode} set={setMode} opts={[["cum", t("Terkumpul")], ["slot", t("Dalam slot")]]} />
+        <div className="ml-auto flex gap-2">
+          <button type="button" className="btn-ghost !py-2" onClick={() => void reload()} disabled={res.loading}>
+            <RefreshCw className={`h-4 w-4 ${res.loading ? "animate-spin" : ""}`} aria-hidden="true" />{t("Muat semula")}</button>
+          <button type="button" className="btn-ghost !py-2" onClick={csv} disabled={!blocks.length}><Download className="h-4 w-4" aria-hidden="true" />CSV</button>
+        </div>
+      </div>
+      {d.boost_error && (
+        <p className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t("Jumlah Viewer Boost tidak dapat dibaca dari TikTok sekarang — tekan Muat semula sebentar lagi.")}</p>
+      )}
+      {!blocks.length ? (
+        <p className="rounded-xl border border-line bg-white/70 px-4 py-3 text-sm text-ink">
+          {all.length
+            ? t("{n} LIVE pada {d}, tetapi tiada satu pun ada iklan GMV Max atau data seminit dari TikTok.", { n: all.length, d: fmtDate(d.date) })
+            : t("Tiada LIVE pada {d}.", { d: fmtDate(d.date) })}
+        </p>
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-line bg-white/80">
+          <table className="w-full min-w-[960px] border-collapse text-sm">
+            <caption className="sr-only">{t("Reporting Sheet LIVE")} {fmtDate(d.date)}</caption>
+            <thead className="bg-sky-800 text-xs uppercase text-white">
+              <tr>
+                <th className="border border-sky-900/40 px-3 py-2 text-left">{t("Sesi")}</th>
+                <th className="border border-sky-900/40 px-2 py-2 text-left">{t("Masa")}</th>
+                {HEAD.map((h) => <th key={h} className="border border-sky-900/40 px-2 py-2 text-right" title={t(TIP[h])}>{h}</th>)}
+              </tr>
+            </thead>
+            {blocks.slice(0, show).map(({ l, rows }) => {
+              const tot = totalOf(l), len = lenOf(l);
+              const roiCls = (v: number | null) => (v == null || !l.target ? "" : v >= l.target ? "text-emerald-700" : "text-red-700");
+              const host = (
+                <th rowSpan={rows.length + 1} scope="rowgroup" className="w-[190px] border border-line/70 bg-sky-50 px-3 py-2 text-left align-top font-normal">
+                  <p className="pv break-all font-extrabold text-ink">@{l.account}</p>
+                  {l.nickname && l.nickname !== l.account && <p className="pv text-xs text-muted-fg">{l.nickname}</p>}
+                  <p className="mt-1 text-xs tabular-nums text-ink">{l.start.slice(11, 16)} – {l.end ? l.end.slice(11, 16) : t("sedang LIVE")}</p>
+                  {l.running && <span className="chip mt-1 bg-red-100 text-red-700">LIVE</span>}
+                </th>
+              );
+              return (
+                <tbody key={l.id} className="border-b-2 border-sky-800">
+                  {rows.map((r, i) => (
+                    <tr key={r.m0} className={i % 2 ? "" : "bg-slate-50/70"}>
+                      {i === 0 && host}
+                      <td className="whitespace-nowrap border border-line/70 px-2 py-1 text-ink">{span(r.m1, t)} <span className="text-xs tabular-nums text-muted-fg">{clock(l, r.m1)}</span></td>
+                      <td className={R} title={r.peak != null ? t("Puncak {n}", { n: fmtNum(r.peak) }) : undefined}>{r.viewers == null ? "—" : fmtNum(r.viewers)}</td>
+                      <td className={R}>{l.target ? fmtRoas(l.target) : "—"}</td>
+                      <td className={`${R} font-semibold text-ink`}>{rm(r.gross)}</td>
+                      <td className={R}>{rm(r.cost)}</td>
+                      <td className={`${R} font-semibold ${roiCls(r.roi)}`}>{r.roi == null ? "—" : fmtRoas(r.roi)}</td>
+                      <td className={R}>{rm(r.vb)}</td>
+                      <td className={R}>{rm(r.cvb)}</td>
+                      <td className={R}>{mode === "cum" ? hm(r.m1, t) : hm(r.m1 - r.m0, t)}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-sky-100/70 font-bold text-ink">
+                    {!rows.length && host}
+                    <td className="border border-line/70 px-2 py-1.5">{l.running ? t("SETAKAT INI") : t("JUMLAH")}</td>
+                    <td className={R}>{tot.peak == null ? "—" : t("Puncak {n}", { n: fmtNum(tot.peak) })}</td>
+                    <td className={R}>{l.target ? fmtRoas(l.target) : "—"}</td>
+                    <td className={R} title={l.shop_gmv != null ? t("Seller Center: {v}", { v: fmtRM(l.shop_gmv) }) : undefined}>{rm(tot.gross)}</td>
+                    <td className={R}>{rm(l.cost)}</td>
+                    <td className={`${R} ${roiCls(tot.roi)}`}>{tot.roi == null ? "—" : fmtRoas(tot.roi)}</td>
+                    <td className={R}>{rm(l.boost?.budget ?? null)}</td>
+                    <td className={R}>{rm(l.boost?.cost ?? null)}</td>
+                    <td className={R}>{hm(len, t)}</td>
+                  </tr>
+                </tbody>
+              );
+            })}
+          </table>
+        </div>
+      )}
+      {blocks.length > show && (
+        <button type="button" className="btn-ghost w-full justify-center" onClick={() => setShow((s) => s + PAGE)}>{t("Tunjuk lagi ({n} LIVE)", { n: blocks.length - show })}</button>
+      )}
+      {without > 0 && blocks.length > 0 && <Note>{t("{n} LIVE lain pada hari ini tidak disenaraikan: tiada iklan GMV Max dan tiada data seminit dari TikTok.", { n: without })}</Note>}
+      <Note>{t("C.Viewers = bilangan penonton sebenar pada minit itu, bukan purata (Seller Center); baris Jumlah = puncak. TikTok hanya beri selepas LIVE tamat, dan hanya untuk akaun rasmi / marketing kedai — LIVE affiliate dan LIVE yang sedang berjalan papar —.")}</Note>
+      <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
+      <Note>{t("V.Boost = bajet Viewer Boost, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = minit LIVE.")}</Note>
+    </section>
+  );
+}
+
+const TIP: Record<string, string> = {
+  "C.Viewers": "Penonton sebenar pada minit itu", "R.Target": "ROI sasaran kempen GMV Max LIVE", "G.Revenue": "Jualan kasar GMV Max LIVE",
+  Cost: "Belanja GMV Max LIVE, termasuk Viewer Boost", ROI: "G.Revenue ÷ Cost", "V.Boost": "Bajet Viewer Boost", "C.V.Boost": "Kos Viewer Boost", "D.Time": "Tempoh LIVE",
+};
+const hm = (m: number, t: TFn) => (m >= 60 ? t("{h}j {m}m", { h: Math.floor(m / 60), m: m % 60 }) : `${m}m`);
+const hasData = (l: SheetLive) => l.minutes.length > 0 || l.ads.length > 0 || (l.cost ?? 0) > 0;
+function totalOf(l: SheetLive) {
+  const v = l.minutes.map((x) => x[1]);
+  // Same source as the rows: GMV Max when the LIVE has ad readings or spend, else Seller Center.
+  const gross = l.ads.length || (!l.minutes.length && l.cost) ? l.gross : l.shop_gmv ?? l.gross;
+  return {
+    peak: v.length ? Math.max(...v) : null, gross,
+    roi: l.cost && l.cost > 0 && l.gross != null ? l.gross / l.cost : null,
+  };
+}

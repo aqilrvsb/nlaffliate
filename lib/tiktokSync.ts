@@ -10,6 +10,7 @@ import { HOME_CURRENCY, MONEY, rateMap, recomputeCurrency, toHome, tzOffsetHours
 import { durationToSeconds } from "@/lib/format";
 import { DAILY_PAUSE_CODE, DAILY_PAUSE_MESSAGE, withTtContext, type TtLane } from "@/lib/ttLimit";
 import { getSetting, setSetting } from "@/lib/settings";
+import { snapBoosts } from "@/lib/liveSheet";
 import { atLeast, currentLevel } from "@/lib/dbHealth";
 import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
@@ -429,7 +430,7 @@ async function pullRooms(
  * Room totals snapshot (Auto Rules "last N hours" for LIVE rooms): TikTok can't filter its hourly
  * report by room, so a room's last N hours = its total now − its total at the window start. One row
  * per room per minute, for rooms on air or ended in the last 30 min, after each room pull (every
- * 2 min while on air, else with the 10-min sync). Kept 2 days (pruneRuleData).
+ * 2 min while on air, else with the 10-min sync). Kept 35 days (pruneRuleData).
  */
 async function snapRooms(bid: number, adv: string, cid: string | null) {
   await db
@@ -569,6 +570,9 @@ async function pullRoomsMulti(c: SyncCtx, l: Link, camps: [string, CampInfo][], 
         .catch(() => null);
   }
   await snapRooms(c.bid, l.advertiser_id, null).catch(() => null);
+  // Reporting Sheet: Viewer Boost of the LIVEs on air (one read per ad account per 5 min; best effort, never fails the pull).
+  if (!c.dry && !c.limited && to >= today && left(c) > 8000)
+    await snapBoosts(c.bid, c.token, l.advertiser_id, l.store_id, c.fx.get(l.advertiser_id)).catch((e) => console.error("[boost snap]", c.bid, String(e?.message || e).slice(0, 120)));
   if (to >= today && !c.limited)
     await db
       .prepare("UPDATE tiktok_ads_links SET rooms_at = now() WHERE brand_user_id = ? AND advertiser_id = ? AND store_id = ?")
@@ -607,10 +611,11 @@ async function liveCamps(bid: number, l: Link, today: string): Promise<[string, 
   return rows.map((r) => [String(r.campaign_id), { name: r.campaign_name, acc: r.tt_account_name }]);
 }
 
-/** Auto Rules data kept short: Product hours 3 days, room snapshots 2 days, refresh stamps 3 days. */
+/** Auto Rules data kept short: Product hours 3 days, room snapshots 35 days (Reporting Sheet), refresh stamps 3 days. */
 async function pruneRuleData(bid: number) {
   await db.prepare(`DELETE FROM tiktok_gmv_hourly WHERE brand_user_id = ? AND NOT demo AND stat_hour < (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '3 days'`).run(bid);
-  await db.prepare(`DELETE FROM tiktok_live_room_snaps WHERE brand_user_id = ? AND NOT demo AND captured_at < (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '2 days'`).run(bid);
+  await db.prepare(`DELETE FROM tiktok_live_room_snaps WHERE brand_user_id = ? AND NOT demo AND captured_at < (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '35 days'`).run(bid);
+  await db.prepare(`DELETE FROM tiktok_live_boost_snaps WHERE brand_user_id = ? AND NOT demo AND captured_at < (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '35 days'`).run(bid);
   await db.prepare(`DELETE FROM tiktok_rule_fresh WHERE brand_user_id = ? AND COALESCE(fetched_at, failed_at, claim_until, now() - interval '4 days') < now() - interval '3 days'`).run(bid);
 }
 
@@ -2525,7 +2530,7 @@ const DATA_TABLES = [
   "tiktok_live_rooms", "tiktok_gmv_campaign_daily", "tiktok_gmv_product_daily", "tiktok_gmv_creative_daily",
   "tiktok_gmv_creative_monthly", "tiktok_gmv_creative_monthly_state",
   "tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily", "tiktok_gmv_creative_status_daily",
-  "tiktok_gmv_posts", "tiktok_gmv_post_daily", "tiktok_gmv_hourly", "tiktok_live_room_snaps",
+  "tiktok_gmv_posts", "tiktok_gmv_post_daily", "tiktok_gmv_hourly", "tiktok_live_room_snaps", "tiktok_live_boost_snaps",
 ];
 
 /** Delete every synced row (keeps the connection + picker). */
@@ -2548,7 +2553,7 @@ export async function purgePair(brandUserId: number, advertiserId: string, store
     .get(brandUserId, advertiserId);
   if (!other) {
     for (const t of ["tiktok_gmv_creatives", "tiktok_live_hourly", "tiktok_ttam_daily", "tiktok_gmv_creative_status_daily",
-      "tiktok_gmv_hourly", "tiktok_live_room_snaps", "tiktok_rule_fresh"]) {
+      "tiktok_gmv_hourly", "tiktok_live_room_snaps", "tiktok_live_boost_snaps", "tiktok_rule_fresh"]) {
       await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ? AND advertiser_id = ?`).run(brandUserId, advertiserId);
     }
   }

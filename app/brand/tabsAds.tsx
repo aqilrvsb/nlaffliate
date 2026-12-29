@@ -11,7 +11,8 @@ import { fmtRM, fmtNum } from "@/lib/format";
 import { useT, useText } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { GmvAccount, GmvCampaign, GmvPayload, Metric } from "@/lib/adsControl";
-import { MY_FEES, aovOf, breakEvenRoi, estProfit, type Margin } from "@/lib/margin";
+import { MarginNote } from "./marginNote";
+import { aovOf, breakEvenRoi, estProfit, type Margin } from "@/lib/margin";
 import type { SelfChange } from "@/lib/adsSelfChange";
 import { CTA_LABEL } from "@/lib/adsCtas";
 import { Beginner, ErrorBox, Loading, Note, fmtRoas, useJson, useEscClose } from "./kit";
@@ -1951,15 +1952,7 @@ export function RunGmvTab({ goTab }: { goTab: (k: string) => void }) {
           })}
           <Note>{t("Spend, GMV dan ROAS dari kempen GMV Max (sama dengan TikTok Ads Manager). Angka hari ini dikemas kini setiap 10–30 minit (10 minit semasa ada LIVE).")}</Note>
           {margin ? (
-            <Note>
-              {t("Pulang modal & untung anggaran = anggaran: margin kasar {m}%{a}, yuran TikTok Shop MY (komisen ~{c}%, transaksi ~{x}%, RM{p} + SST setiap pesanan; disemak {d}). GMV Max ikut harga sebelum diskaun, jadi untung sebenar mungkin lebih rendah.", {
-                m: margin.margin_pct,
-                a: margin.affiliate_pct > 0 ? t(", komisen affiliate {v}%", { v: margin.affiliate_pct }) : "",
-                c: MY_FEES.commission_pct, x: MY_FEES.transaction_pct, p: MY_FEES.platform_fee_base_rm.toFixed(2),
-                d: MY_FEES.reviewed.split("-").reverse().join("/"),
-              })}{" "}
-              <a href="/profile#margin" className="underline">{t("Ubah di Profil")}</a>
-            </Note>
+            <MarginNote margin={margin} />
           ) : role === "brand" ? (
             <Note>
               {t("Isi margin kasar di Profil untuk lihat ROI pulang modal & untung anggaran setiap kempen.")}{" "}

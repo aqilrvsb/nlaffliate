@@ -15,6 +15,7 @@ import type { BrandContext } from "@/lib/brand";
 import { fmtRM, fmtNum, fmtTime, fmtDate, fmtDmHm } from "@/lib/format";
 import { alertDialog, confirmDialog, toast } from "@/lib/swal";
 import { LangToggle, useLang, useT, useText } from "@/lib/lang";
+import { MarginReminder } from "./marginNote";
 import { PrivacyToggle } from "@/lib/privacy";
 import type { TFn } from "@/lib/i18n";
 import {
@@ -653,6 +654,7 @@ export default function BrandShell({
           <TtamOn.Provider value={ttam}>
           <DemoOn.Provider value={!!demo}>
           <BrandName.Provider value={brandLabel}>
+          {active.key === "live" && !mk && <MarginReminder />}
           {active.key === "live" && <LiveTab catalogue={catalogue} goTab={goTab} />}
           {active.key === "report" && <ReportTab catalogue={catalogue} goTab={goTab} />}
           {active.key === "live-organik" && <ShopLivesTab goTab={goTab} />}

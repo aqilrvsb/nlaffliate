@@ -9,7 +9,7 @@ import { listCustomPosts, listEligible, postsContext } from "@/lib/adsCustomPost
 import { sparkPosts } from "@/lib/adsSpark";
 import { growthRadar } from "@/lib/growthRadar";
 import { getMargin, liveAov } from "@/lib/marginStore";
-import { breakEvenRoi } from "@/lib/margin";
+import { breakEvenRoi, commissionFor, feePct } from "@/lib/margin";
 import db from "@/lib/db";
 import { brandCached } from "@/lib/brandCache";
 import { statsRead } from "@/lib/brandStatsRead";
@@ -264,7 +264,7 @@ export const MORE_READ_TOOLS: ToolDef[] = [
     inputSchema: obj({}),
     run: (k) => read(async () => {
       const [margin, aov, growth] = await Promise.all([getMargin(k.bid), liveAov(k.bid), growthRadar(k.bid)]);
-      return { margin, live_average_order: r2(aov), break_even_roi: margin ? r2(breakEvenRoi(margin, aov)) : null, growth };
+      return { margin, tiktok_fees: margin ? { commission_pct: commissionFor(margin).pct, category_picked: commissionFor(margin).picked, total_pct: r2(feePct(margin)) } : null, live_average_order: r2(aov), break_even_roi: margin ? r2(breakEvenRoi(margin, aov)) : null, growth };
     }),
   },
 ];

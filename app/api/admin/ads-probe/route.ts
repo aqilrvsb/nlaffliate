@@ -1211,6 +1211,26 @@ export async function GET(req: Request) {
     return NextResponse.json({ adv, ways: res });
   }
 
+  // READ only: which shape of the search-terms report TikTok accepts for this ad account (30 days).
+  if (url.searchParams.get("set") === "searchterms") {
+    const day = (n: number) => new Date(Date.now() + 8 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
+    const base = { advertiser_id: adv, start_date: day(29), end_date: day(0), page: 1, page_size: 20, metrics: ["spend", "impressions", "clicks", "conversion"] };
+    const shapes: [string, Record<string, unknown>][] = [
+      ["adv_search_terms", { report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_ADVERTISER", dimensions: ["advertiser_id", "search_terms"] }],
+      ["camp_search_terms", { report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_CAMPAIGN", dimensions: ["campaign_id", "search_terms"] }],
+      ["adgroup_search_terms", { report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_ADGROUP", dimensions: ["adgroup_id", "search_terms"] }],
+      ["ad_search_terms", { report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_AD", dimensions: ["ad_id", "search_terms"] }],
+      ["adv_ad_type", { report_type: "BASIC", service_type: "AUCTION", data_level: "AUCTION_ADVERTISER", dimensions: ["advertiser_id", "ad_type"] }],
+    ];
+    const res: Record<string, unknown> = {};
+    await withTtContext(bid, "ui", 50_000, async () => {
+      for (const [k, q] of shapes) {
+        const d = await run(k, "/report/integrated/get/", { ...base, ...q });
+        if (d) res[k] = { total: d.page_info?.total_number ?? null, rows: (d.list ?? []).slice(0, 12) };
+      }
+    });
+    return NextResponse.json({ ...out, values: res });
+  }
   if (url.searchParams.get("set") === "create") {
     const bc = /^\d{5,25}$/.test(url.searchParams.get("bc") ?? "") ? String(url.searchParams.get("bc")) : null;
     const vals: Record<string, unknown> = {};

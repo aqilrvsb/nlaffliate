@@ -18,6 +18,7 @@ import {
   VALUE_STRATEGIES, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, manualDynamicOk, minRoasBudgetError, ttLen,
   type AdType, type AgBudgetMode, type CampBudgetMode, type IdentityMode, type ObjKey, type ValueStrategy, type VboCheck, type WizCarousel,
   type WizPost, type WizValue, type WizVideo,
+  SEARCH_OBJ, searchOk,
 } from "@/lib/adsWizardSpec";
 
 /**
@@ -580,6 +581,7 @@ export function cleanWiz(v: any): WizValue {
     click_window: ["OFF", "ONE_DAY", "SEVEN_DAYS", "FOURTEEN_DAYS", "TWENTY_EIGHT_DAYS"].includes(g.click_window) ? g.click_window : "",
     view_window: ["OFF", "ONE_DAY", "SEVEN_DAYS"].includes(g.view_window) ? g.view_window : "",
     comments: g.comments !== false, download: g.download !== false, share: g.share !== false,
+    search: g.search !== false,
   };
   checkName(adgroup.name, "Nama ad group", true);
 
@@ -799,6 +801,7 @@ function adgroupStep(v: WizValue, tz: string): WizStepPlan {
     step: "adgroup", kind: "adgroup", name: g.name, path: "/adgroup/create/",
     body: {
       ...common, ...audience, ...detail,
+      ...(searchOk(v) || (tiktokOnly && SEARCH_OBJ.includes(v.objective)) ? { search_result_enabled: g.search !== false } : {}),
       ...(g.bid === "AUTO" || cbo || value ? { pacing: "PACING_MODE_SMOOTH" } : { pacing: g.pacing }),
       ...(v.creative.mode === "ACO" ? { creative_material_mode: "SMART_CREATIVE" } : {}),
     },

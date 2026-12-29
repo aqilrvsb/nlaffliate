@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { keyFromHeader, logCall, rateLimited, type McpKey } from "@/lib/mcpTokens";
+import { oauthOrigin } from "@/lib/mcpOauth";
 import { TOOLS, ToolError, toolByName } from "@/lib/mcpTools";
 
 export const runtime = "nodejs";
@@ -8,8 +9,8 @@ export const maxDuration = 60;
 
 /**
  * Brand MCP server — Model Context Protocol over Streamable HTTP, stateless: every POST carries one
- * JSON-RPC message and gets one JSON answer (no SSE stream, no session id). Auth = the brand's key from
- * Sambungan → "Sambungan AI (MCP)" as `Authorization: Bearer nlmcp_…`. Tools: lib/mcpTools.ts.
+ * JSON-RPC message and gets one JSON answer (no SSE stream, no session id). Auth = a sign-in (lib/mcpOauth.ts)
+ * or the brand's key from the MCP tab, both as `Authorization: Bearer nlmcp_…`. Tools: lib/mcpTools.ts.
  *   claude mcp add --transport http nl-affiliate https://www.nlaffliatearmy.com/api/mcp --header "Authorization: Bearer nlmcp_…"
  */
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -48,10 +49,10 @@ const ok = (id: RpcId, result: unknown) => NextResponse.json({ jsonrpc: "2.0", i
 const fail = (id: RpcId, code: number, message: string, status = 200) =>
   NextResponse.json({ jsonrpc: "2.0", id, error: { code, message } }, { status });
 
-function unauthorized() {
-  return new NextResponse(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Missing or invalid key. Create one in Sambungan → Sambungan AI (MCP) and send it as 'Authorization: Bearer nlmcp_…'." } }), {
+function unauthorized(req: Request) {
+  return new NextResponse(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Missing or invalid key. Sign in (OAuth), or create a key in the dashboard's MCP tab and send it as 'Authorization: Bearer nlmcp_…'." } }), {
     status: 401,
-    headers: { "content-type": "application/json", "WWW-Authenticate": 'Bearer realm="nl-affiliate-army"' },
+    headers: { "content-type": "application/json", "WWW-Authenticate": `Bearer realm="nl-affiliate-army", resource_metadata="${oauthOrigin(req)}/.well-known/oauth-protected-resource/api/mcp"` },
   });
 }
 
@@ -59,7 +60,7 @@ const visible = (k: McpKey) => TOOLS.filter((t) => !t.propose || k.scope === "pr
 
 export async function POST(req: Request) {
   const key = await keyFromHeader(req.headers.get("authorization"));
-  if (!key) return unauthorized();
+  if (!key) return unauthorized(req);
 
   let msg: any;
   try {

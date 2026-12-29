@@ -7,7 +7,7 @@ import dynamic from "next/dynamic";
 import {
   Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug, Trash2,
-  Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
+  Bot, Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
   Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Award, Search,
   CirclePlus, CopyPlus, Zap, ListTodo, Tag, FolderSearch, Film, Building2, Scan, Sparkle, MessageSquare, ChartNoAxesColumn, Lock, SlidersHorizontal,
 } from "lucide-react";
@@ -88,7 +88,7 @@ const AdsScorecardTab = lazy(() => import("./adsScorecard").then((m) => m.AdsSco
 const MarketTab = lazy(() => import("./marketInsight").then((m) => m.MarketTab));
 const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
 const AssetCommentsTab = lazy(() => import("./assetComments").then((m) => m.AssetCommentsTab));
-const McpCard = lazy(() => import("./mcpCard").then((m) => m.McpCard));
+const McpTab = lazy(() => import("./mcpCard").then((m) => m.McpTab));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
 const TAB_PREFETCH: Record<string, string[]> = {
@@ -226,7 +226,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
       },
     ],
   },
-  { key: "s-tetapan", label: "Tetapan", items: [{ key: "sambungan", label: "Sambungan", icon: Plug }] },
+  { key: "s-tetapan", label: "Tetapan", items: [{ key: "sambungan", label: "Sambungan", icon: Plug }, { key: "mcp", label: "MCP (Sambung AI)", icon: Bot }] },
 ];
 const GROUPS: NavGroup[] = SECTIONS.flatMap((s) => s.items.filter(isGroup));
 const ALL_TABS: TabDef[] = SECTIONS.flatMap((s) => s.items.flatMap((e) => (isGroup(e) ? e.children : [e])));
@@ -276,7 +276,7 @@ const NAV_INFO: Record<string, string> = {
   report: "Senarai setiap sesi LIVE — Total Sales, penonton, item, tempoh, spend dan ROI, dengan salinan untuk WhatsApp",
   ringkasan: "Ringkasan prestasi LIVE ikut tempoh — jumlah sesi, jualan, spend dan ROI",
   "live-organik": "GMV setiap LIVE dipecah kepada jualan organik dan jualan dari iklan (data TikTok Shop)",
-  "reporting-sheet": "Jadual LIVE ikut jam dan akaun — spend, GMV dan ROI setiap jam, macam sheet laporan harian",
+  "reporting-sheet": "Jadual setiap LIVE, setiap 15 minit — cost per view, ROI, revenue, cost dan viewer boost, macam sheet laporan harian",
   ranking: "Susun akaun LIVE ikut Total Sales untuk melihat akaun mana paling banyak menjual",
   "masa-terbaik": "Hari dan jam yang paling banyak jualan LIVE — untuk pilih jadual LIVE terbaik",
   "sales-live": "Spend, GMV dan ROI harian kempen GMV Max LIVE",
@@ -317,6 +317,7 @@ const NAV_INFO: Record<string, string> = {
   "asset-pixel": "Urus Pixel Business Center dan kongsi dengan akaun iklan",
   "asset-spark": "Urus kod kebenaran Spark Ads dan siaran creator yang dibenarkan",
   sambungan: "Sambung atau semak TikTok Shop dan TikTok Ads, serta status tarikan data",
+  mcp: "Sambungkan AI anda (Claude, ChatGPT, Cursor dan lain-lain) kepada data brand ini — tanya jualan, semak iklan dan hantar cadangan",
 };
 /** IKLAN / GMV Max / Aset pages: a demo brand gets ONE compact "DEMO · Mod ujian" line (pages drop their own). */
 const IKLAN_KEYS = new Set(GROUPS.filter((g) => ["g-ads", "g-gmv", "g-assets"].includes(g.key)).flatMap((g) => g.children.map((c) => c.key)));
@@ -697,6 +698,7 @@ export default function BrandShell({
           {active.key === "gmv-posts" && <GmvPostsTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
+          {active.key === "mcp" && <McpTab />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>
           </DemoOn.Provider>
@@ -1108,11 +1110,10 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       : { on: true, label: t("Iklan berjalan"), cls: "bg-emerald-100 text-emerald-800",
           tip: t("Spend masih naik — kali terakhir berubah {time}.", { time: at }) };
   })();
-  const cell = (label: string, value: string, n?: number | null, note?: string, hint?: string) => (
+  const cell = (label: string, value: string, n?: number | null) => (
     <div className="min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{label}</dt>
       <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd>
-      {note && <dd className="text-[11px] lg:text-[10px] leading-tight text-amber-800">{note}</dd>}
-      {hint && <dd className="text-[11px] lg:text-[10px] leading-tight text-muted-fg">{hint}</dd>}</div>
+    </div>
   );
   // TikTok's GMV Max ROI; sales ÷ spend marked "anggaran" while TikTok's gross has not arrived (lib/liveRoas.ts).
   const ro = r ? liveRoas(r.gross_revenue, c.gmv, r.cost) : null;
@@ -1124,7 +1125,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
     changedMs: r.cost_changed_at ? wallMs(r.cost_changed_at) : null, startedMs: wallMs(c.started), cost: r.cost, ended: !!r.ended_at,
   }) : null;
   return (
-    <div className={`glass flex min-w-0 flex-col rounded-2xl p-3 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
+    <div className={`glass flex min-w-0 flex-col rounded-2xl p-2.5 ${c.leaving ? "live-card-out" : "live-card-in"} ${loading && !c.leaving ? "live-shimmer" : ""}`}>
       <div className="flex items-start justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <CreatorAvatar username={c.username || c.account} size="lg" />
@@ -1190,26 +1191,30 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
         const a = acts.find((x) => x.badge === tip);
         return a ? <p className="mt-1 rounded-lg bg-white/80 p-1.5 text-xs text-ink"><b>{a.kind}</b> — {a.action}</p> : null;
       })()}
-      <p className="mt-2 text-xl font-extrabold tabular-nums text-ink"><Flash value={c.gmv}>{fmtRM(c.gmv)}</Flash></p>
-      <p className="text-xs text-muted-fg tabular-nums">
-        {t("Mula")} {fmtTime(c.started.slice(11, 16))}
-      </p>
-      <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-xs">
-        <div className="col-span-2 min-w-0"><dt className="truncate text-xs lg:text-[10px] uppercase text-muted-fg">{t("Tempoh")}</dt>
-          <dd className="truncate font-semibold tabular-nums">{clock(secs)}</dd></div>
+      {/* Three rows (owner 29-12-2026: shorter card): sales + time, then views / viewers / orders, then items / spend / ROAS. */}
+      <div className="mt-1.5 flex items-end justify-between gap-2">
+        <p className="min-w-0 truncate text-xl font-extrabold leading-tight tabular-nums text-ink"><Flash value={c.gmv}>{fmtRM(c.gmv)}</Flash></p>
+        <p className="shrink-0 text-right text-[11px] leading-tight tabular-nums text-muted-fg">
+          {t("Mula")} {fmtTime(c.started.slice(11, 16))}
+          <span className="block font-semibold text-ink" title={t("Tempoh")}>{clock(secs)}</span>
+        </p>
+      </div>
+      <dl className="mt-1 grid grid-cols-[0.8fr_1.3fr_0.9fr] gap-x-1 gap-y-0.5 text-xs">
         {cell("Views", fmtNum(c.views), c.views)}
         {cell(t("Penonton"), c.viewers == null ? "—" : fmtNum(c.viewers), c.viewers)}
         {cell(t("Pesanan"), fmtNum(c.orders), c.orders)}
         {cell(t("Item"), c.items == null ? "—" : fmtNum(c.items), c.items)}
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
         {/* Same ROAS as the WhatsApp report. */}
-        {withAds && cell("ROAS", ro ? fmtRoas(ro.v) : "—", ro ? ro.v : null,
-          ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : undefined,
-          early ? t("awal — belanja iklan masih menyusul") : undefined)}
+        {withAds && cell("ROAS", ro ? fmtRoas(ro.v) : "—", ro ? ro.v : null)}
       </dl>
-      {/* One note under the ROAS: the "awal" hint already says the spend is catching up. */}
-      {withAds && r && !ro?.est && !early && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
-      {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
+      {/* One note under the numbers. */}
+      {withAds && r && (
+        <p className={`text-[11px] leading-tight lg:text-[10px] ${ro?.est ? "text-amber-800" : "text-muted-fg"}`}>
+          {ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : early ? t("awal — belanja iklan masih menyusul") : t("iklan: lag ~30 min")}
+        </p>
+      )}
+      {c.product !== "—" && <p className="mt-0.5 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       {/* One ROI on the card: the ROAS tile's (TikTok gross ÷ spend, lib/liveRoas.ts), not the room's own roi field. */}
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={ro && !ro.est ? ro.v : r.roi} roiKnown={!!ro && !ro.est}
         liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0}
@@ -2234,8 +2239,6 @@ function ConnectionTab({ configured, onDemo }: { configured: boolean; onDemo: (b
       )}
 
       {conn && <BalanceAlerts />}
-
-      <McpCard />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="glass rounded-2xl p-5 text-sm">

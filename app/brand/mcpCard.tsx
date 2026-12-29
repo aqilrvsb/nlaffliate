@@ -7,13 +7,13 @@ import { confirmDialog, toast } from "@/lib/swal";
 import { fmtDate } from "@/lib/format";
 
 /**
- * Sambungan → "Sambungan AI (MCP)": keys that let the brand's own AI (Claude Code, Cursor, VS Code, n8n …)
+ * Tab MCP: sign-ins and keys that let the brand's own AI (Claude Code, Cursor, VS Code, n8n …)
  * read this brand's data through /api/mcp, and — with the "Baca + Cadang" scope — file GMV Max change
  * proposals that wait for the brand's approval (Kempen GMV Max → Cadangan). Brand logins and admins only:
  * the API answers 403 to anyone else and the card hides itself.
  */
 type Key = {
-  id: number; name: string; prefix: string; scope: "read" | "propose"; created_at: string;
+  id: number; name: string; prefix: string; scope: "read" | "propose"; login?: boolean; created_at: string;
   last_used_at: string | null; revoked_at: string | null; calls_7d: number;
 };
 type Call = {
@@ -62,7 +62,41 @@ function CopyBlock({ label, text, copied, btn }: { label: string; text: string; 
   );
 }
 
-export function McpCard() {
+/** Tab "MCP (Sambung AI)": the address every AI app needs, steps per app, then keys and activity. */
+export function McpTab() {
+  const t = useT();
+  const url = typeof window !== "undefined" ? `${window.location.origin}/api/mcp` : "https://www.nlaffliatearmy.com/api/mcp";
+  const copied = t("Disalin ke clipboard");
+  const steps: { app: string; how: string[]; code?: string }[] = [
+    { app: "Claude (web, desktop)", how: [t("Buka Settings → Connectors → Add custom connector."), t("Tampal alamat MCP di atas, kemudian tekan Add dan Connect."), t("Log masuk akaun brand anda, kemudian tekan Benarkan.")] },
+    { app: "ChatGPT", how: [t("Buka Settings → Apps / Connectors, dan hidupkan Developer mode (perlu pelan berbayar)."), t("Cipta connector baharu, tampal alamat MCP di atas, dan pilih OAuth."), t("Log masuk akaun brand anda, kemudian tekan Benarkan.")] },
+    { app: "Claude Code", how: [t("Jalankan arahan ini, kemudian taip /mcp untuk log masuk.")], code: `claude mcp add --transport http nl-affiliate ${url}` },
+    { app: "Cursor / VS Code", how: [t("Tambah dalam fail tetapan MCP, kemudian log masuk bila diminta.")], code: JSON.stringify({ mcpServers: { "nl-affiliate": { url } } }, null, 2) },
+    { app: t("n8n dan app lain"), how: [t("Jika app tidak menyokong log masuk, cipta kunci di bawah dan guna sebagai Bearer token.")] },
+  ];
+  return (
+    <div className="space-y-4">
+      <div className="glass rounded-2xl p-5 text-sm">
+        <h2 className="flex items-center gap-2 text-lg font-extrabold text-ink"><Bot className="h-5 w-5 text-primary" aria-hidden="true" />{t("Sambungkan AI anda")}</h2>
+        <p className="mt-1 text-muted-fg">{t("Satu alamat untuk semua app AI. Sambung sekali, kemudian tanya AI tentang jualan, LIVE dan iklan brand ini.")}</p>
+        <CopyBlock label={t("Alamat MCP")} text={url} copied={copied} btn={t("Salin")} />
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {steps.map((s) => (
+            <div key={s.app} className="min-w-0 rounded-xl border border-line bg-white/60 p-3">
+              <p className="font-bold text-ink">{s.app}</p>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-xs text-muted-fg">{s.how.map((h) => <li key={h}>{h}</li>)}</ol>
+              {s.code && <CopyBlock label={t("Salin ini")} text={s.code} copied={copied} btn={t("Salin")} />}
+            </div>
+          ))}
+        </div>
+        <p className="mt-3 text-xs text-muted-fg">{t("Nama menu dalam app AI boleh berubah mengikut versi. Setiap sambungan disenaraikan di bawah dan boleh dibatalkan bila-bila masa.")}</p>
+      </div>
+      <McpCard />
+    </div>
+  );
+}
+
+function McpCard() {
   const t = useT();
   const [d, setD] = useState<Resp | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -147,7 +181,7 @@ export function McpCard() {
     <div id="mcp" className="glass mb-4 rounded-2xl p-5 text-sm">
       <p className="flex items-center gap-2 font-bold text-ink">
         <Bot className="h-4 w-4 text-primary" aria-hidden="true" />
-        {t("Sambungan AI (MCP)")}
+        {t("Sambungan & kunci")}
       </p>
       <p className="mt-1 text-xs text-muted-fg">
         {t("Sambungkan AI anda sendiri (Claude Code, Cursor, VS Code, n8n) kepada data brand ini. AI boleh baca jualan Seller Center, LIVE, kempen GMV Max, kempen TTAM, produk, video, baki akaun iklan, peraturan auto dan rekod perubahan.")}
@@ -206,7 +240,7 @@ export function McpCard() {
                   {active.map((k) => (
                     <tr key={k.id} className="border-t border-line">
                       <td className="py-2 pr-3 font-semibold text-ink">{k.name}</td>
-                      <td className="py-2 pr-3 font-mono text-muted-fg">{k.prefix}…</td>
+                      <td className="py-2 pr-3 font-mono text-muted-fg">{k.login ? <span className="font-sans">{t("Log masuk")}</span> : `${k.prefix}…`}</td>
                       <td className="py-2 pr-3">
                         <span className={`rounded-full px-2 py-0.5 font-semibold ${k.scope === "propose" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"}`}>
                           {k.scope === "propose" ? t("Baca + Cadang") : t("Baca sahaja")}
@@ -288,7 +322,7 @@ export function McpCard() {
             <CopyBlock label={t("Claude Code (terminal)")} text={claudeCmd} copied={copied} btn={t("Salin")} />
             <CopyBlock label={t("Cursor / VS Code / lain-lain (JSON)")} text={jsonCfg} copied={copied} btn={t("Salin")} />
             <p className="mt-2 text-xs text-muted-fg">
-              {t("Ganti nlmcp_… dengan kunci anda. Berfungsi dengan klien MCP yang menyokong HTTP + header Authorization. Sambungan terus dari claude.ai atau ChatGPT (log masuk OAuth) belum disokong.")}
+              {t("Ganti nlmcp_… dengan kunci anda. Berfungsi dengan klien MCP yang menyokong HTTP + header Authorization.")}
             </p>
             <ul className="mt-2 grid gap-1 text-xs sm:grid-cols-2">
               {d.tools.map((x) => (

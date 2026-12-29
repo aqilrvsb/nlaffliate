@@ -6,7 +6,7 @@ import { useT, useText } from "@/lib/lang";
 import { fmtRM } from "@/lib/format";
 import type { Pacing } from "@/lib/livePacing";
 import {
-  LIMIT_BUDGET_ROI_SHARE, LIMIT_BUDGET_USED_PCT, LIMIT_ROOM_ROI_SHARE, LIMIT_UNDERUSED_PCT, PROT_MIN_ORDERS, SPEND_STALL_MIN,
+  LIMIT_BUDGET_ROI_SHARE, LIMIT_BUDGET_USED_PCT, LIMIT_ROOM_ROI_SHARE, LIMIT_UNDERUSED_PCT, SPEND_STALL_MIN,
   autoChips, budgetLine, limiter, protStrip, type Limiter,
 } from "@/lib/liveCardRules";
 import { CARD_AUTO, cardAutoBudgetValue } from "@/lib/liveCardSpec";
@@ -200,7 +200,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
   const danger = act === "status" && on;
 
   return (
-    <div className="mt-2 space-y-1.5 rounded-lg border border-line bg-white/70 p-1.5 text-xs">
+    <div className="mt-1.5 space-y-1 rounded-lg border border-line bg-white/70 p-1.5 text-xs">
       {/* On / off + "Lagi" */}
       <div className="flex items-center justify-between gap-1.5">
         <button type="button" role="switch" aria-checked={on} disabled={disabled || flip}
@@ -221,7 +221,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
       {lim && (
         <div>
           <button type="button" onClick={() => setWhy((v) => !v)} aria-expanded={why} title={t("Apa yang menghadkan sekarang")}
-            className="-my-1 flex min-h-[36px] w-full min-w-0 items-center gap-1 text-left">
+            className="-my-1 flex min-h-[36px] lg:my-0 lg:min-h-0 w-full min-w-0 items-center gap-1 text-left">
             <Gauge className="h-3 w-3 shrink-0 text-muted-fg" aria-hidden="true" />
             {/* Short so it always fits the card (owner screenshot: "Apa yang mengh…"); the full phrase is the tooltip. */}
             <span className="shrink-0 text-[11px] text-muted-fg">{t("Had sekarang")}:</span>
@@ -243,6 +243,12 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
                 onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
             </span>
           </label>
+          {/* Today's spend of the whole campaign against its daily budget. */}
+          {line && (
+            <p className={`text-[11px] leading-tight tabular-nums ${line.pct >= 80 ? "text-red-700" : "text-muted-fg"}`} title={t("termasuk LIVE lain kempen ini hari ini")}>
+              {rmShort(line.spent)}/{rmShort(line.budget).replace(/^RM\s?/, "")} ({line.pct}%)
+            </p>
+          )}
         </div>
         <label className="min-w-0">
           <span className="block truncate text-[11px] text-muted-fg">{t("Sasaran ROI")}</span>
@@ -255,20 +261,12 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
               onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
           )}
           <span className="block text-[11px] leading-tight tabular-nums text-muted-fg">
-            <span className={roiLow ? "text-red-700" : ""}>ROI {fmtRoas(roi)}</span>{!maxDel && changes != null && <span className={changes >= 2 ? "text-red-700" : ""}> · {changes}/2 {t("hari ini")}</span>}
+            <span className={roiLow ? "text-red-700" : ""}>ROI {fmtRoas(roi)}</span>{!maxDel && changes != null && <span className={changes >= 2 ? "text-red-700" : ""} title={`${changes}/2 ${t("hari ini")}`}> · {changes}/2</span>}
           </span>
           {promo != null && <span className="block text-[11px] leading-tight text-amber-800">{t("Hari promosi: {x} hari ini", { x: fmtRoas(promo) })}</span>}
         </label>
       </div>
-      {/* Today's budget under Bajet harian, full width (one line each even at 390 px): the campaign's day, then this LIVE. */}
-      {line && (
-        <div className="text-[11px] leading-tight tabular-nums">
-          <p className={line.pct >= 80 ? "text-red-700" : "text-muted-fg"} title={t("termasuk LIVE lain kempen ini hari ini")}>
-            {t("Hari ini: {s} / {b} ({n}%)", { s: rmShort(line.spent), b: rmShort(line.budget), n: line.pct })}
-          </p>
-          {line.live != null && <p className="text-muted-fg">{t("LIVE ini: {x}", { x: rmShort(line.live) })}</p>}
-        </div>
-      )}
+      {line?.live != null && <p className="text-[11px] leading-tight tabular-nums text-muted-fg">{t("LIVE ini: {x}", { x: rmShort(line.live) })}</p>}
       {roiCap && <p className="text-[11px] text-red-700">{t("Had 2 perubahan ROI hari ini sudah dicapai.")}</p>}
       {(bBad || rBad) && <p className="text-[11px] text-red-700">{rBad ? t("ROI target mesti 0.1–100.") : t("Bajet mesti lebih daripada 0.")}</p>}
 
@@ -291,7 +289,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
           {chips.offerAuto && (
             <button type="button" disabled={disabled || flip || autoOn} title={autoLine}
               onClick={() => { edited(); setBudget(null); setRoiT(null); setAutoOn(true); }}
-              className="ml-auto inline-flex min-h-[36px] items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:border-line disabled:bg-slate-50 disabled:text-slate-400">
+              className="ml-auto inline-flex min-h-[36px] lg:min-h-[28px] items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:border-line disabled:bg-slate-50 disabled:text-slate-400">
               <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t("Hidupkan auto bajet")}
             </button>
           )}
@@ -307,20 +305,17 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
       )}
       {prot && prot.state !== "none" && (
         <div className={`rounded-md px-1.5 py-1 text-[11px] leading-tight ${prot.state === "lost" ? "bg-red-50 text-red-800" : prot.state === "risk" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900"}`}>
-          <p className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+          <p className="flex items-center gap-x-1">
             {prot.state === "lost" ? <ShieldOff className="h-3 w-3 shrink-0" aria-hidden="true" />
               : prot.state === "risk" ? <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
               : <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />}
             <span className="font-semibold">
               {t("Perlindungan ROI")}: {prot.state === "lost" ? t("Hilang hari ini") : prot.state === "risk" ? t("Berisiko") : t("Dilindungi")}
             </span>
-            {prot.orders != null && <span className="tabular-nums">· {t("{n} / {m} pesanan hari ini", { n: prot.orders, m: PROT_MIN_ORDERS })}</span>}
             {prot.credit != null && <span className="tabular-nums">· {t("Kredit {v}", { v: fmtRM(prot.credit) })} ({t("anggaran")})</span>}
           </p>
-          {prot.eligible === false && prot.orders != null && (
-            <p className="mt-0.5">{t("Belum layak kredit — perlu lebih {m} pesanan hari ini (kini {n})", { m: PROT_MIN_ORDERS, n: prot.orders })}</p>
-          )}
-          {prot.reason && <p className="mt-0.5">{tx(prot.reason)}</p>}
+          {/* Why, only when it is lost or at risk (owner: no hint lines while protected). */}
+          {prot.reason && prot.state !== "ok" && <p className="mt-0.5">{tx(prot.reason)}</p>}
         </div>
       )}
 

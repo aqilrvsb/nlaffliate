@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * Sambungan → "Sambungan AI (MCP)": the brand's own keys for /api/mcp. Brand logins and admins only
+ * Tab MCP: the brand's own sign-ins and keys for /api/mcp. Brand logins and admins only
  * (a marketer never sees or makes keys).
  *   GET                                   keys (never the key itself), limits, tool list
  *   POST { op: "create", name, scope }    → { key } shown ONCE

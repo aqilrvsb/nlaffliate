@@ -38,9 +38,9 @@ export default function LoginPage() {
       setWait(data.code === "pending");
       return setError(translateText(lang, data.error) || "Login failed");
     }
-    // Only the TikTok Shop install claim may ask to come back here (no open redirect).
+    // Only the TikTok Shop install claim and an AI app's sign-in may ask to come back here (no open redirect).
     const next = new URLSearchParams(window.location.search).get("next") || "";
-    if (/^\/tiktok-shop\/claim\?c=[a-f0-9]{32}$/.test(next)) {
+    if (/^\/tiktok-shop\/claim\?c=[a-f0-9]{32}$/.test(next) || /^\/oauth\/authorize\?[A-Za-z0-9._~%&=+*-]+$/.test(next)) {
       router.push(next);
       router.refresh();
       return;

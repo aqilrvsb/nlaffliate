@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import db from "@/lib/db";
 
 /**
- * Brand MCP keys (Sambungan → "Sambungan AI (MCP)"). A key is `nlmcp_` + 40 random base62 characters,
+ * Brand MCP keys (tab MCP). A key is `nlmcp_` + 40 random base62 characters,
  * shown to the brand ONCE; only its SHA-256 is stored, with a short prefix to tell keys apart.
  *   scope "read"    → read tools only (numbers the brand already sees on its dashboard).
  *   scope "propose" → read + propose changes; each proposal waits in the Cadangan panel for the brand's
@@ -13,12 +13,12 @@ import db from "@/lib/db";
 export type McpScope = "read" | "propose";
 export type McpKey = { id: number; bid: number; name: string; scope: McpScope };
 export type McpKeyRow = {
-  id: number; name: string; prefix: string; scope: McpScope; created_at: string; last_used_at: string | null;
+  id: number; name: string; prefix: string; scope: McpScope; login: boolean; created_at: string; last_used_at: string | null;
   revoked_at: string | null; calls_7d: number;
 };
 
 /** Keys per brand (active), calls per key per minute / per day. */
-export const MAX_KEYS = 5;
+export const MAX_KEYS = 10;
 export const PER_MIN = 30;
 export const PER_DAY = 2000;
 
@@ -35,7 +35,7 @@ function randomKey(): string {
 export async function listKeys(bid: number): Promise<McpKeyRow[]> {
   const rows = await db
     .prepare(
-      `SELECT k.id, k.name, k.prefix, k.scope, k.created_at::text AS created_at, k.last_used_at::text AS last_used_at,
+      `SELECT k.id, k.name, k.prefix, k.scope, (k.client_hash IS NOT NULL) AS login, k.created_at::text AS created_at, k.last_used_at::text AS last_used_at,
               k.revoked_at::text AS revoked_at,
               (SELECT COUNT(*)::int FROM brand_mcp_calls c WHERE c.token_id = k.id AND c.created_at > now() - interval '7 days') AS calls_7d
          FROM brand_mcp_tokens k
@@ -47,7 +47,7 @@ export async function listKeys(bid: number): Promise<McpKeyRow[]> {
 }
 
 /** A new key: the plain value is returned once and never stored. */
-export async function createKey(bid: number, name: string, scope: McpScope, by: number | null): Promise<{ id: number; key: string }> {
+export async function createKey(bid: number, name: string, scope: McpScope, by: number | null, clientHash: string | null = null): Promise<{ id: number; key: string }> {
   const active = await db
     .prepare("SELECT COUNT(*)::int AS n FROM brand_mcp_tokens WHERE brand_user_id = ? AND revoked_at IS NULL")
     .get<{ n: number }>(bid);
@@ -55,10 +55,10 @@ export async function createKey(bid: number, name: string, scope: McpScope, by: 
   const key = randomKey();
   const r = await db
     .prepare(
-      `INSERT INTO brand_mcp_tokens (brand_user_id, name, token_hash, prefix, scope, created_by)
-       VALUES (?, ?, ?, ?, ?, ?) RETURNING id`
+      `INSERT INTO brand_mcp_tokens (brand_user_id, name, token_hash, prefix, scope, created_by, client_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`
     )
-    .get<{ id: number }>(bid, name.slice(0, 60), sha(key), key.slice(0, 12), scope, by);
+    .get<{ id: number }>(bid, name.slice(0, 60), sha(key), key.slice(0, 12), scope, by, clientHash);
   return { id: Number(r?.id), key };
 }
 
@@ -77,7 +77,7 @@ export async function keyFromHeader(header: string | null): Promise<McpKey | nul
     .prepare(
       `SELECT k.id, k.brand_user_id, k.name, k.scope FROM brand_mcp_tokens k
          JOIN users u ON u.id = k.brand_user_id
-        WHERE k.token_hash = ? AND k.revoked_at IS NULL AND u.role = 'brand'`
+        WHERE k.token_hash = ? AND k.revoked_at IS NULL AND u.role = 'brand' AND u.activated`
     )
     .get<{ id: number; brand_user_id: number; name: string; scope: McpScope }>(sha(m[1]));
   if (!row) return null;

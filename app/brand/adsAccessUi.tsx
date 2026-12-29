@@ -77,7 +77,7 @@ type Proposal = {
   level: string | null; action: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[];
   reason: string | null; status: "pending" | "approved" | "rejected" | "cancelled" | "expired"; created_at: string;
   decided_at: string | null; decided_name: string | null; decision_note: string | null; currency: string | null;
-  /** Filed by the brand's own AI through /api/mcp (Sambungan → Sambungan AI), not by a marketer. */
+  /** Filed by the brand's own AI through /api/mcp (tab MCP), not by a marketer. */
   ai?: boolean;
 };
 type Resp = { role: AdsRole; proposals: Proposal[] };
@@ -172,7 +172,7 @@ export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | 
       <p className="text-xs text-muted-fg">
         {brand
           ? anyAi
-            ? t("Cadangan dari AI anda (Sambungan → Sambungan AI). Tiada apa berubah di TikTok sehingga anda semak keadaan kempen sekarang dan tekan Lulus.")
+            ? t("Cadangan dari AI anda (tab MCP). Tiada apa berubah di TikTok sehingga anda semak keadaan kempen sekarang dan tekan Lulus.")
             : t("Perubahan yang marketer tidak boleh buat sendiri. Semak keadaan kempen sekarang sebelum meluluskan.")
           : t("Perubahan ini dijalankan hanya selepas brand meluluskannya.")}
       </p>

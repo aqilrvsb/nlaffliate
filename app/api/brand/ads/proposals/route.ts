@@ -3,17 +3,29 @@ import db from "@/lib/db";
 import { MARKETER_ADS_ACCESS, getBrandContext } from "@/lib/brand";
 import { getRealSession } from "@/lib/session";
 import { serverT, serverText } from "@/lib/i18nServer";
-import { runWrite, writeGate, writeKey } from "@/lib/adsWrite";
+import { runWrite, writeGate, writeKey, type Actor } from "@/lib/adsWrite";
 import { planGmvAction, verifyCampaign, type GmvAction } from "@/lib/adsGmv";
 import { dropCampaignCache } from "@/lib/adsControl";
 import { planCreate, verifyCreate } from "@/lib/adsCreate";
 import { dropSmartCache, planSmartAction, verifySmart, type SpAction, type SpLevel } from "@/lib/adsSmart";
 import { planAdsAction, verifyAdsCampaign, type AdsAction } from "@/lib/adsCampaigns";
 import { planManualAction, verifyManual, type ManualAction, type ManualLevel } from "@/lib/adsManual";
+import { applyReadBack } from "@/lib/livePacing";
+import { runJob } from "@/lib/adsBatch";
+import { isFlow, planFlow, type Flow } from "@/lib/mcpFlows";
+import { POST as gmvCreate } from "@/app/api/brand/ads/gmv/create/route";
+import { POST as gmvCopy } from "@/app/api/brand/ads/gmv/copy/route";
+import { POST as ttamCreate } from "@/app/api/brand/ads/wizard/route";
+import { POST as ttamCopy } from "@/app/api/brand/ads/copy/route";
+import { POST as audiences } from "@/app/api/brand/ads/audiences/route";
+import { POST as comments } from "@/app/api/brand/ads/comments/route";
+import { POST as videos } from "@/app/api/brand/ads/videos/route";
+import { POST as material } from "@/app/api/brand/ads/material/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// An approved AI proposal can create a campaign step by step (its form's route runs the task for up to 45 s).
+export const maxDuration = 180;
 
 /**
  * Marketer proposals ("Cadangan marketer"): changes a granted marketer may not make alone
@@ -83,7 +95,11 @@ async function replan(bid: number, p: Row) {
     return {
       before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body, objectName: plan.objectName,
       currency: plan.state.currency, adv: p.advertiser_id, objectType: "campaign", objectId: cid,
-      verify: (token: string) => verifyCampaign(token, p.advertiser_id, cid, p.action as GmvAction), drop: () => dropCampaignCache(bid, p.advertiser_id),
+      verify: (token: string) => verifyCampaign(token, p.advertiser_id, cid, p.action as GmvAction),
+      drop: async (verified?: unknown) => {
+        await dropCampaignCache(bid, p.advertiser_id);
+        await applyReadBack(bid, p.advertiser_id, cid, p.action, verified, plan.before as Record<string, unknown>, plan.after as Record<string, unknown>).catch(() => null);
+      },
     };
   }
   const id = String(p.object_id ?? "");
@@ -111,8 +127,62 @@ async function replan(bid: number, p: Row) {
   return {
     before: plan.before, after: plan.after, warnings: plan.warnings, path: plan.path, body: plan.body, objectName: plan.objectName,
     currency: plan.state.currency, adv: p.advertiser_id, objectType: plan.objectType, objectId: id,
-    verify: (token: string) => verifySmart(token, p.advertiser_id, level, id, p.action as SpAction), drop: () => dropSmartCache(bid, p.advertiser_id),
+    verify: (token: string) => verifySmart(token, p.advertiser_id, level, id, p.action as SpAction, plan.expect), drop: () => dropSmartCache(bid, p.advertiser_id),
   };
+}
+
+/* ── AI flows (lib/mcpFlows.ts): approved through the dashboard form's own route ── */
+
+type FlowRes = { status: "ok" | "dry_run" | "pending" | "error" | "blocked"; code: number | null; message: string | null; requestId: string | null };
+const ROUTES: Record<Flow, { run: (r: Request) => Promise<Response>; body: (v: any) => unknown }> = {
+  gmv_create: { run: gmvCreate, body: (v) => ({ step: "commit", value: v }) },
+  gmv_copy: { run: gmvCopy, body: (v) => ({ ...v, step: "commit" }) },
+  ttam_create: { run: ttamCreate, body: (v) => ({ step: "commit", value: v }) },
+  ttam_copy: { run: ttamCopy, body: (v) => ({ ...v, step: "commit" }) },
+  audience: { run: audiences, body: (v) => ({ ...v, step: "commit" }) },
+  comment: { run: comments, body: (v) => ({ ...v, step: "commit" }) },
+  video_push: { run: videos, body: (v) => ({ ...v, op: "push" }) },
+  material_copy: { run: material, body: (v) => ({ ...v, op: "start" }) },
+};
+
+/** One answer for a whole task: what its steps and their audits say. */
+async function jobResult(bid: number, jobId: number): Promise<FlowRes> {
+  const rows = await db
+    .prepare(
+      `SELECT i.status, i.error, a.status AS a_status, a.response_code AS code, a.request_id
+         FROM ads_batch_items i LEFT JOIN ads_write_audit a ON a.id = i.audit_id
+        WHERE i.job_id = ? AND i.brand_user_id = ? ORDER BY i.seq`
+    )
+    .all<{ status: string; error: string | null; a_status: string | null; code: number | null; request_id: string | null }>(jobId, bid);
+  const bad = rows.find((r) => r.status === "failed");
+  if (bad) return { status: bad.a_status === "blocked" ? "blocked" : "error", code: bad.code, message: bad.error ? serverText(bad.error) ?? bad.error : null, requestId: bad.request_id };
+  if (!rows.length || rows.some((r) => r.status === "pending" || r.status === "processing")) return { status: "pending", code: null, message: null, requestId: null };
+  return { status: rows.some((r) => r.a_status === "dry_run") ? "dry_run" : "ok", code: null, message: null, requestId: null };
+}
+
+async function runFlow(bid: number, p: Row, flow: Flow, me: { id: number; name: string }, actor: Actor): Promise<{ result?: FlowRes; job_id?: number; error?: string }> {
+  // Claimed first: two clicks (or two tabs) can never run one proposal twice.
+  const mine = await db
+    .prepare("UPDATE ads_proposals SET status = 'approved', decided_at = now(), decided_by = ?, decided_name = ? WHERE id = ? AND status = 'pending' RETURNING id")
+    .get(me.id, me.name, p.id);
+  if (!mine) return { error: "Cadangan ini sudah diputuskan." };
+  const note = (s: string) => db.prepare("UPDATE ads_proposals SET decision_note = ? WHERE id = ?").run(s, p.id);
+  const release = () => db.prepare("UPDATE ads_proposals SET status = 'pending', decided_at = NULL, decided_by = NULL, decided_name = NULL WHERE id = ?").run(p.id);
+  const r = ROUTES[flow];
+  const res = await r.run(new Request("http://internal/ai-proposal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(r.body(p.value ?? {})) }));
+  const j: any = await res.json().catch(() => ({}));
+  const job = Number(j?.job_id ?? j?.job) || 0;
+  if (!job) {
+    const result = j?.result as FlowRes | undefined;
+    // Nothing was made: the proposal waits again, so it can be retried or rejected.
+    if (!result || result.status === "error" || result.status === "blocked") await release();
+    return result ? { result } : { error: typeof j?.error === "string" ? j.error : "Gagal menghantar perubahan." };
+  }
+  // The copy / asset forms leave running the task to their page; a finished task returns at once.
+  await runJob(bid, job, actor, 40_000);
+  const result = await jobResult(bid, job);
+  await note(`Tugasan #${job}${result.status === "error" ? ` · ${result.message ?? "gagal"}` : ""}`.slice(0, 300));
+  return { result, job_id: job };
 }
 
 export async function POST(req: Request) {
@@ -145,6 +215,26 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (p.object_type === "flow") {
+    const flow = p.level;
+    if (!p.ai || !isFlow(flow)) return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
+    if (op !== "preview" && op !== "approve") return NextResponse.json({ error: t("Permintaan tidak sah.") }, { status: 400 });
+    let f;
+    try {
+      f = await planFlow(bid, flow, p.value ?? {});
+    } catch (e: any) {
+      return NextResponse.json({ error: serverText(String(e?.message || e)) }, { status: 400 });
+    }
+    const gate = await writeGate(bid, f.platform, f.keys);
+    const warnings = f.warnings.map((w) => serverText(w) ?? w);
+    if (op === "preview") return NextResponse.json({ before: f.before, after: f.after, warnings, gate, currency: f.currency, proposal: { ...p, value: undefined } });
+    if (!gate.allowed) return NextResponse.json({ error: gate.reason ? t(gate.reason) : t("Dikunci") }, { status: 403 });
+    const out = await runFlow(bid, p, flow, { id: me.id, name: me.name }, { id: me.id, name: me.name, role: ctx.viaAdmin ? "admin" : me.role });
+    if (f.platform === "gmv_max") await dropCampaignCache(bid, f.adv);
+    else await dropSmartCache(bid, f.adv);
+    return NextResponse.json({ ...out, ...(out.error ? { error: t(out.error) } : {}), before: f.before, after: f.after, warnings }, { status: out.error ? 400 : 200 });
+  }
+
   let plan;
   try {
     plan = await replan(bid, p);
@@ -169,7 +259,7 @@ export async function POST(req: Request) {
     warnings: [...plan.warnings, `${p.ai ? "Cadangan AI" : "Cadangan marketer"} #${p.id} (${p.marketer_name})`],
     path: plan.path, body: plan.body, verify: plan.verify,
   });
-  if (result.status === "ok") await plan.drop();
+  if (result.status === "ok") await plan.drop(result.verified);
   if (result.status === "ok" || result.status === "dry_run") {
     await db
       .prepare("UPDATE ads_proposals SET status = 'approved', decided_at = now(), decided_by = ?, decided_name = ?, audit_id = ? WHERE id = ?")

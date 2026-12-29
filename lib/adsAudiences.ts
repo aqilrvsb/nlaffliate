@@ -98,7 +98,7 @@ async function token(bid: number): Promise<{ demo: boolean; token: string | null
 
 /** The brand's own ad account, with its matched shops (for shop audiences). Null = not this brand's. */
 export async function audContext(bid: number, adv: string): Promise<Ctx | null> {
-  if (!ID_RX.test(adv)) return null;
+  if (!ID_RX.test(adv) && !/^DEMO-\d+$/.test(adv)) return null;
   const t = await token(bid);
   const acc = (await smartAccounts(bid, t.demo)).find((a) => a.advertiser_id === adv);
   if (!acc) return null;

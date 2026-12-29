@@ -73,7 +73,7 @@ export function ProposedNote() {
 /* ── Cadangan marketer ──────────────────────────────────────────── */
 
 type Proposal = {
-  id: number; marketer_name: string; platform: string; advertiser_id: string; object_name: string | null; object_id: string | null;
+  id: number; marketer_name: string; platform: string; advertiser_id: string; object_type?: string; object_name: string | null; object_id: string | null;
   level: string | null; action: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; warnings: string[];
   reason: string | null; status: "pending" | "approved" | "rejected" | "cancelled" | "expired"; created_at: string;
   decided_at: string | null; decided_name: string | null; decision_note: string | null; currency: string | null;
@@ -103,7 +103,13 @@ function StatusPill({ s }: { s: Proposal["status"] }) {
   return <span className={`chip ${tone}`}>{label}</span>;
 }
 
-const what = (p: Proposal, t: TFn) => (p.action === "create" ? t("Kempen baharu") : actionLabel(p.action, t));
+/** AI proposals that go through a whole form (lib/mcpFlows.ts). */
+const FLOW_TXT: Record<string, string> = {
+  gmv_create: "Kempen GMV Max baharu", gmv_copy: "Salin & Bina Semula", ttam_create: "Kempen TTAM baharu", ttam_copy: "Salin kempen",
+  audience: "Audiens", comment: "Komen iklan", video_push: "Hantar video ke akaun iklan", material_copy: "Salin bahan ke akaun iklan",
+};
+const what = (p: Proposal, t: TFn) =>
+  p.object_type === "flow" ? t(FLOW_TXT[p.level ?? ""] ?? "Cadangan AI") : p.action === "create" ? t("Kempen baharu") : actionLabel(p.action, t);
 /** Why this needed the brand (brand-facing; the stored reason is worded for the marketer). */
 const brandWhy = (p: Proposal, t: TFn) =>
   p.ai ? t("Sebab AI: {r}", { r: p.reason || "—" })
@@ -235,7 +241,7 @@ export function ProposalsPanel({ platform, onChanged }: { platform: "gmv_max" | 
 
 type Gate = { allowed: boolean; mode: string; demo: boolean; reason: string | null; reasonKey: string | null };
 type Pv = { before: Record<string, unknown>; after: Record<string, unknown>; warnings: string[]; gate: Gate; currency: string };
-type Res = { status: "dry_run" | "ok" | "error" | "blocked"; code: number | null; message: string | null; requestId: string | null };
+type Res = { status: "dry_run" | "ok" | "pending" | "error" | "blocked"; code: number | null; message: string | null; requestId: string | null };
 
 function ReviewModal({ p, onClose, onDone }: { p: Proposal; onClose: () => void; onDone: () => void }) {
   const t = useT();
@@ -270,6 +276,10 @@ function ReviewModal({ p, onClose, onDone }: { p: Proposal; onClose: () => void;
   useEscClose(onClose, busy);
 
   const approve = async () => {
+    if (p.action === "delete" || pv?.after.deleted === true) {
+      const sure = await confirmDialog({ title: t("Padam untuk selamanya?"), text: p.object_name ?? "", confirmText: t("Padam"), danger: true });
+      if (!sure) return;
+    }
     setBusy(true); setErr("");
     try {
       const { d } = await post("approve");
@@ -323,6 +333,7 @@ function ReviewModal({ p, onClose, onDone }: { p: Proposal; onClose: () => void;
               {res.status === "dry_run" && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900"><FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t("Diluluskan dan direkod dalam log (mod ujian). Tiada perubahan dihantar ke TikTok.")}</p>}
               {res.status === "ok" && <p className="flex items-start gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-emerald-900"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t("Diluluskan dan berjaya dihantar ke TikTok.")}</p>}
               {res.status === "error" && <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-red-900"><XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span>{t("TikTok menolak perubahan ini.")} {res.code != null && `(${res.code}) `}{res.message} {t("Cadangan kekal menunggu.")}</span></p>}
+              {res.status === "pending" && <p className="flex items-start gap-2 rounded-lg bg-sky-50 px-3 py-2 text-sky-900"><Loader2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t("Diluluskan. Tugasan masih berjalan — lihat kemajuannya di Tugasan & Log.")}</p>}
               {res.status === "blocked" && <p className="flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-slate-800"><Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{tx(res.message)}</p>}
               {res.requestId && <p className="text-xs text-muted-fg">request_id: <span className="font-mono">{res.requestId}</span></p>}
             </div>

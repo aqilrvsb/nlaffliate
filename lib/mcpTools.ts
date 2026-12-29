@@ -1,28 +1,22 @@
 import db from "@/lib/db";
-import { planGmvAction, type GmvAction } from "@/lib/adsGmv";
-import { MAX_ADS_ACCOUNTS, loadAdsCampaigns, planAdsAction, type AdsAction } from "@/lib/adsCampaigns";
+import { MAX_ADS_ACCOUNTS, loadAdsCampaigns } from "@/lib/adsCampaigns";
 import { smartAccounts } from "@/lib/adsSmart";
 import { listBalances } from "@/lib/adsBalance";
-import { writeGate, writeKey } from "@/lib/adsWrite";
+import { ADS_PROPOSE_TOOLS, ADS_READ_TOOLS } from "@/lib/mcpAds";
+import { ToolError, demoOf, type Json, type ToolDef } from "@/lib/mcpKit";
 import type { McpKey } from "@/lib/mcpTokens";
 
 /**
  * The tools a brand's own AI may call through /api/mcp (lib/mcpTokens.ts keys). Every query is scoped to the
  * key's brand. READ tools use the data already synced into our database (no TikTok call, so an AI cannot
  * burn the brand's API limits) and use the dashboard's own definitions: shop GMV = Seller Center.
- * One READ tool goes to TikTok: list_ads_campaigns (Smart+ / Manual), through the dashboard's own cached reader.
+ * These READ tools go to TikTok, through the dashboard's own cached, rate-limited readers: list_ads_campaigns and
+ * the form options in lib/mcpAds.ts.
  * PROPOSE tools (key scope "propose") read the campaign fresh, plan the change exactly like the dashboard does
  * and file it in ads_proposals; it reaches TikTok only after the brand clicks "Semak & lulus".
  */
 
-type Json = Record<string, unknown>;
-export type ToolDef = {
-  name: string; title: string; description: string; inputSchema: Json; propose?: boolean;
-  run: (k: McpKey, a: Json) => Promise<unknown>;
-};
-
-/** A tool error the AI should read (sent back as isError, not a protocol error). */
-export class ToolError extends Error {}
+export { ToolError };
 
 const MYT_TODAY = "(now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -47,11 +41,6 @@ function windowOf(a: Json, defDays: number): { from: string; to: string } {
   return { from, to };
 }
 
-async function demoOf(bid: number): Promise<boolean> {
-  const r = await db.prepare("SELECT COALESCE(brand_demo, false) AS d FROM users WHERE id = ?").get<{ d: boolean }>(bid);
-  return !!r?.d;
-}
-
 const WINDOW_PROPS = {
   from: { type: "string", description: "Start date YYYY-MM-DD (Malaysia time, inclusive). Optional." },
   to: { type: "string", description: "End date YYYY-MM-DD (Malaysia time, inclusive). Default today." },
@@ -62,7 +51,7 @@ const WINDOW_PROPS = {
 function idArg(v: unknown, name: string): string | null {
   const s = String(v ?? "").trim();
   if (!s) return null;
-  if (!/^\d{5,25}$/.test(s)) throw new ToolError(`${name} must be the numeric id from a list tool.`);
+  if (!/^(\d{5,25}|DEMO-[A-Z0-9-]{1,40})$/.test(s)) throw new ToolError(`${name} must be the numeric id from a list tool.`);
   return s;
 }
 
@@ -72,53 +61,6 @@ const adMath = (r: Json) => ({
   roi: Number(r.spend) > 0 ? num(Number(r.revenue ?? 0) / Number(r.spend)) : null,
   cost_per_order: Number(r.orders) > 0 ? num(Number(r.spend ?? 0) / Number(r.orders)) : null,
 });
-
-/* ── Proposals: shared checks and the one INSERT ───────────────── */
-
-function proposalArgs(a: Json, listTool: string) {
-  const adv = String(a.advertiser_id ?? "").trim();
-  const cid = String(a.campaign_id ?? "").trim();
-  const reason = String(a.reason ?? "").trim().slice(0, 300);
-  if (!/^\d{5,25}$/.test(adv) || !/^\d{5,25}$/.test(cid)) throw new ToolError(`advertiser_id and campaign_id must be the numeric ids from ${listTool}.`);
-  if (reason.length < 5) throw new ToolError("Give a reason the brand can judge (at least a short sentence).");
-  return { adv, cid, reason };
-}
-
-/** At most 20 AI proposals waiting per brand, and one per campaign. */
-async function proposalRoom(k: McpKey, cid: string) {
-  const pending = await db
-    .prepare("SELECT COUNT(*)::int AS n FROM ads_proposals WHERE brand_user_id = ? AND mcp_token_id IS NOT NULL AND status = 'pending'")
-    .get<{ n: number }>(k.bid);
-  if ((pending?.n ?? 0) >= 20) throw new ToolError("20 AI proposals are already waiting for the brand. Wait for decisions before proposing more.");
-  const dup = await db
-    .prepare("SELECT id FROM ads_proposals WHERE brand_user_id = ? AND object_id = ? AND mcp_token_id IS NOT NULL AND status = 'pending' LIMIT 1")
-    .get<{ id: number }>(k.bid, cid);
-  if (dup) throw new ToolError(`A proposal for this campaign is already waiting (#${dup.id}). Wait for the brand's decision.`);
-}
-
-type PlanLike = { objectName: string | null; before: unknown; after: unknown; warnings: string[]; path: string; body: any };
-async function fileProposal(k: McpKey, p: {
-  platform: "gmv_max" | "smart_plus"; adv: string; cid: string; level: string | null; action: string; value: Json; reason: string;
-  plan: PlanLike; currency: string; where: string;
-}) {
-  const gate = await writeGate(k.bid, p.platform, writeKey({ platform: p.platform, objectType: "campaign", action: p.action, path: p.plan.path, body: p.plan.body }));
-  const r = await db
-    .prepare(
-      `INSERT INTO ads_proposals (brand_user_id, marketer_user_id, marketer_name, platform, advertiser_id, object_type, object_id,
-          object_name, level, action, value, before, after, warnings, reason, currency, mcp_token_id)
-       VALUES (?, NULL, ?, ?, ?, 'campaign', ?, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?, ?) RETURNING id`
-    )
-    .get<{ id: number }>(
-      k.bid, `AI · ${k.name}`.slice(0, 80), p.platform, p.adv, p.cid, p.plan.objectName, p.level, p.action, JSON.stringify(p.value),
-      JSON.stringify(p.plan.before), JSON.stringify(p.plan.after), JSON.stringify(p.plan.warnings), p.reason, p.currency, k.id
-    );
-  return {
-    proposal_id: Number(r?.id), status: "pending", campaign: p.plan.objectName, before: p.plan.before, after: p.plan.after, warnings: p.plan.warnings,
-    currency: p.currency,
-    next: `Waiting for the brand: they review the live campaign in ${p.where} and click approve or reject. Check list_my_proposals later.`,
-    ...(gate.allowed ? {} : { note: `Even when approved it will not run until this is cleared: ${gate.reason}` }),
-  };
-}
 
 export const TOOLS: ToolDef[] = [
   {
@@ -675,113 +617,8 @@ export const TOOLS: ToolDef[] = [
       return { proposals: rows.map((r) => ({ ...r, id: Number(r.id), advertiser_id: String(r.advertiser_id), object_id: r.object_id ? String(r.object_id) : null })) };
     },
   },
-  {
-    name: "propose_gmv_campaign_change",
-    title: "Propose a GMV Max campaign change",
-    propose: true,
-    description:
-      "Propose ONE change to a GMV Max campaign: pause, enable, or a new daily budget and/or target ROI. Nothing is sent to TikTok: the proposal waits in the brand's " +
-      "'Cadangan' panel (Kempen GMV Max) until a person reviews the live campaign and clicks approve. Always give a short reason the brand can judge. " +
-      "Get advertiser_id and campaign_id from list_gmv_campaigns. Requires a key with the 'propose' scope.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        advertiser_id: { type: "string" },
-        campaign_id: { type: "string" },
-        action: { type: "string", enum: ["pause", "enable", "budget_roi"] },
-        daily_budget: { type: "number", exclusiveMinimum: 0, description: "New daily budget (budget_roi only)." },
-        target_roi: { type: "number", exclusiveMinimum: 0, description: "New target ROI (budget_roi only; not for Max Delivery campaigns)." },
-        reason: { type: "string", maxLength: 300, description: "Why, in one or two sentences, for the brand." },
-      },
-      required: ["advertiser_id", "campaign_id", "action", "reason"],
-      additionalProperties: false,
-    },
-    run: async (k, a) => {
-      const { adv, cid, reason } = proposalArgs(a, "list_gmv_campaigns");
-      // The account must be one of this brand's linked GMV Max accounts.
-      const linked = await db
-        .prepare("SELECT 1 AS x FROM tiktok_ads_links WHERE brand_user_id = ? AND advertiser_id = ? AND selected LIMIT 1")
-        .get<{ x: number }>(k.bid, adv);
-      if (!linked) throw new ToolError("This ad account is not linked to the brand.");
-      await proposalRoom(k, cid);
-
-      let action: GmvAction;
-      let value: Json;
-      if (a.action === "pause" || a.action === "enable") {
-        action = "status";
-        value = { operation_status: a.action === "pause" ? "DISABLE" : "ENABLE" };
-      } else if (a.action === "budget_roi") {
-        action = "budget_roi";
-        value = {};
-        if (a.daily_budget != null) value.budget = Number(a.daily_budget);
-        if (a.target_roi != null) value.roas_bid = Number(a.target_roi);
-        if (!("budget" in value) && !("roas_bid" in value)) throw new ToolError("budget_roi needs daily_budget and/or target_roi.");
-      } else throw new ToolError("action must be pause, enable or budget_roi.");
-
-      let plan;
-      try {
-        plan = await planGmvAction(k.bid, adv, cid, action, value);
-      } catch (e: any) {
-        throw new ToolError(String(e?.message || e));
-      }
-      return fileProposal(k, {
-        platform: "gmv_max", adv, cid, level: null, action, value, reason, plan,
-        currency: plan.state.currency, where: "Kempen GMV Max → Cadangan",
-      });
-    },
-  },
-  {
-    name: "propose_ads_campaign_change",
-    title: "Propose a Smart+ / Manual campaign change",
-    propose: true,
-    description:
-      "Propose ONE change to a Smart+ or Manual campaign (not GMV Max): pause, enable, or a new campaign budget. Nothing is sent to TikTok: the proposal waits in the brand's " +
-      "'Cadangan' panel (Kempen TTAM) until a person reviews the live campaign and clicks approve. Always give a short reason the brand can judge. " +
-      "Get advertiser_id, campaign_id and type from list_ads_campaigns. Requires a key with the 'propose' scope.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        advertiser_id: { type: "string" },
-        campaign_id: { type: "string" },
-        type: { type: "string", enum: ["SMART", "MANUAL"], description: "The campaign's type from list_ads_campaigns." },
-        action: { type: "string", enum: ["pause", "enable", "budget"] },
-        budget: { type: "number", exclusiveMinimum: 0, description: "New campaign budget in the account's currency (budget only; the campaign must have a campaign-level budget)." },
-        reason: { type: "string", maxLength: 300, description: "Why, in one or two sentences, for the brand." },
-      },
-      required: ["advertiser_id", "campaign_id", "type", "action", "reason"],
-      additionalProperties: false,
-    },
-    run: async (k, a) => {
-      const { adv, cid, reason } = proposalArgs(a, "list_ads_campaigns");
-      const ctype = a.type === "SMART" || a.type === "MANUAL" ? a.type : null;
-      if (!ctype) throw new ToolError("type must be SMART or MANUAL, as list_ads_campaigns shows it.");
-      const accounts = await smartAccounts(k.bid, await demoOf(k.bid));
-      if (!accounts.some((x) => x.advertiser_id === adv)) throw new ToolError("This ad account is not linked to the brand.");
-      await proposalRoom(k, cid);
-
-      let action: AdsAction;
-      let value: Json;
-      if (a.action === "pause" || a.action === "enable") {
-        action = "status";
-        value = { operation_status: a.action === "pause" ? "DISABLE" : "ENABLE" };
-      } else if (a.action === "budget") {
-        action = "budget";
-        value = { budget: Number(a.budget) };
-        if (!(Number(a.budget) > 0)) throw new ToolError("budget needs a new budget above 0.");
-      } else throw new ToolError("action must be pause, enable or budget.");
-
-      let plan;
-      try {
-        plan = await planAdsAction(k.bid, adv, ctype, cid, action, value);
-      } catch (e: any) {
-        throw new ToolError(String(e?.message || e));
-      }
-      return fileProposal(k, {
-        platform: "smart_plus", adv, cid, level: ctype === "MANUAL" ? "manual" : "campaign", action, value, reason, plan,
-        currency: plan.state.currency, where: "Kempen TTAM → Cadangan",
-      });
-    },
-  },
+  ...ADS_READ_TOOLS,
+  ...ADS_PROPOSE_TOOLS,
 ];
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);

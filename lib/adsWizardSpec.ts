@@ -230,10 +230,6 @@ export const PLACEMENTS: { key: string; label: string }[] = [
   { key: "PLACEMENT_PANGLE", label: "Pangle" },
   { key: "PLACEMENT_GLOBAL_APP_BUNDLE", label: "Global App Bundle" },
 ];
-/** Objectives whose manual ad groups take TikTok's Automatic Search Placement (search_result_enabled); it needs the TikTok placement. */
-export const SEARCH_OBJ: ObjKey[] = ["SALES_WEB", "WEB_CONV", "TRAFFIC", "LEAD", "APP"];
-export const searchOk = (v: Pick<WizValue, "objective" | "ad_type" | "adgroup">) =>
-  v.ad_type === "MANUAL" && SEARCH_OBJ.includes(v.objective) && (v.adgroup.placement === "AUTO" || v.adgroup.placements.includes("PLACEMENT_TIKTOK"));
 /** AdRate: only Sales (website) and Traffic may drop the TikTok placement. */
 export const TIKTOK_OPTIONAL: ObjKey[] = ["SALES_WEB", "TRAFFIC"];
 
@@ -423,8 +419,6 @@ export type WizValue = {
     budget_mode: AgBudgetMode; budget: number | null;
     schedule: ScheduleType; tz: string; start: string; end: string; dayparting: boolean; hours: string;
     click_window: string; view_window: string; comments: boolean; download: boolean; share: boolean;
-    /** Automatic Search Placement: also show in TikTok search results (searchOk). Missing = on, TikTok's default. */
-    search?: boolean;
   };
   creative: {
     mode: CreateMode; identity_mode: IdentityMode; identity_id: string; identity_bc_id: string | null; identity_name: string;

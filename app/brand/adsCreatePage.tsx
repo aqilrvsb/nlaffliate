@@ -25,7 +25,6 @@ import {
   VALUE_STRATEGIES, VIEW_WINDOWS, WIZ_CTAS, WIZ_TIMEZONES, displayNameOk, goalOptions, minRoasBudgetError, ttLen,
   type AdType, type IdentityMode, type Landing, type ObjKey, type VboCheck, type WizCarousel, type WizImage, type WizPost, type WizValue,
   type WizVideo,
-  SEARCH_OBJ, searchOk,
 } from "@/lib/adsWizardSpec";
 import { ErrorBox, Loading, useJson, useEscClose } from "./kit";
 import { ModeBanner } from "./tabsAds";
@@ -194,7 +193,7 @@ function rebaseRaw(prev: WizValue | null, adv: string, ctx: Ctx, t: (s: string) 
       auto_targeting: ad_type === "SMART_PLUS",
       budget_mode: ad_type === "SMART_PLUS" ? "BUDGET_MODE_DYNAMIC_DAILY_BUDGET" : "BUDGET_MODE_DAY", budget: AG_BUDGET_DEFAULT,
       schedule: "SCHEDULE_FROM_NOW", tz: WIZ_TIMEZONES.some((z) => z.key === ctx.tz) ? ctx.tz : "Asia/Kuala_Lumpur", start: "", end: "",
-      dayparting: false, hours: ALL_HOURS, click_window: "", view_window: "", comments: true, download: true, share: true, search: true,
+      dayparting: false, hours: ALL_HOURS, click_window: "", view_window: "", comments: true, download: true, share: true,
     },
     creative: {
       mode, identity_mode: idMode, ...identFields(ident), posts: [], auth_items: [], videos: [], also_post: false, carousels: [],
@@ -1713,14 +1712,6 @@ export function AdsCreateTab({ goTab, batch = false }: { goTab: (k: string) => v
                     </Field>
                   )}
                 </>
-              )}
-              {(searchOk(v) || (forcedTikTok && !smart && SEARCH_OBJ.includes(v.objective))) && (
-                <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2">
-                  <span className="text-xs text-ink">
-                    <b>{t("Tunjuk dalam hasil carian TikTok")}</b> — {t("TikTok padankan iklan dengan carian orang secara automatik. Kata kunci tidak boleh dipilih di Malaysia.")}
-                  </span>
-                  <Switch on={v.adgroup.search !== false} onChange={(x) => setG({ search: x })} label={t("Tunjuk dalam hasil carian TikTok")} />
-                </div>
               )}
             </Card>
 

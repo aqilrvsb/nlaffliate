@@ -225,7 +225,7 @@ export async function smartDraft(bid: number, adv: string, cid: string, gid?: st
       schedule: "SCHEDULE_FROM_NOW", tz: "Asia/Kuala_Lumpur", start: "", end: "", dayparting: !!day, hours: day ?? ALL_HOURS,
       click_window: CLICK_WINDOWS.some((x) => x.key === str(g.click_attribution_window)) ? str(g.click_attribution_window) : "",
       view_window: VIEW_WINDOWS.some((x) => x.key === str(g.view_attribution_window)) ? str(g.view_attribution_window) : "",
-      comments: g.comment_disabled !== true, download: g.video_download_disabled !== true, share: g.share_disabled !== true, search: g.search_result_enabled !== false,
+      comments: g.comment_disabled !== true, download: g.video_download_disabled !== true, share: g.share_disabled !== true,
     },
     creative: {
       mode: "STANDARD", identity_mode: idType, identity_id: ident?.id ?? "", identity_bc_id: ident?.bc ?? null, identity_name: "",

@@ -5,7 +5,7 @@ import { dropCampaignCache } from "@/lib/adsControl";
 import { applyReadBack } from "@/lib/livePacing";
 import { liveRoas } from "@/lib/liveRoas";
 import { dayBoosts, boostsNow } from "@/lib/liveSheet";
-import { DEFAULT_CONFIG, cleanConfig, decide, normalSpend, profileFor, type AutoConfig, type Decision, type Facts } from "@/lib/autoAdsRules";
+import { accountKey, accountOf, cleanProfile, decide, normalSpend, readConfig, type AutoConfig, type Decision, type Facts, type Profile } from "@/lib/autoAdsRules";
 
 /**
  * Auto Ads bot: once a minute (app/api/cron/auto-ads) it looks at every LIVE on air of the brands that switched it on,
@@ -34,35 +34,38 @@ export async function loadSettings(bid: number): Promise<Settings> {
   const r = await db
     .prepare("SELECT brand_user_id, enabled, config, enabled_by, enabled_name, enabled_at::text AS enabled_at, note FROM auto_ads_settings WHERE brand_user_id = ?")
     .get<any>(bid);
-  if (!r) return { brand_user_id: bid, enabled: false, config: DEFAULT_CONFIG, enabled_by: null, enabled_name: null, enabled_at: null, note: null };
-  let config = DEFAULT_CONFIG;
-  try { config = cleanConfig(obj(r.config)); } catch { /* unreadable: defaults, and the switch below stays off */ return { ...r, brand_user_id: bid, enabled: false, config }; }
-  return { ...r, brand_user_id: bid, config };
+  if (!r) return { brand_user_id: bid, enabled: false, config: { accounts: {} }, enabled_by: null, enabled_name: null, enabled_at: null, note: null };
+  return { ...r, brand_user_id: bid, config: readConfig(obj(r.config)) };
 }
 
-export async function saveConfig(bid: number, raw: unknown): Promise<AutoConfig> {
-  const config = cleanConfig(raw);
+/**
+ * Switch and / or rule of one or more accounts (several = "copy to other accounts"). Only the given accounts change, in one
+ * statement, so two people saving different accounts never overwrite each other. The brand row's `enabled` = any account on.
+ */
+export async function setAccounts(bid: number, names: string[], v: { on?: boolean; profile?: unknown }, who: { id: number; name: string }): Promise<void> {
+  const list = [...new Map(names.map((n) => [accountKey(n), String(n).trim().slice(0, 120)] as const)).entries()].filter(([k]) => k).slice(0, 300);
+  if (!list.length || (v.on == null && v.profile == null)) throw new Error("Permintaan tidak sah.");
+  const profile = v.profile != null ? cleanProfile(v.profile) : null;
+  if (v.on && !profile) {
+    const c = (await loadSettings(bid)).config;
+    if (list.some(([k]) => !c.accounts[k]?.profile)) throw new Error("Isi rule akaun ini dahulu.");
+  }
+  const patch = Object.fromEntries(list.map(([k, name]) => [k, { name, ...(v.on != null ? { on: v.on } : {}), ...(profile ? { profile } : {}) }]));
+  await db.prepare("INSERT INTO auto_ads_settings (brand_user_id, config) VALUES (?, '{\"accounts\":{}}'::jsonb) ON CONFLICT (brand_user_id) DO NOTHING").run(bid);
   await db
     .prepare(
-      `INSERT INTO auto_ads_settings (brand_user_id, config, updated_at) VALUES (?, ?::text::jsonb, now())
-       ON CONFLICT (brand_user_id) DO UPDATE SET config = EXCLUDED.config, updated_at = now()`
+      `UPDATE auto_ads_settings s SET config = jsonb_build_object('accounts', COALESCE(s.config->'accounts', '{}'::jsonb) || (
+                SELECT jsonb_object_agg(p.key, COALESCE(s.config->'accounts'->p.key, '{}'::jsonb) || p.value) FROM jsonb_each((?::text)::jsonb) p)),
+              enabled_by = ?, enabled_name = ?, enabled_at = now(), updated_at = now(), note = NULL
+        WHERE s.brand_user_id = ?`
     )
-    .run(bid, JSON.stringify(config));
-  return config;
-}
-
-export async function setEnabled(bid: number, on: boolean, who: { id: number; name: string }): Promise<void> {
-  const cur = await loadSettings(bid);
+    .run(JSON.stringify(patch), who.id, who.name, bid);
   await db
-    .prepare(
-      `INSERT INTO auto_ads_settings (brand_user_id, enabled, config, enabled_by, enabled_name, enabled_at, updated_at)
-       VALUES (?, ?, ?::text::jsonb, ?, ?, now(), now())
-       ON CONFLICT (brand_user_id) DO UPDATE SET enabled = EXCLUDED.enabled, enabled_by = EXCLUDED.enabled_by, enabled_name = EXCLUDED.enabled_name,
-         enabled_at = now(), updated_at = now(), note = NULL`
-    )
-    .run(bid, on, JSON.stringify(cur.config), who.id, who.name);
-  // Switched off: a change that was waiting to be sent must not go out when it is switched on again later.
-  if (!on) await db.prepare("UPDATE auto_ads_state SET pending = NULL, note = 'off' WHERE brand_user_id = ?").run(bid);
+    .prepare("UPDATE auto_ads_settings SET enabled = EXISTS (SELECT 1 FROM jsonb_each(config->'accounts') a WHERE a.value->>'on' = 'true') WHERE brand_user_id = ?")
+    .run(bid);
+  // Off, or a new rule: a change that was waiting to be sent must not go out.
+  await db.prepare("UPDATE auto_ads_state SET pending = NULL, tries = 0, retry_at = NULL, note = ? WHERE brand_user_id = ? AND lower(ltrim(trim(account), '@')) = ANY(?::text[])")
+    .run(v.on === false ? "off" : null, bid, list.map(([k]) => k));
 }
 
 export type AutoLog = {
@@ -76,16 +79,18 @@ export async function autoAdsView(bid: number) {
   const [log, states, accounts, gate] = await Promise.all([
     db.prepare(
       `SELECT id, to_char(at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at, campaign_id, room_id, account, step, pass, data, status, message
-         FROM auto_ads_log WHERE brand_user_id = ? ORDER BY auto_ads_log.at DESC LIMIT 60`).all<AutoLog>(bid),
+         FROM auto_ads_log WHERE brand_user_id = ? ORDER BY auto_ads_log.at DESC LIMIT 200`).all<AutoLog>(bid),
     db.prepare("SELECT campaign_id, room_id, note FROM auto_ads_state WHERE brand_user_id = ? AND updated_at > now() - interval '24 hours'")
       .all<{ campaign_id: string; room_id: string; note: string | null }>(bid),
     db.prepare(
       `SELECT DISTINCT tt_account_name AS name FROM tiktok_live_rooms
         WHERE brand_user_id = ? AND tt_account_name IS NOT NULL AND launched_at > now() - interval '60 days' ORDER BY 1 LIMIT 300`).all<{ name: string }>(bid),
-    writeGate(bid, "gmv_max", writeKey({ platform: "gmv_max", objectType: "campaign", action: "budget_roi" })),
+    // A token that can't be checked now must not hide the switches (and "off" always works).
+    writeGate(bid, "gmv_max", writeKey({ platform: "gmv_max", objectType: "campaign", action: "budget_roi" }))
+      .catch(() => ({ allowed: false, reason: "Token TikTok tidak dapat disemak sekarang — cuba lagi.", mode: "live", demo: false })),
   ]);
   return {
-    enabled: s.enabled, config: s.config, enabled_name: s.enabled_name, enabled_at: s.enabled_at, note: s.note,
+    config: s.config,
     log: log.map((x) => ({ ...x, id: Number(x.id), data: obj<AutoLog["data"]>(x.data) })), states, accounts: accounts.map((x) => x.name),
     gate: { allowed: gate.allowed, reason: gate.reason ?? null, mode: gate.mode, demo: gate.demo },
   };
@@ -186,29 +191,30 @@ async function log(bid: number, r: RoomRow, p: Pending, status: AutoLog["status"
 
 const finish = (s: State, step: string) => { if (step !== "loop") s.done[step] = new Date().toISOString(); s.pending = null; s.tries = 0; };
 
-type Job = { set: Settings; r: RoomRow; s: State; rank: number };
+type Job = { set: Settings; p: Profile; r: RoomRow; s: State; rank: number };
 const factsOf = (r: RoomRow) => ({ ageMin: r.age, cost: r.cost, roi: liveRoas(r.gross, r.sales, r.cost).v, spendToday: r.spend_today, boost: r.boost ?? 0, boostToday: r.boost_today ?? 0 });
 const closeAll = (s: State, d: Decision) => { let n = 0; for (const k of d.close) if (!s.done[k]) { s.done[k] = "closed"; n++; } return n > 0; };
 
 /** One brand, in memory: which LIVEs need a change (jobs) and what the others are waiting for. */
-async function lookAt(set: Settings): Promise<{ jobs: Job[]; lives: number; results: Record<string, number> }> {
+async function lookAt(set: Settings, locked: boolean): Promise<{ jobs: Job[]; lives: number; results: Record<string, number> }> {
   const bid = set.brand_user_id, rooms = await onAir(bid), results: Record<string, number> = {}, jobs: Job[] = [];
   if (!rooms.length) return { jobs, lives: 0, results };
   const states = await loadStates(bid, rooms), idle: { r: RoomRow; s: State; note: string }[] = [];
   const count = (k: string) => { results[k] = (results[k] ?? 0) + 1; };
   for (const r of rooms) {
-    const { on, p } = profileFor(set.config, r.account);
+    const a = accountOf(set.config, r.account), p = a?.on ? a.profile : null;
     const s = states.get(stateKey(r)) ?? { note: null, done: {}, pending: null, sim: null, tries: 0, wait: false };
     let note: string, closed = false;
-    if (!on) note = "account_off";
+    if (!p) { count("account_off"); continue; }
+    if (locked && !p.sim) note = "locked";
     else if (r.bid_type === "NO_BID") note = "max_delivery";
     else if (r.status && r.status !== "ENABLE") note = "paused";
     else if (s.wait) { count("retry_later"); continue; }
     else {
-      const v = set.config.sim ? s.sim : null;
-      const d = decide(p, set.config.min_spend, { ...factsOf(r), budget: v?.budget ?? r.budget, target: v?.target ?? r.target }, s.done);
+      const v = p.sim ? s.sim : null;
+      const d = decide(p, { ...factsOf(r), budget: v?.budget ?? r.budget, target: v?.target ?? r.target }, s.done);
       const step = s.pending?.step ?? d.change?.step;
-      if (step) { jobs.push({ set, r, s, rank: s.pending ? 0 : step === "loop" ? 1 : step === "setup" ? 2 : 3 }); continue; }
+      if (step) { jobs.push({ set, p, r, s, rank: s.pending ? 0 : step === "loop" ? 1 : step === "setup" ? 2 : 3 }); continue; }
       closed = closeAll(s, d);
       note = d.idle;
     }
@@ -220,10 +226,10 @@ async function lookAt(set: Settings): Promise<{ jobs: Job[]; lives: number; resu
 }
 
 /** One LIVE with something to change. */
-async function runRoom({ set, r, s }: Job, verify: boolean): Promise<string> {
-  const bid = set.brand_user_id, { p } = profileFor(set.config, r.account), base = factsOf(r);
+async function runRoom({ set, p, r, s }: Job, verify: boolean): Promise<string> {
+  const bid = set.brand_user_id, base = factsOf(r);
   const note = async (n: string) => { await saveState(bid, r, s, n); return n; };
-  const virtual = set.config.sim ? s.sim : null;
+  const virtual = p.sim ? s.sim : null;
 
   // Something to change: read the campaign as TikTok has it now and decide again on those numbers.
   const c = await campaignState(bid, r.advertiser_id, r.campaign_id);
@@ -233,22 +239,22 @@ async function runRoom({ set, r, s }: Job, verify: boolean): Promise<string> {
   if (c.currency !== "MYR") return note("currency");
   const facts: Facts = { ...base, budget: virtual?.budget ?? c.budget, target: virtual?.target ?? c.roas_bid };
   if (!s.pending) {
-    const d = decide(p, set.config.min_spend, facts, s.done);
+    const d = decide(p, facts, s.done);
     closeAll(s, d);
     if (!d.change) return note(d.idle);
     s.pending = { ...d.change, facts };
   }
   const todo = s.pending;
 
-  if (set.config.sim) {
+  if (p.sim) {
     s.sim = { budget: todo.budget ?? facts.budget, target: todo.target ?? facts.target };
     finish(s, todo.step);
     await log(bid, r, todo, "sim", null, null, false);
     return note("acted");
   }
 
-  const live = await db.prepare("SELECT enabled FROM auto_ads_settings WHERE brand_user_id = ?").get<{ enabled: boolean }>(bid);
-  if (!live?.enabled) return "switched_off";
+  const live = await db.prepare("SELECT config->'accounts'->(?::text)->>'on' AS x FROM auto_ads_settings WHERE brand_user_id = ?").get<{ x: string | null }>(accountKey(r.account), bid);
+  if (live?.x !== "true") return "switched_off";
   await saveState(bid, r, s, "sending");
 
   // A number that already stands (a re-sent change, or a person just set it) is left out.
@@ -259,7 +265,7 @@ async function runRoom({ set, r, s }: Job, verify: boolean): Promise<string> {
     { ...(budget != null ? { budget } : {}), ...(target != null ? { roas_bid: target } : {}) }, c);
   if (budget == null && target == null) { finish(s, todo.step); await log(bid, r, todo, "ok", null, null, false); return note("acted"); }
   let plan = await make();
-  if (target != null && set.config.protect && plan.protection.loses && !plan.protection.already) {
+  if (target != null && p.protect && plan.protection.loses && !plan.protection.already) {
     target = null; roiKept = true;
     if (budget == null) { finish(s, todo.step); await log(bid, r, todo, "ok", null, null, true); return note("roi_kept"); }
     plan = await make();
@@ -311,10 +317,9 @@ export async function runAutoAds(budgetMs: number, only?: number): Promise<{ ms:
         const set = await loadSettings(bid);
         if (!set.enabled) return;
         const gate = await writeGate(bid, "gmv_max", writeKey({ platform: "gmv_max", objectType: "campaign", action: "budget_roi" }));
-        const why = !gate.allowed && !set.config.sim ? gate.reason ?? "locked" : null;
+        const why = !gate.allowed ? gate.reason ?? "locked" : null;
         if (set.note !== why) await db.prepare("UPDATE auto_ads_settings SET note = ? WHERE brand_user_id = ?").run(why, bid);
-        if (why) return;
-        const x = await lookAt(set);
+        const x = await lookAt(set, !!why);
         run.lives = x.lives; run.results = x.results;
         jobs.push(...x.jobs);
       } catch (e) { run.error = fail(bid, e); }

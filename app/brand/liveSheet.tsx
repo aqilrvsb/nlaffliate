@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Download, RefreshCw } from "lucide-react";
-import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
+import { fmtCpv, fmtDate, fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { SheetData, SheetLive } from "@/lib/liveSheet";
@@ -184,7 +184,7 @@ export function LiveSheetSection() {
                     <tr key={r.m0} className={i % 2 ? "" : "bg-slate-50/70"}>
                       {i === 0 && host}
                       <td className="whitespace-nowrap border border-line/70 px-2 py-1 text-ink">{span(r.m1, t)} <span className="text-xs tabular-nums text-muted-fg">{clock(l, r.m1)}</span></td>
-                      <td className={R} title={r.views != null ? `${fmtNum(r.views)} LIVE Views` : undefined}>{rm(r.cpv)}</td>
+                      <td className={R} title={r.views != null ? `${fmtNum(r.views)} LIVE Views` : undefined}>{fmtCpv(r.cpv)}</td>
                       <td className={R}>{l.target ? fmtRoas(l.target) : "—"}</td>
                       <td className={`${R} font-semibold text-ink`}>{rm(r.gross)}</td>
                       <td className={R}>{rm(r.cost)}</td>
@@ -197,7 +197,7 @@ export function LiveSheetSection() {
                   <tr className="bg-sky-100/70 font-bold text-ink">
                     {!rows.length && host}
                     <td className="border border-line/70 px-2 py-1.5">{l.running ? t("SETAKAT INI") : t("JUMLAH")}</td>
-                    <td className={R} title={l.views ? `${fmtNum(l.views)} LIVE Views` : undefined}>{rm(cpvOf(l.cost, l.views))}</td>
+                    <td className={R} title={l.views ? `${fmtNum(l.views)} LIVE Views` : undefined}>{fmtCpv(cpvOf(l.cost, l.views))}</td>
                     <td className={R}>{l.target ? fmtRoas(l.target) : "—"}</td>
                     <td className={R} title={l.shop_gmv != null ? t("Seller Center: {v}", { v: fmtRM(l.shop_gmv) }) : undefined}>{rm(tot.gross)}</td>
                     <td className={R}>{rm(l.cost)}</td>
@@ -223,6 +223,7 @@ export function LiveSheetSection() {
   );
 }
 
+const ONE_NAME: Record<string, string> = { "C.Viewers": "Cost per view", "C.V.Boost": "Cost viewer boost" };
 const ONE_HEAD = ["C.Viewers", "Views", "G.Revenue", "Cost", "ROI", "C.V.Boost", "D.Time"];
 
 /** "Lagi" on a LIVE card: this LIVE's own 15-minute sheet, without the columns typed by hand (R.Target, V.Boost). */
@@ -240,16 +241,18 @@ export function LiveSheetOne({ room, account, start }: { room: string | null; ac
   const l = d?.lives.find((x) => x.id === room)
     ?? d?.lives.find((x) => [x.account, x.nickname].some((a) => a?.replace(/^@/, "").toLowerCase() === name) && Math.abs(ms(x.start) - ms(start)) <= 15 * 60_000);
   const rows = l ? sheetRows(l, STEP, mode) : [];
+  /** Boosts were read and this LIVE has none: RM0.00, not "unknown". */
+  const noBoost = !!d && !d.boost_error && !!l && l.cost != null && !l.boost;
   const R = "whitespace-nowrap border border-line/70 px-2 py-1 text-right tabular-nums";
   const roiCls = (v: number | null) => (v == null || !l?.target ? "" : v >= l.target ? "text-emerald-700" : "text-red-700");
   const cells = (x: { cpv: number | null; views: number | null; gross: number | null; cost: number | null; roi: number | null; cvb: number | null; m: number }) => (
     <>
-      <td className={R}>{rm(x.cpv)}</td>
+      <td className={R}>{fmtCpv(x.cpv)}</td>
       <td className={R}>{x.views == null ? "—" : fmtNum(x.views)}</td>
       <td className={`${R} font-semibold text-ink`}>{rm(x.gross)}</td>
       <td className={R}>{rm(x.cost)}</td>
       <td className={`${R} font-semibold ${roiCls(x.roi)}`}>{x.roi == null ? "—" : fmtRoas(x.roi)}</td>
-      <td className={R}>{rm(x.cvb)}</td>
+      <td className={R}>{x.cvb == null && noBoost ? rm(0) : rm(x.cvb)}</td>
       <td className={R}>{hm(x.m, t)}</td>
     </>
   );
@@ -271,7 +274,7 @@ export function LiveSheetOne({ room, account, start }: { room: string | null; ac
               <thead className="sticky top-0 bg-sky-800 text-xs uppercase text-white">
                 <tr>
                   <th className="border border-sky-900/40 px-2 py-2 text-left">{t("Masa")}</th>
-                  {ONE_HEAD.map((h) => <th key={h} className="border border-sky-900/40 px-2 py-2 text-right" title={TIP[h] ? t(TIP[h]) : undefined}>{h}{SUB[h] && <span className="block text-[10px] font-normal normal-case text-sky-100">{SUB[h]}</span>}</th>)}
+                  {ONE_HEAD.map((h) => <th key={h} className="border border-sky-900/40 px-2 py-2 text-right" title={TIP[h] ? t(TIP[h]) : undefined}>{ONE_NAME[h] ?? h}</th>)}
                 </tr>
               </thead>
               <tbody>

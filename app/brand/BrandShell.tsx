@@ -38,7 +38,7 @@ import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./sync
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
 import type { Pacing } from "@/lib/livePacing";
 import { LiveAdInline, type LiveGate } from "./liveAdInline";
-import { AutoAdsBar, AutoAdsChip, type AutoView } from "./autoAds";
+import { AutoAdsAll, AutoAdsCard, type AutoView } from "./autoAds";
 import { LiveCardCreate, useCardCheck } from "./liveCardCreate";
 import type { CardVerdict } from "@/lib/liveCardCreate";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
@@ -1014,7 +1014,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {withAds && <AutoAdsBar view={auto.data} reload={() => void reloadAuto()} />}
+          {withAds && <AutoAdsAll view={auto.data} reload={() => void reloadAuto()} />}
           <button className="btn-ghost !py-2" onClick={() => refresh(true)} disabled={pulling} aria-busy={pulling}>
             <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{pulling ? t("Memuat semula…") : t("Muat semula")}
           </button>
@@ -1035,7 +1035,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-          {shown.map((c) => <WallTile key={c.key} c={c} auto={auto.data} boosts={ads.data?.boosts ?? null} withAds={withAds} loading={pulling} acts={cardActs(c)}
+          {shown.map((c) => <WallTile key={c.key} c={c} auto={auto.data} reloadAuto={() => void reloadAuto()} boosts={ads.data?.boosts ?? null} withAds={withAds} loading={pulling} acts={cardActs(c)}
             pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)}
             ctl={withAds && c.room?.campaign_id && !c.leaving ? {
               p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed, gate: data?.ads_gate ?? null,
@@ -1092,18 +1092,18 @@ const BOOSTS = [["viewer", "Viewer Boost"], ["creative", "Creative Boost"], ["ma
  *  LIVE campaign (checked 29-12-2026), so "Set" opens the ad account in TikTok Ads Manager. */
 function BoostRow({ boosts, room }: { boosts: BoostsNow | null; room: Room }) {
   const t = useT();
-  const read = !!room.room_id && !!boosts?.rooms.includes(room.room_id);
   const how = t("Set di TikTok: GMV Max → LIVE → kempen ini → Boost tools. TikTok belum benarkan sistem luar set boost LIVE.");
   return (
     <div className="mt-1.5 rounded-lg border border-line bg-white/70 px-1.5 py-1 text-[11px] leading-tight">
       {BOOSTS.map(([k, label]) => {
         const b = boosts?.list.find((x) => x.room_id === room.room_id && x.mode === k);
+        if (!b) return null; // only boosts that run (owner 29-12-2026)
         return (
           <div key={k} className="flex min-h-[24px] items-center justify-between gap-1">
             <span className="text-muted-fg">{label}</span>
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className={`truncate tabular-nums ${b ? "font-semibold text-ink" : "text-muted-fg"}`} title={b ? t("Kos / bajet") : undefined}>
-                {b ? (b.budget > 0 ? `${fmtRM(b.cost)} / ${fmtRM(b.budget)}` : fmtRM(b.cost)) : read ? t("Tiada") : "—"}</span>
+              <span className="truncate font-semibold tabular-nums text-ink" title={t("Kos / bajet")}>
+                {b.budget > 0 ? `${fmtRM(b.cost)} / ${fmtRM(b.budget)}` : fmtRM(b.cost)}</span>
               <a href={`https://ads.tiktok.com/i18n/dashboard?aadvid=${encodeURIComponent(room.advertiser_id)}`} target="_blank" rel="noopener noreferrer" title={how}
                 aria-label={`${label}: ${how}`} className="touch-link inline-flex shrink-0 items-center gap-0.5 font-semibold text-primary hover:underline">Set<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>
             </span>
@@ -1115,8 +1115,8 @@ function BoostRow({ boosts, room }: { boosts: BoostsNow | null; room: Room }) {
 }
 
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boosts, auto }: {
-  auto?: AutoView | null;
+function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boosts, auto, reloadAuto }: {
+  auto?: AutoView | null; reloadAuto: () => void;
   boosts?: BoostsNow | null; c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
   /** A LIVE with a GMV Max campaign: on/off, budget and ROI right on the card; "Lagi" opens the full dialog. */
   ctl?: { p: Pacing | undefined; locked: boolean; gate: LiveGate; onOpen: () => void; onDone: () => void };
@@ -1151,6 +1151,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boos
       <dd className="truncate font-semibold tabular-nums"><Flash value={n}>{value}</Flash></dd>
     </div>
   );
+  const myBoosts = boosts?.list.filter((x) => x.room_id === r?.room_id) ?? [];
   // TikTok's GMV Max ROI; sales ÷ spend marked "anggaran" while TikTok's gross has not arrived (lib/liveRoas.ts).
   const ro = r ? liveRoas(r.gross_revenue, c.gmv, r.cost) : null;
   // First hour / small spend: the ROAS still moves a lot while the ad spend catches up (lib/liveCardRules.ts).
@@ -1255,8 +1256,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boos
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={ro && !ro.est ? ro.v : r.roi} roiKnown={!!ro && !ro.est}
         liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0}
         gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
-      {withAds && r && !c.leaving && <AutoAdsChip view={auto ?? null} campaignId={r.campaign_id} roomId={r.room_id ?? null} />}
-      {withAds && r && !c.demo && <BoostRow boosts={boosts ?? null} room={r} />}
+      {withAds && r && !c.leaving && <AutoAdsCard view={auto ?? null} reload={reloadAuto} account={r.tt_account_name} campaignId={r.campaign_id} roomId={r.room_id ?? null} />}
+      {withAds && r && !c.demo && myBoosts.length > 0 && <BoostRow boosts={boosts ?? null} room={r} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}
       {ctl && r && !ctl.p && (

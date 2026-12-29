@@ -251,7 +251,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
           )}
           {line && line.boost > 0 && (
             <p className="text-[11px] font-semibold leading-tight tabular-nums text-ink" title={t("Bajet harian kempen + bajet boost hari ini. Belanja dan ROI sudah termasuk boost.")}>
-              {t("Jumlah {x} (boost {b})", { x: rmShort(line.budget), b: rmShort(line.boost) })}
+              {t("Biasa {n} + boost {b} = {x}", { n: rmShort(p.budget ?? 0), b: rmShort(line.boost), x: rmShort(line.budget) })}
             </p>
           )}
         </div>

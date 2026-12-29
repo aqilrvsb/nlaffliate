@@ -4,7 +4,7 @@
  *   setup   at the start of a LIVE: budget + ROI target
  *   checks  once each, N minutes after the LIVE started: ROI at or above / below the line → budget +x%, ROI target
  *   loop    all through the LIVE: x% of the budget used and ROI at or above the line → budget +y%, again and again
- * Every number is the brand's own; an account can have its own copy.
+ * Every account has its own switch and its own numbers (owner, 29 Dec 2026: "setiap akaun berbeza setting, bukan 1 setting 1 brand").
  */
 export type Branch = { budget_pct: number; target: number | null };
 export type Check = { min: number; roi: number; hi: Branch; lo: Branch };
@@ -14,11 +14,6 @@ export type Profile = {
   loop: { on: boolean; used_pct: number; roi: number; budget_pct: number };
   /** Highest daily budget the bot may set. */
   max_budget: number;
-};
-export type AutoConfig = {
-  base: Profile;
-  /** Key = TikTok account name in lower case. profile null = uses base. */
-  accounts: Record<string, { name: string; on: boolean; profile: Profile | null }>;
   /** Ad spend a LIVE needs before its ROI is judged. */
   min_spend: number;
   /** Never make the ROI change that would lose TikTok's ROI protection that day (more than 2 a day). */
@@ -26,6 +21,8 @@ export type AutoConfig = {
   /** Practice: decisions are recorded, nothing is sent to TikTok. */
   sim: boolean;
 };
+/** Key = TikTok account name in lower case. No entry = off. */
+export type AutoConfig = { accounts: Record<string, { name: string; on: boolean; profile: Profile | null }> };
 
 export const DEFAULT_PROFILE: Profile = {
   setup: { on: true, budget: 100, roi: 1.8 },
@@ -35,16 +32,16 @@ export const DEFAULT_PROFILE: Profile = {
   ],
   loop: { on: true, used_pct: 80, roi: 4, budget_pct: 30 },
   max_budget: 1000,
+  min_spend: 5, protect: true, sim: false,
 };
-export const DEFAULT_CONFIG: AutoConfig = { base: DEFAULT_PROFILE, accounts: {}, min_spend: 5, protect: true, sim: false };
 export const MAX_CHECKS = 8;
 
 export const accountKey = (s: string | null | undefined) => (s ?? "").trim().replace(/^@/, "").toLowerCase();
 const r1 = (x: number) => Math.round(x * 10) / 10;
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
-/** Validates what the form sends. Throws Error(message) for the user. */
-export function cleanConfig(v: any): AutoConfig {
+/** Validates one account's rule as the form sends it. Throws Error(message) for the user. */
+export function cleanProfile(p: any): Profile {
   const num = (x: unknown, lo: number, hi: number, label: string) => {
     const n = typeof x === "string" ? Number(x.trim() || NaN) : typeof x === "number" ? x : NaN;
     if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${label} mesti ${lo}–${hi}.`);
@@ -52,38 +49,36 @@ export function cleanConfig(v: any): AutoConfig {
   };
   const target = (x: unknown) => (x == null || x === "" ? null : r1(num(x, 0.1, 100, "ROI target")));
   const branch = (b: any): Branch => ({ budget_pct: r2(num(b?.budget_pct ?? 0, 0, 300, "Kenaikan bajet (%)")), target: target(b?.target) });
-  const profile = (p: any): Profile => {
-    const list = Array.isArray(p?.checks) ? p.checks : [];
-    if (list.length > MAX_CHECKS) throw new Error("Terlalu banyak semakan.");
-    const checks = list
-      .map((c: any): Check => ({ min: Math.round(num(c?.min, 1, 1440, "Minit")), roi: r2(num(c?.roi, 0.1, 1000, "ROI")), hi: branch(c?.hi), lo: branch(c?.lo) }))
-      .sort((a: Check, b: Check) => a.min - b.min);
-    if (new Set(checks.map((c: Check) => c.min)).size !== checks.length) throw new Error("Dua semakan tidak boleh pada minit yang sama.");
-    const out: Profile = {
-      setup: { on: p?.setup?.on !== false, budget: r2(num(p?.setup?.budget, 1, 1_000_000, "Bajet")), roi: r1(num(p?.setup?.roi, 0.1, 100, "ROI target")) },
-      checks,
-      loop: { on: p?.loop?.on !== false, used_pct: r2(num(p?.loop?.used_pct, 10, 100, "Bajet digunakan (%)")), roi: r2(num(p?.loop?.roi, 0.1, 1000, "ROI")),
-        budget_pct: r2(num(p?.loop?.budget_pct, 1, 300, "Kenaikan bajet (%)")) },
-      max_budget: r2(num(p?.max_budget, 1, 1_000_000, "Bajet maksimum")),
-    };
-    if (out.setup.on && out.max_budget < out.setup.budget) throw new Error("Bajet maksimum mesti sekurang-kurangnya bajet permulaan.");
-    return out;
+  const list = Array.isArray(p?.checks) ? p.checks : [];
+  if (list.length > MAX_CHECKS) throw new Error("Terlalu banyak semakan.");
+  const checks = list
+    .map((c: any): Check => ({ min: Math.round(num(c?.min, 1, 1440, "Minit")), roi: r2(num(c?.roi, 0.1, 1000, "ROI")), hi: branch(c?.hi), lo: branch(c?.lo) }))
+    .sort((a: Check, b: Check) => a.min - b.min);
+  if (new Set(checks.map((c: Check) => c.min)).size !== checks.length) throw new Error("Dua semakan tidak boleh pada minit yang sama.");
+  const out: Profile = {
+    setup: { on: p?.setup?.on !== false, budget: r2(num(p?.setup?.budget, 1, 1_000_000, "Bajet")), roi: r1(num(p?.setup?.roi, 0.1, 100, "ROI target")) },
+    checks,
+    loop: { on: p?.loop?.on !== false, used_pct: r2(num(p?.loop?.used_pct, 10, 100, "Bajet digunakan (%)")), roi: r2(num(p?.loop?.roi, 0.1, 1000, "ROI")),
+      budget_pct: r2(num(p?.loop?.budget_pct, 1, 300, "Kenaikan bajet (%)")) },
+    max_budget: r2(num(p?.max_budget, 1, 1_000_000, "Bajet maksimum")),
+    min_spend: r2(num(p?.min_spend ?? 5, 0, 10_000, "Belanja minimum")), protect: p?.protect !== false, sim: p?.sim === true,
   };
-  const accounts: AutoConfig["accounts"] = {};
-  for (const [k, a] of Object.entries((v?.accounts ?? {}) as Record<string, any>).slice(0, 300)) {
-    const key = accountKey(k);
-    if (!key) continue;
-    const on = a?.on !== false, p = a?.profile ? profile(a.profile) : null;
-    if (on && !p) continue; // same as "no entry"
-    accounts[key] = { name: String(a?.name ?? k).slice(0, 120), on, profile: p };
-  }
-  return { base: profile(v?.base), accounts, min_spend: r2(num(v?.min_spend, 0, 10_000, "Belanja minimum")), protect: v?.protect !== false, sim: !!v?.sim };
+  if (out.setup.on && out.max_budget < out.setup.budget) throw new Error("Bajet maksimum mesti sekurang-kurangnya bajet permulaan.");
+  return out;
 }
 
-export const profileFor = (c: AutoConfig, account: string | null): { on: boolean; p: Profile } => {
-  const a = c.accounts[accountKey(account)];
-  return { on: a ? a.on : true, p: a?.profile ?? c.base };
-};
+/** Stored settings → config. An account whose rule can't be read is off. */
+export function readConfig(v: any): AutoConfig {
+  const accounts: AutoConfig["accounts"] = {};
+  for (const [k, a] of Object.entries((v?.accounts ?? {}) as Record<string, any>)) {
+    let profile: Profile | null = null;
+    try { if (a?.profile) profile = cleanProfile(a.profile); } catch { /* off below */ }
+    if (profile) accounts[accountKey(k)] = { name: String(a.name ?? k), on: a.on === true, profile };
+  }
+  return { accounts };
+}
+
+export const accountOf = (c: AutoConfig, account: string | null) => c.accounts[accountKey(account)] ?? null;
 
 export type Facts = {
   ageMin: number;
@@ -107,7 +102,7 @@ export type Decision = {
 export const checkKey = (c: { min: number }) => `m${c.min}`;
 
 /** What the bot does now. `done` = steps already finished for this LIVE. One change at a time. */
-export function decide(p: Profile, minSpend: number, f: Facts, done: Record<string, unknown>): Decision {
+export function decide(p: Profile, f: Facts, done: Record<string, unknown>): Decision {
   const close: string[] = [];
   const raise = (pct: number): number | null => {
     if (!(pct > 0) || f.budget == null || f.budget >= p.max_budget) return null;
@@ -129,7 +124,7 @@ export function decide(p: Profile, minSpend: number, f: Facts, done: Record<stri
   }
 
   const due = p.checks.filter((c) => f.ageMin >= c.min && !done[checkKey(c)]);
-  const enough = f.cost > 0 && f.cost >= minSpend;
+  const enough = f.cost > 0 && f.cost >= p.min_spend;
   if (due.length) {
     const c = due[due.length - 1];
     close.push(...due.slice(0, -1).map(checkKey)); // an older check that never had data: the newer one replaces it

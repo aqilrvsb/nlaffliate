@@ -16,6 +16,12 @@ export function fmtRM(value: number | string | null | undefined): string {
  * Money or an em dash when there's nothing to show — the common table/stat
  * case where a missing value must read "—" rather than "RM0.00".
  */
+/** Cost per view: usually under one sen, so small values keep 4 decimals (RM0.0071). */
+export function fmtCpv(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return n > 0 && n < 0.1 ? `RM${n.toFixed(4)}` : fmtRM(n);
+}
+
 export function fmtRMor(value: number | string | null | undefined, dash = "—"): string {
   if (value == null || value === "") return dash;
   const n = typeof value === "number" ? value : Number(value);

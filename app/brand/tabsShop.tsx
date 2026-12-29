@@ -1724,7 +1724,6 @@ const SHOP_SCOPE_NAME: Record<string, string> = {
   "seller.growth.read": "Growth (baca)",
   "seller.growth.write": "Growth (urus)",
   "data.bestselling.public.read": "Pasaran — produk terlaris",
-  "creator.data.live.read.public": "Pasaran — LIVE kreator",
   "seller.shoppable.carousel": "Karusel boleh beli",
 };
 

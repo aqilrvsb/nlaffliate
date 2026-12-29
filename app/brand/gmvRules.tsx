@@ -122,21 +122,22 @@ const typeOf = (rt: RuleType) => (rt === "gmv_max_live" ? "LIVE" : "PRODUCT");
 function ModeBanners({ mode, write, gmv, goTab }: { mode: Mode; write: WriteMode; gmv: boolean; goTab: (k: string) => void }) {
   const t = useT();
   const demo = useContext(DemoOn);
+  const [m, setM] = useState<Mode>(mode);
+  useEffect(() => { setM(mode); }, [mode]);
   return (
     <div className="space-y-2">
-      {mode === "suggest" ? (
+      {m === "suggest" ? (
         <p className="flex flex-wrap items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{t("Mod Cadangan: peraturan hanya mencadangkan tindakan. Anda luluskan setiap cadangan di Tugasan & Log sebelum ia dihantar.")}</span>
-          <button type="button" className="font-semibold underline" onClick={() => goTab("sambungan")}>{t("Tukar di Sambungan")}</button>
         </p>
       ) : (
         <p className="flex flex-wrap items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-900">
           <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{t("Mod Auto penuh: peraturan yang hidup bertindak sendiri tanpa menunggu kelulusan. Setiap tindakan tetap direkod dalam log.")}</span>
-          <button type="button" className="font-semibold underline" onClick={() => goTab("sambungan")}>{t("Tukar di Sambungan")}</button>
         </p>
       )}
+      <ul className="rounded-xl border border-line bg-white/60 px-3 empty:hidden"><RulesModeRow onChange={setM} /></ul>
       {write !== "live" && !demo && (
         <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1785,9 +1786,9 @@ function ExecDrawer({ e, onClose }: { e: Exec; onClose: () => void }) {
   );
 }
 
-/* ── Sambungan: Cadangan / Auto penuh ──────────────────────────── */
+/* ── Peraturan Auto tabs: Cadangan / Auto penuh ──────────────────────────── */
 
-export function RulesModeRow() {
+export function RulesModeRow({ onChange }: { onChange?: (m: Mode) => void }) {
   const t = useT();
   const [d, setD] = useState<{ mode: Mode } | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -1813,6 +1814,7 @@ export function RulesModeRow() {
     try {
       const j = await post<{ mode: Mode }>({ op: "mode", mode: next ? "auto" : "suggest" });
       setD({ mode: j.mode });
+      onChange?.(j.mode);
     } catch (e: any) {
       toast(String(e?.message || e), "error");
     } finally {

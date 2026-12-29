@@ -177,7 +177,7 @@ export const EN_SHELL: Record<string, string> = {
   "Butiran aliran OAuth akan disahkan pada sambungan sebenar pertama.": "OAuth flow details will be confirmed on the first real connection.",
   "TikTok Shop: analitik ialah T+1 (jumlah LIVE hari ini sahaja masa nyata); zon waktu kedai dianggap UTC+8; organik = GMV kedai − GMV iklan ialah anggaran.": "TikTok Shop: analytics are T+1 (only today's LIVE totals are real-time); shop time zone is assumed to be UTC+8; organic = shop GMV − ad GMV is an estimate.",
   "Keselamatan data": "Data security",
-  "Kawalan iklan {el} secara lalai — hanya berfungsi selepas suis dihidupkan; setiap tindakan perlu klik pengesahan dan direkod dalam log.": "Ads control is {el} by default — it only works after the switch is turned on; every action needs a confirm click and is recorded in the log.",
+  "Kawalan iklan {el} secara automatik selepas TikTok Ads bersambung; setiap tindakan perlu klik pengesahan dan direkod dalam log.": "Ads control is {el} automatically once TikTok Ads is connected; every action needs a confirm click and is recorded in the log.",
   "Token disulitkan (AES-256-GCM) sebelum disimpan.": "Tokens are encrypted (AES-256-GCM) before being stored.",
   "Tiada data peribadi pembeli disimpan.": "No buyer personal data is stored.",
   "TikTok Shop: hanya kebenaran maklumat kedai + Analytics — tiada API pesanan, penghantaran atau kewangan.": "TikTok Shop: only shop info + Analytics permissions — no order, shipping or finance APIs.",

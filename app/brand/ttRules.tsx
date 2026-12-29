@@ -19,7 +19,7 @@ import { DemoOn, Loading, ErrorBox, useJson, useEscClose } from "./kit";
 import { Section, Switch, Choice } from "./gmvCreatePage";
 import { BeforeAfter } from "./tabsAds";
 import { DateRangeButton, InfoTip } from "./iklan";
-import { Dialog, IconBtn, ResultChip, TodayCard, fmtNum, myt, useNav } from "./gmvRules";
+import { Dialog, IconBtn, ResultChip, RulesModeRow, TodayCard, fmtNum, myt, useNav } from "./gmvRules";
 import { confirmDialog, toast } from "@/lib/swal";
 import {
   COMPARES, ID_OPS, NUM_OPS, STR_OPS, TIMEZONES, TT_ACTION, TT_GROUPS, TT_LOG_ACTIONS, TT_METRIC, TT_SCENARIOS, TT_SCOPE_LABEL,
@@ -66,21 +66,22 @@ const daysAgo = (iso: string | null) => (iso ? (Date.now() - new Date(iso.replac
 function ModeBanners({ mode, write, goTab }: { mode: Mode; write: WriteMode; goTab: (k: string) => void }) {
   const t = useT();
   const demo = useContext(DemoOn);
+  const [m, setM] = useState<Mode>(mode);
+  useEffect(() => { setM(mode); }, [mode]);
   return (
     <div className="space-y-2">
-      {mode === "suggest" ? (
+      {m === "suggest" ? (
         <p className="flex flex-wrap items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{t("Mod Cadangan: peraturan hanya mencadangkan tindakan. Anda luluskan setiap cadangan di Log Aktiviti sebelum ia dihantar.")}</span>
-          <button type="button" className="font-semibold underline" onClick={() => goTab("sambungan")}>{t("Tukar di Sambungan")}</button>
         </p>
       ) : (
         <p className="flex flex-wrap items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-900">
           <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{t("Mod Auto penuh: peraturan yang hidup bertindak sendiri tanpa menunggu kelulusan (kecuali Padam). Setiap tindakan tetap direkod dalam log.")}</span>
-          <button type="button" className="font-semibold underline" onClick={() => goTab("sambungan")}>{t("Tukar di Sambungan")}</button>
         </p>
       )}
+      <ul className="rounded-xl border border-line bg-white/60 px-3 empty:hidden"><RulesModeRow onChange={setM} /></ul>
       {write !== "live" && !demo && (
         <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />

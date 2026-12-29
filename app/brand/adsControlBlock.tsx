@@ -4,14 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Loader2, Lock, ShieldCheck } from "lucide-react";
 import { useT } from "@/lib/lang";
 import { confirmDialog } from "@/lib/swal";
-import { RulesModeRow } from "./gmvRules";
 
 /**
  * Sambungan → inside the "Akaun Iklan TikTok (GMV Max)" card: the brand's two ads-control switches.
  *   "Kawalan iklan GMV Max" → tab Kempen GMV Max;  "Kawalan iklan TTAM" → tab Kempen TTAM.
  * Both start OFF; on a TikTok Ads (re)connect a switch nobody ever flipped is turned ON when TikTok
  * confirms the token reaches it (lib/adsWrite.ts autoEnableControls). Brand logins and admins only
- * (the API answers 403 to anyone else → hidden).
+ * (the API answers 403 to anyone else → hidden). Hidden too while everything is on. "Auto penuh" for
+ * rules lives on the two Peraturan Auto tabs.
  * A switch can't go ON with no ad account linked yet ("Tiada akaun iklan dipadankan lagi") or a token
  * without the platform's scope ("Sambung semula dahulu"); switching OFF
  * always works. Every flip is audited server-side. Writes still need a confirm click each.
@@ -56,7 +56,10 @@ export function AdsControlBlock() {
   }, [t]);
   useEffect(() => { load(); }, [load]);
 
-  if (hidden) return null;
+  // Owner, 29 Dec 2026: control is on by default, so the section only appears when there is something to do:
+  // a switch that is off but could be on, or control stopped by the admin / server.
+  const todo = !!d && (d.kill || d.mode === "off" || (!d.gmv_enabled && d.scope.gmv_max) || (!d.smart_enabled && d.scope.smart_plus));
+  if (hidden || (!todo && !err)) return null;
 
   const flip = async (row: (typeof ROWS)[number], next: boolean) => {
     if (next) {
@@ -128,7 +131,6 @@ export function AdsControlBlock() {
                 </li>
               );
             })}
-            <RulesModeRow />
           </ul>
           {d.kill && (
             <p className="mt-2 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-900">

@@ -21,6 +21,8 @@ import { POST as audiences } from "@/app/api/brand/ads/audiences/route";
 import { POST as comments } from "@/app/api/brand/ads/comments/route";
 import { POST as videos } from "@/app/api/brand/ads/videos/route";
 import { POST as material } from "@/app/api/brand/ads/material/route";
+import { POST as customPosts } from "@/app/api/brand/ads/gmv/custom-posts/route";
+import { POST as autoAds } from "@/app/api/brand/auto-ads/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -143,6 +145,15 @@ const ROUTES: Record<Flow, { run: (r: Request) => Promise<Response>; body: (v: a
   comment: { run: comments, body: (v) => ({ ...v, step: "commit" }) },
   video_push: { run: videos, body: (v) => ({ ...v, op: "push" }) },
   material_copy: { run: material, body: (v) => ({ ...v, op: "start" }) },
+  custom_post: { run: customPosts, body: (v) => ({ ...v, step: "commit" }) },
+  // Our own setting, nothing is sent to TikTok here: its answer is only { ok }.
+  auto_ads: {
+    run: async (r) => {
+      const res = await autoAds(r);
+      return res.ok ? NextResponse.json({ result: { status: "ok", code: null, message: null, requestId: null } satisfies FlowRes }) : res;
+    },
+    body: (v) => v,
+  },
 };
 
 /** One answer for a whole task: what its steps and their audits say. */

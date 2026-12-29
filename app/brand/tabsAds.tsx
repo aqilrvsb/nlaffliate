@@ -448,7 +448,7 @@ const FIELD: Record<string, string> = {
   token_revoked: "Token dibatalkan di TikTok", linked: "Akaun TTAM dipaut", rules_mode: "Mod peraturan",
   audience_type: "Jenis audiens", copies: "Bilangan salinan", days: "Tempoh (hari)", event: "Tindakan", size: "Saiz", source: "Audiens sumber", include_source: "Sertakan audiens sumber", location: "Lokasi", deleted: "Dipadam",
   visibility: "Paparan", comments: "Komen", reply_as: "Balas sebagai", text: "Teks", words: "Perkataan disekat", add: "Tambah", remove: "Buang",
-  ad_type: "Jenis iklan", video_id: "ID video", deep_bid_type: "Strategi bida", roas_target: "Sasaran ROAS", budget_by: "Bajet ad group",
+  ad_type: "Jenis iklan", video_id: "ID video", accounts: "Bilangan akaun", rule: "Rule Auto Ads", deep_bid_type: "Strategi bida", roas_target: "Sasaran ROAS", budget_by: "Bajet ad group",
 };
 const HOOK_TXT: Record<string, string> = { slack: "Slack", discord: "Discord", lark: "Lark", dingtalk: "DingTalk", wecom: "WeCom" };
 const GOAL_TXT: Record<string, string> = {

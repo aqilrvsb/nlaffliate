@@ -314,4 +314,9 @@ export const EN_INSIGHT: Record<string, string> = {
   "{n} V.Boost belum disimpan": "{n} V.Boost not saved yet",
   "LIVE tidak dijumpai untuk brand ini.": "LIVE not found for this brand.",
   "Tidak dapat menyimpan. Cuba lagi.": "Could not save. Try again.",
+  "Post khas GMV Max": "GMV Max custom post",
+  "Bilangan akaun": "Number of accounts",
+  "Rule Auto Ads": "Auto Ads rule",
+  "Pilih 1 hingga 50 akaun LIVE.": "Choose 1 to 50 LIVE accounts.",
+  "Bila Auto Ads hidup, bot mengubah bajet dan ROI target kempen LIVE akaun ini sendiri mengikut rule, tanpa kelulusan setiap kali.": "While Auto Ads is on, the bot changes the budget and ROI target of these accounts' LIVE campaigns by itself, following the rule, without asking each time.",
 };

@@ -3,6 +3,8 @@ import { MAX_ADS_ACCOUNTS, loadAdsCampaigns } from "@/lib/adsCampaigns";
 import { smartAccounts } from "@/lib/adsSmart";
 import { listBalances } from "@/lib/adsBalance";
 import { ADS_PROPOSE_TOOLS, ADS_READ_TOOLS } from "@/lib/mcpAds";
+import { MORE_PROPOSE_TOOLS, MORE_READ_TOOLS } from "@/lib/mcpMore";
+import { boostsNow } from "@/lib/liveSheet";
 import { ToolError, demoOf, type Json, type ToolDef } from "@/lib/mcpKit";
 import type { McpKey } from "@/lib/mcpTokens";
 
@@ -129,7 +131,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "live_now",
     title: "LIVE now",
-    description: "The brand's TikTok LIVE sessions happening now (Seller Center), with GMV so far, viewers and orders, plus GMV Max LIVE rooms currently on air with ad spend.",
+    description: "The brand's TikTok LIVE sessions happening now (Seller Center), with GMV so far, viewers and orders, plus GMV Max LIVE rooms currently on air with ad spend, ROI, cost per view, the campaign's daily budget and ROI target, and running boosts (Viewer Boost, Creative Boost, Max Delivery: budget and cost, already inside ad_spend).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     run: async (k) => {
       const demo = await demoOf(k.bid);
@@ -143,16 +145,28 @@ export const TOOLS: ToolDef[] = [
         .all<Json>(k.bid, demo);
       const rooms = await db
         .prepare(
-          `SELECT tt_account_name AS account, campaign_name, to_char(launched_at, 'YYYY-MM-DD HH24:MI') AS started, cost AS ad_spend,
-                  gross_revenue AS attributed_revenue, orders::int AS orders, COALESCE(currency, 'MYR') AS currency
-             FROM tiktok_live_rooms WHERE brand_user_id = ? AND demo = ? AND ended_at IS NULL AND synced_at > now() - interval '45 minutes'
-            ORDER BY launched_at DESC LIMIT 30`
+          `SELECT r.room_id, r.advertiser_id, r.campaign_id, r.tt_account_name AS account, r.campaign_name, to_char(r.launched_at, 'YYYY-MM-DD HH24:MI') AS started, r.cost AS ad_spend,
+                  r.gross_revenue AS attributed_revenue, r.orders::int AS orders, r.live_views::int AS live_views, COALESCE(r.currency, 'MYR') AS currency,
+                  CASE WHEN c.bid_type = 'NO_BID' THEN c.max_delivery_budget ELSE c.target_roi_budget END AS daily_budget,
+                  CASE WHEN c.bid_type = 'NO_BID' THEN NULL ELSE c.roas_bid END AS target_roi
+             FROM tiktok_live_rooms r
+             LEFT JOIN LATERAL (SELECT d.bid_type, d.roas_bid, d.target_roi_budget, d.max_delivery_budget FROM tiktok_gmv_campaign_daily d
+                                 WHERE d.brand_user_id = r.brand_user_id AND d.campaign_id = r.campaign_id ORDER BY d.stat_date DESC LIMIT 1) c ON true
+            WHERE r.brand_user_id = ? AND r.demo = ? AND r.ended_at IS NULL AND r.synced_at > now() - interval '45 minutes'
+            ORDER BY r.launched_at DESC LIMIT 60`
         )
         .all<Json>(k.bid, demo);
+      const boosts = (await boostsNow(k.bid).catch(() => ({ list: [] }))).list;
       return {
         time_zone: "Asia/Kuala_Lumpur",
         lives: lives.map((r) => ({ ...r, gmv: num(r.gmv) })),
-        gmv_max_rooms: rooms.map((r) => ({ ...r, ad_spend: num(r.ad_spend), attributed_revenue: num(r.attributed_revenue) })),
+        gmv_max_rooms: rooms.map(({ room_id, ...r }) => ({
+          ...r, live_id: room_id, ad_spend: num(r.ad_spend), attributed_revenue: num(r.attributed_revenue), daily_budget: num(r.daily_budget), target_roi: num(r.target_roi),
+          roi: Number(r.ad_spend) > 0 ? num(Number(r.attributed_revenue ?? 0) / Number(r.ad_spend)) : null,
+          cost_per_view: Number(r.ad_spend) > 0 && Number(r.live_views) > 0 ? Math.round((Number(r.ad_spend) / Number(r.live_views)) * 10000) / 10000 : null,
+          boosts: boosts.filter((b) => b.room_id === room_id).map((b) => ({ type: b.mode === "viewer" ? "Viewer Boost" : b.mode === "creative" ? "Creative Boost" : "Max Delivery", budget: b.budget, cost: b.cost })),
+        })),
+        notes: "Ad figures run about 30 minutes behind. Boosts on a LIVE can only be switched on in TikTok itself.",
       };
     },
   },
@@ -617,8 +631,10 @@ export const TOOLS: ToolDef[] = [
       return { proposals: rows.map((r) => ({ ...r, id: Number(r.id), advertiser_id: String(r.advertiser_id), object_id: r.object_id ? String(r.object_id) : null })) };
     },
   },
+  ...MORE_READ_TOOLS,
   ...ADS_READ_TOOLS,
   ...ADS_PROPOSE_TOOLS,
+  ...MORE_PROPOSE_TOOLS,
 ];
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);

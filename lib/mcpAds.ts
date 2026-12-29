@@ -30,7 +30,7 @@ const GMV_WHERE = "Kempen GMV Max → Cadangan", TTAM_WHERE = "Kempen TTAM → C
 const strs = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
 
 /** Our own validation messages are for the AI to read; anything thrown while planning is one of them or TikTok's answer. */
-async function read<T>(fn: () => Promise<T>): Promise<T> {
+export async function read<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e: any) {
@@ -52,7 +52,7 @@ async function answer(k: McpKey, id: number, o: { name: string | null; before: u
   };
 }
 
-async function proposeFlow(k: McpKey, flow: Flow, value: Json, reason: string) {
+export async function proposeFlow(k: McpKey, flow: Flow, value: Json, reason: string) {
   await proposalRoom(k, null);
   const p = await read(() => planFlow(k.bid, flow, value));
   if (p.objectId) await proposalRoom(k, p.objectId);

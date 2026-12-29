@@ -106,7 +106,7 @@ function StatusPill({ s }: { s: Proposal["status"] }) {
 /** AI proposals that go through a whole form (lib/mcpFlows.ts). */
 const FLOW_TXT: Record<string, string> = {
   gmv_create: "Kempen GMV Max baharu", gmv_copy: "Salin & Bina Semula", ttam_create: "Kempen TTAM baharu", ttam_copy: "Salin kempen",
-  audience: "Audiens", comment: "Komen iklan", video_push: "Hantar video ke akaun iklan", material_copy: "Salin bahan ke akaun iklan",
+  audience: "Audiens", comment: "Komen iklan", video_push: "Hantar video ke akaun iklan", material_copy: "Salin bahan ke akaun iklan", custom_post: "Post khas GMV Max", auto_ads: "Auto Ads",
 };
 const what = (p: Proposal, t: TFn) =>
   p.object_type === "flow" ? t(FLOW_TXT[p.level ?? ""] ?? "Cadangan AI") : p.action === "create" ? t("Kempen baharu") : actionLabel(p.action, t);

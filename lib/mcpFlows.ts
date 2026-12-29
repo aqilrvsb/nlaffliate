@@ -8,6 +8,9 @@ import { planMaterial } from "@/lib/adsMaterial";
 import { audContext, listAudiences, planDeleteAudience, planLookalike, planRuleAudience } from "@/lib/adsAudiences";
 import { commentsContext, listWords, planCommentStatus, planReply, planWordsAdd, planWordsDelete } from "@/lib/adsComments";
 import { writeKey } from "@/lib/adsWrite";
+import { planCreatePosts, planDeletePosts, postsContext } from "@/lib/adsCustomPosts";
+import { cleanProfile, accountKey, type Profile } from "@/lib/autoAdsRules";
+import { autoAdsView } from "@/lib/autoAds";
 
 /**
  * AI proposals that are more than one change to one object (create, copy, audiences, comments, assets):
@@ -16,7 +19,7 @@ import { writeKey } from "@/lib/adsWrite";
  * opens it. On approval app/api/brand/ads/proposals/route.ts sends `value` through that form's own route.
  */
 type Json = Record<string, any>;
-export const FLOWS = ["gmv_create", "gmv_copy", "ttam_create", "ttam_copy", "audience", "comment", "video_push", "material_copy"] as const;
+export const FLOWS = ["gmv_create", "gmv_copy", "ttam_create", "ttam_copy", "audience", "comment", "video_push", "material_copy", "custom_post", "auto_ads"] as const;
 export type Flow = (typeof FLOWS)[number];
 export const isFlow = (v: unknown): v is Flow => (FLOWS as readonly string[]).includes(String(v));
 
@@ -42,6 +45,16 @@ const CM_KEYS: Record<string, string> = {
 };
 const NO_ACC = "Akaun iklan tidak dijumpai untuk brand ini.";
 const list = (xs: string[]) => (xs.length > 5 ? `${xs.slice(0, 5).join(", ")} +${xs.length - 5}` : xs.join(", "));
+
+/** An Auto Ads rule in one line, for the person who approves it. */
+const ruleText = (p: Profile) => {
+  const br = (b: { budget_pct: number; target: number | null }) => [b.budget_pct ? `bajet +${b.budget_pct}%` : "", b.target != null ? `ROI target ${b.target}` : ""].filter(Boolean).join(" & ") || "kekal";
+  return [
+    ...(p.setup.on ? [`Mula: RM${p.setup.budget}, ROI target ${p.setup.roi}`] : []),
+    ...p.checks.map((c) => `Minit ${c.min}: ROI ≥ ${c.roi} → ${br(c.hi)}; bawah → ${br(c.lo)}`),
+    ...(p.loop.on ? [`Bajet guna ${p.loop.used_pct}% & ROI ≥ ${p.loop.roi} → bajet +${p.loop.budget_pct}%`] : []), `Maksimum RM${p.max_budget}`,
+  ].join(" · ");
+};
 
 export async function planFlow(bid: number, flow: Flow, v: Json): Promise<FlowPlan> {
   if (flow === "gmv_create") {
@@ -112,6 +125,37 @@ export async function planFlow(bid: number, flow: Flow, v: Json): Promise<FlowPl
     return {
       platform: "smart_plus", adv: c.adv, objectId: p.objectId, objectName: p.objectName, currency: c.currency,
       before: p.before ?? {}, after: p.after, warnings: p.warnings, keys: [CM_KEYS[v.op]],
+    };
+  }
+  if (flow === "custom_post") {
+    const adv = String(v.advertiser_id ?? ""), c = await postsContext(bid, adv);
+    if (!c) throw new Error(NO_ACC);
+    if (v.op !== "create" && v.op !== "delete") throw new Error("Permintaan tidak sah.");
+    const p = v.op === "create" ? await planCreatePosts(bid, adv, c, v.items) : await planDeletePosts(bid, adv, c, v.items);
+    return {
+      platform: "gmv_max", adv, objectId: null, objectName: p.objectName, currency: c.currency, before: p.before, after: p.after, warnings: p.warnings,
+      keys: [`gmv_max:custom_post:${v.op}`],
+    };
+  }
+  if (flow === "auto_ads") {
+    const view = await autoAdsView(bid);
+    const known = new Map([...view.accounts, ...Object.values(view.config.accounts).map((a) => a.name)].map((n) => [accountKey(n), n] as const));
+    const names = [...new Set((Array.isArray(v.accounts) ? v.accounts : []).map((x: unknown) => accountKey(String(x ?? ""))))] as string[];
+    if (!names.length || names.length > 50) throw new Error("Pilih 1 hingga 50 akaun LIVE.");
+    const missing = names.filter((n) => !known.has(n));
+    if (missing.length) throw new Error(`Akaun LIVE tidak dijumpai untuk brand ini: ${list(missing)}`);
+    if (typeof v.on !== "boolean" && !v.profile) throw new Error("Permintaan tidak sah.");
+    const rule = v.profile ? cleanProfile(v.profile) : null;
+    if (v.on === true && !rule && names.some((n) => !view.config.accounts[n]?.profile)) throw new Error("Isi rule akaun ini dahulu.");
+    const link = await db.prepare("SELECT advertiser_id FROM tiktok_ads_links WHERE brand_user_id = ? LIMIT 1").get<{ advertiser_id: string }>(bid);
+    const one = names.length === 1 ? view.config.accounts[names[0]] : null;
+    const st = (on: boolean) => (on ? "ENABLE" : "DISABLE");
+    return {
+      platform: "gmv_max", adv: link?.advertiser_id ?? "", objectId: null, objectName: `Auto Ads: ${list(names.map((n) => known.get(n)!))}`, currency: "MYR",
+      before: names.length === 1 ? { ...(typeof v.on === "boolean" ? { operation_status: st(!!one?.on) } : {}), ...(rule ? { rule: one?.profile ? ruleText(one.profile) : "—" } : {}) } : {},
+      after: { ...(typeof v.on === "boolean" ? { operation_status: st(v.on) } : {}), accounts: names.length, ...(rule ? { rule: ruleText(rule) } : {}) },
+      warnings: v.on === false ? [] : ["Bila Auto Ads hidup, bot mengubah bajet dan ROI target kempen LIVE akaun ini sendiri mengikut rule, tanpa kelulusan setiap kali."],
+      keys: ["gmv_max:campaign:budget_roi"],
     };
   }
   if (flow === "video_push") {

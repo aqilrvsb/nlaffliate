@@ -65,8 +65,10 @@ const REPORTS: Record<string, { src: "stats" | "shop"; view: string; type?: "LIV
   account_videos: { src: "shop", view: "accvideos", about: "one account's shop videos; needs account" },
   action_list: { src: "stats", view: "actions", about: "problems and opportunities the dashboard found, with advice" },
 };
-/** Page plumbing and picture links: of no use to an AI, and they fill its answer. */
-const DROP = new Set(["img", "configured", "demo_allowed", "shop_configured", "shop_demo_allowed", "connection", "links", "shop", "shops", "thumb", "cover", "cover_url", "product_image_url", "image", "avatar", "stores", "accounts_list"]);
+/** Picture links: of no use to an AI, and they fill its answer. */
+const DROP = new Set(["img", "thumb", "cover", "cover_url", "product_image_url", "image", "avatar"]);
+/** What every report answer carries for the page itself (connection state); top level only. */
+const PAGE_ONLY = ["configured", "demo_allowed", "shop_configured", "shop_demo_allowed", "connection", "links", "shop", "shops"];
 function trim(v: unknown, max: number, cut: Record<string, number>, path = ""): unknown {
   if (Array.isArray(v)) {
     if (v.length > max) cut[path || "rows"] = Math.max(cut[path || "rows"] ?? 0, v.length);
@@ -108,7 +110,7 @@ export const MORE_READ_TOOLS: ToolDef[] = [
       const res = r.view === "accvideos" ? await go() : await brandCached(k.bid, req, go);
       const j = await res.json();
       if (!res.ok) throw new ToolError(String(j?.error ?? "This report is not available now."));
-      return { report: a.report, from, to, time_zone: "Asia/Kuala_Lumpur", ...fit(j, Math.min(200, Math.max(1, Number(a.limit) || 50))) };
+      return { report: a.report, from, to, time_zone: "Asia/Kuala_Lumpur", ...fit(Object.fromEntries(Object.entries(j).filter(([x]) => !PAGE_ONLY.includes(x))), Math.min(200, Math.max(1, Number(a.limit) || 50))) };
     }),
   },
   {

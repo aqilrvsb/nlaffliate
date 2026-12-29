@@ -107,7 +107,7 @@ export default function AdsControlTab() {
         {err && <p className="text-sm text-danger">{err}</p>}
         {!!d.open_actions?.length && (
           <div className="rounded-lg bg-white/70 px-3 py-2 text-sm">
-            <p className="font-semibold text-ink">Tindakan dibuka (terbukti live) — lain-lain: "Akan dibuka selepas ujian"; Peraturan Auto tidak bertindak sendiri</p>
+            <p className="font-semibold text-ink">Tindakan dibuka — lain-lain: "Akan dibuka selepas ujian"; Peraturan Auto tidak bertindak sendiri</p>
             <ul className="mt-1 grid gap-x-4 gap-y-0.5 text-xs text-muted-fg sm:grid-cols-2">
               {d.open_actions.map((a) => <li key={a.key}><code className="text-ink">{a.key}</code> — {a.label}</li>)}
             </ul>

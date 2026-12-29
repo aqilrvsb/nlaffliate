@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getRealSession } from "@/lib/session";
 import { setSetting } from "@/lib/settings";
-import { LIVE_ACTIONS, adsWriteMode, allBrandsLive, extraActions, killSwitchOn, liveBrands, testBrands } from "@/lib/adsWrite";
+import { LIVE_ACTIONS, OWNER_OPENED, adsWriteMode, allBrandsLive, extraActions, killSwitchOn, liveBrands, testBrands } from "@/lib/adsWrite";
 
 /** Server write settings shown in Admin → Kawalan Iklan (env, read-only here). */
 const envInfo = () => ({
   mode: adsWriteMode(), live_brands: liveBrands(), all_live: allBrandsLive(), test_brands: testBrands(),
   open_actions: [...Object.entries(LIVE_ACTIONS).map(([key, label]) => ({ key, label })),
+    ...Object.entries(OWNER_OPENED).map(([key, label]) => ({ key, label: `${label} (dibuka tanpa ujian live)` })),
     ...extraActions().map((key) => ({ key, label: "ADS_WRITE_EXTRA_ACTIONS" }))],
 });
 

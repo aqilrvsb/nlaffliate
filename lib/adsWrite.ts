@@ -64,7 +64,7 @@ export function adsWriteModeFor(bid: number): WriteMode {
 /**
  * Write actions proven live, each in a supervised test with a read-back from TikTok. Key =
  * family:object:action, family = gmv_max | ttam (TikTok Ads Manager endpoints) | smart_plus (/smart_plus/...).
- * Add a key only after its own live test.
+ * Add a key only after its own live test (OWNER_OPENED below holds the ones opened without one).
  */
 export const LIVE_ACTIONS: Record<string, string> = {
   // GMV Max — 112 / COMEBACK 1, 22 Dec 2026 (audit #578–#588)
@@ -160,6 +160,34 @@ export const LIVE_ACTIONS: Record<string, string> = {
   "ttam:ad:ad_edit": "Edit teks, CTA dan laman destinasi iklan",
 };
 
+/**
+ * Opened on the owner's decision (29 Dec 2026) WITHOUT a supervised live test: each needs something the test brands do
+ * not have (a client's running campaign, a rejected ad, an ad with comments, a creator's Spark code, a second BC member).
+ * Move a key to LIVE_ACTIONS once its first real use reads back right in ads_write_audit.
+ */
+export const OWNER_OPENED: Record<string, string> = {
+  "gmv_max:campaign:creative": "Buang / pulihkan video dalam kempen",
+  "gmv_max:campaign:session_create": "Max Delivery / Creative Boost — mula",
+  "gmv_max:campaign:session_update": "Max Delivery / Creative Boost — ubah",
+  "gmv_max:campaign:session_delete": "Max Delivery / Creative Boost — tamat",
+  "smart_plus:ad:appeal": "Rayuan iklan Smart+",
+  "ttam:adgroup:appeal": "Rayuan ad group",
+  "ttam:ad:appeal": "Rayuan iklan",
+  "ttam:comment:status": "Sorok / papar komen iklan",
+  "ttam:comment:reply": "Balas komen iklan",
+  "ttam:asset:upload_image": "Muat naik gambar ke akaun iklan",
+  "ttam:identity:identity_create": "Salin identiti tersuai ke akaun iklan lain",
+  "ttam:audience:audience_share": "Kongsi audiens antara akaun iklan",
+  "aset:material": "Salin Bahan antara akaun iklan",
+  "aset:bc": "Ikatan Akaun Iklan (Pixel & ahli BC)",
+  "ttam:pixel:pixel_link": "Pautkan Pixel kepada akaun iklan",
+  "ttam:bc_member:bc_assign": "Beri ahli BC akses akaun iklan",
+  "ttam:bc_member:bc_unassign": "Buang akses ahli BC",
+  "aset:spark": "Kod Spark Ads",
+  "ttam:spark_post:authorize": "Tambah siaran Spark Ads dengan kod",
+  "ttam:spark_post:unbind": "Buang siaran Spark Ads",
+};
+
 /** The allowlist key of one write (see LIVE_ACTIONS). */
 export function writeKey(w: { platform: string; objectType: string | null; action: string; keyAction?: string; path?: string; body?: Record<string, unknown> }): string {
   const fam = w.platform === "gmv_max" ? "gmv_max" : String(w.path ?? "").startsWith("/smart_plus/") ? "smart_plus" : "ttam";
@@ -181,11 +209,11 @@ export function extraActions(): string[] {
     .filter((s) => /^[a-z_]+:[a-z_-]+:[a-z_]+$/.test(s) && !(s in LIVE_ACTIONS));
 }
 
-/** May this write go to TikTok (the brand is live)? Proven actions only; never an Auto Rule; test brands send all. */
+/** May this write go to TikTok (the brand is live)? Proven or owner-opened actions only; never an Auto Rule; test brands send all. */
 export function actionOpen(bid: number, key: string, actorRole?: string): boolean {
   if (actorRole === "rule") return false;
   if (testBrands().includes(Number(bid))) return true;
-  return key in LIVE_ACTIONS || extraActions().includes(key);
+  return key in LIVE_ACTIONS || key in OWNER_OPENED || extraActions().includes(key);
 }
 
 export async function killSwitchOn(): Promise<boolean> {

@@ -83,6 +83,10 @@ function Seg<T extends string | number>({ label, value, set, opts }: { label: st
 
 export function LiveSheetSection() {
   const t = useT();
+  /** V.Boost being typed, not saved yet: "live|slot minute" → text. */
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
   const { from, to } = useRange();
   const [day, setDay] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("cum");
@@ -98,6 +102,7 @@ export function LiveSheetSection() {
     return () => clearInterval(id);
   }, [running, reload]);
   useEffect(() => { setShow(PAGE); }, [d?.date, acc]);
+  useEffect(() => { setDraft({}); setSaveErr(null); }, [d?.date]);
 
   const all = useMemo(() => d?.lives ?? [], [d]);
   const accs = useMemo(() => [...new Set(all.filter(hasData).map((l) => l.account))].sort((a, b) => a.localeCompare(b)), [all]);
@@ -110,14 +115,38 @@ export function LiveSheetSection() {
   if (!d) return <Loading />;
   const opts = d.days.some((x) => x.date === d.date) ? d.days : [{ date: d.date, lives: 0 }, ...d.days];
 
+  const savedOf = (l: SheetLive, m0: number) => (l.vboost[m0] == null ? "" : String(l.vboost[m0]));
+  const type = (l: SheetLive, m0: number, v: string) => {
+    if (!/^\d{0,7}([.,]\d{0,2})?$/.test(v)) return;
+    setDraft((x) => { const n = { ...x }, k = `${l.id}|${m0}`; if (v === savedOf(l, m0)) delete n[k]; else n[k] = v; return n; });
+  };
+  const dirty = Object.keys(draft).length;
+  const save = async () => {
+    if (!dirty || saving) return;
+    setSaving(true); setSaveErr(null);
+    const sent = draft;
+    const edits = Object.entries(sent).flatMap(([k, v]) => {
+      const [id, m] = k.split("|"), l = all.find((x) => x.id === id);
+      return l ? [{ live: l.id, room: l.room, minute: Number(m), budget: v.trim() === "" ? null : Number(v.replace(",", ".")) || 0 }] : [];
+    });
+    try {
+      const r = await fetch("/api/brand/live-sheet", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits }) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error || t("Tidak dapat menyimpan. Cuba lagi."));
+      await reload();
+      // Anything typed while saving stays unsaved.
+      setDraft((x) => Object.fromEntries(Object.entries(x).filter(([k, v]) => sent[k] !== v)));
+    } catch (e: any) { setSaveErr(e?.message || t("Tidak dapat menyimpan. Cuba lagi.")); } finally { setSaving(false); }
+  };
+
   const csv = () => {
     const raw = (v: number | null) => (v == null ? "" : Math.round(v * 100) / 100);
     const lines = blocks.flatMap(({ l, rows }) => {
       const s = `${l.account} ${l.start.slice(11, 16)}-${l.end ? l.end.slice(11, 16) : ""}`;
       const tot = totalOf(l);
       return [
-        ...rows.map((r) => [s, span(r.m1, t), clock(l, r.m1), raw(r.cpv), raw(l.target), raw(r.gross), raw(r.cost), raw(r.roi), raw(r.vb), raw(r.cvb), r.m1]),
-        [s, t("JUMLAH"), "", raw(cpvOf(l.cost, l.views)), raw(l.target), raw(tot.gross), raw(l.cost), raw(tot.roi), raw(l.boost?.budget ?? null), raw(l.boost?.cost ?? null), lenOf(l)],
+        ...rows.map((r) => [s, span(r.m1, t), clock(l, r.m1), raw(r.cpv), raw(l.target), raw(r.gross), raw(r.cost), raw(r.roi), raw(l.vboost[r.m0] ?? r.vb), raw(r.cvb), r.m1]),
+        [s, t("JUMLAH"), "", raw(cpvOf(l.cost, l.views)), raw(l.target), raw(tot.gross), raw(l.cost), raw(tot.roi), raw(vbTotal(l)), raw(l.boost?.cost ?? null), lenOf(l)],
       ];
     });
     downloadCsv(`reporting-sheet-live-${d.date}-15min.csv`, [t("Sesi"), t("Masa"), t("Jam"), ...HEAD.slice(0, 7), "D.Time (min)"], lines);
@@ -189,7 +218,12 @@ export function LiveSheetSection() {
                       <td className={`${R} font-semibold text-ink`}>{rm(r.gross)}</td>
                       <td className={R}>{rm(r.cost)}</td>
                       <td className={`${R} font-semibold ${roiCls(r.roi)}`}>{r.roi == null ? "—" : fmtRoas(r.roi)}</td>
-                      <td className={R}>{rm(r.vb)}</td>
+                      <td className="border border-line/70 px-1 py-0.5 text-right">
+                        <input inputMode="decimal" className={`w-20 rounded-md border bg-white px-1.5 py-0.5 text-right text-sm tabular-nums text-ink placeholder:text-muted-fg/70 ${draft[`${l.id}|${r.m0}`] != null ? "border-amber-500" : "border-line"}`}
+                          value={draft[`${l.id}|${r.m0}`] ?? savedOf(l, r.m0)} placeholder={r.vb == null ? "—" : String(r.vb)} disabled={saving}
+                          aria-label={t("V.Boost @{a}, {m}", { a: l.account, m: span(r.m1, t) })}
+                          onChange={(e) => type(l, r.m0, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />
+                      </td>
                       <td className={R}>{rm(r.cvb)}</td>
                       <td className={R}>{hm(r.m1, t)}</td>
                     </tr>
@@ -202,7 +236,7 @@ export function LiveSheetSection() {
                     <td className={R} title={l.shop_gmv != null ? t("Seller Center: {v}", { v: fmtRM(l.shop_gmv) }) : undefined}>{rm(tot.gross)}</td>
                     <td className={R}>{rm(l.cost)}</td>
                     <td className={`${R} ${roiCls(tot.roi)}`}>{tot.roi == null ? "—" : fmtRoas(tot.roi)}</td>
-                    <td className={R}>{rm(l.boost?.budget ?? null)}</td>
+                    <td className={R}>{rm(vbTotal(l))}</td>
                     <td className={R}>{rm(l.boost?.cost ?? null)}</td>
                     <td className={R}>{hm(len, t)}</td>
                   </tr>
@@ -212,13 +246,20 @@ export function LiveSheetSection() {
           </table>
         </div>
       )}
+      {(dirty > 0 || saveErr) && (
+        <div className="sticky bottom-3 z-20 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-lg" role="status">
+          <p className="mr-auto text-sm font-semibold text-amber-900">{saveErr ?? t("{n} V.Boost belum disimpan", { n: dirty })}</p>
+          <button type="button" className="btn-ghost !py-2" onClick={() => { setDraft({}); setSaveErr(null); }} disabled={saving}>{t("Batal")}</button>
+          <button type="button" className="btn !py-2" onClick={() => void save()} disabled={saving || !dirty}>{saving ? t("Menyimpan…") : t("Simpan")}</button>
+        </div>
+      )}
       {blocks.length > show && (
         <button type="button" className="btn-ghost w-full justify-center" onClick={() => setShow((s) => s + PAGE)}>{t("Tunjuk lagi ({n} LIVE)", { n: blocks.length - show })}</button>
       )}
       {without > 0 && blocks.length > 0 && <Note>{t("{n} LIVE lain pada hari ini tidak disenaraikan: tiada iklan GMV Max dan tiada data seminit dari TikTok.", { n: without })}</Note>}
       <Note>{t("C.Viewers = kos setiap view (Cost ÷ LIVE Views GMV Max); hanya untuk LIVE yang ada iklan.")}</Note>
       <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
-      <Note>{t("V.Boost = bajet Viewer Boost yang ditetapkan, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
+      <Note>{t("V.Boost = bajet Viewer Boost: taip bajet pada baris masa ia dihidupkan, kemudian Simpan (Jumlah = semua yang ditaip). Angka kelabu = bajet dari TikTok, dipakai jika tiada yang ditaip. C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
     </section>
   );
 }
@@ -304,6 +345,8 @@ const TIP: Record<string, string> = {
 const hm = (m: number, t: TFn) => (m >= 60 ? t("{h}j {m}m", { h: Math.floor(m / 60), m: m % 60 }) : `${m}m`);
 /** Cost per view; null when there is no spend or no view to divide by. */
 const cpvOf = (cost: number | null, views: number | null) => (cost != null && cost > 0 && views ? cost / views : null);
+/** V.Boost of the LIVE: what was typed, added up; else TikTok's own total. */
+const vbTotal = (l: SheetLive) => { const xs = Object.values(l.vboost); return xs.length ? xs.reduce((a, x) => a + x, 0) : l.boost?.budget ?? null; };
 const hasData = (l: SheetLive) => l.minutes.length > 0 || l.ads.length > 0 || (l.cost ?? 0) > 0;
 function totalOf(l: SheetLive) {
   // Same source as the rows: GMV Max when the LIVE has ad readings or spend, else Seller Center.

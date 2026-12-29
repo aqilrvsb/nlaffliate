@@ -143,7 +143,36 @@ export type SheetLive = {
   views: number | null;
   /** [minutes since start, boost budget, boost cost so far]. */
   boosts: [number, number, number][];
+  /** GMV Max room of this LIVE, if any. */
+  room: string | null;
+  /** V.Boost typed by hand: slot start minute → budget (RM). */
+  vboost: Record<string, number>;
 };
+
+/** V.Boost typed by hand in the Reporting Sheet. budget null = cleared. Kept under the GMV Max room id when there is one. */
+export type VboostEdit = { live: string; room: string | null; minute: number; budget: number | null };
+export async function saveVboost(bid: number, edits: VboostEdit[], by: number): Promise<void> {
+  const ids = [...new Set(edits.flatMap((e) => (e.room ? [e.live, e.room] : [e.live])))];
+  const own = await db
+    .prepare(
+      `SELECT live_id AS id FROM tiktok_shop_lives WHERE brand_user_id = ? AND live_id = ANY(?::text[])
+       UNION SELECT room_id FROM tiktok_live_rooms WHERE brand_user_id = ? AND room_id = ANY(?::text[])`
+    )
+    .all<{ id: string }>(bid, ids, bid, ids);
+  if (own.length !== ids.length) throw new Error("LIVE tidak dijumpai untuk brand ini.");
+  // One statement, so a save is all or nothing.
+  await db
+    .prepare(
+      `WITH x AS (SELECT * FROM jsonb_to_recordset((?::text)::jsonb) AS x(key text, alt text, minute int, budget numeric)),
+            del AS (DELETE FROM live_sheet_vboost v USING x WHERE v.brand_user_id = ? AND v.minute = x.minute
+                      AND ((v.live_key = x.key AND x.budget IS NULL) OR (v.live_key = x.alt AND x.alt <> x.key)))
+       INSERT INTO live_sheet_vboost (brand_user_id, live_key, minute, budget, updated_by)
+       SELECT ?, key, minute, budget, ? FROM x WHERE budget IS NOT NULL
+       ON CONFLICT (brand_user_id, live_key, minute) DO UPDATE SET budget = EXCLUDED.budget, updated_by = EXCLUDED.updated_by, updated_at = now()`
+    )
+    .run(JSON.stringify(edits.map((e) => ({ key: e.room ?? e.live, alt: e.live, minute: e.minute, budget: e.budget }))), bid, bid, by);
+}
+
 export type SheetData = { date: string; days: { date: string; lives: number }[]; lives: SheetLive[]; ads_ready: boolean; boost_error: boolean };
 
 const ms = (w: string) => Date.parse(`${w.slice(0, 19).replace(" ", "T")}Z`);
@@ -230,6 +259,11 @@ export async function liveSheet(bid: number, from: string, to: string, want: str
         )
         .all<{ room_id: string; at: string; b: number; c: number }>(bid, rids)
     : [];
+  const typed = items.length
+    ? await db
+        .prepare("SELECT live_key, minute, budget::float8 AS b FROM live_sheet_vboost WHERE brand_user_id = ? AND live_key = ANY(?::text[])")
+        .all<{ live_key: string; minute: number; b: number }>(bid, [...new Set([...rids, ...lids])])
+    : [];
   const boost = await boostTotals(bid, date, rooms.filter((r) => !r.demo && r.cost > 0));
 
   const group = <T,>(xs: T[], k: (x: T) => string) => { const m = new Map<string, T[]>(); for (const x of xs) { const a = m.get(k(x)); if (a) a.push(x); else m.set(k(x), [x]); } return m; };
@@ -264,7 +298,8 @@ export async function liveSheet(bid: number, from: string, to: string, want: str
       shop_gmv: s ? s.gmv : null,
       boost: tot || lastB ? { budget: Math.max(tot?.budget ?? 0, lastB?.[1] ?? 0), cost: Math.max(tot?.cost ?? 0, lastB?.[2] ?? 0) } : null,
       minutes: (s ? mm.get(s.live_id) ?? [] : []).map((x) => [at(x.at), x.v, r2(x.g)]),
-      ads, boosts: bs,
+      ads, boosts: bs, room: rid,
+      vboost: Object.fromEntries([s?.live_id, rid].flatMap((k) => typed.filter((x) => x.live_key === k).map((x) => [x.minute, x.b]))),
     };
   });
   lives.sort((a, b) => a.start.localeCompare(b.start));

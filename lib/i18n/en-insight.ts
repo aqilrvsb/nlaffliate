@@ -213,7 +213,7 @@ export const EN_INSIGHT: Record<string, string> = {
   "{n} LIVE pada {d}, tetapi tiada satu pun ada iklan GMV Max atau data seminit dari TikTok.": "{n} LIVEs on {d}, but none has GMV Max ads or per-minute data from TikTok.",
   "{n} LIVE lain pada hari ini tidak disenaraikan: tiada iklan GMV Max dan tiada data seminit dari TikTok.": "{n} other LIVEs on this day are not listed: no GMV Max ads and no per-minute data from TikTok.",
   "G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.": "G.Revenue, Cost & ROI = LIVE GMV Max, recorded every few minutes during the LIVE (TikTok data lags ~30 minutes; the last row uses the final figures). LIVEs without those records: G.Revenue comes from Seller Center and Cost shows only on the Total row. Records are kept 35 days, starting 27-12-2026.",
-  "V.Boost = bajet Viewer Boost yang ditetapkan, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.": "V.Boost = the Viewer Boost budget that was set, C.V.Boost = its cost (already included in Cost). The per-slot breakdown is recorded from 29-12-2026; earlier LIVEs show the total only. D.Time = how long the LIVE had been running at that moment.",
+  "V.Boost = bajet Viewer Boost: taip bajet pada baris masa ia dihidupkan, kemudian Simpan (Jumlah = semua yang ditaip). Angka kelabu = bajet dari TikTok, dipakai jika tiada yang ditaip. C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.": "V.Boost = the Viewer Boost budget: type it on the row when it was switched on, then Save (Total = everything typed). Grey numbers = the budget from TikTok, used when nothing is typed. C.V.Boost = its cost (already included in Cost). The per-slot breakdown is recorded from 29-12-2026; earlier LIVEs show the total only. D.Time = how long the LIVE had been running at that moment.",
   "ROI sasaran kempen GMV Max LIVE": "Target ROI of the LIVE GMV Max campaign",
   "Jualan kasar GMV Max LIVE": "LIVE GMV Max gross revenue",
   "Belanja GMV Max LIVE, termasuk Viewer Boost": "LIVE GMV Max spend, including Viewer Boost",
@@ -310,4 +310,8 @@ export const EN_INSIGHT: Record<string, string> = {
   "Isi rule akaun ini dahulu.": "Set this account's rule first.",
   "Biasa {n} + boost {b} = {x}": "Normal {n} + boost {b} = {x}",
   "Token TikTok tidak dapat disemak sekarang — cuba lagi.": "The TikTok token can't be checked right now — try again.",
+  "V.Boost @{a}, {m}": "V.Boost @{a}, {m}",
+  "{n} V.Boost belum disimpan": "{n} V.Boost not saved yet",
+  "LIVE tidak dijumpai untuk brand ini.": "LIVE not found for this brand.",
+  "Tidak dapat menyimpan. Cuba lagi.": "Could not save. Try again.",
 };

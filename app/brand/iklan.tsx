@@ -16,7 +16,7 @@ import { useLang, useT, useText } from "@/lib/lang";
 import { Loading, ErrorBox, addDays, todayMY, useJson, useEscClose } from "./kit";
 import { BeforeAfter, HistorySection } from "./tabsAds";
 import { confirmDialog, toast } from "@/lib/swal";
-import { RULE_PREFILL_KEY, RuleExecPanel, type RulePrefill } from "./gmvRules";
+import { OLD_RULES, RULE_PREFILL_KEY, RuleExecPanel, type RulePrefill } from "./gmvRules";
 import { RECREATE_KEY, type Recreate } from "./adsCreatePage";
 
 /* ── Date range button: one button, a two-month calendar (one month on phones), MYT dates ── */
@@ -853,7 +853,8 @@ export function JobDrawer({ id, onClose, onOpen, autoRun = false }: {
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Cuba semula yang gagal")}
                 </button>
               )}
-              {!running && madeCamps.length > 0 && (
+              {/* Old rule engine: hidden (owner, 29 Dec 2026) — Auto Ads on LIVE Sekarang replaces it. */}
+              {OLD_RULES && !running && madeCamps.length > 0 && (
                 <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void bindRule()} disabled={!!busy}>
                   <Zap className="h-3.5 w-3.5" aria-hidden="true" />{t("Pasang peraturan pada {n} kempen baharu", { n: madeCamps.length })}
                 </button>

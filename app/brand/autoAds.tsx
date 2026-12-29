@@ -1,0 +1,340 @@
+"use client";
+/**
+ * Auto Ads on LIVE Sekarang (owner, 29 Dec 2026): the switch, the settings dialog (every number is the brand's own; an
+ * account can have its own rule, and a rule can be copied to other accounts) and the bot's line on each LIVE card.
+ * The bot itself: lib/autoAds.ts + lib/autoAdsRules.ts, once a minute.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import { Bot, Copy, Plus, Settings2, Trash2, X } from "lucide-react";
+import { fmtRM } from "@/lib/format";
+import { useT, useText } from "@/lib/lang";
+import { confirmDialog, toast } from "@/lib/swal";
+import { DEFAULT_PROFILE, MAX_CHECKS, accountKey, cleanConfig, type AutoConfig, type Profile } from "@/lib/autoAdsRules";
+import type { autoAdsView } from "@/lib/autoAds";
+import { useEscClose } from "./kit";
+
+export type AutoView = Awaited<ReturnType<typeof autoAdsView>>;
+type T = ReturnType<typeof useT>;
+const clone = <V,>(v: V): V => JSON.parse(JSON.stringify(v));
+
+/** What the bot is doing on one LIVE, in a few words. */
+function noteText(t: T, note: string | null | undefined): { text: string; tone: "ok" | "wait" | "bad" } | null {
+  switch (note) {
+    case "wait_time": return { text: t("menunggu minit semakan"), tone: "wait" };
+    case "wait_data": return { text: t("menunggu data belanja TikTok"), tone: "wait" };
+    case "watch": return { text: t("memantau"), tone: "ok" };
+    case "acted": return { text: t("baru ubah kempen"), tone: "ok" };
+    case "sending": return { text: t("sedang menghantar perubahan"), tone: "ok" };
+    case "stop_roi": return { text: t("ROI rendah — bajet tidak dinaikkan"), tone: "bad" };
+    case "cap": return { text: t("bajet maksimum sudah dicapai"), tone: "bad" };
+    case "roi_kept": return { text: t("ROI target dikekalkan (jaga ROI protection)"), tone: "wait" };
+    case "account_off": return { text: t("dimatikan untuk akaun ini"), tone: "wait" };
+    case "max_delivery": return { text: t("tidak kawal — kempen Max Delivery"), tone: "wait" };
+    case "paused": return { text: t("tidak kawal — kempen dihentikan"), tone: "wait" };
+    case "currency": return { text: t("tidak kawal — akaun iklan bukan MYR"), tone: "bad" };
+    case "unreadable": return { text: t("kempen tidak dapat dibaca dari TikTok"), tone: "bad" };
+    case "failed": return { text: t("TikTok menolak perubahan — lihat log"), tone: "bad" };
+    default: return null;
+  }
+}
+const stepText = (t: T, step: string) => step === "setup" ? t("Permulaan LIVE") : step === "loop" ? t("Bajet hampir habis") : t("Semakan minit {n}", { n: step.slice(1) });
+type Log = AutoView["log"][number];
+function changeText(t: T, l: Log) {
+  const { from, to, roi_kept } = l.data, out: string[] = [];
+  if (to.budget != null) out.push(`${t("Bajet")} ${from.budget != null ? fmtRM(from.budget) : "—"} → ${fmtRM(to.budget)}`);
+  if (to.target != null) out.push(`${t("ROI target")} ${from.target ?? "—"} → ${to.target}`);
+  if (roi_kept) out.push(t("ROI target dikekalkan (jaga ROI protection)"));
+  return out.join(" · ");
+}
+
+/** The line on a LIVE card. Only while Auto Ads is on. */
+export function AutoAdsChip({ view, campaignId, roomId }: { view: AutoView | null; campaignId: string; roomId: string | null }) {
+  const t = useT();
+  if (!view?.enabled) return null;
+  const s = view.states.find((x) => x.campaign_id === campaignId && x.room_id === roomId);
+  const last = view.log.find((x) => x.campaign_id === campaignId && x.room_id === roomId && ["ok", "sim", "dry_run"].includes(x.status) && changeText(t, x));
+  const n = noteText(t, s?.note) ?? { text: t("mula dalam 1 minit"), tone: "wait" as const };
+  return (
+    <div className="mt-1.5 rounded-lg border border-line bg-white/70 px-1.5 py-1 text-[11px] leading-tight">
+      <p className="flex items-start gap-1">
+        <Bot className="mt-px h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+        <span><b>{view.config.sim ? t("Auto Ads (cuba dulu)") : "Auto Ads"}:</b> <span className={n.tone === "bad" ? "text-red-700" : n.tone === "ok" ? "text-emerald-800" : "text-muted-fg"}>{n.text}</span></span>
+      </p>
+      {last && <p className="mt-0.5 tabular-nums text-muted-fg">{last.at.slice(11)} · {changeText(t, last)}</p>}
+    </div>
+  );
+}
+
+const post = async (body: unknown) => {
+  const r = await fetch("/api/brand/auto-ads", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { ok: r.ok, d: await r.json().catch(() => ({} as any)) };
+};
+
+/** Switch + "Settings Auto Ads", beside "Muat semula". */
+export function AutoAdsBar({ view, reload }: { view: AutoView | null; reload: () => void }) {
+  const t = useT(), tx = useText();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!view) return null;
+  const locked = !view.gate.allowed && !view.config.sim;
+  const reason = view.gate.reason ? tx(view.gate.reason) : t("Kawalan iklan dikunci");
+  const flip = async () => {
+    const on = !view.enabled;
+    if (on && locked) { toast(reason, "error"); return; }
+    const b = view.config.base, own = Object.values(view.config.accounts).filter((a) => a.profile).length;
+    const ok = await confirmDialog(on
+      ? { title: t("Hidupkan Auto Ads?"), confirmText: t("Hidupkan"), cancelText: t("Batal"),
+          text: [
+            view.config.sim ? t("Mod cuba dulu: keputusan direkod sahaja, tiada perubahan dihantar ke TikTok.")
+              : t("Bot akan ubah bajet dan ROI target kempen setiap LIVE yang sedang berjalan mengikut rule anda, tanpa bertanya lagi."),
+            b.setup.on ? t("LIVE baru bermula dengan bajet {b} dan ROI target {r}, walaupun bajet kempen sekarang lebih besar.", { b: fmtRM(b.setup.budget), r: b.setup.roi }) : "",
+            t("Bajet harian maksimum setiap kempen: {m}.", { m: fmtRM(b.max_budget) }),
+            own ? t("{n} akaun guna rule sendiri.", { n: own }) : "",
+          ].filter(Boolean).join(" ") }
+      : { title: t("Matikan Auto Ads?"), confirmText: t("Matikan"), cancelText: t("Batal"), text: t("Bot berhenti mengubah iklan. Bajet dan ROI target kekal seperti sekarang.") });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const { ok: done, d } = await post({ action: "toggle", on });
+      if (done) toast(on ? t("Auto Ads dihidupkan") : t("Auto Ads dimatikan")); else toast(d.error || t("Gagal menyimpan."), "error");
+    } catch { toast(t("Gagal menyimpan."), "error"); }
+    setBusy(false);
+    reload();
+  };
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" role="switch" aria-checked={view.enabled} disabled={busy} onClick={() => void flip()} title={locked && !view.enabled ? reason : undefined}
+          className="btn-ghost !py-2">
+          <span className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${view.enabled ? "bg-emerald-500" : "bg-slate-300"}`} aria-hidden="true">
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${view.enabled ? "left-[18px]" : "left-0.5"}`} />
+          </span>
+          Auto Ads: {view.enabled ? t("Hidup") : t("Mati")}
+        </button>
+        <button type="button" className="btn-ghost !py-2" onClick={() => setOpen(true)}><Settings2 className="h-4 w-4" aria-hidden="true" />{t("Settings Auto Ads")}</button>
+      </div>
+      {view.enabled && view.note && <p className="w-full text-xs text-red-700">{t("Auto Ads tidak dapat berjalan sekarang")}: {tx(view.note)}</p>}
+      {open && <SettingsDialog view={view} onClose={() => setOpen(false)} onSaved={reload} />}
+    </>
+  );
+}
+
+/* ── Settings ───────────────────────────────────────────────────── */
+
+const inp = "input !min-h-0 w-20 !px-2 !py-1 text-sm font-semibold tabular-nums";
+function Num({ v, on, label, w = "", ph }: { v: number | string | null; on: (v: string) => void; label: string; w?: string; ph?: string }) {
+  return <input className={`${inp} ${w}`} inputMode="decimal" aria-label={label} placeholder={ph} value={v ?? ""} onChange={(e) => on(e.target.value.replace(",", "."))} />;
+}
+function Check({ on, set, children }: { on: boolean; set: (v: boolean) => void; children: ReactNode }) {
+  return <label className="flex min-h-[32px] cursor-pointer items-start gap-2 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-emerald-600" checked={on} onChange={(e) => set(e.target.checked)} /><span>{children}</span></label>;
+}
+const box = "rounded-xl border border-line p-3";
+const row = "flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-sm";
+
+/** One rule. The draft holds what is typed (text); cleanConfig turns it into numbers on save. */
+function RuleForm({ p, edit }: { p: Profile; edit: (fn: (p: any) => void) => void }) {
+  const t = useT();
+  const branch = (i: number, k: "hi" | "lo") => {
+    const b = p.checks[i][k];
+    return (
+      <div className={`${row} rounded-lg px-2 py-1.5 ${k === "hi" ? "bg-emerald-50" : "bg-amber-50"}`}>
+        <b className="w-full sm:w-auto sm:min-w-[104px]">{k === "hi" ? t("ROI {n} ke atas", { n: p.checks[i].roi }) : t("Bawah {n}", { n: p.checks[i].roi })}</b>
+        <span>{t("naik bajet")}</span><Num w="!w-16" label={t("naik bajet")} v={b.budget_pct} on={(v) => edit((x) => { x.checks[i][k].budget_pct = v; })} /><span>%</span>
+        <span className="sm:ml-2">{t("ROI target")}</span><Num w="!w-20" label={t("ROI target")} ph={t("kekal")} v={b.target} on={(v) => edit((x) => { x.checks[i][k].target = v; })} />
+      </div>
+    );
+  };
+  return (
+    <div className="space-y-3">
+      <div className={box}>
+        <Check on={p.setup.on} set={(v) => edit((x) => { x.setup.on = v; })}><b>{t("1. Bila LIVE bermula")}</b></Check>
+        {p.setup.on && <div className={`${row} mt-1`}>
+          <span>{t("Bajet")} RM</span><Num w="!w-24" label={t("Bajet")} v={p.setup.budget} on={(v) => edit((x) => { x.setup.budget = v; })} />
+          <span className="ml-2">{t("ROI target")}</span><Num label={t("ROI target")} v={p.setup.roi} on={(v) => edit((x) => { x.setup.roi = v; })} />
+        </div>}
+      </div>
+      <div className={`${box} space-y-3`}>
+        <p className="text-sm font-bold">{t("2. Semakan ikut minit")}</p>
+        {p.checks.map((c, i) => (
+          <div key={i} className="space-y-1.5 border-t border-line pt-2 first-of-type:border-0 first-of-type:pt-0">
+            <div className={row}>
+              <span>{t("Selepas")}</span><Num w="!w-16" label={t("Minit")} v={c.min} on={(v) => edit((x) => { x.checks[i].min = v; })} /><span>{t("minit, semak ROI")}</span>
+              <Num w="!w-16" label="ROI" v={c.roi} on={(v) => edit((x) => { x.checks[i].roi = v; })} />
+              <button type="button" className="btn-ghost ml-auto !p-2 text-red-700" aria-label={t("Buang semakan")} title={t("Buang semakan")} onClick={() => edit((x) => { x.checks.splice(i, 1); })}><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
+            </div>
+            {branch(i, "hi")}{branch(i, "lo")}
+          </div>
+        ))}
+        {p.checks.length < MAX_CHECKS && <button type="button" className="btn-ghost !py-1.5 text-sm" onClick={() => edit((x) => {
+          const l = x.checks[x.checks.length - 1] ?? DEFAULT_PROFILE.checks[0];
+          x.checks.push({ ...clone(l), min: x.checks.length ? (Number(l.min) || 0) + 15 : 15 });
+        })}><Plus className="h-4 w-4" aria-hidden="true" />{t("Tambah semakan")}</button>}
+        <p className="text-xs text-muted-fg">{t("Kosongkan ROI target = kekal. Naik bajet 0% = bajet kekal.")}</p>
+      </div>
+      <div className={box}>
+        <Check on={p.loop.on} set={(v) => edit((x) => { x.loop.on = v; })}><b>{t("3. Sepanjang LIVE, bila bajet hampir habis")}</b></Check>
+        {p.loop.on && <div className={`${row} mt-1`}>
+          <span>{t("Bajet digunakan")}</span><Num w="!w-16" label={t("Bajet digunakan")} v={p.loop.used_pct} on={(v) => edit((x) => { x.loop.used_pct = v; })} /><span>%</span>
+          <span>{t("dan ROI sekurang-kurangnya")}</span><Num w="!w-16" label="ROI" v={p.loop.roi} on={(v) => edit((x) => { x.loop.roi = v; })} />
+          <span>→ {t("naik bajet")}</span><Num w="!w-16" label={t("naik bajet")} v={p.loop.budget_pct} on={(v) => edit((x) => { x.loop.budget_pct = v; })} /><span>%</span>
+        </div>}
+        {p.loop.on && <p className="mt-1.5 text-xs text-muted-fg">{t("Diulang setiap kali syarat dipenuhi. ROI bawah had = bajet tidak dinaikkan lagi.")}</p>}
+      </div>
+      <div className={box}>
+        <div className={row}><b>{t("Bajet harian maksimum")} RM</b><Num w="!w-28" label={t("Bajet harian maksimum")} v={p.max_budget} on={(v) => edit((x) => { x.max_budget = v; })} /></div>
+        <p className="mt-1 text-xs text-muted-fg">{t("Bot tidak akan menaikkan bajet kempen melebihi jumlah ini.")}</p>
+      </div>
+    </div>
+  );
+}
+
+function SettingsDialog({ view, onClose, onSaved }: { view: AutoView; onClose: () => void; onSaved: () => void }) {
+  const t = useT(), tx = useText();
+  const [d, setD] = useState<AutoConfig>(() => clone(view.config));
+  const [saved, setSaved] = useState(() => JSON.stringify(view.config));
+  const [who, setWho] = useState(""); // "" = base rule, else account key
+  const [tab, setTab] = useState<"rule" | "log">("rule");
+  const [find, setFind] = useState("");
+  const [copy, setCopy] = useState<Set<string> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const dirty = JSON.stringify(d) !== saved;
+  const edit = (fn: (x: any) => void) => { setErr(""); setD((o) => { const n = clone(o); fn(n); return n; }); };
+  const close = async () => {
+    if (busy) return;
+    if (dirty && !(await confirmDialog({ title: t("Tutup tanpa simpan?"), confirmText: t("Tutup"), cancelText: t("Batal"), danger: true }))) return;
+    onClose();
+  };
+  useEscClose(() => void close(), busy);
+
+  const names = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of view.accounts) m.set(accountKey(n), n);
+    for (const [k, a] of Object.entries(view.config.accounts)) if (!m.has(k)) m.set(k, a.name);
+    return [...m].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [view]);
+  const name = (k: string) => names.find(([x]) => x === k)?.[1] ?? k;
+  const own = who ? d.accounts[who]?.profile ?? null : null;
+  const on = who ? d.accounts[who]?.on ?? true : true;
+  const setAcc = (k: string, v: { on?: boolean; profile?: Profile | null }) => edit((x: AutoConfig) => {
+    const cur = x.accounts[k] ?? { name: name(k), on: true, profile: null };
+    x.accounts[k] = { ...cur, ...clone(v) };
+    if (x.accounts[k].on && !x.accounts[k].profile) delete x.accounts[k]; // same as "no entry"
+  });
+  const pick = (k: string) => { setWho(k); setCopy(null); setTab("rule"); };
+  const shown = names.filter(([, n]) => n.toLowerCase().includes(find.trim().toLowerCase()));
+
+  const errText = (m: string) => {
+    const r = /^(.+) mesti (.+)–(.+)\.$/.exec(m);
+    return r ? t("{f} mesti {a}–{b}.", { f: t(r[1]), a: r[2], b: r[3] }) : t(m);
+  };
+  const save = async () => {
+    setErr("");
+    // Each rule is checked on its own first, to say which account is wrong.
+    try {
+      cleanConfig({ ...d, accounts: {} });
+    } catch (e: any) { setWho(""); setTab("rule"); setErr(`${t("Rule asas")}: ${errText(e.message)}`); return; }
+    for (const [k, a] of Object.entries(d.accounts)) {
+      try { cleanConfig({ ...view.config, accounts: { [k]: a } }); }
+      catch (e: any) { setWho(k); setTab("rule"); setErr(`${a.name}: ${errText(e.message)}`); return; }
+    }
+    setBusy(true);
+    try {
+      const { ok, d: r } = await post({ action: "save", config: cleanConfig(d) });
+      if (!ok) setErr(r.error || t("Gagal menyimpan."));
+      else { setD(clone(r.config)); setSaved(JSON.stringify(r.config)); toast(t("Rule Auto Ads disimpan")); onSaved(); }
+    } catch { setErr(t("Gagal menyimpan.")); }
+    setBusy(false);
+  };
+
+  const item = (k: string, label: string, sub: string, tone: string) => (
+    <button key={k || "base"} type="button" onClick={() => pick(k)} aria-pressed={who === k}
+      className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm ${who === k ? "bg-primary/10 font-bold text-primary" : "hover:bg-slate-50"}`}>
+      <span className="min-w-0 truncate">{label}</span><span className={`shrink-0 text-[11px] font-semibold ${tone}`}>{sub}</span>
+    </button>
+  );
+  const seg = (k: "rule" | "log", l: string) => <button type="button" aria-pressed={tab === k} onClick={() => setTab(k)} className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${tab === k ? "bg-primary text-white" : "text-muted-fg hover:bg-slate-50"}`}>{l}</button>;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => void close()}>
+      <div role="dialog" aria-modal="true" aria-label={t("Settings Auto Ads")} onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
+        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <p className="font-extrabold text-ink">{t("Settings Auto Ads")}</p>
+          <div className="flex items-center gap-1">{seg("rule", "Rule")}{seg("log", "Log")}
+            <button type="button" className="btn-ghost !p-2" onClick={() => void close()} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button></div>
+        </div>
+        {tab === "log" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            {!view.log.length ? <p className="py-8 text-center text-sm text-muted-fg">{t("Belum ada perubahan oleh Auto Ads.")}</p> : (
+              <ul className="divide-y divide-line text-sm">
+                {view.log.map((l) => (
+                  <li key={l.id} className="py-2">
+                    <p className="flex flex-wrap items-center gap-x-2"><span className="tabular-nums text-muted-fg">{l.at}</span><b>{l.account ?? l.campaign_id}</b>
+                      <span className={`chip !px-1.5 !py-0 text-[11px] font-semibold ${l.status === "ok" ? "bg-emerald-100 text-emerald-800" : l.status === "sim" || l.status === "dry_run" ? "bg-sky-100 text-sky-800" : "bg-red-100 text-red-800"}`}>
+                        {l.status === "ok" ? t("Berjaya") : l.status === "sim" ? t("Cuba dulu") : l.status === "dry_run" ? t("Mod ujian") : t("Gagal")}</span></p>
+                    <p className="tabular-nums">{stepText(t, l.step)}: {changeText(t, l) || t("Tiada perubahan diperlukan")}</p>
+                    <p className="text-xs tabular-nums text-muted-fg">{t("minit {m} · ROI {r} · belanja {c}", { m: l.data.age, r: l.data.roi, c: fmtRM(l.data.cost) })}{l.data.used != null && ` · ${t("bajet digunakan {u}%", { u: l.data.used })}`}</p>
+                    {l.message && <p className="text-xs text-red-700">{tx(l.message)}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto md:grid md:grid-cols-[260px_1fr] md:overflow-hidden">
+            <div className="border-b border-line p-3 md:min-h-0 md:overflow-y-auto md:border-b-0 md:border-r">
+              {item("", t("Rule asas (semua akaun)"), "", "")}
+              {names.length > 8 && <input className="input my-2 !min-h-0 w-full !py-1.5 text-sm" placeholder={t("Cari akaun")} aria-label={t("Cari akaun")} value={find} onChange={(e) => setFind(e.target.value)} />}
+              <div className="max-h-40 overflow-y-auto md:max-h-none">
+                {shown.map(([k, n]) => {
+                  const a = d.accounts[k];
+                  return item(k, n, a && !a.on ? t("Mati") : a?.profile ? t("Rule sendiri") : t("Ikut asas"), a && !a.on ? "text-red-700" : a?.profile ? "text-emerald-700" : "text-muted-fg");
+                })}
+              </div>
+            </div>
+            <div className="space-y-3 p-4 md:min-h-0 md:overflow-y-auto">
+              <p className="font-bold text-ink">{who ? name(who) : t("Rule asas (semua akaun)")}</p>
+              {!who && <p className="text-sm text-muted-fg">{t("Akaun yang tiada rule sendiri ikut rule ini. Pilih akaun untuk beri rule lain.")}</p>}
+              {who && <div className={box}>
+                <Check on={on} set={(v) => setAcc(who, { on: v })}>{t("Auto Ads kawal akaun ini")}</Check>
+                {on && <Check on={!!own} set={(v) => setAcc(who, { profile: v ? d.base : null })}>{t("Guna rule sendiri (kalau tidak, ikut rule asas)")}</Check>}
+              </div>}
+              {on && (!who || own) && <RuleForm p={(own ?? d.base) as Profile} edit={(fn) => edit((x) => fn(who ? x.accounts[who].profile : x.base))} />}
+              {on && own && names.length > 1 && (!copy
+                ? <button type="button" className="btn-ghost !py-2" onClick={() => setCopy(new Set())}><Copy className="h-4 w-4" aria-hidden="true" />{t("Salin rule ini ke akaun lain")}</button>
+                : <div className={box}>
+                    <div className="flex items-center justify-between gap-2"><b className="text-sm">{t("Salin rule ini ke akaun lain")}</b>
+                      <button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={() => setCopy(copy.size === names.length - 1 ? new Set() : new Set(names.map(([k]) => k).filter((k) => k !== who)))}>{t("Pilih semua")}</button></div>
+                    <div className="my-2 grid max-h-52 gap-x-4 overflow-y-auto sm:grid-cols-2">
+                      {names.filter(([k]) => k !== who).map(([k, n]) => <Check key={k} on={copy.has(k)} set={(v) => { const s = new Set(copy); if (v) s.add(k); else s.delete(k); setCopy(s); }}>{n}</Check>)}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" className="btn-ghost !py-1.5" onClick={() => setCopy(null)}>{t("Batal")}</button>
+                      <button type="button" className="btn !py-1.5" disabled={!copy.size} onClick={() => {
+                        const to = [...copy];
+                        edit((x: AutoConfig) => { for (const k of to) x.accounts[k] = { name: name(k), on: x.accounts[k]?.on ?? true, profile: clone(own) }; });
+                        setCopy(null); toast(t("Disalin ke {n} akaun — tekan Simpan", { n: to.length }));
+                      }}>{t("Salin ke {n} akaun", { n: copy.size })}</button>
+                    </div>
+                  </div>)}
+              {!who && <div className={`${box} space-y-1`}>
+                <p className="text-sm font-bold">{t("Untuk semua akaun")}</p>
+                <div className={row}><span>{t("Nilai ROI hanya selepas LIVE belanja sekurang-kurangnya")} RM</span><Num w="!w-20" label={t("Belanja minimum")} v={d.min_spend} on={(v) => edit((x) => { x.min_spend = v; })} /></div>
+                <Check on={d.protect} set={(v) => edit((x) => { x.protect = v; })}>{t("Jaga ROI protection: maksimum 2 perubahan ROI target sehari setiap kempen")}</Check>
+                <Check on={d.sim} set={(v) => edit((x) => { x.sim = v; })}>{t("Cuba dulu: rekod keputusan dalam Log sahaja, jangan ubah iklan")}</Check>
+              </div>}
+              <p className="text-xs text-muted-fg">{t("Data TikTok lewat ~30 minit, jadi ROI pada minit awal mungkin belum lengkap. Kalau \"Auto bajet\" TikTok sendiri hidup, TikTok juga boleh menaikkan bajet.")}</p>
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3">
+          {err && <p role="alert" className="mr-auto text-sm text-red-700">{err}</p>}
+          <button type="button" className="btn-ghost" onClick={() => void close()} disabled={busy}>{t("Tutup")}</button>
+          <button type="button" className="btn" onClick={() => void save()} disabled={busy || !dirty}>{busy ? t("Menyimpan…") : t("Simpan")}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

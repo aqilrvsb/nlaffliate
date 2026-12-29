@@ -48,7 +48,8 @@ const cents = (n: number) => Math.round(n * 100) / 100;
 export const usedPct = (spend: number, budget: number | null | undefined) =>
   budget != null && budget > 0 ? Math.round((spend / budget) * 100) : null;
 
-export type BudgetLine = { spent: number; budget: number; pct: number; live: number | null };
+/** boost = the part of budget that comes from boosts (0 = none). */
+export type BudgetLine = { spent: number; budget: number; boost: number; pct: number; live: number | null };
 
 /**
  * "Hari ini: RM{spent} / RM{budget} ({n}%)" (+ "LIVE ini: RM{x}") under Bajet harian — owner 22-12-2026: a bare
@@ -62,13 +63,14 @@ export type BudgetLine = { spent: number; budget: number; pct: number; live: num
  * SPEND_MATCH_RM apart → no "LIVE ini" line (it wouldn't add up). 
  */
 export function budgetLine(i: {
-  budget: number | null; spendToday: number; spendCampaign: number | null | undefined; spendRooms: number | null | undefined; liveSpend: number | null;
+  budget: number | null; boost?: number; spendToday: number; spendCampaign: number | null | undefined; spendRooms: number | null | undefined; liveSpend: number | null;
 }): BudgetLine | null {
   if (!(i.budget != null && i.budget > 0)) return null;
   const mismatch = i.spendCampaign != null && i.spendRooms != null && Math.abs(i.spendCampaign - i.spendRooms) > SPEND_MATCH_RM;
   const spent = i.spendToday;
   const live = !mismatch && i.liveSpend != null && spent > 0 && i.liveSpend < spent * LIVE_SHARE_LINE ? i.liveSpend : null;
-  return { spent, budget: i.budget, pct: usedPct(spent, i.budget)!, live };
+  const boost = i.boost ?? 0, budget = cents(i.budget + boost);
+  return { spent, budget, boost, pct: usedPct(spent, budget)!, live };
 }
 
 /* ── ROI protection ───────────────────────────────────────────────────────────────── */

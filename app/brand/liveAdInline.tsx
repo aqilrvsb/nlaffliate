@@ -123,7 +123,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
   const rDirty = !maxDel && roiT != null && roiT.trim() !== "" && !rBad && !same(rVal, p.target);
   const act: Act | null = flip ? "status" : autoOn ? "auto_budget" : bDirty || rDirty ? "budget_roi" : null;
   // Today's budget as amounts (lib/liveCardRules.ts budgetLine): the campaign's whole day, this LIVE apart.
-  const line = budgetLine({ budget: p.budget, spendToday: p.spend_today, spendCampaign: p.spend_campaign, spendRooms: p.spend_rooms, liveSpend });
+  const line = budgetLine({ budget: p.budget, boost: p.boost_budget, spendToday: p.spend_today, spendCampaign: p.spend_campaign, spendRooms: p.spend_rooms, liveSpend });
   // Promotion days: the field edits the base target; TikTok aims for the adjusted one today (a note, and
   // what "ROI low" is judged against). mult = TikTok's multiplier (90 / 80 / 70 %), from the two targets.
   const promo = !maxDel && p.promo_target != null && p.target != null && p.target > 0 ? p.promo_target : null;
@@ -247,6 +247,11 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
           {line && (
             <p className={`text-[11px] leading-tight tabular-nums ${line.pct >= 80 ? "text-red-700" : "text-muted-fg"}`} title={t("termasuk LIVE lain kempen ini hari ini")}>
               {rmShort(line.spent)}/{rmShort(line.budget).replace(/^RM\s?/, "")} ({line.pct}%)
+            </p>
+          )}
+          {line && line.boost > 0 && (
+            <p className="text-[11px] font-semibold leading-tight tabular-nums text-ink" title={t("Bajet harian kempen + bajet boost hari ini. Belanja dan ROI sudah termasuk boost.")}>
+              {t("Jumlah {x} (boost {b})", { x: rmShort(line.budget), b: rmShort(line.boost) })}
             </p>
           )}
         </div>

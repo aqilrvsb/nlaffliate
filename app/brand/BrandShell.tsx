@@ -38,6 +38,7 @@ import { FreshnessTag, SyncBanner, SyncBars, SyncProgressProvider } from "./sync
 import { type PaceChip, paceChips, paceIndex } from "./livePace";
 import type { Pacing } from "@/lib/livePacing";
 import { LiveAdInline, type LiveGate } from "./liveAdInline";
+import { AutoAdsBar, AutoAdsChip, type AutoView } from "./autoAds";
 import { LiveCardCreate, useCardCheck } from "./liveCardCreate";
 import type { CardVerdict } from "@/lib/liveCardCreate";
 import { liveRoas, liveRoasText } from "@/lib/liveRoas";
@@ -197,7 +198,6 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "ads-copy", label: "Salin Iklan", icon: Copy },
           { key: "ads-audiences", label: "Audiens", icon: Users },
           { key: "ads-scorecard", label: "Kad Skor Kreatif", icon: Award },
-          { key: "ads-rules", label: "Peraturan Auto", icon: Zap },
           { key: "ads-log", label: "Log Aktiviti", icon: ListTodo },
           { key: "ads-templates", label: "Templat", icon: FileText },
           { key: "ads-labels", label: "Label", icon: Tag },
@@ -210,7 +210,6 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "gmv-create", label: "Cipta Kempen", icon: CirclePlus },
           { key: "gmv-batch", label: "Batch Cipta", icon: Layers },
           { key: "gmv-posts", label: "Post Khas", icon: Film },
-          { key: "gmv-rules", label: "Peraturan Auto", icon: Zap },
           { key: "gmv-log", label: "Tugasan & Log", icon: ListTodo },
         ],
       },
@@ -974,6 +973,10 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
 
   // "Cipta kempen" on cards without ads: one check for all those hosts (lib/liveCardCreate.ts).
   const adsOn = !!data?.connection && !shopMode(data);
+  // Auto Ads switch, rules and what the bot does on each LIVE; re-read with every refresh of the wall.
+  const auto = useJson<AutoView>(adsOn ? "/api/brand/auto-ads" : null);
+  const reloadAuto = auto.reload;
+  useEffect(() => { if (adsOn) void reloadAuto(); }, [ads.data, adsOn, reloadAuto]);
   const noAdUsers = useMemo(() => cards.filter((c) => !c.room && c.username).map((c) => c.username!), [cards]);
   const check = useCardCheck(adsOn, noAdUsers);
 
@@ -1010,9 +1013,12 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
               : t("Belum ada data dari TikTok")}
           </p>
         </div>
-        <button className="btn-ghost !py-2" onClick={() => refresh(true)} disabled={pulling} aria-busy={pulling}>
-          <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{pulling ? t("Memuat semula…") : t("Muat semula")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {withAds && <AutoAdsBar view={auto.data} reload={() => void reloadAuto()} />}
+          <button className="btn-ghost !py-2" onClick={() => refresh(true)} disabled={pulling} aria-busy={pulling}>
+            <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />{pulling ? t("Memuat semula…") : t("Muat semula")}
+          </button>
+        </div>
       </div>
 
       {shown.length === 0 ? (
@@ -1029,7 +1035,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-          {shown.map((c) => <WallTile key={c.key} c={c} boosts={ads.data?.boosts ?? null} withAds={withAds} loading={pulling} acts={cardActs(c)}
+          {shown.map((c) => <WallTile key={c.key} c={c} auto={auto.data} boosts={ads.data?.boosts ?? null} withAds={withAds} loading={pulling} acts={cardActs(c)}
             pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)}
             ctl={withAds && c.room?.campaign_id && !c.leaving ? {
               p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed, gate: data?.ads_gate ?? null,
@@ -1109,7 +1115,8 @@ function BoostRow({ boosts, room }: { boosts: BoostsNow | null; room: Room }) {
 }
 
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boosts }: {
+function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boosts, auto }: {
+  auto?: AutoView | null;
   boosts?: BoostsNow | null; c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
   /** A LIVE with a GMV Max campaign: on/off, budget and ROI right on the card; "Lagi" opens the full dialog. */
   ctl?: { p: Pacing | undefined; locked: boolean; gate: LiveGate; onOpen: () => void; onDone: () => void };
@@ -1248,6 +1255,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boos
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={ro && !ro.est ? ro.v : r.roi} roiKnown={!!ro && !ro.est}
         liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0}
         gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
+      {withAds && r && !c.leaving && <AutoAdsChip view={auto ?? null} campaignId={r.campaign_id} roomId={r.room_id ?? null} />}
       {withAds && r && !c.demo && <BoostRow boosts={boosts ?? null} room={r} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}

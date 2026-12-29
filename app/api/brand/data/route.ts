@@ -1,4 +1,4 @@
-import { boostsNow } from "@/lib/liveSheet";
+import { dayBoosts, boostsNow } from "@/lib/liveSheet";
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
@@ -126,6 +126,11 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     // "Kawal iklan" on a card with a campaign: the GMV Max write gate (locked = the button says so).
     const ads_gate = pacing.some((x) => x.on_air) ? await liveAdsGate(bid) : null;
     const boosts = rooms.length ? await boostsNow(bid).catch(() => null) : null;
+    // The day's budget on the card = the campaign's own + its boosts (owner, 29 Dec 2026: 300 + 200 boost = 500).
+    if (boosts?.list.length) {
+      const tot = dayBoosts(boosts.list, (id) => pacing.find((x) => x.campaign_id === id)?.bid_type === "NO_BID");
+      for (const x of pacing) x.boost_budget = tot.get(x.campaign_id)?.budget ?? 0;
+    }
     extra = { pulled_at: p?.at ?? null, pacing, ads_gate, boosts };
   } else if (view === "report") {
     const from = url.searchParams.get("from");

@@ -12,7 +12,7 @@ import { withTtContext } from "@/lib/ttLimit";
  */
 type Boost = { room_id: string; budget: number; cost: number };
 /** Extra spend modes of one LIVE, set in Seller Center / Ads Manager (TikTok has no API to set them on a LIVE campaign). */
-export type LiveBoost = { room_id: string; mode: "viewer" | "creative" | "max"; budget: number; cost: number };
+export type LiveBoost = { room_id: string; mode: "viewer" | "creative" | "max"; budget: number; cost: number; campaign_id?: string; /** MYT day last read. */ day?: string };
 const MODES: Record<string, LiveBoost["mode"]> = { BOOST: "viewer", CREATIVE_NO_BID: "creative", NO_BID: "max" };
 type Fx = { currency: string; per_myr: number } | null | undefined;
 
@@ -80,13 +80,21 @@ export async function snapBoosts(bid: number, token: string, adv: string, store:
   const myt = Date.now() + 8 * 3600_000;
   const day = (d: number) => new Date(myt - d * 86400_000).toISOString().slice(0, 10);
   const all = await readModes(token, adv, store, [...new Set(rooms.map((r) => r.campaign_id))], [...new Set(rooms.map((r) => r.room_id))], day(1), day(0), fx, Object.keys(MODES));
-  // The LIVE cards read this copy (boostsNow): all three modes of the rooms on air, no extra TikTok call.
+  // The LIVE cards read this copy (boostsNow): all three modes of the rooms on air, no extra TikTok call. Boosts of
+  // today's LIVEs that already ended stay in the list: the card adds them to the campaign's budget of the day.
+  const campOf = new Map(rooms.map((r) => [r.room_id, r.campaign_id]));
+  const cacheKey = `${adv}:${store}:boostnow`;
+  const old = await db.prepare("SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ?").get<{ data: { list?: LiveBoost[] } }>(bid, cacheKey);
+  const list: LiveBoost[] = [
+    ...all.map((x) => ({ ...x, campaign_id: campOf.get(x.room_id), day: day(0) })),
+    ...(old?.data?.list ?? []).filter((x) => x.day === day(0) && !campOf.has(x.room_id)),
+  ];
   await db
     .prepare(
       `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
        ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
     )
-    .run(bid, `${adv}:${store}:boostnow`, JSON.stringify({ rooms: [...new Set(rooms.map((r) => r.room_id))], list: all }));
+    .run(bid, cacheKey, JSON.stringify({ rooms: [...new Set(rooms.map((r) => r.room_id))], list }));
   const got = all.filter((x) => x.mode === "viewer").map(({ room_id, budget, cost }) => ({ room_id, budget, cost }));
   if (!got.length) return;
   await db
@@ -109,6 +117,17 @@ export async function boostsNow(bid: number): Promise<{ rooms: string[]; list: L
     .prepare("SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id LIKE '%:boostnow' AND fetched_at > now() - interval '30 minutes'")
     .all<{ data: { rooms: string[]; list: LiveBoost[] } }>(bid);
   return { rooms: rows.flatMap((r) => r.data?.rooms ?? []), list: rows.flatMap((r) => r.data?.list ?? []) };
+}
+
+/** Today's boosts per campaign. Max Delivery is left out for a campaign that runs on Max Delivery itself (it IS its budget). */
+export function dayBoosts(list: LiveBoost[], noBid: (campaignId: string) => boolean): Map<string, { budget: number; cost: number }> {
+  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10), out = new Map<string, { budget: number; cost: number }>();
+  for (const x of list) {
+    if (!x.campaign_id || x.day !== today || (x.mode === "max" && noBid(x.campaign_id))) continue;
+    const b = out.get(x.campaign_id) ?? { budget: 0, cost: 0 };
+    out.set(x.campaign_id, { budget: r2(b.budget + x.budget), cost: r2(b.cost + x.cost) });
+  }
+  return out;
 }
 
 export type SheetLive = {

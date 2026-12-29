@@ -25,7 +25,8 @@ import { withTtContext } from "@/lib/ttLimit";
  *    Non-click paths: (1) the batch worker (cron) runs ONLY items a human confirmed in a batch preview
  *    (Batch Create / bulk bar / Copy & Rebuild), one at a time, each still through runWrite; (2) later
  *    (P2) Auto Rules in "Auto penuh" mode, allowed only per brand by the owner's switch AND
- *    ADS_WRITE_MODE=live. Nothing else may call runWrite without a click.
+ *    ADS_WRITE_MODE=live; (3) Auto Ads (lib/autoAds.ts, owner 29 Dec 2026): while the brand's own switch is on, budget and
+ *    ROI target of campaigns with a LIVE on air only. Nothing else may call runWrite without a click.
  *  - Limits: writes use the ads:write limiter group (≤30/min, top priority) and run one at a time
  *    per ad account (ads_write_locks).
  *  - Audit (ads_write_audit): who, when, brand, account, object, action, before → after, warnings,
@@ -212,6 +213,8 @@ export function extraActions(): string[] {
 /** May this write go to TikTok (the brand is live)? Proven or owner-opened actions only; never an Auto Rule; test brands send all. */
 export function actionOpen(bid: number, key: string, actorRole?: string): boolean {
   if (actorRole === "rule") return false;
+  // Auto Ads (lib/autoAds.ts, the brand's own switch): the daily budget and ROI target of a GMV Max campaign, nothing else.
+  if (actorRole === "auto_ads") return key === "gmv_max:campaign:budget_roi";
   if (testBrands().includes(Number(bid))) return true;
   return key in LIVE_ACTIONS || key in OWNER_OPENED || extraActions().includes(key);
 }

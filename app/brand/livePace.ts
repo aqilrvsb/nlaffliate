@@ -50,13 +50,14 @@ export function paceChips(c: PaceCard, idx: ReturnType<typeof paceIndex>, withAd
       out.push({ key: "zero", red: true, label: t("RM0 iklan {n} min", { n: onMin }),
         tip: t("LIVE sudah {n} minit tetapi spend iklan masih RM0. Semak bajet, baki akaun iklan dan status kempen \"{c}\".", { n: onMin, c: camp }) });
     if (p?.budget && p.budget > 0) {
-      const pct = Math.round((p.spend_today / p.budget) * 100);
+      const total = p.budget + (p.boost_budget ?? 0); // boosts carry their own budget
+      const pct = Math.round((p.spend_today / total) * 100);
       if (pct >= 100)
         out.push({ key: "budget", red: true, label: t("Bajet habis"),
-          tip: t("Kempen \"{c}\" sudah guna {s} daripada bajet harian {b} ({p}%). Iklan berhenti bila bajet habis.", { c: camp, s: fmtRM(p.spend_today), b: fmtRM(p.budget), p: pct }) });
+          tip: t("Kempen \"{c}\" sudah guna {s} daripada bajet harian {b} ({p}%). Iklan berhenti bila bajet habis.", { c: camp, s: fmtRM(p.spend_today), b: fmtRM(total), p: pct }) });
       else if (pct > 80)
         out.push({ key: "budget", red: false, label: t("Bajet {p}%", { p: pct }),
-          tip: t("Kempen \"{c}\" sudah guna {s} daripada bajet harian {b} ({p}%). Iklan berhenti bila bajet habis.", { c: camp, s: fmtRM(p.spend_today), b: fmtRM(p.budget), p: pct }) });
+          tip: t("Kempen \"{c}\" sudah guna {s} daripada bajet harian {b} ({p}%). Iklan berhenti bila bajet habis.", { c: camp, s: fmtRM(p.spend_today), b: fmtRM(total), p: pct }) });
     }
     // Judged against the target TikTok aims for today: the promotion-days one while it applies.
     const aim = p?.promo_target ?? p?.target ?? null;

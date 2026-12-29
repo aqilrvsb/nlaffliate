@@ -93,6 +93,9 @@ export const fmtNum = (v: unknown) => {
   return Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(v);
 };
 
+/** The old "Peraturan Auto" engine is hidden from the screens (owner, 29 Dec 2026): Auto Ads (autoAds.tsx) replaces it. */
+export const OLD_RULES: boolean = false;
+
 export function Dialog({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
   const t = useT();
   useEscClose(onClose);

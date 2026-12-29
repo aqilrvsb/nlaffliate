@@ -2562,6 +2562,8 @@ export async function purgePair(brandUserId: number, advertiserId: string, store
 /** Disconnect: everything for this brand, connection included. */
 export async function purgeBrandTikTok(brandUserId: number) {
   await purgeBrandData(brandUserId);
+  await db.prepare("UPDATE auto_ads_settings SET enabled = false WHERE brand_user_id = ?").run(brandUserId);
+  for (const t of ["auto_ads_state", "auto_ads_log"]) await db.prepare(`DELETE FROM ${t} WHERE brand_user_id = ?`).run(brandUserId);
   await db.prepare("DELETE FROM tiktok_ads_links WHERE brand_user_id = ?").run(brandUserId);
   await db.prepare("DELETE FROM tiktok_account_map WHERE brand_user_id = ?").run(brandUserId);
   await db.prepare("DELETE FROM ads_report_subs WHERE brand_user_id = ?").run(brandUserId);

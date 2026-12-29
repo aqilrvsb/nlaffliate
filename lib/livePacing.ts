@@ -32,6 +32,8 @@ export type Pacing = {
   promo_target?: number | null;
   /** Daily budget in RM (target_roi_budget, or max_delivery_budget for Max Delivery). */
   budget: number | null;
+  /** Budget of today's boosts on this campaign's LIVEs (Viewer / Creative Boost, Max Delivery), on top of `budget`. */
+  boost_budget?: number;
   /** Today's spend (MYT day): the larger of the campaign's daily row and its LIVE rooms today. */
   spend_today: number;
   /** The two parts of spend_today: the campaign's daily row for today (null = today's row not synced yet) … */

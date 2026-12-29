@@ -947,6 +947,48 @@ export async function GET(req: Request) {
     return NextResponse.json(res);
   }
 
+  // ?set=livenow[&max=4]: what /identity/live/get/ answers for the brand's accounts that are on air now (is there a
+  // current-viewer field?). READ only; long strings are cut, picture / stream links are not returned.
+  if (url.searchParams.get("set") === "livenow") {
+    const max = Math.min(8, Math.max(1, Number(url.searchParams.get("max")) || 4));
+    const accs = await db
+      .prepare(
+        `SELECT DISTINCT lower(creator_username) AS u, live_id, views::int AS views, pcu FROM tiktok_shop_lives
+          WHERE brand_user_id = ? AND NOT demo AND ended_at IS NULL AND synced_at > now() - interval '90 minutes'`
+      )
+      .all<{ u: string; live_id: string; views: number | null; pcu: number | null }>(bid);
+    const stores = await db
+      .prepare("SELECT DISTINCT advertiser_id, store_id FROM tiktok_ads_links WHERE brand_user_id = ? AND selected AND store_id <> '' LIMIT 3")
+      .all<{ advertiser_id: string; store_id: string }>(bid);
+    const clean = (v: any): any =>
+      Array.isArray(v) ? v.slice(0, 2).map(clean)
+        : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)]))
+          : typeof v === "string" ? (/^https?:/.test(v) ? "<url>" : v.slice(0, 60)) : v;
+    const res = await withTtContext(bid, "ui", 50_000, async () => {
+      const out: unknown[] = [], types: Record<string, number> = {};
+      let n = 0;
+      for (const s of stores) {
+        const bc = (await listGmvMaxStores(token, s.advertiser_id)).find((x) => x.store_id === s.store_id)?.store_authorized_bc_id ?? null;
+        const ids = await getGmvMaxIdentities(token, s.advertiser_id, s.store_id, bc);
+        for (const i of ids) types[i.identity_type] = (types[i.identity_type] ?? 0) + 1;
+        for (const a of accs) {
+          const i = ids.find((x) => String(x.user_name ?? "").toLowerCase() === a.u);
+          if (!i || n >= max) continue;
+          n++;
+          const query = { advertiser_id: s.advertiser_id, identity_id: i.identity_id, identity_type: i.identity_type,
+            ...(i.identity_authorized_bc_id ? { identity_authorized_bc_id: i.identity_authorized_bc_id } : {}), cursor: 0 };
+          try {
+            out.push({ acc: a.u, live_id: a.live_id, shop_views: a.views, type: i.identity_type, answer: clean((await ttFetchMeta("/identity/live/get/", { token, bigIntSafe: true, query })).data) });
+          } catch (e: any) {
+            out.push({ acc: a.u, type: i.identity_type, code: e instanceof TikTokError ? e.code : null, error: String(e?.message || e).slice(0, 200) });
+          }
+        }
+      }
+      return out.length ? { types, out } : { types, out, note: "no identity matches an account on air" };
+    }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 300) }));
+    return NextResponse.json({ on_air: accs, stores: stores.length, res });
+  }
+
   // ?set=bcextras: the hourly relink's Business Center discovery (lib/adsAccounts.ts bcExtras) without its writes —
   // which BC ad accounts outside TikTok's authorised list this token can read (would be linked) or is refused. READ only.
   if (url.searchParams.get("set") === "bcextras") {

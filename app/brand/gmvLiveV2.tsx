@@ -7,6 +7,7 @@ import { useT, useText } from "@/lib/lang";
 import type { LiveV2 } from "@/lib/adsGmvLiveV2";
 import { ErrorBox, Loading, Note } from "./kit";
 import { getJson } from "./gmvCreate";
+import { VideoModal, type PlayableVideo } from "./videoPlayer";
 
 /**
  * GMV Max → Butiran kempen LIVE → "Video promosi & mod spend" (lib/adsGmvLiveV2.ts, v2.0 report). Opens on click (the
@@ -23,6 +24,7 @@ export function LivePromoSection({ advertiserId, campaignId }: { advertiserId: s
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<LiveV2 | null>(null);
   const [busy, setBusy] = useState(false);
+  const [play, setPlay] = useState<PlayableVideo | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(async (fresh = false) => {
     setBusy(true); setErr("");
@@ -103,9 +105,10 @@ export function LivePromoSection({ advertiserId, campaignId }: { advertiserId: s
                         {data.videos.map((v) => (
                           <tr key={v.item_id}>
                             <td className="px-2 py-1.5">
-                              <a className="pv line-clamp-2 max-w-[280px] font-semibold text-ink hover:underline" href={`https://www.tiktok.com/player/v1/${v.item_id}`} target="_blank" rel="noopener noreferrer">
+                              <button type="button" title={t("Main video")} onClick={() => setPlay({ id: v.item_id, creator: null, title: v.title, duration_secs: null, external: `https://www.tiktok.com/@_/video/${v.item_id}`, demo: !/^\d{10,}$/.test(v.item_id) })}
+                                className="pv line-clamp-2 max-w-[280px] cursor-pointer text-left font-semibold text-ink hover:underline">
                                 {v.title || v.item_id}
-                              </a>
+                              </button>
                               {v.account && <p className="pv text-muted-fg">@{v.account}</p>}
                             </td>
                             <td className="px-2 py-1.5 text-right tabular-nums">{fmtRM(v.cost)}</td>
@@ -124,6 +127,7 @@ export function LivePromoSection({ advertiserId, campaignId }: { advertiserId: s
           )}
         </div>
       )}
+      <VideoModal v={play} onClose={() => setPlay(null)} />
     </div>
   );
 }

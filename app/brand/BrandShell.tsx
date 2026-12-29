@@ -234,7 +234,7 @@ const groupOf = (k: string) => GROUPS.find((g) => g.children.some((c) => c.key =
 /** The only tabs a granted marketer opens (their APIs accept a marketer; nothing else does). */
 const MARKETER_TABS = new Set(["run-gmv", "run-smart"]);
 /** Tabs that follow the time-of-day window (?wf=&wt=): per-LIVE-session tables + LIVE sales. */
-const WIN_TABS = new Set(["report", "live-organik", "reporting-sheet", "ranking", "creator", "sales-live", "sales-live-campaign"]);
+const WIN_TABS = new Set(["report", "live-organik", "ranking", "creator", "sales-live", "sales-live-campaign"]);
 const TITLES: Record<string, string> = {
   "sales-live": "Sales · Live", "sales-live-campaign": "Sales · Live Campaign", "sales-product": "Sales · Product",
   "sales-product-campaign": "Sales · Product Campaign", "product-card": "Sales · Product Card",

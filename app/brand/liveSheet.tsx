@@ -6,13 +6,13 @@ import { fmtDate, fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
 import type { TFn } from "@/lib/i18n";
 import type { SheetData, SheetLive } from "@/lib/liveSheet";
-import { ErrorBox, Loading, Note, downloadCsv, fmtRoas, inWindow, useJson, useRange, useWindow } from "./kit";
+import { ErrorBox, Loading, Note, downloadCsv, fmtRoas, useJson, useRange } from "./kit";
 
 /**
  * Reporting Sheet per LIVE, laid out like the owner's own sheet (29 Dec 2026): one block per LIVE, one row every
- * 10 / 15 / 20 / 30 minutes since it started. All cutting happens here, so changing the step asks the server nothing.
+ * 15 minutes since it started. Fixed step, date filter only (owner: "remove filter masa, fix 15 minute").
  */
-const STEPS = [10, 15, 20, 30] as const;
+const STEP = 15;
 const PAGE = 10;
 /** A GMV Max reading older than this says nothing about the row: shown as "—", never guessed. */
 const READING_MAX_AGE = 15;
@@ -84,14 +84,10 @@ function Seg<T extends string | number>({ label, value, set, opts }: { label: st
 export function LiveSheetSection() {
   const t = useT();
   const { from, to } = useRange();
-  const { win } = useWindow();
   const [day, setDay] = useState<string | null>(null);
-  const [step, setStepState] = useState<number>(15);
   const [mode, setMode] = useState<Mode>("cum");
   const [acc, setAcc] = useState("");
   const [show, setShow] = useState(PAGE);
-  useEffect(() => { try { const s = Number(localStorage.getItem("nl-sheet-step")); if ((STEPS as readonly number[]).includes(s)) setStepState(s); } catch {} }, []);
-  const setStep = (s: number) => { setStepState(s); try { localStorage.setItem("nl-sheet-step", String(s)); } catch {} };
   const pick = day && day >= from && day <= to ? `&date=${day}` : "";
   const res = useJson<SheetData>(`/api/brand/live-sheet?from=${from}&to=${to}${pick}`);
   const d = res.data, reload = res.reload;
@@ -103,11 +99,11 @@ export function LiveSheetSection() {
   }, [running, reload]);
   useEffect(() => { setShow(PAGE); }, [d?.date, acc]);
 
-  const all = useMemo(() => (d?.lives ?? []).filter((l) => inWindow(win, l.start, l.end)), [d, win]);
+  const all = useMemo(() => d?.lives ?? [], [d]);
   const accs = useMemo(() => [...new Set(all.filter(hasData).map((l) => l.account))].sort((a, b) => a.localeCompare(b)), [all]);
   const accOn = accs.includes(acc) ? acc : "";
   const lives = useMemo(() => all.filter((l) => hasData(l) && (!accOn || l.account === accOn)), [all, accOn]);
-  const blocks = useMemo(() => lives.map((l) => ({ l, rows: sheetRows(l, step, mode) })), [lives, step, mode]);
+  const blocks = useMemo(() => lives.map((l) => ({ l, rows: sheetRows(l, STEP, mode) })), [lives, mode]);
   const without = all.filter((l) => !hasData(l)).length;
 
   if (res.error && !d) return <ErrorBox text={res.error} retry={res.reload} />;
@@ -124,7 +120,7 @@ export function LiveSheetSection() {
         [s, t("JUMLAH"), "", raw(cpvOf(l.cost, l.views)), raw(l.target), raw(tot.gross), raw(l.cost), raw(tot.roi), raw(l.boost?.budget ?? null), raw(l.boost?.cost ?? null), lenOf(l)],
       ];
     });
-    downloadCsv(`reporting-sheet-live-${d.date}-${step}min.csv`, [t("Sesi"), t("Masa"), t("Jam"), ...HEAD.slice(0, 7), "D.Time (min)"], lines);
+    downloadCsv(`reporting-sheet-live-${d.date}-15min.csv`, [t("Sesi"), t("Masa"), t("Jam"), ...HEAD.slice(0, 7), "D.Time (min)"], lines);
   };
 
   const R = "whitespace-nowrap border border-line/70 px-2 py-1 text-right tabular-nums";
@@ -143,7 +139,6 @@ export function LiveSheetSection() {
             {accs.map((a) => <option key={a} value={a}>@{a}</option>)}
           </select>
         </label>
-        <Seg label={t("Setiap")} value={step} set={setStep} opts={STEPS.map((s) => [s, t("{n} minit", { n: s })])} />
         <Seg<Mode> label={t("Angka")} value={mode} set={setMode} opts={[["cum", t("Terkumpul")], ["slot", t("Dalam slot")]]} />
         <div className="ml-auto flex gap-2">
           <button type="button" className="btn-ghost !py-2" onClick={() => void reload()} disabled={res.loading}>
@@ -169,7 +164,7 @@ export function LiveSheetSection() {
               <tr>
                 <th className="border border-sky-900/40 px-3 py-2 text-left">{t("Sesi")}</th>
                 <th className="border border-sky-900/40 px-2 py-2 text-left">{t("Masa")}</th>
-                {HEAD.map((h) => <th key={h} className="border border-sky-900/40 px-2 py-2 text-right" title={t(TIP[h])}>{h}</th>)}
+                {HEAD.map((h) => <th key={h} className="border border-sky-900/40 px-2 py-2 text-right" title={t(TIP[h])}>{h}{SUB[h] && <span className="block text-[10px] font-normal normal-case text-sky-100">{SUB[h]}</span>}</th>)}
               </tr>
             </thead>
             {blocks.slice(0, show).map(({ l, rows }) => {
@@ -223,14 +218,15 @@ export function LiveSheetSection() {
       {without > 0 && blocks.length > 0 && <Note>{t("{n} LIVE lain pada hari ini tidak disenaraikan: tiada iklan GMV Max dan tiada data seminit dari TikTok.", { n: without })}</Note>}
       <Note>{t("C.Viewers = kos setiap view (Cost ÷ LIVE Views GMV Max); hanya untuk LIVE yang ada iklan.")}</Note>
       <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
-      <Note>{t("V.Boost = bajet Viewer Boost, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
+      <Note>{t("V.Boost = bajet Viewer Boost yang ditetapkan, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
     </section>
   );
 }
 
+const SUB: Record<string, string> = { "C.Viewers": "cost per view", "V.Boost": "bajet viewer boost", "C.V.Boost": "cost viewer boost" };
 const TIP: Record<string, string> = {
   "C.Viewers": "Kos setiap view (Cost ÷ LIVE Views)", "R.Target": "ROI sasaran kempen GMV Max LIVE", "G.Revenue": "Jualan kasar GMV Max LIVE",
-  Cost: "Belanja GMV Max LIVE, termasuk Viewer Boost", ROI: "G.Revenue ÷ Cost", "V.Boost": "Bajet Viewer Boost", "C.V.Boost": "Kos Viewer Boost", "D.Time": "Tempoh LIVE pada saat itu",
+  Cost: "Belanja GMV Max LIVE, termasuk Viewer Boost", ROI: "G.Revenue ÷ Cost", "V.Boost": "Bajet Viewer Boost yang ditetapkan", "C.V.Boost": "Kos Viewer Boost", "D.Time": "Tempoh LIVE pada saat itu",
 };
 const hm = (m: number, t: TFn) => (m >= 60 ? t("{h}j {m}m", { h: Math.floor(m / 60), m: m % 60 }) : `${m}m`);
 /** Cost per view; null when there is no spend or no view to divide by. */

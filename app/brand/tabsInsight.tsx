@@ -9,7 +9,7 @@ import { fmtRM, fmtNum, fmtDate, durationToSeconds } from "@/lib/format";
 import { useT, useText, useLang } from "@/lib/lang";
 import {
   type AdsLink, type Base, type Col, type Prev, AdsHint, adsLink, DataTable, Frame, Kpi, KpiRow, Loading, Note, roas, fmtRoas, shopMain, shopMode, sum, useJson, useRange,
-  hourInWindow, inWindow, useWindow,
+  inWindow, useWindow,
 } from "./kit";
 import { BADGE } from "./shellBits";
 import {
@@ -532,7 +532,6 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
   const t = useT();
   const { from, to } = useRange();
   const res = useJson<Base & { rows: HourRow[]; prev: Prev }>(`/api/brand/stats?view=hourly&from=${from}&to=${to}`);
-  const { win } = useWindow();
   const cols: Col<HourRow>[] = [
     { key: "date", label: t("Tarikh"), get: (r) => r.hour.slice(0, 10), fmt: "date", className: "whitespace-nowrap" },
     { key: "hour", label: t("Jam"), get: (r) => r.hour.slice(11, 13),
@@ -551,15 +550,15 @@ export function ReportingSheetTab({ goTab }: { goTab: (k: string) => void }) {
     {!shopMode(res.data) && <SheetSessions from={from} to={to} />}
     <Frame res={res} from={from} to={to} goTab={goTab} src="hourly" shop={() => <SheetSessions from={from} to={to} />}>
       {(d) => {
-        const rows = (d.rows ?? []).filter((r) => hourInWindow(win, r.hour));
+        const rows = d.rows ?? [];
         return (
           <>
-            <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={win.on ? null : d.prev} icons={ICONS}
+            <KpiRow spend={sum(rows, (r) => r.cost)} gmv={sum(rows, (r) => r.gmv)} orders={sum(rows, (r) => r.orders)} prev={d.prev} icons={ICONS}
               extra={[{ Icon: Eye, label: "LIVE views", value: fmtNum(sum(rows, (r) => r.views)) }]} />
             <DataTable title={t("Reporting Sheet — LIVE ikut jam & akaun")} rows={rows} cols={cols}
               csvName={`reporting-sheet-${from}_${to}.csv`} minWidth={1000} rowKey={(r) => `${r.campaign_id}:${r.hour}`} />
             <Note>
-              {t("Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 10–30 minit ada di bahagian atas.")}
+              {t("Sumber: TikTok GMV Max, kempen LIVE ikut jam (stat_time_hour) — setiap kempen LIVE terikat pada satu akaun TikTok. Slot 15 minit ada di bahagian atas.")}
             </Note>
           </>
         );

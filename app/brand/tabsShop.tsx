@@ -1019,9 +1019,8 @@ type SessRow = ShopLive & { secs: number; cv: number; spend: number | null; adGr
 export function SheetSessions({ from, to }: { from: string; to: string }) {
   const t = useT();
   const res = useShop<LivesResp>("lives", from, to);
-  const { win } = useWindow();
   const ads = !!res.data?.ads_ready;
-  const rows: SessRow[] = (res.data?.rows ?? []).filter((l) => inWindow(win, l.started_at, l.ended_at)).map((l) => {
+  const rows: SessRow[] = (res.data?.rows ?? []).map((l) => {
     const matched = ads && !!l.ad_match;
     return {
       ...l, secs: liveSecs(l), cv: matched && (l.ad_views ?? 0) > 0 ? l.ad_views! : l.views,

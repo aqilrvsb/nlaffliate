@@ -1,19 +1,14 @@
 import { lostReasons, protectionHint, type ProtCounts } from "@/lib/roiProtectionRules";
 
 /**
- * LIVE Sekarang card rules (owner 22-12-2026): every threshold the card's top-up buttons, ROI-protection
+ * LIVE Sekarang card rules (owner 22-12-2026): every threshold the card's ROI-protection
  * strip, first-hour note and (Deploy B) "Apa yang menghadkan sekarang" label and auto-budget chips use, in one
  * place. Pure (no DB) — the card (browser) runs them on the wall's pacing data. They only decide what the card
- * SHOWS: a top-up just fills the Bajet harian field, "Hidupkan auto bajet" just stages the existing auto_budget
+ * SHOWS: "Hidupkan auto bajet" just stages the existing auto_budget
  * action; either change still goes through Sahkan → /api/brand/ads/gmv/action (preview, then commit).
  *
  * Reasons and states come back as codes; the card turns them into fixed BM sentences (i18n keys).
  */
-
-/* ── Top-up buttons (+30% / +50% beside Bajet harian) ─────────────────────────────── */
-
-/** The buttons' steps: new budget = current daily budget × step (rounded to 2 decimals). */
-export const TOPUP_STEPS = [1.3, 1.5] as const;
 
 /* ── ROI-protection strip ─────────────────────────────────────────────────────────── */
 
@@ -64,7 +59,7 @@ export type BudgetLine = { spent: number; budget: number; pct: number; live: num
  *  - liveSpend: this LIVE's own spend (the card's matched room for this campaign).
  * spent is always spendToday, the larger part: the campaign's report lags ~30 min behind the LIVE rooms, so it can
  * read less than one of today's LIVEs (QA 22-12-2026: RM96.10 beside a LIVE at RM112.41). The two parts more than
- * SPEND_MATCH_RM apart → no "LIVE ini" line (it wouldn't add up). The top-up gate judges the same `spent`.
+ * SPEND_MATCH_RM apart → no "LIVE ini" line (it wouldn't add up). 
  */
 export function budgetLine(i: {
   budget: number | null; spendToday: number; spendCampaign: number | null | undefined; spendRooms: number | null | undefined; liveSpend: number | null;
@@ -74,17 +69,6 @@ export function budgetLine(i: {
   const spent = i.spendToday;
   const live = !mismatch && i.liveSpend != null && spent > 0 && i.liveSpend < spent * LIVE_SHARE_LINE ? i.liveSpend : null;
   return { spent, budget: i.budget, pct: usedPct(spent, i.budget)!, live };
-}
-
-/* ── Top-up ───────────────────────────────────────────────────────────────────────── */
-
-/**
- * The top-up buttons for one card, or null when the budget is unknown. No conditions (owner, 29-12-2026: "boleh ke
- * buang syarat … atas kita nk tekan bile"): they were ours, not TikTok's. The change still goes through Sahkan.
- */
-export function topUpSteps(budget: number | null | undefined): { pct: number; budget: number }[] | null {
-  if (!budget || budget <= 0) return null;
-  return TOPUP_STEPS.map((m) => ({ pct: Math.round((m - 1) * 100), budget: cents(budget * m) }));
 }
 
 /* ── ROI protection ───────────────────────────────────────────────────────────────── */

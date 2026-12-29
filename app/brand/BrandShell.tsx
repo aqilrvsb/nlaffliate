@@ -1211,8 +1211,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       {withAds && r && !ro?.est && !early && <p className="mt-0.5 text-xs lg:text-[10px] text-muted-fg">{t("iklan: lag ~30 min")}</p>}
       {c.product !== "—" && <p className="mt-2 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}
       {/* One ROI on the card: the ROAS tile's (TikTok gross ÷ spend, lib/liveRoas.ts), not the room's own roi field. */}
-      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={ro && !ro.est ? ro.v : r.roi} roiIn={!!ro && !ro.est && ro.v > 0} roiKnown={!!ro && !ro.est}
-        liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0} early={early}
+      {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={ro && !ro.est ? ro.v : r.roi} roiKnown={!!ro && !ro.est}
+        liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0}
         gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}

@@ -150,7 +150,7 @@ export async function livePacing(bid: number): Promise<Pacing[]> {
     day: day_today ? { cost: day_cost, gross: day_gross, orders: day_orders } : null,
   }));
   // "Perubahan ROI hari ini: n/2" on the cards — only when something is on air (the wall polls every minute).
-  // Same pass: today's protection counters and top-ups (LIVE card strip + top-up buttons).
+  // Same pass: today's protection counters and top-ups (LIVE card strip).
   if (rows.some((p) => p.on_air)) {
     const prot = await protectionDays(bid, null).catch(() => null);
     if (prot)

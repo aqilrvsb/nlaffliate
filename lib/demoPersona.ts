@@ -61,12 +61,12 @@ export const DEMO_ONAIR_NO_IDENTITY = "beautybyaina";
  * LIVE Sekarang card QA fixtures (demo only) for the GMV Max LIVEs on air in the demo (lib/tiktokSync.ts
  * buildDemo): today's daily budget is set so `used` of it is spent, and
  * the campaign info TikTok would return (lib/livePacing.ts; demo never calls TikTok).
- *  - lovelyn.shop1 (47 min): ROI 4.12 vs target 4 → top-up buttons active; ROI protection on → "Dilindungi";
+ *  - lovelyn.shop1 (47 min): ROI 4.12 vs target 4; ROI protection on → "Dilindungi";
  *    auto budget on without a maximum_budget (the "boleh naik hingga" line stays hidden); no limiter (first hour).
  *  - zacyani (92 min): ROI 2.86 vs target 4.5 → greyed "ROI di bawah sasaran"; ROI protection on, below target →
  *    credit estimate; limiter "Bilik"; auto budget on with its ceiling, promotion days on.
  *  - sharingbyheza (not listed): 18-min LIVE on its usual RM600 budget → greyed "Bajet hari ini baru x% digunakan"; no info → no strip.
- *  - acuuushopp_ (75 min): ROI 4.2 vs target 3, 93% used → limiter "Bajet", top-up active; auto budget and
+ *  - acuuushopp_ (75 min): ROI 4.2 vs target 3, 93% used → limiter "Bajet"; auto budget and
  *    promotion days off → "Hidupkan auto bajet".
  *  - mieza777 (110 min): spend unchanged 25 min, 50% used → limiter "Tidak dihantar" (+ "Iklan berhenti"); no info → no chips.
  *  - smiledanger77 (130 min): ROI 4.4 vs target 4, 30% used, selling → limiter "Sasaran ROI"; auto off, promotion days on.

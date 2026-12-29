@@ -7,7 +7,7 @@ import { fmtRM } from "@/lib/format";
 import type { Pacing } from "@/lib/livePacing";
 import {
   LIMIT_BUDGET_ROI_SHARE, LIMIT_BUDGET_USED_PCT, LIMIT_ROOM_ROI_SHARE, LIMIT_UNDERUSED_PCT, PROT_MIN_ORDERS, SPEND_STALL_MIN,
-  autoChips, budgetLine, limiter, protStrip, topUpSteps, type Limiter,
+  autoChips, budgetLine, limiter, protStrip, type Limiter,
 } from "@/lib/liveCardRules";
 import { CARD_AUTO, cardAutoBudgetValue } from "@/lib/liveCardSpec";
 import { useAdsRole } from "./shellBits";
@@ -63,12 +63,10 @@ const rmShort = (n: number) => {
   return Number.isInteger(c) || c >= 100 ? `RM${Math.round(c).toLocaleString("en-MY")}` : `RM${c.toFixed(2)}`;
 };
 
-export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stallMin, selling, early, gate, onDone, onMore }: {
+export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, selling, gate, onDone, onMore }: {
   p: Pacing;
   /** This LIVE's GMV Max ROI so far (TikTok's figure, what the target is judged against). */
   roi: number;
-  /** TikTok's GMV Max ROI has arrived for this LIVE (gross > 0) — not the sales ÷ spend estimate (lib/liveRoas.ts). */
-  roiIn: boolean;
   /** The card's ROAS is not an estimate: TikTok's ROI is in, or there is no gross and no sales (ROI 0 is real). */
   roiKnown: boolean;
   /** This LIVE's own ad spend under this campaign (the card's matched room), for "LIVE ini: RMx". */
@@ -79,8 +77,6 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
   stallMin: number | null;
   /** The LIVE has sales or orders. */
   selling: boolean;
-  /** The card's "awal" state (lib/liveCardRules.ts earlyRoas): this LIVE's own ROI isn't judged for a top-up. */
-  early: boolean;
   gate: LiveGate;
   /** After a change: re-read the wall (its pacing carries the read-back). */
   onDone: () => void;
@@ -136,7 +132,6 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
   const roiLow = !maxDel && !!aim && aim > 0 && roi > 0 && roi < aim;
   // Card rules: today's target = the promotion-days one while it applies, else the base one.
   const todayTarget = maxDel ? null : p.promo_target ?? p.target;
-  const top = topUpSteps(p.budget);
   const prot = protStrip({ enabled: p.roi_protection, bidType: p.bid_type, status: p.status, counts: p.prot_counts, target: todayTarget, day: p.day });
   // Deploy B — what limits this LIVE now: one label, none in its first hour (lib/liveCardRules.ts limiter).
   const lim = limiter({ ageMin, status: p.status, maxDel, used: line?.pct ?? null, target: todayTarget, roi, roiKnown, liveSpend, stallMin, selling });
@@ -248,21 +243,6 @@ export function LiveAdInline({ p, roi, roiIn, roiKnown, liveSpend, ageMin, stall
                 onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
             </span>
           </label>
-          {/* Top-up: fills the field only — Sahkan below sends it (same preview → commit). */}
-          {top && (
-            <span className="mt-1 flex flex-wrap gap-1">
-              {top.map((s) => {
-                const label = t("Tambah bajet {p}% → {b}", { p: s.pct, b: fmtRM(s.budget) });
-                return (
-                  <button key={s.pct} type="button" disabled={disabled || flip || autoOn} title={label} aria-label={label}
-                    onClick={() => { edited(); setBudget(plain(s.budget)); }}
-                    className="inline-flex min-h-[36px] min-w-[44px] flex-1 items-center justify-center rounded-md border border-emerald-300 bg-emerald-50 px-1 text-xs font-bold tabular-nums text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-line disabled:bg-slate-50 disabled:text-slate-400">
-                    +{s.pct}%
-                  </button>
-                );
-              })}
-            </span>
-          )}
         </div>
         <label className="min-w-0">
           <span className="block truncate text-[11px] text-muted-fg">{t("Sasaran ROI")}</span>

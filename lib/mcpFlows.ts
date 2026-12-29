@@ -95,9 +95,11 @@ export async function planFlow(bid: number, flow: Flow, v: Json): Promise<FlowPl
     if (!AUD_KEYS[v.op]) throw new Error("Permintaan tidak sah.");
     const p = v.op === "create" ? await planRuleAudience(bid, c, v.value)
       : v.op === "lookalike" ? await planLookalike(bid, c, v.value, await listAudiences(bid, c)) : planDeleteAudience(c, v.value, await listAudiences(bid, c));
+    const { type, ...rest } = p.after as Json;
     return {
       platform: "smart_plus", adv: c.adv, objectId: v.op === "delete" ? p.objectId : null, objectName: p.objectName, currency: c.currency,
-      before: p.before ?? {}, after: p.after, warnings: p.warnings, keys: [AUD_KEYS[v.op]],
+      // "type" is the GMV Max campaign type in the panel: the audience's kind gets its own label.
+      before: p.before ?? {}, after: type === undefined ? rest : { ...rest, audience_type: type }, warnings: p.warnings, keys: [AUD_KEYS[v.op]],
     };
   }
   if (flow === "comment") {

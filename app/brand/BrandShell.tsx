@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -63,6 +63,7 @@ const DataQualityTab = lazy(() => import("./tabsInsight").then((m) => m.DataQual
 const CreatorsTab = lazy(() => import("./tabsInsight").then((m) => m.CreatorsTab));
 const AffiliateReportTab = lazy(() => import("./tabsAffReport").then((m) => m.AffiliateReportTab));
 const GmvCampaignsTab = lazy(() => import("./gmvCampaigns").then((m) => m.GmvCampaignsTab));
+const LiveSheetOne = lazy(() => import("./liveSheet").then((m) => m.LiveSheetOne));
 const GmvCampaignControl = lazy(() => import("./gmvCampaigns").then((m) => m.GmvCampaignControl));
 const GmvReportsTab = lazy(() => import("./gmvReports").then((m) => m.GmvReportsTab));
 const GmvCreateTab = lazy(() => import("./gmvCreatePage").then((m) => m.GmvCreateTab));
@@ -809,9 +810,9 @@ function useTick(ms: number) {
 function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
   const t = useT();
   const today = todayMY();
-  const ads = useJson<RoomsResp & { pulled_at?: string | null; pacing?: Pacing[]; ads_gate?: LiveGate }>("/api/brand/data?view=live");
+  const ads = useJson<RoomsResp & { pulled_at?: string | null; pacing?: Pacing[]; ads_gate?: LiveGate; boosts?: BoostsNow | null }>("/api/brand/data?view=live");
   /** "Kawal iklan" on a card: the GMV Max campaign dialog for that LIVE's campaign. */
-  const [ctl, setCtl] = useState<{ adv: string; cid: string } | null>(null);
+  const [ctl, setCtl] = useState<{ adv: string; cid: string; live?: { room: string | null; account: string; start: string } } | null>(null);
   const shopRes = useShop<LivesResp>("lives", today, today);
   const acts = useJson<Base & { rows: Action[] }>(`/api/brand/stats?view=actions&from=${today}&to=${today}`);
   const reloadAds = ads.reload, reloadShop = shopRes.reload, reloadActs = acts.reload;
@@ -1028,11 +1029,11 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-          {shown.map((c) => <WallTile key={c.key} c={c} withAds={withAds} loading={pulling} acts={cardActs(c)}
+          {shown.map((c) => <WallTile key={c.key} c={c} boosts={ads.data?.boosts ?? null} withAds={withAds} loading={pulling} acts={cardActs(c)}
             pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)}
             ctl={withAds && c.room?.campaign_id && !c.leaving ? {
               p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed, gate: data?.ads_gate ?? null,
-              onOpen: () => setCtl({ adv: c.room!.advertiser_id, cid: c.room!.campaign_id }),
+              onOpen: () => setCtl({ adv: c.room!.advertiser_id, cid: c.room!.campaign_id, live: { room: c.room!.room_id ?? null, account: c.username || c.account, start: c.started } }),
               onDone: () => void reloadAds(),
             } : undefined}
             create={withAds && !c.room && c.username && !c.leaving ? {
@@ -1042,7 +1043,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
             } : undefined} />)}
         </div>
       )}
-      {ctl && <GmvCampaignControl adv={ctl.adv} campaignId={ctl.cid} onClose={() => { setCtl(null); void reloadAds(); }} />}
+      {ctl && <GmvCampaignControl adv={ctl.adv} campaignId={ctl.cid} top={ctl.live ? <Suspense fallback={<Loading />}><LiveSheetOne {...ctl.live} /></Suspense> : undefined} onClose={() => { setCtl(null); void reloadAds(); }} />}
 
       <div className="space-y-1">
         {withAds && <Note>{t("Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
@@ -1079,9 +1080,37 @@ const liveSpendOf = (c: WallCard, campaignId: string): number | null => {
   return mine.length ? Math.round(mine.reduce((a, x) => a + (Number(x.cost) || 0), 0) * 100) / 100 : c.room.cost;
 };
 
+type BoostsNow = { rooms: string[]; list: { room_id: string; mode: "viewer" | "creative" | "max"; budget: number; cost: number }[] };
+const BOOSTS = [["viewer", "Viewer Boost"], ["creative", "Creative Boost"], ["max", "Max Delivery"]] as const;
+/** Viewer Boost / Creative Boost / Max Delivery of this LIVE as TikTok reports them. TikTok has no API to set them on a
+ *  LIVE campaign (checked 29-12-2026), so "Set" opens the ad account in TikTok Ads Manager. */
+function BoostRow({ boosts, room }: { boosts: BoostsNow | null; room: Room }) {
+  const t = useT();
+  const read = !!room.room_id && !!boosts?.rooms.includes(room.room_id);
+  const how = t("Set di TikTok: GMV Max → LIVE → kempen ini → Boost tools. TikTok belum benarkan sistem luar set boost LIVE.");
+  return (
+    <div className="mt-1.5 rounded-lg border border-line bg-white/70 px-1.5 py-1 text-[11px] leading-tight">
+      {BOOSTS.map(([k, label]) => {
+        const b = boosts?.list.find((x) => x.room_id === room.room_id && x.mode === k);
+        return (
+          <div key={k} className="flex min-h-[24px] items-center justify-between gap-1">
+            <span className="text-muted-fg">{label}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={`truncate tabular-nums ${b ? "font-semibold text-ink" : "text-muted-fg"}`} title={b ? t("Kos / bajet") : undefined}>
+                {b ? (b.budget > 0 ? `${fmtRM(b.cost)} / ${fmtRM(b.budget)}` : fmtRM(b.cost)) : read ? t("Tiada") : "—"}</span>
+              <a href={`https://ads.tiktok.com/i18n/dashboard?aadvid=${encodeURIComponent(room.advertiser_id)}`} target="_blank" rel="noopener noreferrer" title={how}
+                aria-label={`${label}: ${how}`} className="touch-link inline-flex shrink-0 items-center gap-0.5 font-semibold text-primary hover:underline">Set<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
-  c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
+function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boosts }: {
+  boosts?: BoostsNow | null; c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
   /** A LIVE with a GMV Max campaign: on/off, budget and ROI right on the card; "Lagi" opens the full dialog. */
   ctl?: { p: Pacing | undefined; locked: boolean; gate: LiveGate; onOpen: () => void; onDone: () => void };
   /** A LIVE without ads: "Cipta kempen" (or why not / the host's own paused or running campaign). */
@@ -1219,6 +1248,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create }: {
       {ctl && r && ctl.p && <LiveAdInline p={ctl.p} roi={ro && !ro.est ? ro.v : r.roi} roiKnown={!!ro && !ro.est}
         liveSpend={liveSpendOf(c, ctl.p.campaign_id)} ageMin={secs / 60} stallMin={stallMin} selling={c.gmv > 0 || c.orders > 0}
         gate={ctl.gate} onDone={ctl.onDone} onMore={ctl.onOpen} />}
+      {withAds && r && !c.demo && <BoostRow boosts={boosts ?? null} room={r} />}
       {create && c.username && <LiveCardCreate username={c.username} v={create.v} gate={create.gate} onOpen={create.onOpen} onDone={create.onDone} />}
       {/* No synced row for this campaign yet (e.g. paused before today): ROI only + the full dialog. */}
       {ctl && r && !ctl.p && (

@@ -11,6 +11,9 @@ import { withTtContext } from "@/lib/ttLimit";
  * The client cuts these curves into 10 / 15 / 20 / 30 minute rows.
  */
 type Boost = { room_id: string; budget: number; cost: number };
+/** Extra spend modes of one LIVE, set in Seller Center / Ads Manager (TikTok has no API to set them on a LIVE campaign). */
+export type LiveBoost = { room_id: string; mode: "viewer" | "creative" | "max"; budget: number; cost: number };
+const MODES: Record<string, LiveBoost["mode"]> = { BOOST: "viewer", CREATIVE_NO_BID: "creative", NO_BID: "max" };
 type Fx = { currency: string; per_myr: number } | null | undefined;
 
 const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
@@ -19,7 +22,12 @@ const key = (s: string | null | undefined) => (s ?? "").trim().replace(/^@/, "")
 
 /** Viewer Boost budget + cost per LIVE room in the window (one LIVE can hold several boosts: summed). READ only. */
 export async function readBoosts(token: string, adv: string, store: string, cids: string[], rooms: string[], from: string, to: string, fx: Fx): Promise<Boost[]> {
-  const out = new Map<string, Boost>();
+  return (await readModes(token, adv, store, cids, rooms, from, to, fx, ["BOOST"])).map(({ room_id, budget, cost }) => ({ room_id, budget, cost }));
+}
+
+/** Same report for the given bid types: budget + cost per room and mode. READ only. */
+async function readModes(token: string, adv: string, store: string, cids: string[], rooms: string[], from: string, to: string, fx: Fx, types: string[]): Promise<LiveBoost[]> {
+  const out = new Map<string, LiveBoost>();
   for (let i = 0; i < rooms.length; i += 50) {
     for (let page = 1; page <= 5; page++) {
       const r = await ttFetchMeta("/v2.0/gmv_max/report/get/", {
@@ -30,18 +38,19 @@ export async function readBoosts(token: string, adv: string, store: string, cids
           filtering: [
             { field_name: "campaign_id", filter_type: "IN", filter_values: cids.slice(0, 100) },
             { field_name: "room_id", filter_type: "IN", filter_values: rooms.slice(i, i + 50) },
-            { field_name: "bid_type", filter_type: "IN", filter_values: ["BOOST"] },
+            { field_name: "bid_type", filter_type: "IN", filter_values: types },
           ],
         },
       });
       const list: any[] = Array.isArray(r.data?.list) ? r.data.list : [];
       for (const x of list) {
         const id = String(x?.dimensions?.room_id ?? "");
-        if (!id || String(x?.metrics?.bid_type ?? "").toUpperCase() !== "BOOST") continue;
+        const type = String(x?.metrics?.bid_type ?? "").toUpperCase(), mode = MODES[type];
+        if (!id || !mode || !types.includes(type)) continue;
         const per = fx && fx.currency !== HOME_CURRENCY ? fx.per_myr : 1;
-        const b = out.get(id) ?? { room_id: id, budget: 0, cost: 0 };
+        const b = out.get(`${id}|${mode}`) ?? { room_id: id, mode, budget: 0, cost: 0 };
         b.budget += n(x.metrics.budget) / per; b.cost += n(x.metrics.cost) / per;
-        out.set(id, b);
+        out.set(`${id}|${mode}`, b);
       }
       if (!list.length || page >= n(r.data?.page_info?.total_page)) break;
     }
@@ -70,7 +79,15 @@ export async function snapBoosts(bid: number, token: string, adv: string, store:
   if (!claim.length) return;
   const myt = Date.now() + 8 * 3600_000;
   const day = (d: number) => new Date(myt - d * 86400_000).toISOString().slice(0, 10);
-  const got = await readBoosts(token, adv, store, [...new Set(rooms.map((r) => r.campaign_id))], [...new Set(rooms.map((r) => r.room_id))], day(1), day(0), fx);
+  const all = await readModes(token, adv, store, [...new Set(rooms.map((r) => r.campaign_id))], [...new Set(rooms.map((r) => r.room_id))], day(1), day(0), fx, Object.keys(MODES));
+  // The LIVE cards read this copy (boostsNow): all three modes of the rooms on air, no extra TikTok call.
+  await db
+    .prepare(
+      `INSERT INTO ads_account_cache (brand_user_id, advertiser_id, data, fetched_at) VALUES (?, ?, ?::text::jsonb, now())
+       ON CONFLICT (brand_user_id, advertiser_id) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`
+    )
+    .run(bid, `${adv}:${store}:boostnow`, JSON.stringify({ rooms: [...new Set(rooms.map((r) => r.room_id))], list: all }));
+  const got = all.filter((x) => x.mode === "viewer").map(({ room_id, budget, cost }) => ({ room_id, budget, cost }));
   if (!got.length) return;
   await db
     .prepare(
@@ -84,6 +101,14 @@ export async function snapBoosts(bid: number, token: string, adv: string, store:
        ON CONFLICT (brand_user_id, advertiser_id, room_id, captured_at) DO UPDATE SET budget = EXCLUDED.budget, cost = EXCLUDED.cost`
     )
     .run(bid, adv, JSON.stringify(got), bid, adv);
+}
+
+/** LIVE Sekarang: the boosts last read for the rooms on air. rooms = rooms that were read (no entry in list = none set). DB only. */
+export async function boostsNow(bid: number): Promise<{ rooms: string[]; list: LiveBoost[] }> {
+  const rows = await db
+    .prepare("SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id LIKE '%:boostnow' AND fetched_at > now() - interval '30 minutes'")
+    .all<{ data: { rooms: string[]; list: LiveBoost[] } }>(bid);
+  return { rooms: rows.flatMap((r) => r.data?.rooms ?? []), list: rows.flatMap((r) => r.data?.list ?? []) };
 }
 
 export type SheetLive = {

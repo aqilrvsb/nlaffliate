@@ -1,3 +1,4 @@
+import { boostsNow } from "@/lib/liveSheet";
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { brandCatalogue, getBrandContext } from "@/lib/brand";
@@ -124,7 +125,8 @@ async function read(req: Request, bid: number, t: TFn): Promise<Response> {
     const pacing = await livePacing(bid).catch(() => []);
     // "Kawal iklan" on a card with a campaign: the GMV Max write gate (locked = the button says so).
     const ads_gate = pacing.some((x) => x.on_air) ? await liveAdsGate(bid) : null;
-    extra = { pulled_at: p?.at ?? null, pacing, ads_gate };
+    const boosts = rooms.length ? await boostsNow(bid).catch(() => null) : null;
+    extra = { pulled_at: p?.at ?? null, pacing, ads_gate, boosts };
   } else if (view === "report") {
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");

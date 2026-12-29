@@ -8,7 +8,7 @@
  * (configuration, data overview, daily trend, quick edit, products, creative types, the full controls).
  * Every write: confirm modal → lib/adsWrite.ts (single actions) or a batch job of human-confirmed items.
  */
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CalendarClock, Plus, RefreshCw, Search, Pencil, Trash2, CopyPlus, Play, Pause, X, SlidersHorizontal, ChevronLeft, ChevronRight,
   ChevronDown, Loader2, AlertTriangle, Package, Film, LayoutGrid, CircleHelp, ArrowUp, ArrowDown, ArrowUpDown, Sparkles, FlaskConical,
@@ -688,7 +688,7 @@ function CopyDialog({ c, onClose, onJob }: { c: GmvCampaign; onClose: () => void
  * LIVE Sekarang → "Kawal iklan": one campaign's drawer and actions outside Kempen GMV Max — the same dialogs,
  * the same write gate and access rules. Paints from ?quick=1 (no TikTok call) while the full load runs.
  */
-export function GmvCampaignControl({ adv, campaignId, onClose }: { adv: string; campaignId: string; onClose: () => void }) {
+export function GmvCampaignControl({ adv, campaignId, onClose, top }: { adv: string; campaignId: string; onClose: () => void; /** Shown first in the drawer (LIVE card: the 15-minute sheet). */ top?: ReactNode }) {
   const t = useT();
   const role = useAdsRole();
   const full = useJson<GmvPayload>("/api/brand/ads/gmv");
@@ -703,11 +703,24 @@ export function GmvCampaignControl({ adv, campaignId, onClose }: { adv: string; 
   const c = data?.campaigns.find((x) => x.campaign_id === campaignId && x.advertiser_id === adv) ?? null;
   if (!data || !c) {
     const err = full.error && !quick.data ? full.error : null;
+    const body = !data && !err ? <Loading /> : err ? <ErrorBox text={err} retry={full.reload} />
+      : <p className="text-sm text-ink">{full.loading ? t("Membaca kempen dari TikTok…") : t("Kempen ini tiada dalam akaun iklan yang dipautkan pada kedai brand.")}</p>;
+    // The sheet never waits for (or disappears with) the campaign read.
+    if (top) return (
+      <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={t("Kawal iklan")} onClick={(e) => e.stopPropagation()}
+          className="flex h-full w-full max-w-3xl flex-col overflow-hidden bg-slate-50 shadow-2xl">
+          <div className="flex justify-end border-b border-line bg-white px-4 py-3">
+            <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>
+          </div>
+          <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">{top}{body}</div>
+        </div>
+      </div>
+    );
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" onClick={onClose}>
         <div role="dialog" aria-modal="true" aria-label={t("Kawal iklan")} className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-          {!data && !err ? <Loading /> : err ? <ErrorBox text={err} retry={full.reload} />
-            : <p className="text-sm text-ink">{full.loading ? t("Membaca kempen dari TikTok…") : t("Kempen ini tiada dalam akaun iklan yang dipautkan pada kedai brand.")}</p>}
+          {body}
           <div className="mt-3 flex justify-end"><button type="button" className="btn-ghost" onClick={onClose}>{t("Tutup")}</button></div>
         </div>
       </div>
@@ -721,7 +734,7 @@ export function GmvCampaignControl({ adv, campaignId, onClose }: { adv: string; 
   };
   return (
     <MarginCtx.Provider value={data.margin ?? null}>
-      <CampaignDrawer c={c} account={account} can={data.gate.allowed} scope={scope} reloadKey={histKey} brandOnly={role !== "marketer"}
+      <CampaignDrawer c={c} account={account} can={data.gate.allowed} scope={scope} reloadKey={histKey} brandOnly={role !== "marketer"} top={top}
         onClose={onClose} onAction={(x, a, prefill) => setModal({ c: x, a, prefill })}
         onCreative={(x, item) => setModal({ c: x, a: "creative", creative: item })}
         onSession={(x, p) => setModal({ c: x, a: p.op === "create" ? "session_create" : p.op === "update" ? "session_update" : "session_delete", session: p })}
@@ -736,8 +749,8 @@ export function GmvCampaignControl({ adv, campaignId, onClose }: { adv: string; 
   );
 }
 
-function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose, onAction, onCreative, onSession, onCopy }: {
-  c: GmvCampaign; account: GmvAccount | undefined; can: boolean; scope: IklanScope; reloadKey: number; brandOnly: boolean;
+function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, top, onClose, onAction, onCreative, onSession, onCopy }: {
+  c: GmvCampaign; account: GmvAccount | undefined; can: boolean; scope: IklanScope; reloadKey: number; brandOnly: boolean; top?: ReactNode;
   onClose: () => void; onAction: (c: GmvCampaign, a: Action, prefill?: Prefill) => void;
   onCreative: (c: GmvCampaign, item: CreativePick) => void; onSession: (c: GmvCampaign, p: SessionPick) => void;
   onCopy: (c: GmvCampaign) => void;
@@ -767,6 +780,7 @@ function CampaignDrawer({ c, account, can, scope, reloadKey, brandOnly, onClose,
           <button type="button" className="btn-ghost shrink-0 !p-1.5" onClick={onClose} aria-label={t("Tutup")}><X className="h-4 w-4" aria-hidden="true" /></button>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
+          {top}
           {/* Quick edit */}
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className={btn} disabled={off} title={lockTip} onClick={() => onAction(c, "status")}>

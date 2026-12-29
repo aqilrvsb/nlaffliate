@@ -223,4 +223,9 @@ export const EN_INSIGHT: Record<string, string> = {
   "Tempoh LIVE pada saat itu": "How long the LIVE had been running at that moment",
   "C.Viewers = kos setiap view (Cost ÷ LIVE Views GMV Max); hanya untuk LIVE yang ada iklan.": "C.Viewers = cost per view (Cost ÷ GMV Max LIVE Views); only for LIVEs with ads.",
   "Kos setiap view (Cost ÷ LIVE Views)": "Cost per view (Cost ÷ LIVE Views)",
+  "Set di TikTok: GMV Max → LIVE → kempen ini → Boost tools. TikTok belum benarkan sistem luar set boost LIVE.": "Set it on TikTok: GMV Max → LIVE → this campaign → Boost tools. TikTok does not let outside systems set LIVE boosts yet.",
+  "Kos / bajet": "Cost / budget",
+  "Tiada": "None",
+  "Sheet 15 minit": "15-minute sheet",
+  "Belum ada rekod 15 minit untuk LIVE ini — data TikTok lewat ~30 minit.": "No 15-minute records for this LIVE yet — TikTok data runs ~30 minutes late.",
 };

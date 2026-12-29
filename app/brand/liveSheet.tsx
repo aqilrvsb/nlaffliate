@@ -70,8 +70,8 @@ const HEAD = ["C.Viewers", "R.Target", "G.Revenue", "Cost", "ROI", "V.Boost", "C
 function Seg<T extends string | number>({ label, value, set, opts }: { label: string; value: T; set: (v: T) => void; opts: [T, string][] }) {
   return (
     <div>
-      <p className="mb-1 text-xs font-semibold text-ink">{label}</p>
-      <div className="inline-flex overflow-hidden rounded-xl border border-line bg-white/70" role="group" aria-label={label}>
+      {label && <p className="mb-1 text-xs font-semibold text-ink">{label}</p>}
+      <div className="inline-flex overflow-hidden rounded-xl border border-line bg-white/70" role="group" aria-label={label || undefined}>
         {opts.map(([v, text]) => (
           <button key={String(v)} type="button" aria-pressed={v === value} onClick={() => set(v)}
             className={`px-3 py-1.5 text-sm font-semibold transition-colors ${v === value ? "bg-primary text-primary-fg" : "text-ink hover:bg-primary/10"}`}>{text}</button>
@@ -219,6 +219,76 @@ export function LiveSheetSection() {
       <Note>{t("C.Viewers = kos setiap view (Cost ÷ LIVE Views GMV Max); hanya untuk LIVE yang ada iklan.")}</Note>
       <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
       <Note>{t("V.Boost = bajet Viewer Boost yang ditetapkan, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
+    </section>
+  );
+}
+
+const ONE_HEAD = ["C.Viewers", "Views", "G.Revenue", "Cost", "ROI", "C.V.Boost", "D.Time"];
+
+/** "Lagi" on a LIVE card: this LIVE's own 15-minute sheet, without the columns typed by hand (R.Target, V.Boost). */
+export function LiveSheetOne({ room, account, start }: { room: string | null; account: string; start: string }) {
+  const t = useT();
+  const [mode, setMode] = useState<Mode>("cum");
+  const day = start.slice(0, 10);
+  const res = useJson<SheetData>(`/api/brand/live-sheet?from=${day}&to=${day}&date=${day}`);
+  const d = res.data, reload = res.reload;
+  useEffect(() => {
+    const id = setInterval(() => { if (!document.hidden) void reload(); }, 120_000);
+    return () => clearInterval(id);
+  }, [reload]);
+  const name = account.replace(/^@/, "").toLowerCase();
+  const l = d?.lives.find((x) => x.id === room)
+    ?? d?.lives.find((x) => [x.account, x.nickname].some((a) => a?.replace(/^@/, "").toLowerCase() === name) && Math.abs(ms(x.start) - ms(start)) <= 15 * 60_000);
+  const rows = l ? sheetRows(l, STEP, mode) : [];
+  const R = "whitespace-nowrap border border-line/70 px-2 py-1 text-right tabular-nums";
+  const roiCls = (v: number | null) => (v == null || !l?.target ? "" : v >= l.target ? "text-emerald-700" : "text-red-700");
+  const cells = (x: { cpv: number | null; views: number | null; gross: number | null; cost: number | null; roi: number | null; cvb: number | null; m: number }) => (
+    <>
+      <td className={R}>{rm(x.cpv)}</td>
+      <td className={R}>{x.views == null ? "—" : fmtNum(x.views)}</td>
+      <td className={`${R} font-semibold text-ink`}>{rm(x.gross)}</td>
+      <td className={R}>{rm(x.cost)}</td>
+      <td className={`${R} font-semibold ${roiCls(x.roi)}`}>{x.roi == null ? "—" : fmtRoas(x.roi)}</td>
+      <td className={R}>{rm(x.cvb)}</td>
+      <td className={R}>{hm(x.m, t)}</td>
+    </>
+  );
+  const tot = l ? totalOf(l) : null;
+  return (
+    <section className="glass rounded-2xl p-3" aria-label={t("Sheet 15 minit")}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-muted-fg">{t("Sheet 15 minit")}</h3>
+        <div className="flex items-center gap-2">
+          <Seg<Mode> label="" value={mode} set={setMode} opts={[["cum", t("Terkumpul")], ["slot", t("Dalam slot")]]} />
+          <button type="button" className="btn-ghost !p-2" onClick={() => void reload()} disabled={res.loading} aria-label={t("Muat semula")}>
+            <RefreshCw className={`h-4 w-4 ${res.loading ? "animate-spin" : ""}`} aria-hidden="true" /></button>
+        </div>
+      </div>
+      {res.error && !d ? <ErrorBox text={res.error} retry={res.reload} /> : !d ? <Loading />
+        : !l || !rows.length ? <p className="text-sm text-ink">{t("Belum ada rekod 15 minit untuk LIVE ini — data TikTok lewat ~30 minit.")}</p> : (
+          <div className="max-h-[55vh] overflow-auto rounded-xl border border-line bg-white">
+            <table className="w-full min-w-[620px] border-collapse text-sm">
+              <thead className="sticky top-0 bg-sky-800 text-xs uppercase text-white">
+                <tr>
+                  <th className="border border-sky-900/40 px-2 py-2 text-left">{t("Masa")}</th>
+                  {ONE_HEAD.map((h) => <th key={h} className="border border-sky-900/40 px-2 py-2 text-right" title={TIP[h] ? t(TIP[h]) : undefined}>{h}{SUB[h] && <span className="block text-[10px] font-normal normal-case text-sky-100">{SUB[h]}</span>}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={r.m0} className={i % 2 ? "" : "bg-slate-50/70"}>
+                    <td className="whitespace-nowrap border border-line/70 px-2 py-1 text-ink">{span(r.m1, t)} <span className="text-xs tabular-nums text-muted-fg">{clock(l, r.m1)}</span></td>
+                    {cells({ ...r, m: r.m1 })}
+                  </tr>
+                ))}
+                <tr className="bg-sky-100/70 font-bold text-ink">
+                  <td className="border border-line/70 px-2 py-1.5">{l.running ? t("SETAKAT INI") : t("JUMLAH")}</td>
+                  {cells({ cpv: cpvOf(l.cost, l.views), views: l.views, gross: tot!.gross, cost: l.cost, roi: tot!.roi, cvb: l.boost?.cost ?? null, m: lenOf(l) })}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
     </section>
   );
 }

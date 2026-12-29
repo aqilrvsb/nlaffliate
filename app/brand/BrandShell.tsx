@@ -88,6 +88,7 @@ const GmvRulesTab = lazy(() => import("./gmvRules").then((m) => m.GmvRulesTab));
 const GmvPostsTab = lazy(() => import("./gmvPosts").then((m) => m.GmvPostsTab));
 const AdsAudiencesTab = lazy(() => import("./adsAudiences").then((m) => m.AdsAudiencesTab));
 const AdsScorecardTab = lazy(() => import("./adsScorecard").then((m) => m.AdsScorecardTab));
+const AdsSearchTermsTab = lazy(() => import("./adsSearchTerms").then((m) => m.AdsSearchTermsTab));
 const MarketTab = lazy(() => import("./marketInsight").then((m) => m.MarketTab));
 const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
 const AssetCommentsTab = lazy(() => import("./assetComments").then((m) => m.AssetCommentsTab));
@@ -199,6 +200,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
           { key: "ads-copy", label: "Salin Iklan", icon: Copy },
           { key: "ads-audiences", label: "Audiens", icon: Users },
           { key: "ads-scorecard", label: "Kad Skor Kreatif", icon: Award },
+          { key: "ads-search", label: "Kata Carian", icon: Search },
           { key: "ads-log", label: "Log Aktiviti", icon: ListTodo },
           { key: "ads-templates", label: "Templat", icon: FileText },
           { key: "ads-labels", label: "Label", icon: Tag },
@@ -245,7 +247,7 @@ const TITLES: Record<string, string> = {
   // IKLAN: the same item name sits in two groups, so the page title names the group.
   "run-smart": "Kempen TTAM", "ads-create": "Cipta Iklan", "ads-batch": "Batch Cipta Iklan TTAM",
   "ads-copy": "Salin Iklan TTAM", "ads-rules": "Peraturan Auto Iklan TTAM", "ads-log": "Log Aktiviti Iklan TTAM",
-  "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM", "ads-audiences": "Audiens TTAM", "ads-scorecard": "Kad Skor Kreatif TTAM",
+  "ads-templates": "Templat Iklan TTAM", "ads-labels": "Label Iklan TTAM", "ads-audiences": "Audiens TTAM", "ads-scorecard": "Kad Skor Kreatif TTAM", "ads-search": "Kata Carian TTAM",
   pasaran: "Pasaran & Kata Kunci",
   "run-gmv": "Kempen GMV Max", "gmv-reports": "Laporan GMV Max", "gmv-create": "Cipta Kempen GMV Max",
   "gmv-batch": "Batch Cipta GMV Max", "gmv-posts": "Post Khas GMV Max", "gmv-rules": "Peraturan Auto GMV Max", "gmv-log": "Tugasan & Log GMV Max",
@@ -258,6 +260,7 @@ const PAGE_DESC: Record<string, string> = {
   "gmv-posts": "Pautkan produk kepada video kedai — TikTok terus menggunakannya dalam kempen Product GMV Max yang aktif",
   "run-smart": "Senarai kempen merentas akaun iklan dengan kawalan status dan bajet secara pukal",
   pasaran: "Apa yang laris dan dicari di pasaran — produk, creator, video, LIVE teratas, kata kunci carian, ranking kedai dan promosi",
+  "ads-search": "Apa yang orang cari di TikTok bila iklan TTAM anda keluar, dan kos setiap carian",
   "ads-scorecard": "Nilai setiap iklan — hook 2 saat, tahan 6 saat, tonton habis, CTR dan CPA — berbanding iklan lain dalam akaun",
   "ads-audiences": "Bina kolam audiens — pembeli kedai, penonton LIVE dan video, lookalike — untuk disasarkan dalam ad group",
   "ads-templates": "Simpan konfigurasi sebagai templat semasa cipta iklan untuk guna semula dengan cepat",
@@ -298,6 +301,7 @@ const NAV_INFO: Record<string, string> = {
   "ads-batch": "Cipta banyak iklan TTAM sekali gus",
   "ads-copy": "Salin kempen atau iklan TTAM sedia ada ke akaun lain",
   "ads-audiences": "Bina kolam audiens — pembeli kedai, penonton LIVE dan video, lookalike — untuk disasarkan dalam ad group",
+  "ads-search": "Apa yang orang cari di TikTok bila iklan TTAM anda keluar, dan kos setiap carian",
   "ads-scorecard": "Nilai setiap iklan — hook 2 saat, tahan 6 saat, tonton habis, CTR dan CPA — berbanding iklan lain dalam akaun",
   "ads-rules": "Peraturan automatik untuk iklan TTAM — contohnya matikan iklan rugi atau naikkan bajet iklan untung",
   "ads-log": "Rekod setiap perubahan yang dibuat pada iklan — siapa, bila dan apa",
@@ -689,6 +693,7 @@ export default function BrandShell({
           {active.key === "ads-log" && <AdsLogTab goTab={goTab} />}
           {active.key === "ads-copy" && <AdsCopyTab goTab={goTab} />}
           {active.key === "ads-audiences" && <AdsAudiencesTab goTab={goTab} />}
+          {active.key === "ads-search" && <AdsSearchTermsTab goTab={goTab} />}
           {active.key === "ads-scorecard" && <AdsScorecardTab goTab={goTab} />}
           {active.key === "asset-videos" && <AssetVideosTab goTab={goTab} />}
           {active.key === "asset-spark" && <AssetSparkTab goTab={goTab} />}

@@ -487,11 +487,12 @@ export function retryAfterSecs(h: string | null): number | null {
 }
 
 // HTTP 429; TikTok's rate-limit codes — 40100 Marketing API "requests made too frequently",
-// 36009004 Shop API "too many requests" (the two code spaces don't overlap); or TikTok's own
+// 36009002 Shop API "too many requests" (the two code spaces don't overlap); or TikTok's own
 // wording ("Too many requests", "request frequency exceeds the limit", QPS / rate limit).
 /** 40100 Marketing API; 36009002 TikTok Shop "rate limiting or request frequency control" (Partner
- *  Center, Rate limits §4.1); 36009004 kept from before. */
-const RATE_CODES = new Set([40100, 36009002, 36009004]);
+ *  Center, Rate limits §4.1). 36009004 is NOT one: it is "Invalid request" (a missing / wrong parameter), seen
+ *  30 Dec 2026; counted as a limit it was retried 3 times and rested the whole shop for a minute. */
+const RATE_CODES = new Set([40100, 36009002]);
 /** What TikTok said when it refused (kept 30 days in tiktok_api_refusals, to tell an app, endpoint
  *  or advertiser limit apart). The message is TikTok's text: no token, no buyer data. */
 export type RefusalInfo = { status: number; code: number | null; message: string; requestId: string | null };

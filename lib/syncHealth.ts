@@ -26,7 +26,7 @@ export const STALE_LIVE_MIN = 15;
 
 const TOKEN_CODES = new Set([40102, 40104, 40105, 105001, 105002, 105005]);
 const SCOPE_CODES = new Set([40001, 40002, 105003, 105004]);
-const RATE_CODES = new Set([40100, 36009004]);
+const RATE_CODES = new Set([40100, 36009002]);
 
 const RE_TOKEN =
   /access[_ ]?token|refresh[_ ]?token|token (is |has )?(invalid|expired|revoked|ditolak)|tiada token|sambung semula|ditarik balik|reauth/i;

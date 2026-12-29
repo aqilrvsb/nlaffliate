@@ -7,7 +7,8 @@ import { withTtContext } from "@/lib/ttLimit";
  *   - ITEM  (dimensions campaign_id + item_id, filter campaign_id): the short videos TikTok uses to bring viewers
  *     into the LIVE — spend, impressions, clicks into the LIVE, 2s / 6s views, GMV. v1.3 has no LIVE creative rows.
  *   - SESSION (dimensions session_id + room_id, filter campaign_id + room_id): each LIVE's spend split by optimisation
- *     mode (bid_type CUSTOM = Target ROI, NO_BID = Max Delivery, BOOST = Viewer Boost set in Seller Center / the app).
+ *     mode (bid_type CUSTOM = Target ROI, NO_BID = Max Delivery, BOOST = Viewer Boost, CREATIVE_NO_BID = Creative Boost).
+ *     Without a bid_type filter TikTok leaves the boosts out (HARIKA, 29 Dec 2026), so they are asked for separately.
  * READ only, last 7 days (MYT), cached 30 min per campaign. Demo campaigns never reach TikTok.
  */
 
@@ -74,7 +75,7 @@ export async function liveV2(bid: number, adv: string, cid: string, fresh: boole
   const rooms = (await db
     .prepare(
       `SELECT room_id FROM tiktok_live_rooms WHERE brand_user_id = ? AND NOT demo AND campaign_id = ? AND launched_at >= now() - interval '7 days'
-        ORDER BY launched_at DESC LIMIT 20`
+        ORDER BY launched_at DESC LIMIT 100`
     )
     .all<{ room_id: string }>(bid, cid)).map((r) => r.room_id).filter((r) => /^\d{5,30}$/.test(r));
   const token = decryptToken(conn.access_token_enc);
@@ -89,11 +90,23 @@ export async function liveV2(bid: number, adv: string, cid: string, fresh: boole
     let modesError: string | null = null;
     if (rooms.length) {
       try {
-        const ses = await report(token, adv, link.store_id, {
-          report_type: "SESSION", dimensions: ["session_id", "room_id"],
-          filtering: [...camp7, { field_name: "room_id", filter_type: "IN", filter_values: rooms }],
-          metrics: ["bid_type", "cost", "gross_revenue", "orders"],
-        }, 2);
+        const ses: any[] = [], seen = new Set<string>();
+        for (let i = 0; i < rooms.length; i += 50) {
+          for (const types of [null, ["BOOST", "CREATIVE_NO_BID", "NO_BID"]]) {
+            const part = await report(token, adv, link.store_id, {
+              report_type: "SESSION", dimensions: ["session_id", "room_id"],
+              filtering: [
+                ...camp7, { field_name: "room_id", filter_type: "IN", filter_values: rooms.slice(i, i + 50) },
+                ...(types ? [{ field_name: "bid_type", filter_type: "IN", filter_values: types }] : []),
+              ],
+              metrics: ["bid_type", "cost", "gross_revenue", "orders"],
+            }, 2);
+            for (const r of part) {
+              const k = `${r?.dimensions?.session_id}|${r?.dimensions?.room_id}|${r?.metrics?.bid_type}`;
+              if (!seen.has(k)) { seen.add(k); ses.push(r); }
+            }
+          }
+        }
         const by = new Map<string, LiveMode & { roomSet: Set<string> }>();
         for (const r of ses) {
           const m = r?.metrics ?? {};

@@ -125,7 +125,7 @@ export function LiveSheetSection() {
       const s = `${l.account} ${l.start.slice(11, 16)}-${l.end ? l.end.slice(11, 16) : ""}`;
       const tot = totalOf(l);
       return [
-        ...rows.map((r) => [s, span(r.m1, t), clock(l, r.m1), r.viewers, raw(l.target), raw(r.gross), raw(r.cost), raw(r.roi), raw(r.vb), raw(r.cvb), mode === "cum" ? r.m1 : r.m1 - r.m0]),
+        ...rows.map((r) => [s, span(r.m1, t), clock(l, r.m1), r.viewers, raw(l.target), raw(r.gross), raw(r.cost), raw(r.roi), raw(r.vb), raw(r.cvb), r.m1]),
         [s, t("JUMLAH"), "", tot.peak, raw(l.target), raw(tot.gross), raw(l.cost), raw(tot.roi), raw(l.boost?.budget ?? null), raw(l.boost?.cost ?? null), lenOf(l)],
       ];
     });
@@ -201,7 +201,7 @@ export function LiveSheetSection() {
                       <td className={`${R} font-semibold ${roiCls(r.roi)}`}>{r.roi == null ? "—" : fmtRoas(r.roi)}</td>
                       <td className={R}>{rm(r.vb)}</td>
                       <td className={R}>{rm(r.cvb)}</td>
-                      <td className={R}>{mode === "cum" ? hm(r.m1, t) : hm(r.m1 - r.m0, t)}</td>
+                      <td className={R}>{hm(r.m1, t)}</td>
                     </tr>
                   ))}
                   <tr className="bg-sky-100/70 font-bold text-ink">
@@ -228,14 +228,14 @@ export function LiveSheetSection() {
       {without > 0 && blocks.length > 0 && <Note>{t("{n} LIVE lain pada hari ini tidak disenaraikan: tiada iklan GMV Max dan tiada data seminit dari TikTok.", { n: without })}</Note>}
       <Note>{t("C.Viewers = bilangan penonton sebenar pada minit itu, bukan purata (Seller Center); baris Jumlah = puncak. TikTok hanya beri selepas LIVE tamat, dan hanya untuk akaun rasmi / marketing kedai — LIVE affiliate dan LIVE yang sedang berjalan papar —.")}</Note>
       <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
-      <Note>{t("V.Boost = bajet Viewer Boost, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = minit LIVE.")}</Note>
+      <Note>{t("V.Boost = bajet Viewer Boost, C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
     </section>
   );
 }
 
 const TIP: Record<string, string> = {
   "C.Viewers": "Penonton sebenar pada minit itu", "R.Target": "ROI sasaran kempen GMV Max LIVE", "G.Revenue": "Jualan kasar GMV Max LIVE",
-  Cost: "Belanja GMV Max LIVE, termasuk Viewer Boost", ROI: "G.Revenue ÷ Cost", "V.Boost": "Bajet Viewer Boost", "C.V.Boost": "Kos Viewer Boost", "D.Time": "Tempoh LIVE",
+  Cost: "Belanja GMV Max LIVE, termasuk Viewer Boost", ROI: "G.Revenue ÷ Cost", "V.Boost": "Bajet Viewer Boost", "C.V.Boost": "Kos Viewer Boost", "D.Time": "Tempoh LIVE pada saat itu",
 };
 const hm = (m: number, t: TFn) => (m >= 60 ? t("{h}j {m}m", { h: Math.floor(m / 60), m: m % 60 }) : `${m}m`);
 const hasData = (l: SheetLive) => l.minutes.length > 0 || l.ads.length > 0 || (l.cost ?? 0) > 0;

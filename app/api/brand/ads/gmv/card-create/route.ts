@@ -11,8 +11,8 @@ export const maxDuration = 60;
  * LIVE Sekarang → "Cipta kempen" on a card without ads. READ only (lib/liveCardCreate.ts):
  *   GET ?part=check&u=user1,user2             per host: can a LIVE GMV Max campaign be created now, else why
  *   GET ?part=defaults&adv=…&store=…&u=user   the agreed defaults for that host (ROI, budget, promotion days)
- * The create is POST /api/brand/ads/gmv/create (same request as GMV Max → Cipta); the follow-ups are
- * /api/brand/ads/gmv/action auto_budget + promotion_days. Nothing is written here.
+ * The create is POST /api/brand/ads/gmv/create (same request as GMV Max → Cipta); the follow-up is
+ * /api/brand/ads/gmv/action promotion_days. Nothing is written here.
  */
 export async function GET(req: Request) {
   const t = serverT();

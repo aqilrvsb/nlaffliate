@@ -5,7 +5,7 @@ import { AlertTriangle, CheckCircle2, FlaskConical, Loader2, Lock, Plus, Power, 
 import { useT, useText } from "@/lib/lang";
 import { fmtRM } from "@/lib/format";
 import {
-  CARD_AUTO, CARD_PROMO, cardAutoBudgetValue, cardCreateValue, cardMaxToday, cardPromoOn, cardPromoValue,
+  CARD_PROMO, cardCreateValue, cardPromoOn, cardPromoValue,
 } from "@/lib/liveCardSpec";
 import type { CardDefaults, CardVerdict } from "@/lib/liveCardCreate";
 import { money, useAdsRole } from "./shellBits";
@@ -16,8 +16,8 @@ import type { LiveGate } from "./liveAdInline";
  * only when TikTok allows a LIVE campaign for this account now (lib/liveCardCreate.ts cardCheck); otherwise a
  * plain-Malay reason, "Hidupkan semula" for the host's paused campaign, or "Kawal iklan" for one that runs.
  * Sahkan sends the SAME create as GMV Max → Cipta (POST /api/brand/ads/gmv/create, lib/liveCardSpec.ts
- * cardCreateValue), then two follow-up updates through the proven actions: auto budget, then promotion days.
- * Each part reports its own result; a refused part gets a "Cuba lagi".
+ * cardCreateValue), then one follow-up update through the proven action: promotion days. TikTok's auto budget is
+ * not switched on (owner 30-12-2026): Auto Ads is what changes a LIVE's budget. Each part reports its own result; a refused part gets a "Cuba lagi".
  */
 
 export type CardCheckResp = { gate: LiveGate; verdicts: Record<string, CardVerdict> };
@@ -50,7 +50,7 @@ export function useCardCheck(enabled: boolean, users: string[]) {
 
 type Part = { tone: "ok" | "test" | "sent" | "bad"; text: string; retry?: () => void };
 type Done = {
-  create: Part; auto: Part | null; promo: Part | null;
+  create: Part; promo: Part | null;
   campaign: { adv: string; cid: string } | null;
   readback: string | null;
 };
@@ -130,7 +130,6 @@ export function LiveCardCreate({ username, v, gate, onOpen, onDone }: {
     return (
       <div className={box}>
         {line(done.create, "c")}
-        {done.auto && line(done.auto, "a")}
         {done.promo && line(done.promo, "p")}
         {done.readback && <p className="text-[11px] text-ink">{done.readback}</p>}
         {done.create.tone === "ok" && <p className="text-[11px] font-semibold text-amber-900">{t("Hari pertama: jangan nilai, jangan ubah ROI.")}</p>}
@@ -221,10 +220,9 @@ export function LiveCardCreate({ username, v, gate, onOpen, onDone }: {
   const rVal = num(roi);
   const bBad = !(bVal > 0);
   const rBad = !(rVal > 0 && rVal <= 100);
-  const maxToday = bBad ? null : cardMaxToday(bVal);
   const promoOn = !rBad && (d?.break_even != null ? cardPromoOn(rVal, d.break_even) : !!d?.promo_on);
-  const maxRm = maxToday != null && d ? maxToday / (d.per_myr || 1) : null;
-  const lowBal = d?.balance_rm != null && maxRm != null && d.balance_rm < maxRm;
+  const dayRm = !bBad && d ? bVal / (d.per_myr || 1) : null;
+  const lowBal = d?.balance_rm != null && dayRm != null && d.balance_rm < dayRm;
   const rec = d?.recommend?.roas_bid ?? null;
 
   const commit = async (requestId: string) => {
@@ -246,22 +244,22 @@ export function LiveCardCreate({ username, v, gate, onOpen, onDone }: {
         if (create.tone === "bad") create.retry = () => { setDone(null); void commit(newRequestId()); };
         // Practice: say what a real Sahkan does next, so the whole chain is seen (the follow-ups are not rehearsed).
         const next: Part | null = r.status !== "dry_run" ? null : {
-          tone: "test", text: promoOn ? t("Dalam mod sebenar: kempen dicipta, kemudian auto bajet dan hari promosi dipasang.")
-            : t("Dalam mod sebenar: kempen dicipta, kemudian auto bajet dipasang (hari promosi kekal tutup — ROI hari promosi di bawah pulang modal)."),
+          tone: "test", text: promoOn ? t("Dalam mod sebenar: kempen dicipta, kemudian hari promosi dipasang.")
+            : t("Dalam mod sebenar: kempen dicipta (hari promosi kekal tutup — ROI hari promosi di bawah pulang modal)."),
         };
-        setDone({ create, auto: next, promo: null, campaign: null, readback: null });
+        setDone({ create, promo: next, campaign: null, readback: null });
         return;
       }
       const cid = String(r.verified?.campaign_id ?? r.verified?.id ?? "");
       const camp = cid ? { adv: d.advertiser_id, cid } : null;
       let readback = r.verified ?? null;
-      const state: Done = { create: { tone: "ok", text: t("Kempen dicipta") }, auto: null, promo: null, campaign: camp, readback: null };
-      const step = async (action: "auto_budget" | "promotion_days", value: Record<string, unknown>): Promise<Part> => {
+      const state: Done = { create: { tone: "ok", text: t("Kempen dicipta") }, promo: null, campaign: camp, readback: null };
+      const setPromo = async (): Promise<Part> => {
         if (!camp) return { tone: "bad", text: t("ID kempen tiada dalam jawapan TikTok — buka Kawal iklan.") };
-        const { d: a } = await post("/api/brand/ads/gmv/action", { step: "commit", advertiser_id: camp.adv, campaign_id: camp.cid, action, value });
+        const { d: a } = await post("/api/brand/ads/gmv/action", { step: "commit", advertiser_id: camp.adv, campaign_id: camp.cid, action: "promotion_days", value: cardPromoValue() });
         const x = a?.result;
         if (x?.status === "ok" && x.verified) readback = { ...(readback ?? {}), ...x.verified };
-        const label = action === "auto_budget" ? t("Auto bajet") : t("Hari promosi");
+        const label = t("Hari promosi");
         return !x ? { tone: "bad", text: `${label}: ${typeof a?.error === "string" ? tx(a.error) : t("Gagal menghantar perubahan.")}` }
           : x.status === "ok" ? { tone: "ok", text: `${label}: ${t("dihidupkan")}` }
           : x.status === "dry_run" ? { tone: "test", text: `${label}: ${t("mod ujian, tidak dihantar")}` }
@@ -269,21 +267,16 @@ export function LiveCardCreate({ username, v, gate, onOpen, onDone }: {
           : { tone: "bad", text: `${label}: ${t("ditolak TikTok")} (${x.message ? tx(x.message) : x.code ?? "?"})` };
       };
       const show = () => setDone({ ...state, readback: readbackLine(readback) });
-      const runAuto = async () => {
-        state.auto = await step("auto_budget", cardAutoBudgetValue());
-        if (state.auto.tone === "bad") state.auto.retry = () => void retry("auto");
-      };
       const runPromo = async () => {
-        state.promo = await step("promotion_days", cardPromoValue());
-        if (state.promo.tone === "bad") state.promo.retry = () => void retry("promo");
+        state.promo = await setPromo();
+        if (state.promo.tone === "bad") state.promo.retry = () => void retry();
       };
-      const retry = async (which: "auto" | "promo") => {
+      const retry = async () => {
         if (inFlight.current) return;
         inFlight.current = true; setBusy(true);
-        try { await (which === "auto" ? runAuto() : runPromo()); show(); }
+        try { await runPromo(); show(); }
         finally { inFlight.current = false; setBusy(false); }
       };
-      await runAuto();
       if (promoOn) await runPromo();
       else state.promo = { tone: "test", text: t("Hari promosi: tidak dihidupkan — ROI hari promosi di bawah pulang modal.") };
       show();
@@ -295,7 +288,7 @@ export function LiveCardCreate({ username, v, gate, onOpen, onDone }: {
     }
   };
 
-  // TikTok's own read-back: stored ROI, today's promotion-days ROI, auto budget's ceiling, ROI protection.
+  // TikTok's own read-back: stored ROI, today's promotion-days ROI, the budget ceiling if any, ROI protection.
   function readbackLine(x: any): string | null {
     if (!x) return null;
     const parts: string[] = [];
@@ -353,18 +346,16 @@ export function LiveCardCreate({ username, v, gate, onOpen, onDone }: {
           {!bBad && !rBad && (
             <div className="space-y-1 rounded-md bg-sky-50 px-1.5 py-1">
               <p className="break-words font-semibold text-ink">
-                {t("Bajet {b} · ROI {r} · Auto bajet boleh naikkan belanja hari ini sehingga {m} · Tiada masa tamat · Iklan terus berjalan",
-                  { b: money(bVal, cur), r: r1(rVal), m: money(maxToday!, cur) })}
+                {t("Bajet {b} sehari · ROI {r} · Tiada masa tamat · Iklan terus berjalan", { b: money(bVal, cur), r: r1(rVal) })}
               </p>
               <p className="text-[11px] text-ink">
                 {promoOn
                   ? t("Hari promosi: hidup — ROI {r} dan bajet +{p}% × {n} pada hari promosi TikTok.", { r: r1((rVal * CARD_PROMO.mult) / 100), p: CARD_PROMO.pct, n: CARD_PROMO.limit })
                   : t("Hari promosi: tutup — ROI hari promosi ({r}) di bawah pulang modal.", { r: r1((rVal * CARD_PROMO.mult) / 100) })}
               </p>
-              <p className="text-[11px] text-muted-fg">{t("Auto bajet: +{p}% setiap kali, sehingga {n} kali sehari.", { p: CARD_AUTO.pct, n: CARD_AUTO.limit })}</p>
               {lowBal && (
                 <p className="flex items-start gap-1 text-[11px] text-amber-900"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-                  {t("Baki akaun iklan {b} — kurang daripada belanja maksimum hari ini ({m}).", { b: fmtRM(d.balance_rm!), m: fmtRM(maxRm!) })}
+                  {t("Baki akaun iklan {b} — kurang daripada bajet harian ({m}).", { b: fmtRM(d.balance_rm!), m: fmtRM(dayRm!) })}
                 </p>
               )}
               {d.shop_ads && (

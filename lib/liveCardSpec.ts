@@ -4,7 +4,7 @@
  * create request is the same one GMV Max → Cipta sends for the same choices (planCreate builds both).
  */
 
-/** Auto budget after create: +50% per step, 3 steps a day (worst case base × 2.5). */
+/** TikTok's own auto budget as the demo cards show it (+50% per step, 3 a day); a new campaign no longer switches it on. */
 export const CARD_AUTO = { pct: 50, limit: 3 } as const;
 /** Promotion days after create: TikTok's calendar, ROI target 90%, budget +50% × 3. */
 export const CARD_PROMO = { mult: 90, pct: 50, limit: 3 } as const;
@@ -35,8 +35,7 @@ export const cardCreateValue = (c: CardChoice) => ({
   request_id: c.request_id,
 });
 
-/** The two follow-up updates, through the proven gmv_max actions (lib/adsGmv.ts planGmvAction). */
-export const cardAutoBudgetValue = () => ({ auto_budget_enabled: true, budget_increase_percentage: CARD_AUTO.pct, increase_limit: CARD_AUTO.limit });
+/** The follow-up update, through the proven gmv_max action (lib/adsGmv.ts planGmvAction). */
 export const cardPromoValue = () => ({
   is_enabled: true, auto_schedule_enabled: true, roas_bid_multiplier: CARD_PROMO.mult,
   budget_increase_percentage: CARD_PROMO.pct, increase_limit: CARD_PROMO.limit, custom: [],

@@ -22,3 +22,5 @@ CREATE TABLE IF NOT EXISTS tiktok_creator_tokens (
 );
 ALTER TABLE tiktok_creator_invites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tiktok_creator_tokens ENABLE ROW LEVEL SECURITY;
+-- When the invite was posted to a WhatsApp group (once per invite).
+ALTER TABLE tiktok_creator_invites ADD COLUMN IF NOT EXISTS shared_at timestamptz;

@@ -1,6 +1,6 @@
 import db from "@/lib/db";
 import { decryptToken, addDays, nowMYT, ymd } from "@/lib/tiktokAds";
-import { findGroups, sendToGroup } from "@/lib/liveWaReport";
+import { findGroups, reportGate, sendToGroup } from "@/lib/liveWaReport";
 import { DEFAULT_DEVICE_BRAND } from "@/lib/waDefaultDevice";
 import { accountNickKey, accountProducts } from "@/lib/shopCreatorProducts";
 import { refreshShopDay } from "@/lib/tiktokShopSync";
@@ -153,21 +153,45 @@ export async function brandSummary(bid: number, day: string, lines?: Line[]): Pr
   return out;
 }
 
+/** What must be connected (again) before the brand's numbers are complete; null = that side is fine. */
+export type Broken = { ads: string | null; shop: string | null };
+
+export async function brokenLinks(bid: number): Promise<Broken> {
+  const g = await reportGate(bid);
+  // A connection that still exists but whose token TikTok refuses, as Kesihatan Sync records it.
+  const refused = g.ads ? null : await db
+    .prepare("SELECT 1 AS x FROM sync_health WHERE brand_user_id = ? AND source = 'gmvmax' AND job = 'full' AND consec_fails > 0 AND last_kind = 'token'")
+    .get(bid);
+  return {
+    ads: g.ads === "missing" ? "belum disambung" : g.ads === "paused" ? "sambungan diputuskan, perlu sambung semula" : refused ? "sambungan terputus, perlu sambung semula" : null,
+    shop: g.shop === "missing" ? "belum disambung" : g.shop === "reauth" ? "sambungan terputus, perlu sambung semula" : g.shop === "no_shop" ? "kedai belum dipilih" : null,
+  };
+}
+
 export const isEmpty = (s: Summary) => !(s.live.spend || s.live.sales || s.psa.spend || s.psa.sales || s.gmv);
 
-export function summaryText(title: string, day: string, slotMin: number, s: Summary, o: { shopName?: string; adsAt?: string } = {}): string {
+export function summaryText(title: string, day: string, slotMin: number, s: Summary, o: { shopName?: string; adsAt?: string; broken?: Broken } = {}): string {
   const date = day.split("-").reverse().join("/");
   const rule = "———————————————";
   const all: Money = { spend: s.live.spend + s.psa.spend, sales: s.live.sales + s.psa.sales };
-  const block = (m: Money) => [` SPEND: ${rm(m.spend)}`, ` SALES: ${rm(m.sales)}`, ` ROAS: ${roas(m)}`];
+  const warn = [
+    o.broken?.ads ? `⚠️ *TikTok Ads (GMV Max)*: ${o.broken.ads}.` : "",
+    o.broken?.shop ? `⚠️ *TikTok Shop (Seller Center)*: ${o.broken.shop}.` : "",
+  ].filter(Boolean);
+  if (warn.length) warn.push("Data di bawah tiada atau tak lengkap. Sila sambung di tab Sambungan.", "");
+  // Never RM 0 for a side that is not connected: that would read as a day without sales.
+  const noAds = !!o.broken?.ads && !all.spend && !all.sales, noShop = !!o.broken?.shop && !s.gmv && !s.impressions;
+  const block = (m: Money) => noAds ? [" Tiada data (TikTok Ads tak bersambung)"] : [` SPEND: ${rm(m.spend)}`, ` SALES: ${rm(m.sales)}`, ` ROAS: ${roas(m)}`];
   const lines = [
-    `*${title} ${date}*`, slotName(slotMin), `Total Akaun Live: ${s.accounts}`, "",
+    `*${title} ${date}*`, slotName(slotMin), `Total Akaun Live: ${noAds ? "-" : s.accounts}`, "", ...warn,
     "*REPORT LIVE GMAX*", "", ...block(s.live), rule,
     "*REPORT PSA GMAX*", "", ...block(s.psa), rule,
     "*OVERALL REPORTING*", "", ...block(all), "",
     `*BREAKDOWN ${date}*`, "",
-    ` GMV: ${rm(s.gmv)}`, ` PRODUCT CLICK: ${int(s.clicks)}`, ` PRODUCT IMPRESSIONS: ${int(s.impressions)}`,
-    ` VISITORS${o.shopName ? ` (SEMUA ${o.shopName})` : ""}: ${int(s.visitors)}`,
+    ...(noShop ? [" Tiada data (Seller Center tak bersambung)"] : [
+      ` GMV: ${rm(s.gmv)}`, ` PRODUCT CLICK: ${int(s.clicks)}`, ` PRODUCT IMPRESSIONS: ${int(s.impressions)}`,
+      ` VISITORS${o.shopName ? ` (SEMUA ${o.shopName})` : ""}: ${int(s.visitors)}`,
+    ]),
   ];
   if (s.sessions.length) {
     lines.push("", "------------------------------", "", "*Live session*");
@@ -292,10 +316,11 @@ export async function runBrandSummary(budgetMs = 48_000): Promise<{ sent: number
       }
       const brand = (await db.prepare("SELECT name FROM users WHERE id = ?").get<{ name: string }>(p.bid))?.name?.trim().toUpperCase() || String(p.bid);
       const sums = await brandSummary(p.bid, slot.day, p.split);
+      const broken = await brokenLinks(p.bid);
       for (const k of mine) {
         const s = sums.get(k.line)!;
-        if (isEmpty(s)) { await set(k.part, "skipped", "tiada data hari ini"); continue; }
-        const body = summaryText(k.line || brand, slot.day, slot.min, s, { shopName: k.line ? brand : undefined, adsAt: f.adsAt });
+        if (isEmpty(s) && !broken.ads && !broken.shop) { await set(k.part, "skipped", "tiada data hari ini"); continue; }
+        const body = summaryText(k.line || brand, slot.day, slot.min, s, { shopName: k.line ? brand : undefined, adsAt: f.adsAt, broken });
         // "sending" is never picked up again: a crash or timeout here must not post the message twice.
         await set(k.part, "sending", null, body);
         const out = await sendToGroup(dev, jid, body);

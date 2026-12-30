@@ -5,6 +5,7 @@ import { syncShop } from "@/lib/tiktokShopSync";
 import { relinkAfterShop } from "@/lib/tiktokSync";
 import { CLAIM_COOKIE, CLAIM_TTL_MIN, attachShop, createClaim, reauthShop, sealToken, type ClaimShop } from "@/lib/shopConnect";
 import { auditWho, logAppEvent } from "@/lib/adsAudit";
+import { esc, page, saveCreator, verifyCreatorState } from "@/lib/creatorLive";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +34,24 @@ export async function GET(req: Request) {
 
   const code = url.searchParams.get("code") || url.searchParams.get("auth_code");
   const bid = await verifyShopState(url.searchParams.get("state"));
+
+  // ── 3) A TikTok account holder agreed through an invite link (current LIVE viewers, lib/creatorLive.ts). ──
+  const crBid = bid ? null : await verifyCreatorState(url.searchParams.get("state"));
+  if (crBid) {
+    if (!code || code === "null" || url.searchParams.get("error"))
+      return page("Belum disambung", '<div class="c">Kebenaran tidak diberi. Buka link itu semula kalau mahu cuba lagi.</div>');
+    try {
+      const r = await saveCreator(crBid, code);
+      if (r.problem === "scope")
+        return page("Belum lengkap", '<div class="c">Kebenaran <b>Live Data</b> dimatikan. Buka link itu semula dan hidupkan Live Data sebelum tekan setuju.</div>');
+      if (r.problem === "type")
+        return page("Akaun tidak sesuai", '<div class="c">TikTok tidak mengenali akaun ini sebagai creator TikTok Shop. Log masuk dengan akaun yang buat LIVE.</div>');
+      return page("Siap disambung", `<div class="c">Akaun <b>${esc(r.name || "TikTok")}</b> sudah disambung. Halaman ini boleh ditutup.</div>`);
+    } catch (e) {
+      console.error("[creator-connect]", e instanceof ShopError ? e.code : "error");
+      return page("Belum berjaya", `<div class="c">TikTok menolak sambungan ini${e instanceof ShopError ? ` (kod ${e.code})` : ""}. Buka link itu semula untuk cuba lagi.</div>`);
+    }
+  }
 
   if (url.searchParams.get("error")) return bid ? back("shop_err=denied") : toClaim("err=denied");
   if (!code || code === "null") return bid ? back("shop_err=state") : toClaim("err=missing");

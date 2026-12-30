@@ -94,6 +94,8 @@ export class ShopError extends Error {
 export type ShopToken = {
   access_token: string; access_expires_at: Date; refresh_token: string; refresh_expires_at: Date;
   open_id: string; seller_name: string; seller_region: string; granted_scopes: string[];
+  /** 0 = seller, 1 = creator. */
+  user_type?: number;
 };
 
 async function tokenCall(kind: "get" | "refresh", params: Record<string, string>): Promise<ShopToken> {
@@ -118,6 +120,7 @@ async function tokenCall(kind: "get" | "refresh", params: Record<string, string>
     seller_name: String(d.seller_name ?? ""),
     seller_region: String(d.seller_base_region ?? ""),
     granted_scopes: Array.isArray(d.granted_scopes) ? d.granted_scopes.map(String) : [],
+    user_type: Number(d.user_type ?? 0),
   };
 }
 

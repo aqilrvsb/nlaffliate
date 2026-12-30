@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, FlaskConical, Gauge, Loader2, Lock, Send, ShieldAlert, ShieldCheck, ShieldOff, XCircle, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FlaskConical, Gauge, Loader2, Lock, Send, ShieldAlert, ShieldCheck, ShieldOff, XCircle } from "lucide-react";
 import { useT, useText } from "@/lib/lang";
 import { fmtRM } from "@/lib/format";
 import type { Pacing } from "@/lib/livePacing";
@@ -9,7 +9,6 @@ import {
   LIMIT_BUDGET_ROI_SHARE, LIMIT_BUDGET_USED_PCT, LIMIT_ROOM_ROI_SHARE, LIMIT_UNDERUSED_PCT, SPEND_STALL_MIN,
   autoChips, budgetLine, limiter, protStrip, type Limiter,
 } from "@/lib/liveCardRules";
-import { CARD_AUTO, cardAutoBudgetValue } from "@/lib/liveCardSpec";
 import { useAdsRole } from "./shellBits";
 import { fmtRoas } from "./kit";
 
@@ -27,8 +26,7 @@ import { fmtRoas } from "./kit";
  * field (Sahkan still sends it, same path); the ROI-protection strip shows only when TikTok's campaign
  * info says protection is on. Both sit inside this block, so they reach exactly the roles that see it.
  * Deploy B (same file of rules): "Apa yang menghadkan sekarang" (one label, after the LIVE's first hour), the
- * Auto bajet / Hari promosi chips from TikTok's campaign info, and "Hidupkan auto bajet" (50% × 3), which only
- * stages the existing auto_budget action on the confirm line — Sahkan sends it, same preview → commit.
+ * Auto bajet (only while on) / Hari promosi chips from TikTok's campaign info.
  */
 
 /** TikTok's learning note the server adds to every ROI change (lib/adsGmv.ts planGmvAction). */
@@ -43,7 +41,7 @@ type Plan = {
   protection?: { loses: boolean; reason: string | null } | null; access?: { decision: string; reason: string | null } | null;
 };
 type Result = { status: "dry_run" | "ok" | "error" | "blocked" | "proposed"; code?: number | null; message?: string | null };
-type Act = "status" | "budget_roi" | "auto_budget";
+type Act = "status" | "budget_roi";
 
 async function postAction(body: Record<string, unknown>) {
   const r = await fetch("/api/brand/ads/gmv/action", {
@@ -96,8 +94,6 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
   const [budget, setBudget] = useState<string | null>(null);
   const [roiT, setRoiT] = useState<string | null>(null);
   const [flip, setFlip] = useState(false);
-  // "Hidupkan auto bajet" staged on the confirm line (CARD_AUTO: +50% × 3); only Sahkan sends it.
-  const [autoOn, setAutoOn] = useState(false);
   // The limiter label's one-line explanation (tap the label to show it).
   const [why, setWhy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -121,7 +117,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
   const rBad = roiT != null && roiT.trim() !== "" && !(rVal! > 0 && rVal! <= 100);
   const bDirty = budget != null && budget.trim() !== "" && !bBad && !same(bVal, p.budget);
   const rDirty = !maxDel && roiT != null && roiT.trim() !== "" && !rBad && !same(rVal, p.target);
-  const act: Act | null = flip ? "status" : autoOn ? "auto_budget" : bDirty || rDirty ? "budget_roi" : null;
+  const act: Act | null = flip ? "status" : bDirty || rDirty ? "budget_roi" : null;
   // Today's budget as amounts (lib/liveCardRules.ts budgetLine): the campaign's whole day, this LIVE apart.
   const line = budgetLine({ budget: p.budget, boost: p.boost_budget, spendToday: p.spend_today, spendCampaign: p.spend_campaign, spendRooms: p.spend_rooms, liveSpend });
   // Promotion days: the field edits the base target; TikTok aims for the adjusted one today (a note, and
@@ -145,14 +141,12 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
     : t("LIVE sedang menjual tetapi bajet hari ini kurang {u}% digunakan — sasaran ROI mungkin terlalu tinggi.", { u: LIMIT_UNDERUSED_PCT });
   // Auto bajet / Hari promosi chips: TikTok's campaign info only (absent = no chip, no guess).
   const chips = autoChips({ maxDel, auto: p.auto_budget, promo: p.promo_days, maxBudget: p.max_budget });
-  const autoLine = t("Auto bajet: +{p}% setiap kali, sehingga {n} kali sehari.", { p: CARD_AUTO.pct, n: CARD_AUTO.limit });
 
-  const reset = () => { setBudget(null); setRoiT(null); setFlip(false); setAutoOn(false); setPlan(null); setErr(""); };
+  const reset = () => { setBudget(null); setRoiT(null); setFlip(false); setPlan(null); setErr(""); };
   const edited = () => { setPlan(null); setErr(""); setDone(null); };
 
   const value = (a: Act) => a === "status"
     ? { operation_status: on ? "DISABLE" : "ENABLE" }
-    : a === "auto_budget" ? cardAutoBudgetValue()
     : { budget: bDirty ? bVal : null, roas_bid: rDirty ? rVal : null };
 
   async function confirm() {
@@ -194,7 +188,6 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
   const input = "input !min-h-0 w-full !px-2 !py-1 text-sm font-semibold tabular-nums disabled:opacity-60";
   const summary = act === "status"
     ? (on ? t("Henti sementara kempen") : t("Aktifkan kempen"))
-    : act === "auto_budget" ? t("Hidupkan auto bajet")
     : [bDirty ? `${t("Bajet")} ${p.budget != null ? fmtRM(p.budget) : "—"} → ${fmtRM(bVal!)}` : "",
        rDirty ? `ROI ${p.target != null ? fmtRoas(p.target) : "—"} → ${fmtRoas(rVal!)}` : ""].filter(Boolean).join(" · ");
   const danger = act === "status" && on;
@@ -204,7 +197,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
       {/* On / off + "Lagi" */}
       <div className="flex items-center justify-between gap-1.5">
         <button type="button" role="switch" aria-checked={on} disabled={disabled || flip}
-          onClick={() => { edited(); setBudget(null); setRoiT(null); setAutoOn(false); setFlip(true); }}
+          onClick={() => { edited(); setBudget(null); setRoiT(null); setFlip(true); }}
           title={locked ? lockText(gate?.reasonKey, gate?.reason) : on ? t("Henti sementara") : t("Aktifkan")}
           className="flex min-w-0 items-center gap-1.5 rounded-md py-0.5 disabled:cursor-not-allowed">
           <span className={`relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"} ${locked ? "opacity-60" : ""}`} aria-hidden="true">
@@ -238,7 +231,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
             <span className="block truncate text-[11px] text-muted-fg">{t("Bajet harian")}</span>
             <span className="relative block">
               <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-fg" aria-hidden="true">RM</span>
-              <input className={`${input} !pl-7`} inputMode="decimal" disabled={disabled || flip || autoOn} aria-invalid={bBad || undefined}
+              <input className={`${input} !pl-7`} inputMode="decimal" disabled={disabled || flip} aria-invalid={bBad || undefined}
                 value={budget ?? plain(p.budget)} onChange={(e) => { edited(); setBudget(e.target.value); }}
                 onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
             </span>
@@ -260,7 +253,7 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
           {maxDel ? (
             <span className="block rounded-lg border border-line bg-slate-50 px-2 py-1 text-sm font-semibold text-slate-600">{t("Max Delivery")}</span>
           ) : (
-            <input className={input} inputMode="decimal" disabled={disabled || flip || autoOn || roiCap} aria-invalid={rBad || undefined}
+            <input className={input} inputMode="decimal" disabled={disabled || flip || roiCap} aria-invalid={rBad || undefined}
               title={roiCap ? t("Had 2 perubahan ROI hari ini sudah dicapai.") : undefined}
               value={roiT ?? plain(p.target)} onChange={(e) => { edited(); setRoiT(e.target.value); }}
               onKeyDown={(e) => { if (e.key === "Enter") void confirm(); if (e.key === "Escape") reset(); }} />
@@ -275,14 +268,14 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
       {roiCap && <p className="text-[11px] text-red-700">{t("Had 2 perubahan ROI hari ini sudah dicapai.")}</p>}
       {(bBad || rBad) && <p className="text-[11px] text-red-700">{rBad ? t("ROI target mesti 0.1–100.") : t("Bajet mesti lebih daripada 0.")}</p>}
 
-      {/* Auto bajet / Hari promosi (TikTok's campaign info) + "Hidupkan auto bajet" (stages the auto_budget action). */}
-      {(chips.auto || chips.promo != null) && (
+      {/* TikTok's own Auto bajet only while it is on (Auto Ads replaced the button, owner 30-12-2026), and Hari promosi. */}
+      {(chips.auto?.on || chips.promo != null) && (
         <div className="flex flex-wrap items-center gap-1 text-[11px] leading-tight">
-          {chips.auto && (
-            <span className={`chip !px-1.5 !py-0 text-[11px] font-semibold ${chips.auto.on ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}
-              title={chips.auto.on && chips.auto.pct != null && chips.auto.limit != null
+          {chips.auto?.on && (
+            <span className={`chip !px-1.5 !py-0 text-[11px] font-semibold bg-emerald-100 text-emerald-800`}
+              title={chips.auto.pct != null && chips.auto.limit != null
                 ? t("Auto bajet: +{p}% setiap kali, sehingga {n} kali sehari.", { p: chips.auto.pct, n: chips.auto.limit }) : undefined}>
-              {t("Auto bajet")}: {chips.auto.on ? t("Hidup") : t("Mati")}
+              {t("Auto bajet")}: {t("Hidup")}
             </span>
           )}
           {chips.max != null && <span className="tabular-nums text-muted-fg">{t("boleh naik hingga {x} hari ini", { x: rmShort(chips.max) })}</span>}
@@ -290,13 +283,6 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
             <span className={`chip !px-1.5 !py-0 text-[11px] font-semibold ${chips.promo ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>
               {t("Hari promosi")}: {chips.promo ? t("Hidup") : t("Mati")}
             </span>
-          )}
-          {chips.offerAuto && (
-            <button type="button" disabled={disabled || flip || autoOn} title={autoLine}
-              onClick={() => { edited(); setBudget(null); setRoiT(null); setAutoOn(true); }}
-              className="ml-auto inline-flex min-h-[36px] lg:min-h-[28px] items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:border-line disabled:bg-slate-50 disabled:text-slate-400">
-              <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t("Hidupkan auto bajet")}
-            </button>
           )}
         </div>
       )}
@@ -328,8 +314,6 @@ export function LiveAdInline({ p, roi, roiKnown, liveSpend, ageMin, stallMin, se
       {act && (
         <div className={`space-y-1 rounded-md px-1.5 py-1 ${danger ? "bg-red-50" : "bg-sky-50"}`}>
           <p className="break-words font-semibold text-ink">{summary}</p>
-          {act === "auto_budget" && <p className="text-[11px] text-ink">{autoLine}</p>}
-          {act === "auto_budget" && role === "marketer" && <p className="text-[11px] text-muted-fg">{t("Sebagai marketer, perubahan mungkin dihantar sebagai cadangan kepada brand.")}</p>}
           {rDirty && act === "budget_roi" && mult != null && (
             <p className="text-[11px] text-amber-900">{t("Hari promosi: TikTok guna ROI {y} hari ini ({m}% daripada sasaran).", { y: fmtRoas(Math.round(rVal! * mult) / 100), m: mult })}</p>
           )}

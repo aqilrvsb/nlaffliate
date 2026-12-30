@@ -320,7 +320,7 @@ function SettingsDialog({ view, account, onClose, onSaved }: { view: AutoView; a
                       <button type="button" className="btn !py-1.5" disabled={!copy.size || busy} onClick={() => void save([...copy])}>{t("Salin ke {n} akaun", { n: copy.size })}</button>
                     </div>
                   </div>)}
-              <p className="text-xs text-muted-fg">{t("Data TikTok lewat ~30 minit, jadi ROI pada minit awal mungkin belum lengkap. Kalau \"Auto bajet\" TikTok sendiri hidup, TikTok juga boleh menaikkan bajet.")}</p>
+              <p className="text-xs text-muted-fg">{t("Data TikTok lewat ~5–15 minit, jadi ROI pada minit awal mungkin belum lengkap. Kalau \"Auto bajet\" TikTok sendiri hidup, TikTok juga boleh menaikkan bajet.")}</p>
             </>
           )}
         </div>

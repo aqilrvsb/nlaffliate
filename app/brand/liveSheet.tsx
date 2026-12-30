@@ -214,7 +214,7 @@ export function LiveSheetSection() {
       )}
       {without > 0 && blocks.length > 0 && <Note>{t("{n} LIVE lain pada hari ini tidak disenaraikan: tiada iklan GMV Max dan tiada data seminit dari TikTok.", { n: without })}</Note>}
       <Note>{t("C.Viewers = kos setiap view (Cost ÷ LIVE Views GMV Max); hanya untuk LIVE yang ada iklan.")}</Note>
-      <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~30 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
+      <Note>{t("G.Revenue, Cost & ROI = GMV Max LIVE, direkod setiap beberapa minit semasa LIVE (data TikTok lewat ~5–15 minit; baris terakhir guna angka muktamad). LIVE tanpa rekod itu: G.Revenue dari Seller Center dan Cost hanya pada baris Jumlah. Rekod disimpan 35 hari, bermula 27-12-2026.")}</Note>
       <Note>{t("V.Boost = bajet Viewer Boost: taip bajet pada baris masa ia dihidupkan, kemudian Simpan (Jumlah = semua yang ditaip). Angka kelabu = bajet dari TikTok, dipakai jika tiada yang ditaip. C.V.Boost = kosnya (sudah termasuk dalam Cost). Pecahan ikut slot direkod mulai 29-12-2026; LIVE sebelum itu papar jumlah sahaja. D.Time = tempoh LIVE pada saat itu.")}</Note>
     </section>
   );
@@ -265,7 +265,7 @@ export function LiveSheetOne({ room, account, start }: { room: string | null; ac
         </div>
       </div>
       {res.error && !d ? <ErrorBox text={res.error} retry={res.reload} /> : !d ? <Loading />
-        : !l || !rows.length ? <p className="text-sm text-ink">{t("Belum ada rekod 15 minit untuk LIVE ini — data TikTok lewat ~30 minit.")}</p> : (
+        : !l || !rows.length ? <p className="text-sm text-ink">{t("Belum ada rekod 15 minit untuk LIVE ini — data TikTok lewat ~5–15 minit.")}</p> : (
           <div className="max-h-[55vh] overflow-auto rounded-xl border border-line bg-white">
             <table className="w-full min-w-[620px] border-collapse text-sm">
               <thead className="sticky top-0 bg-sky-800 text-xs uppercase text-white">

@@ -3,6 +3,7 @@ import { SignJWT, jwtVerify } from "jose";
 import db from "@/lib/db";
 import { decryptToken } from "@/lib/tiktokAds";
 import { sealToken } from "@/lib/shopConnect";
+import { withTtContext } from "@/lib/ttLimit";
 import { ShopError, exchangeShopCode, refreshShopToken, shopAppKey, shopFetch } from "@/lib/tiktokShop";
 
 /**
@@ -52,7 +53,8 @@ export async function saveCreator(bid: number, code: string): Promise<{ name: st
        ON CONFLICT (brand_user_id, open_id) DO UPDATE SET name = EXCLUDED.name, access_token_enc = EXCLUDED.access_token_enc,
          refresh_token_enc = EXCLUDED.refresh_token_enc, access_expires_at = EXCLUDED.access_expires_at,
          refresh_expires_at = EXCLUDED.refresh_expires_at, granted_scopes = EXCLUDED.granted_scopes,
-         app_key = EXCLUDED.app_key, last_error = NULL, connected_at = now()`
+         app_key = EXCLUDED.app_key, last_error = NULL, connected_at = now(),
+         username = NULL, probed = '{}', last_read_at = NULL, error_at = NULL`
     )
     .run(bid, t.open_id, name, s.access_token_enc, s.refresh_token_enc, s.access_expires_at, s.refresh_expires_at, s.granted_scopes, s.app_key);
   return { name, problem: null };
@@ -118,6 +120,132 @@ export async function creatorLiveNow(bid: number): Promise<{ accounts: string[];
     }
   }
   return { accounts: accs.map((a) => a.name || `…${a.open_id.slice(-6)}`), onAir: lives.map((l) => l.u || l.live_id), rows };
+}
+
+/** TikTok's "this LIVE belongs to another account" (28001022 / 66009315): final for that token + LIVE. */
+const notTheirs = (e: unknown) => e instanceof ShopError && (/creator_id/i.test(e.message) || e.code === 66009315);
+type Acc = Row & { username: string | null; probed: string[] | null; error_at: string | null };
+const PROBES_PER_ACCOUNT = 6, PROBES_PER_PASS = 40, PASS_MS = 20_000;
+
+/**
+ * Viewers watching right now, per LIVE on air, for the accounts that agreed. Each account is read once a minute at
+ * most, whoever and however many have the dashboard open (the UPDATE claims it); nobody watching = nothing asked.
+ * Only TikTok's own figure is kept, and one older than 3 minutes is not returned.
+ */
+export async function viewersNow(bid: number): Promise<{ live_id: string; n: number; age: number }[]> {
+  const accs = await db
+    .prepare(
+      `UPDATE tiktok_creator_tokens k SET last_read_at = now()
+        WHERE k.brand_user_id = ? AND (k.last_read_at IS NULL OR k.last_read_at < now() - interval '55 seconds')
+          AND (k.error_at IS NULL OR k.error_at < now() - interval '1 hour')
+          AND EXISTS (SELECT 1 FROM tiktok_shop_lives l WHERE l.brand_user_id = k.brand_user_id AND NOT l.demo AND l.ended_at IS NULL
+                AND l.synced_at > now() - interval '90 minutes' AND (k.username IS NULL OR l.creator_username = k.username))
+        RETURNING open_id, name, access_token_enc, refresh_token_enc, username, probed, error_at::text AS error_at,
+          access_expires_at < now() + interval '1 hour' AS soon`
+    )
+    .all<Acc>(bid);
+  if (accs.length) await withTtContext(bid, "live", PASS_MS, () => readAccounts(bid, accs));
+  const rows = await db
+    .prepare(
+      `SELECT live_id, viewers AS n, EXTRACT(EPOCH FROM now() - read_at)::int AS age FROM tiktok_live_now
+        WHERE brand_user_id = ? AND read_at > now() - interval '3 minutes'`
+    )
+    .all<{ live_id: string; n: number; age: number }>(bid);
+  return rows.map((r) => ({ live_id: String(r.live_id), n: Number(r.n), age: Number(r.age) }));
+}
+
+/** Accounts whose current viewers can be read (agreed, matched to a username, not refused lately). */
+export async function viewerAccounts(bid: number): Promise<string[]> {
+  const r = await db
+    .prepare("SELECT DISTINCT username FROM tiktok_creator_tokens WHERE brand_user_id = ? AND username IS NOT NULL AND error_at IS NULL")
+    .all<{ username: string }>(bid);
+  return r.map((x) => x.username);
+}
+
+/** The brand's invite link for its hosts (one link for all of them); a new one once the last has under 2 days left. */
+export async function creatorInvite(bid: number): Promise<string> {
+  const cur = await db
+    .prepare("SELECT code FROM tiktok_creator_invites WHERE brand_user_id = ? AND expires_at > now() + interval '2 days' ORDER BY created_at DESC LIMIT 1")
+    .get<{ code: string }>(bid);
+  const code = cur?.code ?? crypto.randomBytes(15).toString("base64url");
+  if (!cur) await db.prepare("INSERT INTO tiktok_creator_invites (code, brand_user_id, expires_at) VALUES (?, ?, now() + interval '7 days')").run(code, bid);
+  return `https://www.nlaffliatearmy.com/api/tiktok-shop/creator?k=${code}`;
+}
+
+async function readAccounts(bid: number, accs: Acc[]) {
+  const until = Date.now() + PASS_MS;
+  const lives = await db
+    .prepare(
+      `SELECT live_id, creator_username AS u FROM tiktok_shop_lives
+        WHERE brand_user_id = ? AND NOT demo AND ended_at IS NULL AND synced_at > now() - interval '90 minutes'
+        ORDER BY started_at DESC`
+    )
+    .all<{ live_id: string; u: string | null }>(bid);
+  const known = await db.prepare("SELECT username FROM tiktok_creator_tokens WHERE brand_user_id = ? AND username IS NOT NULL")
+    .all<{ username: string }>(bid);
+  const taken = new Set(known.map((x) => x.username));
+  let probes = PROBES_PER_PASS;
+
+  const read = async (token: string, liveId: string) => {
+    const d = await shopFetch(`/analytics/202502/live_rooms/${encodeURIComponent(liveId)}/core_stats`, { token, timeoutMs: 8_000 });
+    const v = d.stats?.current_visitor_count;
+    if (v == null || v === "" || !Number.isFinite(Number(v))) return;
+    await db
+      .prepare(
+        `INSERT INTO tiktok_live_now (brand_user_id, live_id, viewers) VALUES (?, ?, ?)
+         ON CONFLICT (brand_user_id, live_id) DO UPDATE SET viewers = EXCLUDED.viewers, read_at = now()`
+      )
+      .run(bid, liveId, Math.max(0, Math.round(Number(v))));
+  };
+
+  const one = async (a: Acc) => {
+    let token: string;
+    try {
+      token = await tokenOf(bid, a);
+    } catch (e) {
+      // TikTok refused the token (consent withdrawn / expired): rest an hour. No answer = try again next minute.
+      if (e instanceof ShopError && e.answered)
+        await db.prepare("UPDATE tiktok_creator_tokens SET last_error = ?, error_at = now() WHERE brand_user_id = ? AND open_id = ?")
+          .run(msg(e), bid, a.open_id);
+      return;
+    }
+    if (a.error_at) await db.prepare("UPDATE tiktok_creator_tokens SET last_error = NULL, error_at = NULL WHERE brand_user_id = ? AND open_id = ?").run(bid, a.open_id);
+    if (a.username) {
+      for (const l of lives.filter((x) => x.u === a.username)) await read(token, l.live_id).catch(() => null);
+      return;
+    }
+    // Whose token is it? Ask for LIVEs not tried yet until TikTok answers one.
+    const refused: string[] = [];
+    const tried = new Set(a.probed ?? []);
+    for (const l of lives.filter((x) => x.u && !tried.has(x.live_id)).slice(0, PROBES_PER_ACCOUNT)) {
+      if (taken.has(l.u!)) continue;
+      if (probes <= 0 || Date.now() > until) break;
+      probes--;
+      try {
+        await read(token, l.live_id);
+        taken.add(l.u!);
+        await db.prepare("UPDATE tiktok_creator_tokens SET username = ?, probed = '{}', last_error = NULL, error_at = NULL WHERE brand_user_id = ? AND open_id = ?")
+          .run(l.u, bid, a.open_id);
+        return;
+      } catch (e) {
+        if (!notTheirs(e)) break;
+        refused.push(l.live_id);
+      }
+    }
+    if (refused.length)
+      await db
+        .prepare(
+          `UPDATE tiktok_creator_tokens SET probed = (probed || string_to_array(?, ','))[greatest(1, cardinality(probed) + ? - 199):]
+            WHERE brand_user_id = ? AND open_id = ?`
+        )
+        .run(refused.join(","), refused.length, bid, a.open_id);
+  };
+
+  const queue = [...accs];
+  await Promise.all(Array.from({ length: Math.min(5, queue.length) }, async () => {
+    for (let a = queue.shift(); a && Date.now() < until; a = queue.shift()) await one(a).catch(() => null);
+  }));
+  await db.prepare("DELETE FROM tiktok_live_now WHERE brand_user_id = ? AND read_at < now() - interval '1 day'").run(bid);
 }
 
 const msg = (e: unknown) => (e instanceof ShopError ? `${e.message} (${e.code})` : "Tiada jawapan daripada TikTok").slice(0, 200);

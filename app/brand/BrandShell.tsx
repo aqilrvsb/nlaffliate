@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
-  Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, Wallet,
+  Radio, FileText, BarChart3, Plug, Menu, LogOut, Settings, Loader2, RefreshCw, Copy, Download, Eye, EyeOff, Wallet,
   TrendingUp, ShoppingBag, CheckCircle2, XCircle, Info, ShieldCheck, Store, Clock, ArrowLeft, FlaskConical, Unplug, Trash2,
   Bot, Link2, ChevronDown, FileSpreadsheet, Trophy, CalendarClock, ClipboardList, List, PackageSearch, CreditCard,
   Star, ListChecks, Users, Layers, Megaphone, Gauge, History, Video, AlertTriangle, ExternalLink, Award, Search,
@@ -808,6 +808,41 @@ function useTick(ms: number) {
   }, [ms]);
 }
 
+/** Viewers right now per LIVE id (accounts that agreed only): read once a minute while the page is visible; a reading over 3 minutes old is dropped. */
+type Watching = { n: number | null; on: boolean; invite: string | null };
+function useViewersNow(): (liveId: string, username: string | null) => Watching {
+  const [m, setM] = useState<Map<string, { n: number; at: number }>>(() => new Map());
+  const [acc, setAcc] = useState<{ on: Set<string>; invite: string | null }>(() => ({ on: new Set(), invite: null }));
+  useEffect(() => {
+    let stop = false, busy = false, last = 0;
+    const load = async () => {
+      if (busy || document.hidden || Date.now() - last < 50_000) return;
+      busy = true;
+      last = Date.now();
+      try {
+        const res = await fetch("/api/brand/live-now", { signal: AbortSignal.timeout(40_000) });
+        const j = res.ok ? await res.json() : null;
+        if (!stop && Array.isArray(j?.lives)) {
+          setAcc({ on: new Set<string>(j.on ?? []), invite: j.invite ?? null });
+          setM(new Map(j.lives.map((x: { live_id: string; n: number; age: number }) => [x.live_id, { n: x.n, at: Date.now() - x.age * 1000 }])));
+        }
+      } catch { /* the last reading stays until it is 3 minutes old */ } finally {
+        busy = false;
+      }
+    };
+    void load();
+    const id = setInterval(() => void load(), 60_000);
+    const seen = () => void load();
+    document.addEventListener("visibilitychange", seen);
+    return () => { stop = true; clearInterval(id); document.removeEventListener("visibilitychange", seen); };
+  }, []);
+  return (id, username) => {
+    const x = m.get(id);
+    const n = x && Date.now() - x.at < 180_000 ? x.n : null;
+    return { n, on: n != null || (!!username && acc.on.has(username)), invite: acc.invite };
+  };
+}
+
 function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) => void }) {
   const t = useT();
   const today = todayMY();
@@ -819,6 +854,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
   const reloadAds = ads.reload, reloadShop = shopRes.reload, reloadActs = acts.reload;
   const [pulling, setPulling] = useState(false);
   const pullingRef = useRef(false);
+  const watching = useViewersNow();
 
   /**
    * Ask TikTok for this brand's LIVEs now (server-side: once a minute per brand), then
@@ -1037,7 +1073,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-          {shown.map((c) => <WallTile key={c.key} c={c} auto={auto.data} reloadAuto={() => void reloadAuto()} boosts={ads.data?.boosts ?? null} withAds={withAds} loading={pulling} acts={cardActs(c)}
+          {shown.map((c) => <WallTile key={c.key} c={c} watching={watching(c.key.slice(1), c.username)} auto={auto.data} reloadAuto={() => void reloadAuto()} boosts={ads.data?.boosts ?? null} withAds={withAds} loading={pulling} acts={cardActs(c)}
             pace={c.leaving ? [] : paceChips(c, pace, withAds, now, t)}
             ctl={withAds && c.room?.campaign_id && !c.leaving ? {
               p: pace.byCamp.get(c.room.campaign_id), locked: !data?.ads_gate?.allowed, gate: data?.ads_gate ?? null,
@@ -1054,7 +1090,7 @@ function LiveTab({ catalogue, goTab }: { catalogue: Cat[]; goTab: (k: string) =>
       {ctl && <GmvCampaignControl adv={ctl.adv} campaignId={ctl.cid} top={ctl.live ? <Suspense fallback={<Loading />}><LiveSheetOne {...ctl.live} /></Suspense> : undefined} onClose={() => { setCtl(null); void reloadAds(); }} />}
 
       <div className="space-y-1">
-        {withAds && <Note>{t("Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
+        {withAds && <Note>{t("Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~5–15 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.")}</Note>}
         {withAds && <Note>{t("Cip amaran pada kad hanya memberitahu (tiada perubahan dibuat): bajet lebih 80%, RM0 iklan 20+ min, ROI bawah 90% sasaran, iklan tak sampai LIVE, Max Delivery tanpa masa tamat. Tekan cip untuk sebab.")}</Note>}
         <Note>{t("Halaman ini dimuat semula setiap 60 saat. Semasa ada LIVE: jualan, views & pesanan (Seller Center) dikemas kini setiap 60 saat; iklan (spend, ROAS) setiap 2 minit.")}</Note>
         <Note>{t("LIVE yang sudah tamat: lihat Report LIVE atau LIVE Organik & Iklan.")}</Note>
@@ -1116,9 +1152,43 @@ function BoostRow({ boosts, room }: { boosts: BoostsNow | null; room: Room }) {
   );
 }
 
+/** "Menonton kini": green eye + number once the host has agreed; otherwise a grey button that copies the invite link for the host. */
+function WatchingCell({ w }: { w: Watching }) {
+  const t = useT();
+  const tip = w.on ? t("Orang yang sedang menonton LIVE ini sekarang — dikemas kini setiap minit")
+    : t("Belum aktif. Tekan untuk salin link, hantar kepada host akaun ini, dan minta host tekan setuju.");
+  return (
+    <div className="min-w-0" title={tip}>
+      <dt className={`flex items-center gap-0.5 text-xs uppercase lg:text-[10px] ${w.on ? "text-emerald-700" : "text-muted-fg"}`}>
+        {w.on ? <Eye className="h-3 w-3 shrink-0" aria-hidden="true" /> : <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />}
+        <span className="truncate">{t("Menonton")}</span>
+      </dt>
+      <dd className={`truncate font-semibold tabular-nums ${w.on ? "text-emerald-700" : ""}`}>
+        {w.on ? <Flash value={w.n}>{w.n == null ? "—" : fmtNum(w.n)}</Flash>
+          : w.invite ? (
+            <button type="button" aria-label={tip} onClick={() => void copyInvite(w.invite!, t)}
+              className="touch-link inline-flex max-w-full items-center gap-0.5 rounded-md bg-slate-100 px-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200">
+              <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{t("Salin link")}</span>
+            </button>
+          ) : "—"}
+      </dd>
+    </div>
+  );
+}
+
+async function copyInvite(url: string, t: TFn) {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast(t("Link disalin — hantar kepada host. Host log masuk TikTok akaun LIVE dan tekan setuju."));
+  } catch {
+    window.prompt(t("Salin link"), url); // clipboard blocked by the browser: show it to copy by hand
+  }
+}
+
 /** One LIVE on the wall. */
-function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boosts, auto, reloadAuto }: {
+function WallTile({ c, watching, withAds, loading, acts = [], pace = [], ctl, create, boosts, auto, reloadAuto }: {
   auto?: AutoView | null; reloadAuto: () => void;
+  watching: Watching;
   boosts?: BoostsNow | null; c: WallCard & { leaving?: boolean }; withAds: boolean; loading: boolean; acts?: Action[]; pace?: PaceChip[];
   /** A LIVE with a GMV Max campaign: on/off, budget and ROI right on the card; "Lagi" opens the full dialog. */
   ctl?: { p: Pacing | undefined; locked: boolean; gate: LiveGate; onOpen: () => void; onDone: () => void };
@@ -1240,7 +1310,8 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boos
       </div>
       <dl className="mt-1 grid grid-cols-[0.8fr_1.3fr_0.9fr] gap-x-1 gap-y-0.5 text-xs">
         {cell("Views", fmtNum(c.views), c.views)}
-        {cell(t("Penonton"), c.viewers == null ? "—" : fmtNum(c.viewers), c.viewers)}
+        {/* Watching right now, in place of the unique-viewer total (owner 30-12-2026). */}
+        <WatchingCell w={c.demo ? { ...watching, invite: null } : watching} />
         {cell(t("Pesanan"), fmtNum(c.orders), c.orders)}
         {cell(t("Item"), c.items == null ? "—" : fmtNum(c.items), c.items)}
         {withAds && cell("Spend", r ? fmtRM(r.cost) : "—", r?.cost)}
@@ -1250,7 +1321,7 @@ function WallTile({ c, withAds, loading, acts = [], pace = [], ctl, create, boos
       {/* One note under the numbers. */}
       {withAds && r && (
         <p className={`text-[11px] leading-tight lg:text-[10px] ${ro?.est ? "text-amber-800" : "text-muted-fg"}`}>
-          {ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : early ? t("awal — belanja iklan masih menyusul") : t("iklan: lag ~30 min")}
+          {ro?.est ? t("anggaran — jualan ÷ belanja; ROI TikTok belum masuk") : early ? t("awal — belanja iklan masih menyusul") : t("iklan: lag ~5–15 min")}
         </p>
       )}
       {c.product !== "—" && <p className="mt-0.5 truncate text-xs text-muted-fg" title={c.product}>{t("Produk")}: <span className="pv">{c.product}</span></p>}

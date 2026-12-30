@@ -192,11 +192,11 @@ export const EN_SHELL: Record<string, string> = {
   "LIVE beriklan GMV Max muncul serta-merta; LIVE tanpa iklan muncul dalam ~5 minit dari TikTok Shop (GMV-nya keluar selepas LIVE tamat).": "LIVEs with GMV Max ads show up right away; LIVEs without ads show up from TikTok Shop within ~5 minutes (their GMV arrives after the LIVE ends).",
   "LIVE muncul dalam ~5 minit dari TikTok Shop (GMV-nya keluar selepas LIVE tamat).": "LIVEs show up from TikTok Shop within ~5 minutes (their GMV arrives after the LIVE ends).",
   // M8 LIVE pacing
-  "Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~30 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.":
-    "Ad Spend & ROAS come from TikTok's GMV Max report (lag ~30 min); GMV comes from Seller Center. LIVEs without ads come from TikTok Shop — their GMV updates after the LIVE ends.",
+  "Spend & ROAS iklan dari laporan GMV Max TikTok (lag ~5–15 min); GMV dari Seller Center. LIVE tanpa iklan dari TikTok Shop — GMV-nya dikemas kini selepas LIVE tamat.":
+    "Ad Spend & ROAS come from TikTok's GMV Max report (lag ~5–15 min); GMV comes from Seller Center. LIVEs without ads come from TikTok Shop — their GMV updates after the LIVE ends.",
   "Cip amaran pada kad hanya memberitahu (tiada perubahan dibuat): bajet lebih 80%, RM0 iklan 20+ min, ROI bawah 90% sasaran, iklan tak sampai LIVE, Max Delivery tanpa masa tamat. Tekan cip untuk sebab.":
     "Warning chips on the cards only notify (nothing is changed): budget over 80%, RM0 ad spend for 20+ min, ROI below 90% of target, ads not reaching the LIVE, Max Delivery with no end time. Tap a chip for the reason.",
-  "iklan: lag ~30 min": "ads: ~30 min lag",
+  "iklan: lag ~5–15 min": "ads: ~5–15 min lag",
   "anggaran — jualan ÷ belanja; ROI TikTok belum masuk": "estimate — sales ÷ spend; TikTok ROI not in yet",
   anggaran: "estimate",
   "RM0 iklan {n} min": "RM0 ads {n} min",

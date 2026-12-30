@@ -161,7 +161,7 @@ export function summaryText(title: string, day: string, slotMin: number, s: Summ
   const all: Money = { spend: s.live.spend + s.psa.spend, sales: s.live.sales + s.psa.sales };
   const block = (m: Money) => [` SPEND: ${rm(m.spend)}`, ` SALES: ${rm(m.sales)}`, ` ROAS: ${roas(m)}`];
   const lines = [
-    `*${title} ${date}*`, `12 pagi - ${slotName(slotMin)}`, `Total Akaun Live: ${s.accounts}`, "",
+    `*${title} ${date}*`, slotName(slotMin), `Total Akaun Live: ${s.accounts}`, "",
     "*REPORT LIVE GMAX*", "", ...block(s.live), rule,
     "*REPORT PSA GMAX*", "", ...block(s.psa), rule,
     "*OVERALL REPORTING*", "", ...block(all), "",

@@ -8,6 +8,7 @@
     { "path": "/api/cron/live-wa-report", "schedule": "* * * * *" },
     { "path": "/api/cron/wa-outbox", "schedule": "* * * * *" },
     { "path": "/api/cron/auto-ads", "schedule": "* * * * *" },
+    { "path": "/api/cron/brand-summary", "schedule": "* * * * *" },
     { "path": "/api/cron/platform-updates", "schedule": "15 0 * * *" }
   ]
 }

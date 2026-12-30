@@ -516,6 +516,33 @@ export async function syncShop(
   return { ok, error };
 }
 
+/**
+ * One day's shop totals (and products) read again now, for the WhatsApp brand summary: the full sync only
+ * re-reads them every ~3 h. Leaves a token that is about to be renewed to the sync, so two runs never
+ * refresh it at once. false = nothing read, the stored numbers stay.
+ */
+export async function refreshShopDay(bid: number, day: string, products: boolean, budgetMs = 10_000): Promise<boolean> {
+  const c = await db
+    .prepare(
+      `SELECT c.access_token_enc, s.shop_id, s.cipher FROM tiktok_shop_connections c
+         JOIN tiktok_shop_shops s ON s.brand_user_id = c.brand_user_id AND s.selected
+        WHERE c.brand_user_id = ? AND NOT c.demo AND c.app_key = ? AND c.access_token_enc IS NOT NULL
+          AND c.access_expires_at > now() + interval '10 minutes' LIMIT 1`
+    )
+    .get<{ access_token_enc: string; shop_id: string; cipher: string }>(bid, shopAppKey());
+  if (!c) return false;
+  return withTtContext(bid, "sync", budgetMs, async () => {
+    const token = decryptToken(c.access_token_enc);
+    const perf = await getShopPerformance(token, c.cipher, day, addDays(day, 1));
+    await putDaily(bid, false, perf.intervals.map((iv) => mapDaily(iv, c.shop_id)));
+    if (products) {
+      const prods = await getShopProducts(token, c.cipher, day, addDays(day, 1));
+      await putProducts(bid, false, prods.map((p) => mapProduct(p, c.shop_id, day)).filter((x): x is Row => !!x));
+    }
+    return true;
+  });
+}
+
 /* ── Purge / restart ────────────────────────────────────────────── */
 
 const SHOP_DATA = [

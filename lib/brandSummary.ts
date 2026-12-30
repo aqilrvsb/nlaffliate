@@ -24,7 +24,9 @@ type Report = { id: number; group_name: string; group_jid: string | null; parts:
 type Money = { spend: number; sales: number };
 export type Summary = {
   live: Money; psa: Money; gmv: number; clicks: number; impressions: number; visitors: number;
-  sessions: (Money & { name: string })[];
+  /** TikTok accounts behind the sessions listed (one account can run two campaigns). */
+  accounts: number;
+  sessions: (Money & { name: string; account: string })[];
 };
 
 /** A slot is served for this long; later than that the numbers no longer belong to its hour. */
@@ -65,7 +67,7 @@ const lineOf = (lines: Line[], text: string): string | null =>
 export async function brandSummary(bid: number, day: string, lines?: Line[]): Promise<Map<string, Summary>> {
   const names = lines?.length ? lines.map((l) => l.name) : [""];
   const out = new Map<string, Summary>(names.map((k) => [k, {
-    live: { spend: 0, sales: 0 }, psa: { spend: 0, sales: 0 }, gmv: 0, clicks: 0, impressions: 0, visitors: 0, sessions: [],
+    live: { spend: 0, sales: 0 }, psa: { spend: 0, sales: 0 }, gmv: 0, clicks: 0, impressions: 0, visitors: 0, accounts: 0, sessions: [],
   }]));
   const first = names[0];
   const camps = await db
@@ -91,7 +93,7 @@ export async function brandSummary(bid: number, day: string, lines?: Line[]): Pr
     const s = out.get(k)!;
     s.live.spend += n(c.spend);
     s.live.sales += n(c.sales);
-    if (n(c.spend) > 0) s.sessions.push({ name: (c.name || c.account || "LIVE").trim().replace(/\s+/g, " ").toUpperCase(), spend: n(c.spend), sales: n(c.sales) });
+    if (n(c.spend) > 0) s.sessions.push({ name: (c.name || c.account || "LIVE").trim().replace(/\s+/g, " ").toUpperCase(), account: accountNickKey(c.account || c.name), spend: n(c.spend), sales: n(c.sales) });
   }
   const shop = await db
     .prepare(
@@ -144,7 +146,10 @@ export async function brandSummary(bid: number, day: string, lines?: Line[]): Pr
     }
     for (const s of out.values()) s.visitors = n(shop?.visitors);
   }
-  for (const s of out.values()) s.sessions.sort((a, b) => b.spend - a.spend);
+  for (const s of out.values()) {
+    s.sessions.sort((a, b) => b.spend - a.spend);
+    s.accounts = new Set(s.sessions.map((x) => x.account)).size;
+  }
   return out;
 }
 
@@ -156,7 +161,7 @@ export function summaryText(title: string, day: string, slotMin: number, s: Summ
   const all: Money = { spend: s.live.spend + s.psa.spend, sales: s.live.sales + s.psa.sales };
   const block = (m: Money) => [` SPEND: ${rm(m.spend)}`, ` SALES: ${rm(m.sales)}`, ` ROAS: ${roas(m)}`];
   const lines = [
-    `*${title} ${date}*`, `12 pagi - ${slotName(slotMin)}`, "",
+    `*${title} ${date}*`, `12 pagi - ${slotName(slotMin)}`, `Total Akaun Live: ${s.accounts}`, "",
     "*REPORT LIVE GMAX*", "", ...block(s.live), rule,
     "*REPORT PSA GMAX*", "", ...block(s.psa), rule,
     "*OVERALL REPORTING*", "", ...block(all), "",

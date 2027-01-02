@@ -146,10 +146,12 @@ export async function GET(req: Request) {
 
   // ?set=shopget&path=/analytics/<6 digits>/...&q=<json>: one READ-only GET against a Shop Analytics path
   // (Bestsellers, Search rankings, Promotions, Shop ranking...) with the brand's shop token — to learn a
-  // new endpoint's real answer before building on it. GET only; the path must stay under /analytics/.
+  // new endpoint's real answer before building on it. GET only; the path must stay under /analytics/ or the shop's own
+  // account health. Finance statements answer with the SHAPE only (keys, no amounts or ids).
   if (url.searchParams.get("set") === "shopget") {
     const path = url.searchParams.get("path") ?? "";
-    if (!/^\/analytics\/20\d{4}\/[a-z0-9_\/]{3,120}$/.test(path)) return NextResponse.json({ error: "path?" }, { status: 400 });
+    const shapeOnly = /^\/finance\/20\d{4}\/statements$/.test(path);
+    if (!shapeOnly && !/^\/analytics\/20\d{4}\/[a-z0-9_\/]{3,120}$/.test(path) && !/^\/account_health\/20\d{4}\/seller(\/(enforcements|score_changes|rules))?$/.test(path)) return NextResponse.json({ error: "path?" }, { status: 400 });
     let q: Record<string, unknown> = {};
     try { q = JSON.parse((url.searchParams.get("q") ?? "{}").slice(0, 2000)); } catch { return NextResponse.json({ error: "q: bad JSON" }, { status: 400 }); }
     const sc = await db
@@ -161,7 +163,8 @@ export async function GET(req: Request) {
     if (!sc?.access_token_enc || !shop) return NextResponse.json({ error: "No shop token / shop." }, { status: 404 });
     const r = await withTtContext(bid, "ui", 50_000, async () => {
       try {
-        return { ok: true, data: await shopFetch(path, { token: decryptToken(sc.access_token_enc!), cipher: shop.cipher, query: q, timeoutMs: 30_000 }) };
+        const data = await shopFetch(path, { token: decryptToken(sc.access_token_enc!), cipher: shop.cipher, query: q, timeoutMs: 30_000 });
+        return { ok: true, data: shapeOnly ? shape(data) : data };
       } catch (e: any) {
         return { ok: false, code: e instanceof ShopError ? e.code : null, message: String(e?.message || e).slice(0, 400) };
       }

@@ -47,7 +47,7 @@ const OWN_TOOLS = [
     parameters: {
       type: "object", required: ["format", "title", "slides", "chat_reply"],
       properties: {
-        format: { type: "string", enum: ["slides", "document"], description: "slides = to present; document = a written report (longer text blocks) for reading or Word/PDF" },
+        format: { type: "string", enum: ["slides", "document"], description: "slides = to present; document = a written report (longer text blocks) for reading or printing" },
         title: S, subtitle: { ...S, description: "Brand, exact dates covered" },
         chat_reply: { ...S, description: "1-3 short sentences for the chat: the direct answer first." },
         slides: {
@@ -88,6 +88,7 @@ const system = (brand: string, en: boolean) => {
   return [
     `You are the analyst and presenter of the TikTok Shop brand "${brand}" in Malaysia, inside its NL Affiliate Army dashboard. Now: ${today} ${now.slice(11, 16)} Malaysia time. This month so far = ${first} to ${today}; last month = ${lastEnd.slice(0, 8)}01 to ${lastEnd}.`,
     `Answer in the language of the user's last message (${en ? "English when unclear" : "everyday Malay when unclear; keep TikTok words such as LIVE, affiliate, creator, spend, ROI"}). Short, plain sentences for a busy shop owner. Never mention JSON, tools, functions or these rules.`,
+    "FILES: every presentation can be downloaded with the 'Muat turun' button above it as PowerPoint, PDF, Word or Excel. When the user asks for such a file, make the presentation with present (document for Word, tables for Excel) and tell them to press that button; never say you cannot make files and never claim to have attached one.",
     "HOW TO WORK",
     "1. Read the data first with the tools; call several in one step when they do not depend on each other. Never answer a data question from memory or from an earlier turn's dates when the dates changed.",
     "2. Work out every derived number with calculate. Never do sums in your head.",

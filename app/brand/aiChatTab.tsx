@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, FileText, Loader2, Maximize2, MessageSquare, Plus, Presentation, Printer, Sparkles, Trash2 } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Download, FileSpreadsheet, FileText, Loader2, Maximize2, MessageSquare, Plus, Presentation, Printer, Sparkles, Trash2 } from "lucide-react";
 import type { ChatEvent, ChatMessage } from "@/lib/aiChat";
 import type { Deck } from "@/lib/aiDeck";
 import { confirmDialog, toast } from "@/lib/swal";
@@ -10,7 +10,7 @@ import { DeckView, Present, PrintDeck, Rich } from "./aiDeck";
 
 /**
  * AI Chat (key ai-chat): half chat, half presentation. The brand asks; the AI reads the dashboard's own data and presents the
- * answer on the right as slides or a document: full screen, PDF or Word. Saved per brand. On a phone the halves are two tabs.
+ * answer on the right as slides or a document: full screen, PowerPoint, PDF, Word or Excel. Saved per brand. On a phone the halves are two tabs.
  */
 type ChatRow = { id: number; title: string; at: string };
 type Step = { key: string; label: string };
@@ -23,7 +23,7 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
   const [busy, setBusy] = useState(false), [steps, setSteps] = useState<Step[]>([]), [sec, setSec] = useState(0);
   const [text, setText] = useState(""), [list, setList] = useState(false), [side, setSide] = useState<"chat" | "deck">("chat");
   const [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
-  const [full, setFull] = useState(false), [print, setPrint] = useState(false), [word, setWord] = useState(false);
+  const [full, setFull] = useState(false), [print, setPrint] = useState(false), [saving, setSaving] = useState(false), [menu, setMenu] = useState(false);
   const end = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), top = useRef<HTMLDivElement>(null);
   const live = useRef(0); // the conversation being answered here; a late answer for another one is not drawn over it
 
@@ -132,10 +132,16 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
   };
 
   const deckMsg = msgs.find((m) => m.id === shown && m.deck) ?? null, deck: Deck | null = deckMsg?.deck ?? null;
-  const toWord = async () => {
-    if (!deck) return;
-    setWord(true);
-    try { await (await import("./aiWord")).saveWord(deck, t("Gambar AI")); } catch (e) { console.error(e); toast(t("Gagal membuat fail Word."), "error"); } finally { setWord(false); }
+  const save = async (kind: "pptx" | "pdf" | "docx" | "xlsx") => {
+    setMenu(false);
+    if (!deck || saving) return;
+    if (kind === "pdf") { setPrint(true); return; }
+    setSaving(true);
+    try {
+      if (kind === "docx") await (await import("./aiWord")).saveWord(deck, t("Gambar AI"));
+      else if (kind === "pptx") await (await import("./aiOffice")).savePptx(deck, t("Gambar AI"), t("sambungan"));
+      else await (await import("./aiOffice")).saveExcel(deck, { sheet: t("Ringkasan"), item: t("Perkara"), value: t("Nilai"), change: t("Perubahan"), note: t("Nota"), product: t("Produk"), chart: t("Graf"), table: t("Jadual") });
+    } catch (e) { console.error(e); toast(t("Gagal membuat fail. Cuba lagi."), "error"); } finally { setSaving(false); }
   };
   const ideas = [
     t("Banding jam LIVE bulan ini dengan bulan lepas"), t("Buat pembentangan prestasi bulan lepas untuk mesyuarat"),
@@ -214,13 +220,21 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
             <>
               <div className="flex flex-wrap items-center justify-end gap-1 border-b border-line px-3 py-2">
                 <button type="button" className={action} onClick={() => setFull(true)}><Maximize2 className="h-4 w-4" aria-hidden="true" />{t("Bentang")}</button>
-                <button type="button" className={action} disabled={print} onClick={() => setPrint(true)}><Printer className="h-4 w-4" aria-hidden="true" />{t("Simpan PDF")}</button>
-                <button type="button" className={action} disabled={word} onClick={toWord}>{word ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <FileText className="h-4 w-4" aria-hidden="true" />}{t("Simpan Word")}</button>
+                <div className="relative" onKeyDown={(e) => { if (e.key === "Escape") setMenu(false); }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMenu(false); }}>
+                  <button type="button" className={action} disabled={saving || print} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>{saving || print ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}{t("Muat turun")}<ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                  {menu && (
+                    <div role="menu" className="absolute right-0 top-full z-20 mt-1 w-52 rounded-xl border border-line bg-white p-1 shadow-lg">
+                      {([["pptx", Presentation, "PowerPoint"], ["pdf", Printer, "PDF"], ["docx", FileText, "Word"], ["xlsx", FileSpreadsheet, "Excel"]] as const).map(([k, Icon, name]) => (
+                        <button key={k} type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={() => save(k)} className="flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold text-ink hover:bg-canvas focus-visible:bg-canvas"><Icon className="h-4 w-4 text-primary" aria-hidden="true" />{name}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
               <div ref={top} className={`min-h-0 flex-1 overflow-y-auto p-4 transition-opacity ${busy ? "opacity-60" : ""}`}><DeckView key={deckMsg!.id} d={deck} /></div>
             </>
           ) : (
-            <div className="grid flex-1 place-items-center p-8 text-center"><div><Presentation className="mx-auto h-10 w-10 text-secondary" aria-hidden="true" /><p className="mt-3 font-bold text-ink">{t("Pembentangan muncul di sini")}</p><p className="mx-auto mt-1 max-w-sm text-sm text-muted-fg">{t("Kad angka, graf, jadual dan gambar produk, sedia untuk dibentang, disimpan sebagai PDF atau Word.")}</p></div></div>
+            <div className="grid flex-1 place-items-center p-8 text-center"><div><Presentation className="mx-auto h-10 w-10 text-secondary" aria-hidden="true" /><p className="mt-3 font-bold text-ink">{t("Pembentangan muncul di sini")}</p><p className="mx-auto mt-1 max-w-sm text-sm text-muted-fg">{t("Kad angka, graf, jadual dan gambar produk, sedia untuk dibentang atau dimuat turun sebagai PowerPoint, PDF, Word dan Excel.")}</p></div></div>
           )}
         </section>
       </div>

@@ -31,7 +31,7 @@ async function toPng(draw: (c: CanvasRenderingContext2D) => void, w: number, h: 
 }
 const load = (src: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("image")); i.src = src; });
 /** Any picture of ours as PNG (webp is not readable in older Word). */
-async function photo(url: string, max: number): Promise<Pic | null> {
+export async function photo(url: string, max: number): Promise<Pic | null> {
   try {
     const r = await fetch(url); if (!r.ok) return null;
     const u = URL.createObjectURL(await r.blob());
@@ -127,8 +127,12 @@ export async function buildWord(d: Deck, aiLabel: string): Promise<Uint8Array> {
 }
 
 export async function saveWord(d: Deck, aiLabel: string) {
-  const bytes = await buildWord(d, aiLabel);
-  const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })), a = document.createElement("a");
-  a.href = u; a.download = `${d.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "laporan"}.docx`; a.click();
+  saveBytes(await buildWord(d, aiLabel), `${fileName(d)}.docx`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+}
+
+export const fileName = (d: Deck) => d.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "laporan";
+export function saveBytes(bytes: Uint8Array, name: string, type: string) {
+  const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type })), a = document.createElement("a");
+  a.href = u; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(u), 10_000);
 }

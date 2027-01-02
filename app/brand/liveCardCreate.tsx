@@ -27,11 +27,12 @@ const newRequestId = () => `${Date.now()}${String(Math.floor(Math.random() * 1e5
 const num = (s: string) => Number(s.replace(/,/g, ".").trim());
 const r1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
-/** One check for all on-air hosts without ads: on change of that set, and every 3 min. */
+/** One check for all on-air hosts without ads: on change of that set, every 3 min, and every minute while TikTok lists one as taken. */
 export function useCardCheck(enabled: boolean, users: string[]) {
   const key = [...new Set(users.map(lc))].sort().join(",");
   const [data, setData] = useState<CardCheckResp | null>(null);
   const [n, setN] = useState(0);
+  const taken = Object.values(data?.verdicts ?? {}).some((v) => v.state === "elsewhere");
   useEffect(() => {
     if (!enabled || !key) { setData(null); return; }
     let live = true;
@@ -42,9 +43,9 @@ export function useCardCheck(enabled: boolean, users: string[]) {
         .catch(() => null);
     };
     run();
-    const id = setInterval(run, 3 * 60_000);
+    const id = setInterval(run, (taken ? 1 : 3) * 60_000);
     return () => { live = false; clearInterval(id); };
-  }, [enabled, key, n]);
+  }, [enabled, key, n, taken]);
   return { data, reload: () => setN((x) => x + 1) };
 }
 

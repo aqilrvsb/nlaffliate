@@ -49,7 +49,7 @@ function BlockView({ b, big }: { b: Block; big: boolean }) {
             return (
               <div key={i} className={`min-w-0 break-inside-avoid rounded-2xl border border-slate-200 bg-white ${big ? "p-4 sm:p-6" : "p-3 sm:p-4"}`}>
                 <p className={`text-slate-500 ${big ? "text-base" : "text-xs"}`}>{k.label}</p>
-                <p className={`mt-1 break-words font-extrabold text-slate-900 ${b.items.length === 1 ? "text-3xl sm:text-4xl" : `${showValue(k.value, k.unit).length > 8 ? "text-base" : "text-xl"} ${big ? "sm:text-4xl" : "sm:text-2xl"}`}`}>{showValue(k.value, k.unit)}</p>
+                <p className={`mt-1 break-words font-extrabold text-slate-900 ${b.items.length === 1 ? "text-3xl sm:text-4xl" : `${showValue(k.value, k.unit).length > 8 ? "text-base" : "text-xl"} ${big ? "sm:text-4xl" : showValue(k.value, k.unit).length > 8 && ![2, 4].includes(b.items.length) ? "sm:text-2xl xl:text-base 2xl:text-xl" : "sm:text-2xl"}`}`}>{showValue(k.value, k.unit)}</p>
                 {k.delta != null && <p className={`mt-1 font-bold tabular-nums ${big ? "text-base" : "text-xs"} ${flat ? "text-slate-500" : ok ? "text-emerald-700" : "text-red-700"}`}>{flat ? "=" : up ? "▲" : "▼"} {showValue(Math.abs(k.delta), "pct")} <span className="font-normal text-slate-500">{k.delta_note}</span></p>}
                 {k.note && <p className={`mt-1 text-slate-500 ${big ? "text-sm" : "text-xs"}`}>{k.note}</p>}
               </div>

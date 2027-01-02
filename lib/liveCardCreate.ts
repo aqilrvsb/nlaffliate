@@ -33,7 +33,7 @@ export type CardVerdict = {
 };
 
 const STORES_MIN = 30;
-const IDS_MIN = 3;
+const IDS_MIN = 1;
 const U_RX = /^[\w.-]{1,64}$/;
 const lc = (s: string | null | undefined) => String(s ?? "").trim().replace(/^@/, "").toLowerCase();
 /** A display name as GMV Max rows store it (tt_account_name), compared case-insensitively. */
@@ -191,6 +191,8 @@ async function recentCreates(bid: number): Promise<Map<string, Known>> {
   return out;
 }
 
+const TAKEN = "TikTok kata akaun ini sedang dipakai oleh satu kempen LIVE lain. Kad ini menyemak semula setiap minit.";
+const OFF_BUT_TAKEN = "Kempen LIVE akaun ini di brand anda sedang dimatikan. TikTok kata akaun ini masih dipakai oleh satu kempen LIVE, jadi belum boleh dihidupkan. Kad ini menyemak semula setiap minit.";
 const verdict = (state: CardState, reason: string | null, options: CardOption[] = [], campaign: CardVerdict["campaign"] = null): CardVerdict =>
   ({ state, reason, options, campaign });
 
@@ -226,9 +228,9 @@ export async function cardCheck(bid: number, usernames: string[]): Promise<{ gat
       verdicts[u] = verdict("running", "Kempen LIVE akaun ini sudah aktif — belum ada belanja iklan dalam LIVE ini.", [], ref(on));
       continue;
     }
-    // TikTok says the account is taken and none of the brand's synced campaigns for it is on: the campaign that
-    // holds it is elsewhere (a paused one here could not be switched back on).
-    if (occupied && !ok.length) { verdicts[u] = verdict("elsewhere", "Akaun ini sudah ada kempen LIVE dalam akaun iklan lain."); continue; }
+    // TikTok says the account is taken and none of the brand's synced campaigns for it is on. TikTok does not name the
+    // campaign that holds it, and frees the account within minutes, so the card reports that and checks again soon.
+    if (occupied && !ok.length) { verdicts[u] = verdict("elsewhere", off ? OFF_BUT_TAKEN : TAKEN); continue; }
     const options = gate.allowed ? ok.map(({ p, i }) => ({
       advertiser_id: p.adv, advertiser_name: p.adv_name, store_id: p.store.store_id, identity_id: i.identity_id, currency: p.currency,
     })) : [];
@@ -243,7 +245,7 @@ export async function cardCheck(bid: number, usernames: string[]): Promise<{ gat
       verdicts[u] = gate.allowed ? verdict("ok", null, options) : verdict("locked", gate.reason ?? "Kawalan iklan dikunci");
       continue;
     }
-    if (occupied) { verdicts[u] = verdict("elsewhere", "Akaun ini sudah ada kempen LIVE dalam akaun iklan lain."); continue; }
+    if (occupied) { verdicts[u] = verdict("elsewhere", TAKEN); continue; }
     if (matches.some((m) => m.i.live_reason === "UNAUTHORIZED")) { verdicts[u] = verdict("unauthorized", "Akaun TikTok ini belum dibenarkan untuk LIVE GMV Max."); continue; }
     verdicts[u] = verdict("unauthorized", "Akaun TikTok ini tidak tersedia untuk LIVE GMV Max.");
   }
@@ -364,7 +366,7 @@ export async function cardDefaults(bid: number, adv: string, storeId: string, us
   const idn = pair.ids.find((i) => lc(i.user_name) === u);
   if (!idn) throw new CardError("Akaun ini belum dibenarkan untuk iklan LIVE kedai (GMV Max).");
   if (!idn.live_ok)
-    throw new CardError(idn.live_reason === "OCCUPIED" ? "Akaun ini sudah ada kempen LIVE dalam akaun iklan lain."
+    throw new CardError(idn.live_reason === "OCCUPIED" ? TAKEN
       : "Akaun TikTok ini belum dibenarkan untuk LIVE GMV Max.");
   const demo = got.conn.demo;
   const currency = got.ctx.currency || HOME_CURRENCY;

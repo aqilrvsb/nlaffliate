@@ -708,4 +708,10 @@ export const EN_INSIGHT: Record<string, string> = {
   "AI masih menjawab soalan sebelum ini. Tunggu sekejap.": "The AI is still answering the previous question. Wait a moment.",
   "Tulis soalan dahulu.": "Write a question first.",
   "Gambar tidak dijumpai.": "Picture not found.",
+  "sambungan": "continued",
+  "Perkara": "Item",
+  "Nota": "Note",
+  "Gagal membuat fail. Cuba lagi.": "Could not make the file. Try again.",
+  "Muat turun": "Download",
+  "Kad angka, graf, jadual dan gambar produk, sedia untuk dibentang atau dimuat turun sebagai PowerPoint, PDF, Word dan Excel.": "Number cards, charts, tables and product photos, ready to present or download as PowerPoint, PDF, Word and Excel.",
 };

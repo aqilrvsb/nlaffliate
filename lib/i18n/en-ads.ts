@@ -1040,6 +1040,7 @@ export const EN_ADS: Record<string, string> = {
   "Kempen LIVE akaun ini dihentikan sementara.": "This account's LIVE campaign is paused.",
   "Tiada akaun iklan dengan kebenaran eksklusif GMV Max untuk kedai ini.": "No ad account holds the shop's exclusive GMV Max authorization.",
   "Akaun ini belum dibenarkan untuk iklan LIVE kedai (GMV Max).": "This account is not authorized for the shop's LIVE ads (GMV Max) yet.",
-  "Akaun ini sudah ada kempen LIVE dalam akaun iklan lain.": "This account already has a LIVE campaign in another ad account.",
+  "TikTok kata akaun ini sedang dipakai oleh satu kempen LIVE lain. Kad ini menyemak semula setiap minit.": "TikTok says another LIVE campaign is using this account. This card checks again every minute.",
+  "Kempen LIVE akaun ini di brand anda sedang dimatikan. TikTok kata akaun ini masih dipakai oleh satu kempen LIVE, jadi belum boleh dihidupkan. Kad ini menyemak semula setiap minit.": "Your brand's LIVE campaign for this account is off. TikTok says a LIVE campaign is still using the account, so it can't be turned on yet. This card checks again every minute.",
   "Tiada kadar tukaran untuk mata wang akaun iklan ini — tetapkan di tab Sambungan.": "No exchange rate for this ad account's currency — set it in the Connections tab.",
 };

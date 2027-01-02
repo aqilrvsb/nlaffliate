@@ -9,7 +9,7 @@ export const maxDuration = 300;
 
 /**
  * AI Chat tab. GET → { chats }; GET ?chat=id → { messages }; DELETE ?chat=id.
- * POST { chat?, text, lang } → one JSON event per line (ChatEvent) while the AI reads, calculates and presents. The answer is
+ * POST { chat?, text, files?, lang } → one JSON event per line (ChatEvent) while the AI reads, calculates and presents. The answer is
  * saved, so a page closed half way finds it on the next GET.
  */
 const idOf = (v: unknown) => (/^\d{1,12}$/.test(String(v ?? "")) ? Number(v) : null);
@@ -34,7 +34,7 @@ export async function DELETE(req: Request) {
 export async function POST(req: Request) {
   const t = serverT(), ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
-  const b = await req.json().catch(() => ({})), text = String(b?.text ?? "").trim().slice(0, 4000);
+  const b = await req.json().catch(() => ({})), files = Array.isArray(b?.files) ? b.files : [], text = String(b?.text ?? "").trim().slice(0, 4000) || (files.length ? t("Baca fail ini dan terangkan apa yang penting.") : "");
   if (!text) return NextResponse.json({ error: t("Tulis soalan dahulu.") }, { status: 400 });
   const enc = new TextEncoder();
   const body = new ReadableStream({
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
       const send = (e: ChatEvent | { t: "ping" }) => { try { c.enqueue(enc.encode(`${JSON.stringify(e)}\n`)); } catch { /* page closed: the answer is still saved */ } };
       const beat = setInterval(() => send({ t: "ping" }), 10_000);
       try {
-        await runAiChat({ bid: ctx.brandUserId, brand: ctx.name, chat: idOf(b?.chat), text, lang: b?.lang === "en" ? "en" : "ms", send });
+        await runAiChat({ bid: ctx.brandUserId, brand: ctx.name, chat: idOf(b?.chat), text, files, lang: b?.lang === "en" ? "en" : "ms", send });
       } catch (e: any) {
         if (!(e instanceof AiChatError)) console.error("[ai chat route]", String(e?.message || e).slice(0, 300));
         send({ t: "error", error: t(e instanceof AiChatError ? e.message : "AI tak dapat menjawab sekarang. Cuba lagi sebentar.") });

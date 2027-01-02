@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, Download, FileSpreadsheet, FileText, Loader2, Maximize2, MessageSquare, Plus, Presentation, Printer, Sparkles, Trash2 } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Download, FileSpreadsheet, FileText, Loader2, Maximize2, MessageSquare, Paperclip, Plus, Presentation, Printer, Sparkles, Trash2, X } from "lucide-react";
 import type { ChatEvent, ChatMessage } from "@/lib/aiChat";
 import type { Deck } from "@/lib/aiDeck";
 import { confirmDialog, toast } from "@/lib/swal";
 import { useLang, useT } from "@/lib/lang";
+import { type Attached, MessageFiles, useAttach } from "./aiAttach";
 import { DeckView, Present, PrintDeck, Rich } from "./aiDeck";
 
 /**
@@ -25,10 +26,13 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
   const [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
   const [full, setFull] = useState(false), [print, setPrint] = useState(false), [saving, setSaving] = useState(false), [menu, setMenu] = useState(false);
   const end = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), top = useRef<HTMLDivElement>(null);
+  const files = useAttach(), pick = useRef<HTMLInputElement>(null), [over, setOver] = useState(false);
   const live = useRef(0); // the conversation being answered here; a late answer for another one is not drawn over it
 
   const stepLabel = (e: ChatEvent): string | null => {
     if (e.t === "write") return t("Menyusun pembentangan");
+    if (e.t === "read") return t("Membaca fail anda");
+    if (e.t === "link") return t("Membuka link");
     if (e.t === "draw") return t("Melukis gambar");
     if (e.t !== "tool") return null;
     const n = e.name;
@@ -83,7 +87,7 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
     return () => clearInterval(h);
   }, [waiting, chat]);
 
-  const fresh = () => { setChat(null); setMsgs([]); setShown(null); setSteps([]); setError(null); setList(false); setBusy(false); live.current = 0; setSide("chat"); input.current?.focus(); };
+  const fresh = () => { setChat(null); setMsgs([]); setShown(null); setSteps([]); setError(null); setList(false); setBusy(false); files.clear(); live.current = 0; setSide("chat"); input.current?.focus(); };
   const remove = async (c: ChatRow) => {
     if (!(await confirmDialog({ title: t("Padam perbualan ini?"), text: c.title, confirmText: t("Padam"), danger: true }))) return;
     const r = await fetch(`${API}?chat=${c.id}`, { method: "DELETE" }).catch(() => null);
@@ -93,12 +97,12 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
   };
 
   const send = async (q: string) => {
-    const question = q.trim();
-    if (!question || busy) return;
+    const sent: Attached[] = files.list.filter((f) => f.id), question = q.trim() || (sent.length ? t("Baca fail ini dan terangkan apa yang penting.") : "");
+    if (!question || busy || files.busy) return;
     const run = Date.now();
     live.current = run;
-    setText(""); setError(null); setSteps([]); setBusy(true); setSide("chat");
-    setMsgs((m) => [...m.filter((x) => !x.running), { id: -run, role: "user", text: question, deck: null, tools: [], proposals: [], error: null, running: false, at: "" }]);
+    setText(""); files.clear(); setError(null); setSteps([]); setBusy(true); setSide("chat");
+    setMsgs((m) => [...m.filter((x) => !x.running), { id: -run, role: "user", text: question, deck: null, tools: [], proposals: [], error: null, running: false, at: "", files: sent.map((f) => ({ id: f.id!, name: f.name, mime: f.mime })) }]);
     let finished = false;
     const on = (e: ChatEvent) => {
       if (live.current !== run) return;
@@ -111,7 +115,7 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
       else { const label = stepLabel(e); if (label) setSteps((s) => (s.at(-1)?.label === label ? s : [...s, { key: `${s.length}`, label }])); }
     };
     try {
-      const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat, text: question, lang }) });
+      const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat, text: question, files: sent.map((f) => f.id), lang }) });
       if (!r.ok || !r.body) { const j = await r.json().catch(() => null); throw new Error(j?.error || t("AI tak dapat menjawab sekarang. Cuba lagi sebentar.")); }
       const reader = r.body.getReader(), dec = new TextDecoder();
       for (let buf = ""; ; ) {
@@ -181,11 +185,15 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
                 <div className="py-4">
                   <p className="flex items-center gap-2 text-lg font-extrabold text-ink"><Sparkles className="h-5 w-5 text-primary" aria-hidden="true" />{t("Tanya apa sahaja tentang kedai anda")}</p>
                   <p className="mt-1 text-sm text-muted-fg">{t("AI membaca data sebenar kedai, kemudian membentangkan jawapan di sebelah. Ia tidak boleh mengubah iklan tanpa kelulusan anda.")}</p>
+                  <p className="mt-1 text-sm text-muted-fg">{t("Anda juga boleh beri screenshot, PDF atau link untuk dibaca.")}</p>
                   <div className="mt-4 space-y-2">{ideas.map((q) => <button key={q} type="button" onClick={() => send(q)} className="block w-full rounded-xl border border-line bg-white px-4 py-3 text-left text-sm text-ink hover:border-primary">{q}</button>)}</div>
                 </div>
               )}
             {msgs.filter((m) => !m.running).map((m) => m.role === "user" ? (
-              <div key={m.id} className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">{m.text}</div>
+              <div key={m.id} className="ml-auto flex w-fit max-w-[85%] flex-col items-end gap-2">
+                <MessageFiles files={m.files} />
+                <div className="whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">{m.text}</div>
+              </div>
             ) : (
               <div key={m.id} className="max-w-[92%] space-y-2">
                 {m.error ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">{m.error}</p> : <Rich text={m.text} className="rounded-2xl rounded-bl-md bg-white px-4 py-2.5 text-sm text-slate-700 shadow-lift" />}
@@ -207,11 +215,30 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
             {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800" role="alert">{error}</p>}
             <div ref={end} />
           </div>
-          <form className="flex items-end gap-2 border-t border-line p-3" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+          <form className={`border-t border-line p-3 ${over ? "bg-canvas" : ""}`} onSubmit={(e) => { e.preventDefault(); send(text); }}
+            onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)}
+            onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); files.add(e.dataTransfer.files); } setOver(false); }}>
+            {files.list.length > 0 && (
+              <ul className="mb-2 flex flex-wrap gap-2">
+                {files.list.map((f) => (
+                  <li key={f.key} className="flex max-w-full items-center gap-2 rounded-lg border border-line bg-white py-1 pl-1.5 pr-1 text-xs text-ink">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {f.preview ? <img src={f.preview} alt="" className="h-9 w-9 rounded object-cover" /> : <FileText className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />}
+                    <span className="max-w-[10rem] truncate">{f.name}</span>{!f.id && <Loader2 className="h-4 w-4 animate-spin" aria-label={t("Memuat naik")} />}
+                    <button type="button" onClick={() => files.remove(f.key)} aria-label={t("Buang {name}", { name: f.name })} className="grid h-9 w-9 place-items-center rounded text-muted-fg hover:text-danger"><X className="h-4 w-4" /></button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex items-end gap-2">
+            <input ref={pick} type="file" multiple accept="image/*,application/pdf" className="hidden" onChange={(e) => { if (e.target.files) files.add(e.target.files); e.target.value = ""; }} />
+            <button type="button" onClick={() => pick.current?.click()} title={t("Tambah gambar atau PDF")} aria-label={t("Tambah gambar atau PDF")} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white text-ink hover:border-primary"><Paperclip className="h-5 w-5" /></button>
             <textarea ref={input} className="input max-h-40 min-h-[44px] resize-none" rows={Math.min(5, Math.max(1, text.split("\n").length, Math.ceil(text.length / 60)))} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)}
+              onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); files.add(e.clipboardData.files); } }}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text); } }}
-              placeholder={deck ? t("Tanya lagi, atau minta ubah: pendekkan jadi 3 slaid") : t("Tulis soalan anda")} aria-label={t("Tulis soalan anda")} />
-            <button type="submit" disabled={busy || !text.trim()} className="btn !h-11 !w-11 shrink-0 !p-0" aria-label={t("Hantar")}><ArrowUp className="h-5 w-5" /></button>
+              placeholder={deck ? t("Tanya lagi, atau minta ubah: pendekkan jadi 3 slaid") : t("Tulis soalan, tampal screenshot atau link")} aria-label={t("Tulis soalan anda")} />
+            <button type="submit" disabled={busy || files.busy || (!text.trim() && !files.list.length)} className="btn !h-11 !w-11 shrink-0 !p-0" aria-label={t("Hantar")}><ArrowUp className="h-5 w-5" /></button>
+            </div>
           </form>
         </section>
 

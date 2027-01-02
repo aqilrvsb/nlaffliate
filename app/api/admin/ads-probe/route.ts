@@ -151,7 +151,7 @@ export async function GET(req: Request) {
   if (url.searchParams.get("set") === "shopget") {
     const path = url.searchParams.get("path") ?? "";
     const shapeOnly = /^\/finance\/20\d{4}\/statements$/.test(path);
-    if (!shapeOnly && !/^\/analytics\/20\d{4}\/[a-z0-9_\/]{3,120}$/.test(path) && !/^\/account_health\/20\d{4}\/seller(\/(enforcements|score_changes|rules))?$/.test(path)) return NextResponse.json({ error: "path?" }, { status: 400 });
+    if (!shapeOnly && !/^\/analytics\/20\d{4}\/[a-z0-9_\/]{3,120}$/.test(path) && !/^\/account_health\/20\d{4}\/seller(\/(enforcements|score_changes|rules))?$/.test(path) && !/^\/account_health\/20\d{4}\/shop_violations(\/(\d{6,25}|action_needed|risk_type_counts))?$/.test(path)) return NextResponse.json({ error: "path?" }, { status: 400 });
     let q: Record<string, unknown> = {};
     try { q = JSON.parse((url.searchParams.get("q") ?? "{}").slice(0, 2000)); } catch { return NextResponse.json({ error: "q: bad JSON" }, { status: 400 }); }
     const sc = await db

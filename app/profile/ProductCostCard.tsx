@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Calculator, Check, Loader2 } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { useT } from "@/lib/lang";
-import { commissionFor, feePct, priceFor, productLine, type CostSetup, type Margin } from "@/lib/margin";
+import { commissionFor, feePct, takePct, priceFor, productLine, type CostSetup, type Margin } from "@/lib/margin";
 import { toast } from "@/lib/swal";
 import type { CostRow } from "@/lib/productCosts";
 
@@ -47,6 +47,7 @@ export default function ProductCostCard() {
 
   const setup: CostSetup = { packaging_rm: num(s.packaging_rm) ?? 0, shipping_rm: num(s.shipping_rm) ?? 0, other_rm: num(s.other_rm) ?? 0, extra_pct: num(s.extra_pct) ?? 0, paylater_pct: num(s.paylater_pct) ?? 0, ads_sst: s.ads_sst, target_pct: num(s.target_pct) };
   const fee: Margin | null = d && { ...d.fee, extra_pct: setup.extra_pct, paylater_pct: setup.paylater_pct };
+  const auto = fee?.actual_pct != null;
   const rows = d?.rows ?? [], filled = rows.filter((r) => num(cost[r.id] ?? "") != null);
   const gmvAll = rows.reduce((a, r) => a + r.gmv, 0), gmvOk = filled.reduce((a, r) => a + r.gmv, 0);
   const cogs = filled.reduce((a, r) => a + r.units * num(cost[r.id])!, 0);
@@ -91,19 +92,23 @@ export default function ProductCostCard() {
   return (
     <section className="card scroll-mt-24" id="modal">
       <h2 className="mb-1 flex items-center gap-2 font-bold text-ink"><Calculator className="h-4 w-4 text-primary" aria-hidden="true" />{t("Modal produk & untung sebenar")}</h2>
-      <p className="mb-4 text-sm text-muted-fg">{t("Isi modal seunit sekali sahaja. Harga, unit, order dan spend iklan diambil sendiri daripada TikTok. Hasilnya keluar di tab Summary.")}</p>
+      <p className="mb-4 text-sm text-muted-fg">{t("Di sini hanya kos yang TikTok tak tahu. Harga, unit, order dan spend iklan diambil sendiri. Hasilnya keluar di tab Summary.")}</p>
       {!d ? (error
         ? <p className="flex items-center gap-2 text-sm text-danger"><AlertCircle className="h-4 w-4" aria-hidden="true" />{error}<button type="button" className="btn-ghost !py-1" onClick={load}>{t("Cuba lagi")}</button></p>
         : <p className="flex items-center gap-2 text-sm text-muted-fg"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Memuatkan…")}</p>
       ) : (
         <>
+          <p className={`mb-4 rounded-lg px-3 py-2 text-sm ${auto ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}>
+            {auto ? t("Automatik: fee TikTok, komisen affiliate, caj program dan pos = {p}% jualan, daripada penyata bayaran 90 hari.", { p: takePct(fee!) })
+              : <>{t("Sambung semula TikTok Shop sekali supaya fee, komisen affiliate dan pos diambil sendiri. Selepas itu ruangnya hilang daripada sini.")} <a href="/brand?tab=sambungan" className="font-semibold underline">{t("Buka Sambungan")}</a></>}
+          </p>
           <h3 className="mb-2 text-sm font-bold text-ink">{t("1. Kos setiap order")}</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             {field("packaging_rm", t("Packaging setiap order (RM)"), t("Kotak, bubble wrap, pita."))}
-            {field("shipping_rm", t("Pos ditanggung kedai (RM)"), t("Baki kos pos selepas subsidi dan bayaran pembeli."))}
+            {!auto && field("shipping_rm", t("Pos ditanggung kedai (RM)"), t("Baki kos pos selepas subsidi dan bayaran pembeli."))}
             {field("other_rm", t("Kos lain setiap order (RM)"), t("Contoh: upah packing atau handling."))}
-            {field("extra_pct", t("Caj program lain (%)"), t("Program TikTok lain yang anda sertai, selain BXP."))}
-            {field("paylater_pct", t("Order guna TikTok PayLater (%)"), t("Fee transaksi PayLater 4.86%, berbanding 3.78% bayaran biasa."))}
+            {!auto && field("extra_pct", t("Caj program lain (%)"), t("Program TikTok lain yang anda sertai, selain BXP."))}
+            {!auto && field("paylater_pct", t("Order guna TikTok PayLater (%)"), t("Fee transaksi PayLater 4.86%, berbanding 3.78% bayaran biasa."))}
             {field("target_pct", t("Margin bersih sasaran (%)"), t("Untuk cadangan harga jual di bawah."))}
           </div>
           <label className="mt-3 flex items-start gap-2 text-sm text-ink">
@@ -145,7 +150,7 @@ export default function ProductCostCard() {
               {margin > 0 && <button type="button" className="btn-ghost !py-1.5 text-xs" disabled={!!busy} onClick={applyMargin}>{t("Guna sebagai margin kasar")}</button>}
             </div>
           )}
-          {fee && <p className="mt-3 text-xs text-muted-fg">{t("Fee TikTok yang dikira: {f}% dan RM0.54 setiap order, tidak termasuk komisen affiliate {a}%.", { f: feePct(fee).toFixed(2), a: fee.affiliate_pct || 0 })}{!commissionFor(fee).picked && ` ${t("Kategori produk belum dipilih, jadi kadar Skincare digunakan. Pilih kategori di kad Margin kasar.")}`}</p>}
+          {fee && !auto && <p className="mt-3 text-xs text-muted-fg">{t("Fee TikTok yang dikira: {f}% dan RM0.54 setiap order, tidak termasuk komisen affiliate {a}%.", { f: feePct(fee).toFixed(2), a: fee.affiliate_pct || 0 })}{!commissionFor(fee).picked && ` ${t("Kategori produk belum dipilih, jadi kadar Skincare digunakan. Pilih kategori di kad Margin kasar.")}`}</p>}
           <button type="button" className="btn mt-3 !py-2" disabled={!!busy} onClick={save}>{busy === "save" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}{t("Simpan modal")}</button>
           {error && <p className="mt-2 flex items-center gap-1.5 text-sm text-danger"><AlertCircle className="h-4 w-4" aria-hidden="true" />{error}</p>}
         </>

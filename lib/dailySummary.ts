@@ -204,8 +204,9 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
   const margin = await getMargin(bid);
   const aov = aovOf(shop.gmv, shop.orders);
   // Real product costs (Profile → Modal produk) beat the one average margin once they cover the shop's sales.
+  // The break-even ROI stays on the margin: GMV Max counts GMV differently from the shop, so it cannot come from shop sales.
   const pnl = shop.days ? await productPnl(bid, from, to, { gmv: shop.gmv, orders: shop.orders }, ads.spend) : null;
-  const even = pnl?.full ? pnl.break_even : margin ? breakEvenRoi(margin, aov) : null;
+  const even = margin ? breakEvenRoi(margin, aov) : null;
   const profit = pnl?.full ? pnl.net : margin && shop.days ? estProfit(margin, shop.gmv, shop.orders, ads.spend) : null;
   const roi = ads.gmax.spend > 0 ? ads.gmax.gmv / ads.gmax.spend : null;
 
@@ -356,7 +357,7 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     pillar("P4", "Ads", "gmv-reports", ads.spend > 0, !!even, [
       [t("Spend iklan"), rm(ads.spend)], ["GMV Max LIVE", roiOf(ads.live)], ["GMV Max Product", roiOf(ads.product)], ["TTAM", roiOf(ads.ttam)],
       [t("Spend berbanding GMV kedai"), pc(ads.spend, shop.gmv)], [t("ROI pulang modal (anggaran)"), even ? even.toFixed(2) : t("Isi margin dulu")], ...(profit != null ? [[t("Untung anggaran"), rm(profit)] as [string, string]] : []),
-    ], even ? null : t("Margin belum diisi, jadi untung rugi iklan tak boleh dinilai."), gate.ads ? t("TikTok Ads (GMV Max) tak bersambung") : t("Tiada spend iklan untuk tarikh ini.")),
+    ], even ? null : t("Margin kasar belum diisi di Profil, jadi ROI pulang modal tak boleh dikira."), gate.ads ? t("TikTok Ads (GMV Max) tak bersambung") : t("Tiada spend iklan untuk tarikh ini.")),
     pillar("P5", "Affiliate", "affiliate-report", hasShop, true, [
       [t("Jualan affiliate"), `${rm(shop.aff)} (${pc(shop.aff, shop.gmv)})`], ["LIVE", rm(shop.aff_live)], ["Video", rm(shop.aff_video)], ["Product Card", rm(shop.aff_card)],
       [t("LIVE affiliate tanpa jualan"), affLives.length ? `${num(affEmpty.length)} / ${num(affLives.length)}` : "—"], ...(video ? [[t("Creator dengan video aktif"), num(video.creators)] as [string, string]] : []),

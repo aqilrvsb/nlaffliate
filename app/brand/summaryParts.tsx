@@ -222,7 +222,7 @@ export function ProfitCard({ pnl: p }: { pnl: ProductPnl | null }) {
       <a href="/profile#modal" className="btn-ghost !px-3 !py-1.5 text-xs">{t("Isi modal produk")}</a>
     </section>
   );
-  const rows: [string, number][] = [[t("Jualan produk yang ada modal"), p.gmv], [t("Modal produk"), -p.cogs], [t("Fee TikTok dan komisen affiliate"), -p.fees], [t("Packaging, pos dan kos lain"), -p.ops], [t("Untung sebelum iklan"), p.before_ads]];
+  const rows: [string, number][] = [[t("Jualan produk yang ada modal"), p.gmv], [t("Modal produk"), -p.cogs], [p.actual_pct != null ? t("Fee TikTok, affiliate dan pos (sebenar)") : t("Fee TikTok dan komisen affiliate"), -p.fees], [p.actual_pct != null ? t("Packaging dan kos lain") : t("Packaging, pos dan kos lain"), -p.ops], [t("Untung sebelum iklan"), p.before_ads]];
   if (p.net != null) rows.push([t("Kos iklan"), -p.ads]);
   const end = p.net ?? p.before_ads;
   return (
@@ -238,7 +238,7 @@ export function ProfitCard({ pnl: p }: { pnl: ProductPnl | null }) {
         <div className="mt-3 grid gap-4 border-t border-black/5 pt-3 lg:grid-cols-2">
           <dl>{rows.map(([k, v]) => <div key={k} className="flex items-baseline justify-between gap-3 border-b border-black/5 py-1.5 last:border-0"><dt className="text-muted-fg">{k}</dt><dd className="font-bold tabular-nums text-ink">{fmtRM(v)}</dd></div>)}</dl>
           <ul className="max-h-72 overflow-y-auto">{p.lines.map((l) => <li key={l.id} className="flex items-baseline justify-between gap-3 border-b border-black/5 py-1.5 last:border-0"><span className="min-w-0 truncate text-ink" title={l.title}>{l.title}</span><span className={`shrink-0 font-bold tabular-nums ${l.before_ads < 0 ? "text-red-700" : "text-emerald-700"}`}>{fmtRM(l.before_ads)} ({l.pct.toFixed(0)}%)</span></li>)}</ul>
-          <p className="text-xs text-muted-fg lg:col-span-2">{t("Senarai produk: untung sebelum iklan. Fee ikut kadar rasmi TikTok Shop Malaysia, komisen affiliate ikut purata {a}% di Profil. Order batal dan refund belum ditolak.", { a: p.affiliate_pct })}{!p.category_picked && ` ${t("Kategori produk belum dipilih, jadi kadar Skincare digunakan. Pilih kategori di kad Margin kasar.")}`}</p>
+          <p className="text-xs text-muted-fg lg:col-span-2">{p.actual_pct != null ? t("Senarai produk: untung sebelum iklan. Fee ialah kadar sebenar {f}% daripada penyata TikTok 90 hari, termasuk komisen affiliate dan pos. Order batal dan refund belum ditolak.", { f: p.actual_pct }) : t("Senarai produk: untung sebelum iklan. Fee ikut kadar rasmi TikTok Shop Malaysia, komisen affiliate ikut purata {a}% di Profil. Order batal dan refund belum ditolak.", { a: p.affiliate_pct })}{p.actual_pct == null && !p.category_picked && ` ${t("Kategori produk belum dipilih, jadi kadar Skincare digunakan. Pilih kategori di kad Margin kasar.")}`}</p>
         </div>
       )}
     </section>

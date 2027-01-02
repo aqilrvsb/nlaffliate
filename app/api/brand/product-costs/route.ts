@@ -4,6 +4,7 @@ import { getBrandContext } from "@/lib/brand";
 import { dropBrandCache } from "@/lib/brandCache";
 import { serverT } from "@/lib/i18nServer";
 import { getFeeSetup } from "@/lib/marginStore";
+import { shopHealth } from "@/lib/shopHealth";
 import { costRows, costSetup, orderScale } from "@/lib/productCosts";
 
 export const runtime = "nodejs";
@@ -29,6 +30,8 @@ async function reply(bid: number) {
 export async function GET() {
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: serverT()("Brand sahaja.") }, { status: 403 });
+  // Brings the real charge rate in for a shop that has just reconnected (TikTok is asked at most every 3 h).
+  await shopHealth(ctx.brandUserId).catch(() => null);
   return reply(ctx.brandUserId);
 }
 

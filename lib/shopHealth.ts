@@ -14,7 +14,7 @@ import { withTtContext } from "@/lib/ttLimit";
  */
 export const HEALTH_SCOPE = "seller.account_health.read", PRODUCT_SCOPE = "seller.product.basic", FINANCE_SCOPE = "seller.finance.info";
 export const HEALTHY_FROM = 200, LOW_STOCK = 10;
-const KEY = "sum:health";
+const KEY = "sum:health2", FEE_DAYS = 90;
 
 export type ShopHealth = {
   score: number | null; status: string | null;
@@ -24,6 +24,11 @@ export type ShopHealth = {
   /** Points earned by perfect orders, oldest first (they expire and are replaced about once a week). */
   awards: { day: string; points: number }[];
   products: { live: number; frozen: string[]; low: { title: string; sku: string; qty: number }[]; partial: boolean } | null;
+  /**
+   * What TikTok really kept in the last 90 days, as % of settled revenue: commission, transaction fee, affiliate commission,
+   * programme fees and the shop's share of shipping. null = no permission, too little settled, or an implausible rate.
+   */
+  fees: { pct: number; from: string; to: string } | null;
   at: string;
 };
 
@@ -80,6 +85,15 @@ async function readProducts(call: Call, sold: Set<string>) {
   return { live: live.out.length, frozen: [...frozen.out, ...off.out].map((p) => s(p?.title, 120)), low, partial: live.partial };
 }
 
+/** Above 45% something else (such as ads paid from the balance) is probably inside the fees: then the official rates are used instead. */
+async function readFees(bid: number): Promise<ShopHealth["fees"]> {
+  const day = (back: number) => new Date(Date.now() + MYT - back * 86400_000).toISOString().slice(0, 10), from = day(FEE_DAYS), to = day(1);
+  const f = await shopFinance(bid, from, to);
+  if (!f || f.revenue < 500) return null;
+  const pct = Math.round((-(f.fee + f.shipping) / f.revenue) * 10_000) / 100;
+  return pct > 0 && pct <= 45 ? { pct, from, to } : null;
+}
+
 /** Read again when the stored answer is older than `minutes`. null = the shop has not given these permissions. */
 export async function shopHealth(bid: number, minutes = 180): Promise<ShopHealth | null> {
   const ctx = await shopCtx(bid);
@@ -91,11 +105,11 @@ export async function shopHealth(bid: number, minutes = 180): Promise<ShopHealth
     const call: Call = (path, query, body) => shopFetch(path, { token: ctx.token, cipher: ctx.cipher, query, body, timeoutMs: 20_000 });
     return withTtContext(bid, "ui", 40_000, async () => {
       // One half failing must not hide the other; both failing is an error (nothing stored).
-      const [a, b] = await Promise.allSettled([h ? readHealth(call) : Promise.resolve(null), p ? readProducts(call, sold) : Promise.resolve(null)]);
-      for (const x of [a, b]) if (x.status === "rejected") console.error("[shop health]", bid, String(x.reason?.message || x.reason).slice(0, 200));
+      const [a, b, c] = await Promise.allSettled([h ? readHealth(call) : Promise.resolve(null), p ? readProducts(call, sold) : Promise.resolve(null), readFees(bid)]);
+      for (const x of [a, b, c]) if (x.status === "rejected") console.error("[shop health]", bid, String(x.reason?.message || x.reason).slice(0, 200));
       const A = a.status === "fulfilled" ? a.value : null, B = b.status === "fulfilled" ? b.value : null;
       if (!A && !B) throw friendly((a as PromiseRejectedResult).reason ?? (b as PromiseRejectedResult).reason);
-      return { score: A?.score ?? null, status: A?.status ?? null, violations: A?.violations ?? null, enforcements: A?.enforcements ?? null, awards: A?.awards ?? [], products: B, at: new Date(Date.now() + MYT).toISOString().replace("T", " ").slice(0, 16) };
+      return { score: A?.score ?? null, status: A?.status ?? null, violations: A?.violations ?? null, enforcements: A?.enforcements ?? null, awards: A?.awards ?? [], products: B, fees: c.status === "fulfilled" ? c.value : null, at: new Date(Date.now() + MYT).toISOString().replace("T", " ").slice(0, 16) };
     });
   });
 }

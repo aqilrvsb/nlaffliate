@@ -18,7 +18,8 @@ export function MarginNote({ margin: m }: { margin: Margin }) {
   ].filter(Boolean).map((x) => `, ${x}`).join("");
   return (
     <Note>
-      {t("Pulang modal & untung = anggaran: margin kasar {m}%, komisen TikTok Shop {c}% ({k}), transaksi {x}%{e}, RM{p} + SST setiap pesanan. Yuran disemak {d}.", {
+      {m.actual_pct != null ? t("Pulang modal & untung = anggaran: margin kasar {m}%, semua caj TikTok, komisen affiliate dan pos {f}% daripada penyata bayaran 90 hari{e}.", { m: m.margin_pct, f: m.actual_pct, e: m.coupon_pct ? `, ${t("diskaun/kupon {v}%", { v: m.coupon_pct })}` : "" })
+        : t("Pulang modal & untung = anggaran: margin kasar {m}%, komisen TikTok Shop {c}% ({k}), transaksi {x}%{e}, RM{p} + SST setiap pesanan. Yuran disemak {d}.", {
         m: m.margin_pct, c: c.pct, k: c.picked ? String(m.fee_category).split("/")[1] : t("kategori belum dipilih"),
         x: MY_FEES.transaction_pct, e: extra, p: MY_FEES.platform_fee_base_rm.toFixed(2), d: MY_FEES.reviewed.split("-").reverse().join("/"),
       })}{" "}
@@ -42,7 +43,7 @@ export function MarginReminder() {
     setOff(Date.now() - at < SNOOZE_DAYS * 86_400_000);
   }, []);
   const none = m.state === "none";
-  if (off || !(none || (m.state === "set" && m.margin && !commissionFor(m.margin).picked))) return null;
+  if (off || !(none || (m.state === "set" && m.margin && m.margin.actual_pct == null && !commissionFor(m.margin).picked))) return null;
   const close = () => {
     setOff(true);
     try { localStorage.setItem(SNOOZE, String(Date.now())); } catch { /* private mode */ }

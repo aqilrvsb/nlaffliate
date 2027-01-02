@@ -12,7 +12,7 @@ import { SHOP_FEES, type ShopType } from "@/lib/shopFees";
  * campaign (hidden until then). Never shown to a granted marketer: it reveals product cost.
  */
 
-type Resp = { margin: Margin | null; fees: typeof MY_FEES };
+type Resp = { margin: Margin | null; fees: typeof MY_FEES; actual_pct?: number | null };
 
 const num = (s: string) => Number(s.trim().replace(",", "."));
 const r2 = (n: number) => String(Math.round(n * 100) / 100);
@@ -71,7 +71,9 @@ export default function MarginCard() {
 
   const mN = num(m), aN = a.trim() === "" ? 0 : num(a), cN = c.trim() === "" ? 0 : num(c);
   const valid = Number.isFinite(mN) && mN > 0 && mN <= 100 && Number.isFinite(aN) && aN >= 0 && aN < 100 && Number.isFinite(cN) && cN >= 0 && cN < 100;
-  const cur: Margin = { margin_pct: mN, affiliate_pct: aN, fee_category: cat || null, shop_type: shop, bxp, coupon_pct: cN };
+  const cur: Margin = { margin_pct: mN, affiliate_pct: aN, fee_category: cat || null, shop_type: shop, bxp, coupon_pct: cN, actual_pct: d?.actual_pct ?? null, order_rm: d?.margin?.order_rm };
+  // TikTok's statements already give every charge: the boxes that only served to work them out are not shown.
+  const auto = d?.actual_pct != null;
   const com = commissionFor(cur);
   // Worked example at a RM100 order, so the brand sees what the number means before saving.
   const example = valid ? breakEvenRoi(cur, 100) : null;
@@ -137,13 +139,13 @@ export default function MarginCard() {
                 onChange={(e) => setM(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
               <span className="mt-1 block text-xs text-muted-fg">(harga jual − kos produk) ÷ harga jual</span>
             </label>
-            <label className="block">
+            {!auto && <label className="block">
               <span className="label">Komisen affiliate purata (%) <span className="font-normal text-muted-fg">· pilihan</span></span>
               <input className="input" inputMode="decimal" placeholder="0" value={a} disabled={busy}
                 onChange={(e) => setA(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
               <span className="mt-1 block text-xs text-muted-fg">Isi jika kebanyakan jualan iklan melalui akaun affiliate.</span>
-            </label>
-            <label className="block">
+            </label>}
+            {!auto && <label className="block">
               <span className="label">Kategori produk utama</span>
               <select className="input" value={cat} disabled={busy} onChange={(e) => setCat(e.target.value)}>
                 <option value="">Pilih kategori</option>
@@ -154,24 +156,24 @@ export default function MarginCard() {
                 ))}
               </select>
               <span className="mt-1 block text-xs text-muted-fg">Nama sama seperti di Seller Center. Komisen TikTok ikut kategori.</span>
-            </label>
+            </label>}
             <label className="block">
               <span className="label">Diskaun / kupon ditanggung kedai (%) <span className="font-normal text-muted-fg">· pilihan</span></span>
               <input className="input" inputMode="decimal" placeholder="0" value={c} disabled={busy}
                 onChange={(e) => setC(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
               <span className="mt-1 block text-xs text-muted-fg">Purata potongan daripada harga jual. Kupon yang TikTok bayar tidak dikira.</span>
             </label>
-            <label className="block">
+            {!auto && <label className="block">
               <span className="label">Jenis kedai</span>
               <select className="input" value={shop} disabled={busy} onChange={(e) => setShop(e.target.value as ShopType)}>
                 <option value="MARKETPLACE">Marketplace (kedai biasa)</option>
                 <option value="MALL">Mall</option>
               </select>
-            </label>
-            <label className="flex items-start gap-2 self-center text-sm text-ink">
+            </label>}
+            {!auto && <label className="flex items-start gap-2 self-center text-sm text-ink">
               <input type="checkbox" className="mt-1" checked={bxp} disabled={busy} onChange={(e) => setBxp(e.target.checked)} />
               <span>Kedai menyertai program BXP<span className="block text-xs text-muted-fg">Komisen lebih rendah, tetapi ada yuran BXP {fees.bxp_pct}%.</span></span>
-            </label>
+            </label>}
           </div>
 
           {valid && (
@@ -182,13 +184,14 @@ export default function MarginCard() {
             </p>
           )}
 
-          <div className="mt-3 rounded-lg border border-line bg-muted/40 px-3 py-2 text-xs text-muted-fg">
+          {auto ? <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Automatik: semua caj TikTok, komisen affiliate dan pos = {d!.actual_pct}% jualan, daripada penyata bayaran 90 hari.</p>
+          : <div className="mt-3 rounded-lg border border-line bg-muted/40 px-3 py-2 text-xs text-muted-fg">
             <p className="font-semibold text-ink">Yuran TikTok Shop Malaysia yang digunakan <span className="font-normal">(anggaran, disemak {dmy(fees.reviewed)})</span></p>
             <p className="mt-0.5">
               Komisen {com.pct}%{com.picked ? "" : " (kadar Skincare, sebab kategori belum dipilih)"} · Transaksi {fees.transaction_pct}%{bxp ? ` · BXP ${fees.bxp_pct}%` : ""} · Yuran platform RM{fees.platform_fee_base_rm.toFixed(2)} + SST
               (≈ RM{fees.platform_fee_rm.toFixed(2)}) setiap pesanan. SST sudah termasuk dalam peratus. Dikira atas harga selepas diskaun kedai. Sumber: TikTok Shop Seller Center Malaysia.
             </p>
-          </div>
+          </div>}
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button type="button" className="btn !py-2" disabled={busy || !valid} onClick={save}>

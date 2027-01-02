@@ -644,4 +644,12 @@ export const EN_INSIGHT: Record<string, string> = {
   "Untung sebelum iklan {a}, kos iklan {b}.": "Profit before ads {a}, ad cost {b}.",
   "Kurangkan iklan yang ROI di bawah pulang modal, atau naikkan nilai order.": "Cut ads with an ROI below break-even, or raise the order value.",
   "Ladder harga dan claim pada listing belum ada dalam sistem.": "Price ladder and listing claims are not in the system yet.",
+  "Senarai produk: untung sebelum iklan. Fee ialah kadar sebenar {f}% daripada penyata TikTok 90 hari, termasuk komisen affiliate dan pos. Order batal dan refund belum ditolak.": "Product list: profit before ads. Fees are the real {f}% rate from 90 days of TikTok statements, including affiliate commission and shipping. Cancelled orders and refunds are not deducted.",
+  "Packaging dan kos lain": "Packaging and other costs",
+  "Fee TikTok, affiliate dan pos (sebenar)": "TikTok fees, affiliate and shipping (actual)",
+  "Di sini hanya kos yang TikTok tak tahu. Harga, unit, order dan spend iklan diambil sendiri. Hasilnya keluar di tab Summary.": "Only the costs TikTok does not know go here. Price, units, orders and ad spend are read automatically. The result shows on the Summary tab.",
+  "Automatik: fee TikTok, komisen affiliate, caj program dan pos = {p}% jualan, daripada penyata bayaran 90 hari.": "Automatic: TikTok fees, affiliate commission, programme fees and shipping = {p}% of sales, from 90 days of settlement statements.",
+  "Sambung semula TikTok Shop sekali supaya fee, komisen affiliate dan pos diambil sendiri. Selepas itu ruangnya hilang daripada sini.": "Reconnect TikTok Shop once so fees, affiliate commission and shipping are read automatically. Their boxes then disappear from here.",
+  "Margin kasar belum diisi di Profil, jadi ROI pulang modal tak boleh dikira.": "The gross margin is not filled in on Profile, so the break-even ROI cannot be worked out.",
+  "Pulang modal & untung = anggaran: margin kasar {m}%, semua caj TikTok, komisen affiliate dan pos {f}% daripada penyata bayaran 90 hari{e}.": "Break-even & profit are estimates: gross margin {m}%, all TikTok charges, affiliate commission and shipping {f}% from 90 days of settlement statements{e}.",
 };

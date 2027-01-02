@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { getBrandContext } from "@/lib/brand";
-import { getMargin, liveAov } from "@/lib/marginStore";
+import { getFeeSetup, liveAov } from "@/lib/marginStore";
 import { MY_FEES } from "@/lib/margin";
 import { commissionOf } from "@/lib/shopFees";
 
@@ -16,8 +16,9 @@ export const dynamic = "force-dynamic";
  * Brand logins (and an admin acting as the brand) only — never a granted marketer, since the
  * margin reveals product cost. Read by Run Iklan GMV for "ROI pulang modal" / "untung anggaran".
  */
+const settings = async (bid: number) => { const f = await getFeeSetup(bid); return { margin: f.margin_pct > 0 ? f : null, actual_pct: f.actual_pct ?? null }; };
 const reply = async (bid: number) =>
-  NextResponse.json({ ok: true, margin: await getMargin(bid), fees: MY_FEES, live_aov: await liveAov(bid) });
+  NextResponse.json({ ok: true, ...(await settings(bid)), fees: MY_FEES, live_aov: await liveAov(bid) });
 
 
 export async function GET() {

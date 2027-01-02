@@ -1,6 +1,6 @@
 import db from "@/lib/db";
 import { getFeeSetup } from "@/lib/marginStore";
-import { MY_FEES, commissionFor, productLine, type CostSetup } from "@/lib/margin";
+import { commissionFor, orderRm, productLine, type CostSetup } from "@/lib/margin";
 
 /**
  * Estimated profit from the real cost of each product (Profile → "Modal produk"), for one date range.
@@ -54,13 +54,14 @@ export async function productPnl(bid: number, from: string, to: string, shop: { 
   const lines = known.map((r) => ({ ...r, ...productLine(m, s, r.gmv, r.orders * scale, r.units, r.cost!) }));
   const sum = (k: "cogs" | "fee_pct_rm") => lines.reduce((a, l) => a + l[k], 0);
   const orders = scale * known.reduce((a, r) => a + r.orders, 0);
-  const cogs = sum("cogs"), fees = sum("fee_pct_rm") + orders * MY_FEES.platform_fee_rm, ops = orders * (s.packaging_rm + s.shipping_rm + s.other_rm);
+  const own = m.actual_pct != null ? s.packaging_rm + s.other_rm : s.packaging_rm + s.shipping_rm + s.other_rm;
+  const cogs = sum("cogs"), fees = sum("fee_pct_rm") + orders * (orderRm(m, s) - own), ops = orders * own;
   const before = gmv - cogs - fees - ops, ads = spend * (s.ads_sst ? 1.08 : 1);
   return {
     gmv: r2(gmv), cogs: r2(cogs), fees: r2(fees), ops: r2(ops), before_ads: r2(before), ads: r2(ads), coverage, full,
     /** Ads belong to the whole shop, so a net profit exists only when (nearly) every product has its cost. */
-    net: full ? r2(before - ads) : null, break_even: full && before > 0 ? gmv / before * (s.ads_sst ? 1.08 : 1) : null,
-    missing: rows.length - known.length, category_picked: commissionFor(m).picked, affiliate_pct: m.affiliate_pct,
+    net: full ? r2(before - ads) : null,
+    missing: rows.length - known.length, category_picked: commissionFor(m).picked, actual_pct: m.actual_pct ?? null, affiliate_pct: m.affiliate_pct,
     lines: lines.map((l) => ({ id: l.id, title: l.title, gmv: l.gmv, units: l.units, price: l.price, cost: l.cost!, before_ads: r2(l.before_ads), pct: l.gmv > 0 ? (l.before_ads / l.gmv) * 100 : 0 })),
   };
 }

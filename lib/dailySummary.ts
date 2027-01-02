@@ -228,8 +228,10 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
   for (const r of lives) { const x = byAcc.get(r.acc) ?? { gmv: 0, hours: 0, lives: 0 }; x.gmv += n(r.gmv); x.hours += n(r.hours); x.lives++; byAcc.set(r.acc, x); }
   const accs = [...byAcc].map(([acc, x]) => ({ acc, ...x })).sort((a, b) => b.gmv - a.gmv);
   const liveSum = accs.reduce((a, x) => a + x.gmv, 0);
-  const topLive = accs[0] && liveSum >= RULES.share_min_rm ? { acc: accs[0].acc, pct: (accs[0].gmv / liveSum) * 100 } : null;
-  const topVideo = vTop?.acc && n(vTop.total) >= RULES.share_min_rm ? { acc: vTop.acc, pct: (n(vTop.gmv) / n(vTop.total)) * 100 } : null;
+  // Session rows can add up to less than the shop's own LIVE / video total: divide by the larger, so a share is never overstated.
+  const liveAll = Math.max(liveSum, shop.live_gmv), videoAll = Math.max(n(vTop?.total), vEnd >= to ? shop.video_gmv : 0);
+  const topLive = accs[0] && liveAll >= RULES.share_min_rm ? { acc: accs[0].acc, pct: (accs[0].gmv / liveAll) * 100 } : null;
+  const topVideo = vTop?.acc && videoAll >= RULES.share_min_rm ? { acc: vTop.acc, pct: (n(vTop.gmv) / videoAll) * 100 } : null;
   for (const [x, name] of [[topLive, "LIVE"], [topVideo, "video"]] as const)
     if (x && x.pct > RULES.one_person_pct)
       add("sederhana", "P10", x === topLive ? "ranking" : "kedai-video", t("Terlalu bergantung pada satu akaun {c}", { c: name }), t("@{a} bawa {p}% jualan {c}.", { a: x.acc, p: x.pct.toFixed(0), c: name }), t("Latih host atau creator simpanan supaya jualan tak jatuh bila akaun ini berhenti."));

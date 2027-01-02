@@ -372,6 +372,9 @@ export type Gate = {
 
 /** Everything that must be true before a write (shown in the UI as the lock reason). */
 export async function writeGate(bid: number, platform: Platform, keys?: string | string[]): Promise<Gate> {
+  const own = keys == null ? [] : Array.isArray(keys) ? keys : [keys];
+  // Our own settings (KPI targets, product costs): nothing goes to TikTok, so the ads control switch has no say.
+  if (own.length && own.every((k) => k.startsWith("own:"))) return { allowed: true, mode: adsWriteModeFor(bid), demo: false, reason: null, reasonKey: null, blockers: [] };
   const g = await brandGate(bid, platform);
   // Asked about specific actions: for a live brand the ones not proven yet are locked.
   const ks = keys == null ? [] : Array.isArray(keys) ? keys : [keys];

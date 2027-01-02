@@ -23,6 +23,8 @@ import { POST as videos } from "@/app/api/brand/ads/videos/route";
 import { POST as material } from "@/app/api/brand/ads/material/route";
 import { POST as customPosts } from "@/app/api/brand/ads/gmv/custom-posts/route";
 import { POST as autoAds } from "@/app/api/brand/auto-ads/route";
+import { POST as kpiNumbers } from "@/app/api/brand/summary/route";
+import { POST as productCosts } from "@/app/api/brand/product-costs/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -135,6 +137,12 @@ async function replan(bid: number, p: Row) {
 
 /* ── AI flows (lib/mcpFlows.ts): approved through the dashboard form's own route ── */
 
+/** A route that saves our own setting (nothing goes to TikTok) answers without a write result. */
+const own = (run: (r: Request) => Promise<Response>) => async (r: Request): Promise<Response> => {
+  const res = await run(r);
+  return res.ok ? NextResponse.json({ result: { status: "ok", code: null, message: null, requestId: null } satisfies FlowRes }) : res;
+};
+
 type FlowRes = { status: "ok" | "dry_run" | "pending" | "error" | "blocked"; code: number | null; message: string | null; requestId: string | null };
 const ROUTES: Record<Flow, { run: (r: Request) => Promise<Response>; body: (v: any) => unknown }> = {
   gmv_create: { run: gmvCreate, body: (v) => ({ step: "commit", value: v }) },
@@ -146,14 +154,9 @@ const ROUTES: Record<Flow, { run: (r: Request) => Promise<Response>; body: (v: a
   video_push: { run: videos, body: (v) => ({ ...v, op: "push" }) },
   material_copy: { run: material, body: (v) => ({ ...v, op: "start" }) },
   custom_post: { run: customPosts, body: (v) => ({ ...v, step: "commit" }) },
-  // Our own setting, nothing is sent to TikTok here: its answer is only { ok }.
-  auto_ads: {
-    run: async (r) => {
-      const res = await autoAds(r);
-      return res.ok ? NextResponse.json({ result: { status: "ok", code: null, message: null, requestId: null } satisfies FlowRes }) : res;
-    },
-    body: (v) => v,
-  },
+  auto_ads: { run: own(autoAds), body: (v) => v },
+  kpi_numbers: { run: own(kpiNumbers), body: (v) => v },
+  product_costs: { run: own(productCosts), body: (v) => v },
 };
 
 /** One answer for a whole task: what its steps and their audits say. */

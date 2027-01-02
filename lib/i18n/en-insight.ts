@@ -655,4 +655,8 @@ export const EN_INSIGHT: Record<string, string> = {
   "Biasanya siap dalam 10 hingga 60 saat. Klik di luar kotak ini untuk terus baca data, analisis tetap berjalan.": "Usually takes 10 to 60 seconds. Click outside this box to keep reading; the analysis goes on.",
   "Mengemas kini analisis…": "Updating the analysis…",
   "Analisis di bawah ialah yang terakhir.": "The analysis below is the latest one.",
+  "Target dan angka Summary": "Summary targets and numbers",
+  "Angka dari Seller Center": "Numbers from Seller Center",
+  "Modal seunit": "Unit cost",
+  "Kos setiap order": "Cost per order",
 };

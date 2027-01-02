@@ -14,11 +14,12 @@ export const maxDuration = 60;
  *   claude mcp add --transport http nl-affiliate https://www.nlaffliatearmy.com/api/mcp --header "Authorization: Bearer nlmcp_…"
  */
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER = { name: "nl-affiliate-army", title: "NL Affiliate Army", version: "2.0.0" };
+const SERVER = { name: "nl-affiliate-army", title: "NL Affiliate Army", version: "2.1.0" };
 const INSTRUCTIONS =
   "Data of ONE TikTok Shop brand on NL Affiliate Army (Malaysia; money in the shop's currency, usually MYR; dates in Malaysia time). " +
   "Shop GMV follows Seller Center; GMV Max revenue is TikTok's ad attribution. Numbers come from the dashboard's synced data; if they look missing or old, call connection_health. " +
   "Proposal tools (propose_*) only file a proposal: the brand must approve it in the dashboard before anything reaches TikTok. " +
+  "For how the brand is doing overall, or a report for a client, start with brand_scorecard, then summary_details. " +
   "For any report page of the dashboard use dashboard_report; for the 15-minute LIVE sheet use live_sheet_15min; for the LIVE bot use auto_ads_status. " +
   "Viewer Boost, Creative Boost and Max Delivery on a LIVE can only be read here: TikTok has no API to switch them on. " +
   "Before proposing something new, read the matching options tool (gmv_create_options, ads_create_options, ads_lookup, list_ad_groups_and_ads, list_audiences, list_ad_comments) and use only ids it returned. " +

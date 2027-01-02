@@ -3,6 +3,7 @@ import { MAX_ADS_ACCOUNTS, loadAdsCampaigns } from "@/lib/adsCampaigns";
 import { smartAccounts } from "@/lib/adsSmart";
 import { listBalances } from "@/lib/adsBalance";
 import { ADS_PROPOSE_TOOLS, ADS_READ_TOOLS } from "@/lib/mcpAds";
+import { viewersNow } from "@/lib/creatorLive";
 import { MORE_PROPOSE_TOOLS, MORE_READ_TOOLS } from "@/lib/mcpMore";
 import { boostsNow } from "@/lib/liveSheet";
 import { ToolError, demoOf, type Json, type ToolDef } from "@/lib/mcpKit";
@@ -137,7 +138,7 @@ export const TOOLS: ToolDef[] = [
       const demo = await demoOf(k.bid);
       const lives = await db
         .prepare(
-          `SELECT creator_username AS account, account_type, title, to_char(started_at, 'YYYY-MM-DD HH24:MI') AS started,
+          `SELECT live_id, creator_username AS account, account_type, title, to_char(started_at, 'YYYY-MM-DD HH24:MI') AS started,
                   gmv, orders::int AS orders, viewers::int AS viewers, pcu::int AS peak_viewers, new_followers::int AS new_followers
              FROM tiktok_shop_lives WHERE brand_user_id = ? AND demo = ? AND ended_at IS NULL AND stat_date >= ${MYT_TODAY} - 1
             ORDER BY started_at DESC LIMIT 30`
@@ -156,17 +157,18 @@ export const TOOLS: ToolDef[] = [
             ORDER BY r.launched_at DESC LIMIT 60`
         )
         .all<Json>(k.bid, demo);
+      const watching = new Map((demo ? [] : await viewersNow(k.bid).catch(() => [])).map((x) => [x.live_id, x.n] as const));
       const boosts = (await boostsNow(k.bid).catch(() => ({ list: [] }))).list;
       return {
         time_zone: "Asia/Kuala_Lumpur",
-        lives: lives.map((r) => ({ ...r, gmv: num(r.gmv) })),
+        lives: lives.map((r) => ({ ...r, gmv: num(r.gmv), watching_now: watching.get(String(r.live_id)) ?? null })),
         gmv_max_rooms: rooms.map(({ room_id, ...r }) => ({
           ...r, live_id: room_id, ad_spend: num(r.ad_spend), attributed_revenue: num(r.attributed_revenue), daily_budget: num(r.daily_budget), target_roi: num(r.target_roi),
           roi: Number(r.ad_spend) > 0 ? num(Number(r.attributed_revenue ?? 0) / Number(r.ad_spend)) : null,
           cost_per_view: Number(r.ad_spend) > 0 && Number(r.live_views) > 0 ? Math.round((Number(r.ad_spend) / Number(r.live_views)) * 10000) / 10000 : null,
           boosts: boosts.filter((b) => b.room_id === room_id).map((b) => ({ type: b.mode === "viewer" ? "Viewer Boost" : b.mode === "creative" ? "Creative Boost" : "Max Delivery", budget: b.budget, cost: b.cost })),
         })),
-        notes: "Ad figures run about 30 minutes behind. Boosts on a LIVE can only be switched on in TikTok itself.",
+        notes: "viewers = everyone who has watched so far; watching_now = people in the LIVE at this moment, only for hosts who agreed through the brand's invite link (null = not agreed or not read yet). Ad figures run about 5 to 15 minutes behind. Boosts on a LIVE can only be switched on in TikTok itself.",
       };
     },
   },

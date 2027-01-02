@@ -3,13 +3,18 @@ import { autoAdsView } from "@/lib/autoAds";
 import { liveSheet } from "@/lib/liveSheet";
 import { cpvOf, hasData, sheetRows, totalOf, vbTotal } from "@/lib/liveSheetRows";
 import { liveV2 } from "@/lib/adsGmvLiveV2";
-import { bestsellers, keywords, marketCategories, promotions, shopRanking } from "@/lib/marketInsight";
+import { bestsellers, contentRates, keywords, marketCategories, promotions, shopRanking } from "@/lib/marketInsight";
 import { scorecard } from "@/lib/adsScorecard";
 import { listCustomPosts, listEligible, postsContext } from "@/lib/adsCustomPosts";
 import { sparkPosts } from "@/lib/adsSpark";
 import { growthRadar } from "@/lib/growthRadar";
 import { getMargin, liveAov } from "@/lib/marginStore";
-import { breakEvenRoi, commissionFor, feePct } from "@/lib/margin";
+import { breakEvenRoi, commissionFor, takePct } from "@/lib/margin";
+import { affiliateCommitment, dailySummary } from "@/lib/dailySummary";
+import { shopFinance, shopHealth } from "@/lib/shopHealth";
+import { costRows, costSetup } from "@/lib/productCosts";
+import { lastSummaryAi } from "@/lib/summaryAi";
+import { AFF_TARGETS, KPIS } from "@/lib/summaryKpis";
 import db from "@/lib/db";
 import { brandCached } from "@/lib/brandCache";
 import { statsRead } from "@/lib/brandStatsRead";
@@ -38,6 +43,14 @@ const day = (v: unknown, def: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || Number.isNaN(Date.parse(String(v)))) throw new ToolError("Dates must be YYYY-MM-DD.");
   return String(v);
 };
+const back = (n: number) => new Date(Date.parse(today()) - n * 86400_000).toISOString().slice(0, 10);
+/** from / to of a Summary tool: today when left out, at most 92 days. */
+function span(a: Json) {
+  const to = day(a.to, today()), from = day(a.from, to);
+  if (from > to) throw new ToolError("from must not be after to.");
+  if (Date.parse(to) - Date.parse(from) > 91 * 86400_000) throw new ToolError("At most 92 days at a time.");
+  return { from, to };
+}
 const pageOf = (v: unknown) => Math.max(1, Math.floor(Number(v)) || 1);
 
 /** Every report tab of the dashboard: its own reader, so the numbers are the page's numbers. */
@@ -260,17 +273,89 @@ export const MORE_READ_TOOLS: ToolDef[] = [
   {
     name: "profit_and_growth",
     title: "Margin, break-even ROI and growth programme",
-    description: "The brand's own margin estimate with the break-even ROI it gives (null when the brand has not filled it in), and the last 30 days against TikTok's ad reinvestment programme.",
+    description: "The brand's own margin estimate with the break-even ROI it gives (null when the brand has not filled it in; net profit from real product costs is in brand_scorecard), and the last 30 days against TikTok's ad reinvestment programme.",
     inputSchema: obj({}),
     run: (k) => read(async () => {
       const [margin, aov, growth] = await Promise.all([getMargin(k.bid), liveAov(k.bid), growthRadar(k.bid)]);
-      return { margin, tiktok_fees: margin ? { commission_pct: commissionFor(margin).pct, category_picked: commissionFor(margin).picked, total_pct: r2(feePct(margin)) } : null, live_average_order: r2(aov), break_even_roi: margin ? r2(breakEvenRoi(margin, aov)) : null, growth };
+      return { margin, tiktok_fees: margin ? margin.actual_pct != null ? { source: "TikTok settlement statements, last 90 days: every charge, affiliate commission and shipping", total_pct: r2(margin.actual_pct) }
+        : { source: "official TikTok Shop Malaysia rates", commission_pct: commissionFor(margin).pct, category_picked: commissionFor(margin).picked, total_pct: r2(takePct(margin)) } : null, live_average_order: r2(aov), break_even_roi: margin ? r2(breakEvenRoi(margin, aov)) : null, growth };
+    }),
+  },
+  {
+    name: "brand_scorecard",
+    title: "Summary: 11-pillar scorecard",
+    description:
+      "The Summary tab: the brand on 11 pillars (P0 shop health, P1 product, P2 content, P3 LIVE, P4 ads, P5 affiliate, P6 KOL, P7 campaigns, P8 retention, P9 data, P10 team) for a date range, with colour, numbers, KPI against target, " +
+      "the issues found with what to do, and estimated net profit when the brand has entered product costs. Start here for 'how is the brand doing' or a client report. At most 92 days.",
+    inputSchema: obj({ from: DATE, to: DATE }),
+    run: (k, a) => read(async () => {
+      const { from, to } = span(a), d = await dailySummary(k.bid, from, to, serverT());
+      if (!d.has_shop) throw new ToolError("No TikTok Shop data for these dates. Check connection_health.");
+      return fit({
+        range: d.range, compared_with: d.cmp_note, shop_data_updated: d.updated, totals: d.kpi, change: d.cmp,
+        profit: d.pnl ? { ...d.pnl, lines: undefined, note: "Estimate. net is null until costs cover 95% of sales. Per product: summary_details part product_profit." } : null,
+        pillars: d.pillars.map((p) => ({ code: p.code, name: p.name, colour: p.rag, data: Object.fromEntries(p.rows), note: p.missing,
+          kpis: p.kpis.map((x) => ({ code: x.code, label: x.label, unit: x.unit, value: x.value, target: x.target, typed_in_by_brand: x.manual })) })),
+        issues: d.issues.map((i) => ({ pillar: i.area, level: i.sev, issue: i.title, detail: i.detail, action: i.action })),
+        notes: "Colours without a target are provisional. red / amber / green / part (some data missing) / none. tinggi = high, sederhana = medium, peluang = opportunity.",
+      });
+    }),
+  },
+  {
+    name: "summary_details",
+    title: "Summary details and product costs",
+    description:
+      "One part of the Summary tab. affiliate_commitment: LIVE hours and videos per affiliate and days the target was met. content_rates: click-to-order, watch time, discounts paid by the shop. shop_health: TikTok's health score, violations, restrictions, low stock, frozen products. " +
+      "settlements: what TikTok charged and paid out (by settlement day, not order day). product_profit: estimated profit before ads per product. product_costs: products sold in the last 90 days with unit cost (null = not entered) and cost per order. ai_analysis: the last saved AI analysis for exactly these dates.",
+    inputSchema: obj({ part: { type: "string", enum: ["affiliate_commitment", "content_rates", "shop_health", "settlements", "product_profit", "product_costs", "ai_analysis"] }, from: DATE, to: DATE }, ["part"]),
+    run: (k, a) => read(async () => {
+      const { from, to } = span(a), RECONNECT = "Not available: the shop has to reconnect TikTok Shop once in Sambungan to give this permission.";
+      switch (a.part) {
+        case "affiliate_commitment": return fit(await affiliateCommitment(k.bid, from, to));
+        case "content_rates": return (await contentRates(k.bid, from, to)) ?? { note: "TikTok has no rates for these dates." };
+        case "shop_health": { const h = await shopHealth(k.bid); return h ? fit({ ...h, notes: "Malaysia: score 200+ healthy, 151-199 needs attention, 150 and below = penalties on affiliate and campaigns. fees.pct = everything TikTok kept of settled revenue." }) : { note: RECONNECT }; }
+        case "settlements": return (await shopFinance(k.bid, from, to)) ?? { note: RECONNECT };
+        case "product_profit": { const p = (await dailySummary(k.bid, from, to, serverT())).pnl; return p ? fit(p) : { note: "No product costs entered yet. Read part product_costs, then propose_product_costs." }; }
+        case "product_costs": { const [rows, setup] = [await costRows(k.bid, back(90), today()), await costSetup(k.bid)]; return fit({ window: { from: back(90), to: today() }, cost_per_order: setup, products: rows.map(({ image, id, ...r }) => ({ product_id: id, ...r })), notes: "price = average paid per unit after the seller's discount. cost = the brand's unit cost in RM." }); }
+        case "ai_analysis": return (await lastSummaryAi(k.bid, from, to, "bm")) ?? { note: "No analysis saved for exactly these dates. The Summary tab makes one when it is opened." };
+        default: throw new ToolError("Unknown part.");
+      }
     }),
   },
 ];
 
 const BRANCH = obj({ budget_pct: { ...N, minimum: 0, maximum: 300 }, target: { type: ["number", "null"], description: "New ROI target, null = keep." } }, ["budget_pct"]);
 export const MORE_PROPOSE_TOOLS: ToolDef[] = [
+  {
+    name: "propose_product_costs",
+    title: "Propose product costs",
+    propose: true,
+    description:
+      "Propose the brand's unit cost per product and its cost per order, so the Summary can show net profit. Use only figures the user gave (a list, a spreadsheet): never guess a cost. Read summary_details part product_costs first for product ids. " +
+      "TikTok's fees, affiliate commission and shipping are read automatically once the shop has reconnected; then shipping_rm, extra_pct and paylater_pct are not needed. Nothing goes to TikTok.",
+    inputSchema: obj({
+      costs: { type: "array", maxItems: 500, items: obj({ product_id: S, cost_rm: { type: ["number", "null"], description: "Cost of one unit in RM; null clears it." } }, ["product_id", "cost_rm"]) },
+      per_order: obj({ packaging_rm: N, shipping_rm: N, other_rm: N, extra_pct: N, paylater_pct: N, target_pct: { ...N, description: "Net margin the brand aims for." }, ads_sst: { type: "boolean", description: "Add 8% SST on top of ad spend." } }),
+      reason: { type: "string", maxLength: 300, description: "Where the figures come from, for the brand." },
+    }, ["reason"]),
+    run: (k, a) => proposeFlow(k, "product_costs", {
+      ...(Array.isArray(a.costs) && a.costs.length ? { costs: Object.fromEntries((a.costs as Json[]).map((c) => [String(c?.product_id ?? ""), c?.cost_rm ?? null])) } : {}),
+      ...(a.per_order && typeof a.per_order === "object" ? { setup: a.per_order } : {}),
+    }, needReason(a.reason)),
+  },
+  {
+    name: "propose_kpi_numbers",
+    title: "Propose KPI targets or Seller Center numbers",
+    propose: true,
+    description:
+      "Propose KPI targets for the Summary scorecard, and / or today's numbers that only Seller Center shows (chat response, store rating, late shipment...). Use only figures the user gave. null clears one. Nothing goes to TikTok. " +
+      `Target codes: ${[...KPIS.map((x) => x.code), ...AFF_TARGETS].join(", ")}. Number codes: ${KPIS.filter((x) => x.manual).map((x) => x.code).join(", ")}. Percentages are 0-100.`,
+    inputSchema: obj({
+      targets: { type: "object", additionalProperties: { type: ["number", "null"] } }, numbers: { type: "object", additionalProperties: { type: ["number", "null"] } },
+      reason: { type: "string", maxLength: 300, description: "Why, or where the figures come from, for the brand." },
+    }, ["reason"]),
+    run: (k, a) => proposeFlow(k, "kpi_numbers", { ...(a.targets ? { targets: a.targets } : {}), ...(a.numbers ? { manual: a.numbers } : {}) }, needReason(a.reason)),
+  },
   {
     name: "propose_auto_ads",
     title: "Propose Auto Ads on / off or a rule",

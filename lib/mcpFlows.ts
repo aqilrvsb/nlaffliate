@@ -11,6 +11,8 @@ import { writeKey } from "@/lib/adsWrite";
 import { planCreatePosts, planDeletePosts, postsContext } from "@/lib/adsCustomPosts";
 import { cleanProfile, accountKey, type Profile } from "@/lib/autoAdsRules";
 import { autoAdsView } from "@/lib/autoAds";
+import { costRows, costSetup } from "@/lib/productCosts";
+import { AFF_TARGETS, KPI, kpiText } from "@/lib/summaryKpis";
 
 /**
  * AI proposals that are more than one change to one object (create, copy, audiences, comments, assets):
@@ -19,7 +21,7 @@ import { autoAdsView } from "@/lib/autoAds";
  * opens it. On approval app/api/brand/ads/proposals/route.ts sends `value` through that form's own route.
  */
 type Json = Record<string, any>;
-export const FLOWS = ["gmv_create", "gmv_copy", "ttam_create", "ttam_copy", "audience", "comment", "video_push", "material_copy", "custom_post", "auto_ads"] as const;
+export const FLOWS = ["gmv_create", "gmv_copy", "ttam_create", "ttam_copy", "audience", "comment", "video_push", "material_copy", "custom_post", "auto_ads", "kpi_numbers", "product_costs"] as const;
 export type Flow = (typeof FLOWS)[number];
 export const isFlow = (v: unknown): v is Flow => (FLOWS as readonly string[]).includes(String(v));
 
@@ -45,6 +47,17 @@ const CM_KEYS: Record<string, string> = {
 };
 const NO_ACC = "Akaun iklan tidak dijumpai untuk brand ini.";
 const list = (xs: string[]) => (xs.length > 5 ? `${xs.slice(0, 5).join(", ")} +${xs.length - 5}` : xs.join(", "));
+
+const AFF_LABEL: Record<string, string> = { aff_live_hours: "Jam LIVE sehari setiap affiliate", aff_videos: "Video sehari setiap affiliate" };
+const num = (v: unknown, max: number, name: string): number | null => {
+  if (v === null) return null;
+  const x = Number(v);
+  if (typeof v === "boolean" || v === "" || !Number.isFinite(x) || x < 0 || x > max) throw new Error(`Angka tidak sah: ${name}`);
+  return Math.round(x * 100) / 100;
+};
+const money = (v: number | null) => (v == null ? "—" : `RM${v.toFixed(2)}`);
+const ownPlan = (objectName: string, before: Json, after: Json, key: string): FlowPlan =>
+  ({ platform: "gmv_max", adv: "", objectId: null, objectName, currency: "MYR", before, after, warnings: [], keys: [key] });
 
 /** An Auto Ads rule in one line, for the person who approves it. */
 const ruleText = (p: Profile) => {
@@ -157,6 +170,37 @@ export async function planFlow(bid: number, flow: Flow, v: Json): Promise<FlowPl
       warnings: v.on === false ? [] : ["Bila Auto Ads hidup, bot mengubah bajet dan ROI target kempen LIVE akaun ini sendiri mengikut rule, tanpa kelulusan setiap kali."],
       keys: ["gmv_max:campaign:budget_roi"],
     };
+  }
+  if (flow === "kpi_numbers") {
+    // Summary tab: KPI targets, and numbers only Seller Center shows. Our own settings, nothing goes to TikTok.
+    const part = (o: unknown, ok: (c: string) => boolean) => Object.entries(o && typeof o === "object" ? (o as Json) : {}).map(([c, v]) => {
+      if (!ok(c)) throw new Error(`KPI tidak dikenali: ${c}`);
+      const k = KPI.get(c), x = num(v, k?.unit === "pct" && !k.lower && c !== "campaign_lift" ? 100 : 1e9, k?.label ?? c);
+      return `${k?.label ?? AFF_LABEL[c]}: ${x == null ? "kosongkan" : k ? kpiText(k.unit, x) : x}`;
+    });
+    const targets = part(v.targets, (c) => KPI.has(c) || (AFF_TARGETS as readonly string[]).includes(c)), typed = part(v.manual, (c) => !!KPI.get(c)?.manual);
+    if (!targets.length && !typed.length) throw new Error("Permintaan tidak sah.");
+    return ownPlan("Summary: target dan angka KPI", {}, { ...(targets.length ? { kpi_targets: targets.join(" · ") } : {}), ...(typed.length ? { kpi_numbers: typed.join(" · ") } : {}) }, "own:kpi");
+  }
+  if (flow === "product_costs") {
+    const day = (back: number) => new Date(Date.now() + 8 * 3600_000 - back * 86400_000).toISOString().slice(0, 10);
+    const ids = Object.entries((v.costs && typeof v.costs === "object" ? v.costs : {}) as Json);
+    if (ids.length > 500) throw new Error("Maksimum 500 produk sekali.");
+    const rows = ids.length ? new Map((await costRows(bid, day(90), day(0))).map((r) => [r.id, r] as const)) : new Map();
+    const was: string[] = [], now: string[] = [];
+    for (const [id, x] of ids) {
+      const r = rows.get(id);
+      if (!r) throw new Error(`Produk tidak dijumpai: ${id}`);
+      const name = r.title.slice(0, 50);
+      was.push(`${name}: ${money(r.cost)}`); now.push(`${name}: ${money(num(x, 100_000, name))} (harga ${money(r.price)})`);
+    }
+    const F: [string, string, number][] = [["packaging_rm", "Packaging RM", 10_000], ["shipping_rm", "Pos RM", 10_000], ["other_rm", "Kos lain RM", 10_000], ["extra_pct", "Caj program %", 100], ["paylater_pct", "PayLater %", 100], ["target_pct", "Margin sasaran %", 99]];
+    const s = (v.setup && typeof v.setup === "object" ? v.setup : {}) as Json, cur = (await costSetup(bid)) as unknown as Json, sb: string[] = [], sa: string[] = [];
+    for (const [k, label, max] of F) if (s[k] !== undefined) { sa.push(`${label} ${num(s[k], max, label) ?? 0}`); sb.push(`${label} ${cur[k] ?? 0}`); }
+    if (s.ads_sst !== undefined) { if (typeof s.ads_sst !== "boolean") throw new Error("Permintaan tidak sah."); sa.push(`SST iklan ${s.ads_sst ? "ya" : "tidak"}`); sb.push(`SST iklan ${cur.ads_sst ? "ya" : "tidak"}`); }
+    if (!now.length && !sa.length) throw new Error("Permintaan tidak sah.");
+    return ownPlan("Modal produk dan kos order", { ...(was.length ? { product_costs: was.join(" · ") } : {}), ...(sb.length ? { order_costs: sb.join(" · ") } : {}) },
+      { ...(now.length ? { product_costs: now.join(" · ") } : {}), ...(sa.length ? { order_costs: sa.join(" · ") } : {}) }, "own:costs");
   }
   if (flow === "video_push") {
     const p = await planPush(bid, v.video_ids, v.advertiser_ids, v.smart_fix);

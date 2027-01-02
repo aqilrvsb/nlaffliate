@@ -52,11 +52,14 @@ export async function POST(req: Request) {
     else if (!Number.isFinite(n) || n < 0 || n > 100_000) return bad(t("Modal mesti nombor antara 0 dan 100,000."));
     else set.push([id, Math.round(n * 100) / 100]);
   }
+  let cur: Awaited<ReturnType<typeof costSetup>> | null = null;
   let setup: number[] | null = null, target: number | null = null;
   if (body?.setup) {
-    setup = SETUP.map((k) => numOf(body.setup[k]) ?? 0);
+    // A field left out keeps what is saved (an AI proposal may carry only one of them); an emptied one becomes 0.
+    cur = await costSetup(bid);
+    setup = SETUP.map((k) => (body.setup[k] === undefined ? cur![k] : numOf(body.setup[k]) ?? 0));
     if (setup.some((n, i) => !Number.isFinite(n) || n < 0 || n > (i < 3 ? 10_000 : 100))) return bad(t("Kos mesti nombor positif, dan peratus antara 0 dan 100."));
-    target = numOf(body.setup.target_pct);
+    target = body.setup.target_pct === undefined ? cur.target_pct : numOf(body.setup.target_pct);
     if (target != null && (!Number.isFinite(target) || target < 0 || target >= 100)) return bad(t("Margin sasaran mesti antara 0 dan 99."));
   }
 
@@ -75,7 +78,7 @@ export async function POST(req: Request) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (brand_user_id) DO UPDATE SET packaging_rm = EXCLUDED.packaging_rm, shipping_rm = EXCLUDED.shipping_rm, other_rm = EXCLUDED.other_rm,
          extra_pct = EXCLUDED.extra_pct, paylater_pct = EXCLUDED.paylater_pct, ads_sst = EXCLUDED.ads_sst, target_pct = EXCLUDED.target_pct, updated_at = now()`
-    ).run(bid, ...setup.map((n) => Math.round(n * 100) / 100), body.setup.ads_sst === true, target);
+    ).run(bid, ...setup.map((n) => Math.round(n * 100) / 100), body.setup.ads_sst === undefined ? cur!.ads_sst : body.setup.ads_sst === true, target);
   dropBrandCache(bid);
   return reply(bid);
 }

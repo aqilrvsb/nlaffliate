@@ -30,8 +30,7 @@ export function shapeViolation(r: any): Violation {
     id: s(r?.violation_record_id, 30), at: myt(r?.create_time) ?? "", product_id: o.object_type === "PRODUCT" ? s(o.object_id, 30) || null : null, product: s(shown[0]?.product_name, 160) || null, actions,
     running: st.ticket_show_status === "ENFORCED" && actions.some((a) => a.status === "IN_PROGRESS" || a.status === "PENDING"), cancelled: st.ticket_show_status === "CANCELED" || st.ticket_show_status === "EXEMPTED",
     reason: s(e.reason, 200), appeal: APPEAL[ap.appeal_status] ?? s(ap.appeal_status, 40).toLowerCase().replace(/_/g, " "), appeal_by: ap.can_appeal ? myt(ap.appeal_expire_time) : null, fix_by: co.can_correct ? myt(co.correction_expire_time) : null,
-    explanation: /chat|customer service|message/i.test(String(e.reason)) ? "" : s(e.detail, 900), // may quote a buyer's chat: never passed on
-    advice: s(e.suggestion, 900), detailed: !!r?.violation_evidence,
+    explanation: s(e.detail, 900), advice: s(e.suggestion, 900), detailed: !!r?.violation_evidence,
   };
 }
 

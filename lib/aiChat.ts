@@ -14,7 +14,7 @@ import { storageAdmin } from "@/lib/storage";
  * Model: settings.ai_chat_model, else Mistral 5 Flash, tried again on failure, never another model (owner, 2 Jan 2027).
  * The user may show it screenshots, PDFs and links (lib/aiFiles.ts).
  * Pictures: Muse Image 2, only when the user asks for one (Mistral cannot draw). Sent out: shop totals, product and TikTok
- * account names, the user's own words and files. Never buyer data of ours.
+ * account names, the user's own words and files, as they are: the brand owns them (owner, 2 Jan 2027).
  */
 const MAIN_MODEL = "mistralai/mistral-5-flash", IMAGE_MODEL = "meta/muse-image-2";
 export const IMAGE_BUCKET = "ai-images";

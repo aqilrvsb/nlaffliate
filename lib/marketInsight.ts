@@ -86,7 +86,7 @@ export function parseRange(s: unknown): [number | null, number | null, string] {
 
 export class MarketError extends Error {}
 
-async function shopCtx(bid: number): Promise<Ctx> {
+export async function shopCtx(bid: number): Promise<Ctx> {
   const c = await db
     .prepare(
       `SELECT demo, access_token_enc, COALESCE(granted_scopes::text, '') AS scopes FROM tiktok_shop_connections
@@ -114,7 +114,7 @@ async function shopCtx(bid: number): Promise<Ctx> {
   };
 }
 
-async function cached<T>(bid: number, key: string, minutes: number, fresh: boolean, fn: () => Promise<T>): Promise<T> {
+export async function cached<T>(bid: number, key: string, minutes: number, fresh: boolean, fn: () => Promise<T>): Promise<T> {
   if (!fresh) {
     const hit = await db
       .prepare(`SELECT data FROM ads_account_cache WHERE brand_user_id = ? AND advertiser_id = ? AND fetched_at > now() - make_interval(mins => ?)`)
@@ -152,7 +152,7 @@ async function withLatestDate<T>(date: string, run: (d: string) => Promise<T>): 
   }
 }
 
-function friendly(e: unknown): Error {
+export function friendly(e: unknown): Error {
   if (e instanceof MarketError) return e;
   if (e instanceof ShopError) {
     const msg = String(e.message || "");

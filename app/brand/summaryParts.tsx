@@ -7,6 +7,7 @@ import { alertDialog, loadingDialog, toast } from "@/lib/swal";
 import { useT } from "@/lib/lang";
 import type { AffCommit, AffRow, KpiState, Pillar } from "@/lib/dailySummary";
 import type { Promotions, Rates } from "@/lib/marketInsight";
+import type { Finance } from "@/lib/shopHealth";
 import type { SummaryAi } from "@/lib/summaryAi";
 import { kpiText } from "@/lib/summaryKpis";
 import { type Col, DataTable, dayLabel, useJson } from "./kit";
@@ -206,6 +207,21 @@ export function PromoPart({ from, to }: { from: string; to: string }) {
         </ul>
       )}
     </div>
+  );
+}
+
+/** P0: what TikTok settled and charged. By settlement day, so it does not match the sales of the same dates. */
+export function FinancePart({ from, to }: { from: string; to: string }) {
+  const t = useT();
+  const { data: d } = useJson<Finance | null>(`/api/brand/summary/extra?part=finance&from=${from}&to=${to}`);
+  if (!d) return null;
+  const rows: [string, number][] = [[t("Hasil dalam penyata"), d.revenue], [t("Caj TikTok"), d.fee], [t("Kos pos"), d.shipping], [t("Pelarasan"), d.adjustment], [t("Jumlah dibayar TikTok"), d.settlement]];
+  return (
+    <dl className="max-w-2xl">
+      <p className="pb-1 font-bold text-ink">{t("Penyata bayaran TikTok")}</p>
+      {d.n > 0 && rows.map(([k, v]) => <div key={k} className="flex items-baseline justify-between gap-3 border-b border-black/5 py-1.5 last:border-0"><dt className="text-muted-fg">{k}</dt><dd className="font-bold tabular-nums text-ink">{fmtRM(v)}</dd></div>)}
+      <p className="pt-1 text-xs text-muted-fg">{d.n > 0 ? t("{n} penyata, ikut tarikh TikTok buat bayaran, bukan tarikh order. Ini bukan untung bersih: kos barang belum ditolak.", { n: fmtNum(d.n) }) : t("Tiada penyata bayaran untuk tarikh ini.")}{d.partial ? ` ${t("Senarai terlalu panjang, jadi jumlah ini tidak lengkap. Pilih tarikh lebih pendek.")}` : ""}</p>
+    </dl>
   );
 }
 

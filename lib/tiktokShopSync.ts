@@ -4,6 +4,7 @@ import { withTtContext } from "@/lib/ttLimit";
 import { recordSync } from "@/lib/syncHealth";
 import { backfillGate } from "@/lib/backfill";
 import { recordSyncSample } from "@/lib/syncProgress";
+import { shopHealth } from "@/lib/shopHealth";
 import { creatorProductsDue, pullCreatorProducts } from "@/lib/shopCreatorProducts";
 import { DEMO_ONAIR_ELSEWHERE, DEMO_ONAIR_NO_IDENTITY, SAMPLE_SHOP, demoPersona, personaRows } from "@/lib/demoPersona";
 import { addDays, decryptToken, encryptToken, nowMYT, ts, ymd } from "@/lib/tiktokAds";
@@ -492,6 +493,8 @@ export async function syncShop(
       // Every Shop API call below is counted for this brand + lane and queued in the shared budget.
       const r = await withTtContext(bid, mode === "live" ? "live" : "sync", budgetMs, () => syncShopReal(bid, st, budgetMs, mode));
       codes = r.codes;
+      // Health, stock: read at most every 3 h, and never a reason for the sync to fail.
+      if (mode === "full" && !st.light) await shopHealth(bid).catch(() => null);
       if (r.errors.length) {
         error = [...new Set(r.errors)].join(" · ").slice(0, 300);
         ok = r.ok > 0;

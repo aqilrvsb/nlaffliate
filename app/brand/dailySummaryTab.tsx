@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertOctagon, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, CircleHelp, ClipboardList, Copy, ShoppingBag, Store, Target, TrendingUp, Wallet, AlertTriangle } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { confirmDialog, toast } from "@/lib/swal";
@@ -11,7 +11,7 @@ import { ErrorBox, Kpi, Loading, Note, dayLabel, fmtRoas, useBrandName, useJson,
 import { SEV } from "./tabsInsight";
 import { KPIS } from "@/lib/summaryKpis";
 import type { SummaryAi } from "@/lib/summaryAi";
-import { AffiliateCommitment, AiPanel, KpiEditor, PromoPart, RatesPart, saveKpis } from "./summaryParts";
+import { AffiliateCommitment, AiPanel, FinancePart, KpiEditor, PromoPart, RatesPart, saveKpis } from "./summaryParts";
 
 /**
  * Summary: the brand on NL Team's 11 pillars (P0–P10) for one date range — scorecard, detail per pillar, then what to do
@@ -75,6 +75,7 @@ function PillarRow({ p, d, goTab, reload }: { p: Pillar; d: DailySummary; goTab:
           ))}
           <KpiEditor p={p} reload={reload} />
           {d.has_shop && (p.code === "P2" || p.code === "P3") && <RatesPart from={from} to={to} show="content" />}
+          {d.has_shop && p.code === "P0" && <FinancePart from={from} to={to} />}
           {d.has_shop && p.code === "P7" && <PromoPart from={from} to={to} />}
           {d.has_shop && p.code === "P7" && <RatesPart from={from} to={to} show="discount" />}
           {d.has_shop && p.code === "P5" && <AffiliateCommitment from={from} to={to} reload={reload} />}
@@ -114,6 +115,15 @@ export function DailySummaryTab({ goTab: goTab0 }: { goTab: (k: string) => void 
   const { data: d, loading, error, reload } = useJson<DailySummary>(`/api/brand/summary?from=${from}&to=${to}`);
   const ai = useJson<{ ai: { result: SummaryAi; at: string } | null }>(`/api/brand/summary/ai?from=${from}&to=${to}`);
   const [all, setAll] = useState(false);
+  // Shop health and stock are read from TikTok at most every 3 h; the summary is loaded again only when that gave a new reading.
+  const shop = !!d?.has_shop;
+  useEffect(() => {
+    if (!shop) return;
+    let off = false;
+    fetch(`/api/brand/summary/extra?part=health&from=${from}&to=${to}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (!off && j?.changed) reload(); }).catch(() => {});
+    return () => { off = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shop]);
   if (loading && !d) return <Loading />;
   if (error && !d) return <ErrorBox text={error} retry={reload} />;
   if (!d) return <Loading />;

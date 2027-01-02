@@ -2,7 +2,7 @@
  * KPIs of the Summary tab, per pillar (NL Team Framework v2, 2 Jan 2027). Pure: used by the server and the screen.
  * Colour rule from that document: GREEN ≥ 90% of target, AMBER 60–89%, RED < 60%. Where lower is better the
  * achievement is target ÷ actual (and a target of 0 is met only by 0). "violation" forces RED whatever the numbers.
- * manual = TikTok gives us no data: the brand types the number it sees in Seller Center.
+ * manual = typed in from Seller Center, unless the shop has given the permission to read it (lib/shopHealth.ts).
  * suggest = the number written in the NL Team playbook; shown as a hint, never applied by itself.
  */
 export type KpiUnit = "pct" | "rm" | "num" | "x" | "hour";
@@ -12,7 +12,7 @@ export const KPIS: KpiDef[] = [
   { code: "chat_resp", pillar: "P0", label: "Balasan chat dalam 12 jam", unit: "pct", manual: true, suggest: 85, where: "Account Health" },
   { code: "cs_rating", pillar: "P0", label: "Rating Customer Service", unit: "x", manual: true, suggest: 4, where: "Store Rating" },
   { code: "store_rating", pillar: "P0", label: "Rating kedai", unit: "x", manual: true, where: "Store Rating" },
-  { code: "health_score", pillar: "P0", label: "Markah kesihatan akaun", unit: "num", manual: true, suggest: 400, where: "Account Health" },
+  { code: "health_score", pillar: "P0", label: "Markah kesihatan akaun", unit: "num", manual: true, suggest: 200, where: "Account Health" },
   { code: "violation", pillar: "P0", label: "Violation aktif", unit: "num", lower: true, manual: true, suggest: 0, where: "Account Health" },
   { code: "warning", pillar: "P0", label: "Warning belum dibaca", unit: "num", lower: true, manual: true, suggest: 0, where: "Account Health" },
   { code: "fast_dispatch", pillar: "P0", label: "Pos cepat (fast dispatch)", unit: "pct", manual: true, suggest: 80, where: "Post-purchase analytics" },

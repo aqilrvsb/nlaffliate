@@ -4,6 +4,7 @@ import { addDays, nowMYT, ymd } from "@/lib/tiktokAds";
 import { reportGate } from "@/lib/liveWaReport";
 import { getMargin } from "@/lib/marginStore";
 import { aovOf, breakEvenRoi, estProfit } from "@/lib/margin";
+import { HEALTHY_FROM, storedHealth } from "@/lib/shopHealth";
 import { KPIS, achieved, ragOf, type KpiRag, type KpiUnit } from "@/lib/summaryKpis";
 import type { TFn } from "@/lib/i18n";
 
@@ -195,6 +196,9 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
       )
       .all<{ code: string; value: number; day: string }>(bid, to, to)).map((r) => [r.code, r])
   );
+  const ownFollow = await db
+    .prepare(`SELECT COUNT(new_followers)::int AS lives, COALESCE(SUM(new_followers), 0)::int AS followers FROM tiktok_shop_lives WHERE brand_user_id = ? AND shop_id = ${SHOP} AND account_type <> 'AFFILIATE_ACCOUNTS' AND stat_date BETWEEN ?::date AND ?::date`)
+    .get<{ lives: number; followers: number }>(bid, bid, from, to);
   const gate = await reportGate(bid);
   const margin = await getMargin(bid);
   const aov = aovOf(shop.gmv, shop.orders);
@@ -210,7 +214,24 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     add("tinggi", "P0", "kedai-produk", t("Produk laris kini tak aktif: {p}", { p: p.title ?? "?" }),
       t("Jualan {v} dalam 14 hari, jualan terakhir {d}.", { v: rm(p.gmv), d: dm(p.last_sale) }),
       t("Buka Seller Center → Products dan semak sebabnya: dibekukan TikTok, dimatikan sendiri atau stok habis."));
-  const viol = manual.get("violation");
+  // Read from TikTok when the shop has given the permission; the typed-in number is then not used.
+  const health = await storedHealth(bid), hDay = health?.at.slice(0, 10) ?? null, hp = health?.products ?? null;
+  const fromShop: Record<string, number | null> = {
+    health_score: health?.score ?? null, violation: health?.violations ? health.violations.length : null,
+    low_stock: hp ? hp.low.length : null, frozen: hp ? hp.frozen.length : null,
+  };
+  if (health?.violations?.length)
+    add("tinggi", "P0", "summary", t("{n} violation aktif", { n: num(health.violations.length) }), health.violations.slice(0, 3).map((v) => `${dm(v.day)}: ${v.reason} (${v.points})`).join(" · "), t("Selesaikan atau buat rayuan dalam Seller Center → Account Health sebelum tambah iklan dan LIVE."));
+  for (const e of health?.enforcements ?? [])
+    add("tinggi", "P0", "summary", t("Kedai dikenakan sekatan: {x}", { x: e.title }), t("Bermula {d}.", { d: dm(e.day) }), t("Buka Seller Center → Account Health untuk lihat tempoh dan cara rayuan."));
+  if (health?.score != null && health.score < HEALTHY_FROM + 30) {
+    const aw = health.awards, sink = aw.length > 1 && aw[aw.length - 1].points < aw[0].points ? ` ${t("Mata ganjaran order turun {a} → {b}.", { a: aw[0].points, b: aw[aw.length - 1].points })}` : "";
+    add(health.score < HEALTHY_FROM ? "tinggi" : "sederhana", "P0", "summary", health.score < HEALTHY_FROM ? t("Markah kesihatan akaun rendah: {n}", { n: health.score }) : t("Markah kesihatan akaun hampir jatuh: {n}", { n: health.score }),
+      t("Paras sihat TikTok ialah 200. Pada 150 ke bawah, kedai disekat daripada affiliate dan kempen.") + sink, t("Elak violation baru dan pastikan order dihantar cepat tanpa batal atau refund, supaya mata ganjaran naik semula."));
+  }
+  if (hp?.frozen.length) add("tinggi", "P1", "kedai-produk", t("{n} produk dibekukan atau dimatikan TikTok", { n: num(hp.frozen.length) }), hp.frozen.slice(0, 3).join(" · "), t("Buka Seller Center → Products dan baiki sebab yang TikTok tulis."));
+  if (hp?.low.length) add("sederhana", "P1", "kedai-produk", t("{n} SKU hampir habis stok", { n: num(hp.low.length) }), hp.low.slice(0, 4).map((x) => `${x.title.slice(0, 50)}${x.sku ? ` (${x.sku})` : ""}: ${x.qty}`).join(" · "), t("Tambah stok sebelum LIVE dan iklan seterusnya. Kiraan: 10 unit ke bawah, produk yang ada jualan 30 hari ini."));
+  const viol = health?.violations ? undefined : manual.get("violation");
   if (viol && viol.value > 0) add("tinggi", "P0", "summary", t("{n} violation aktif", { n: num(viol.value) }), t("Diisi daripada Seller Center pada {d}.", { d: dm(viol.day) }), t("Selesaikan atau buat rayuan dalam Seller Center → Account Health sebelum tambah iklan dan LIVE."));
   const fall = (c: Cmp) => { const p = change(c); return p != null && p <= -RULES.drop_pct ? Math.abs(p).toFixed(0) : null; };
   const g = fall(gmvCmp);
@@ -289,8 +310,8 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     top_share: topLive || topVideo ? Math.max(topLive?.pct ?? 0, topVideo?.pct ?? 0) : null,
   };
   const kpisOf = (code: Area): KpiState[] => KPIS.filter((k) => k.pillar === code).map((k) => {
-    const m = manual.get(k.code), value = k.manual ? m?.value ?? null : auto[k.code] ?? null, tg = targets.get(k.code) ?? null, pct = achieved(k, value, tg);
-    return { code: k.code, label: t(k.label), unit: k.unit, lower: !!k.lower, manual: !!k.manual, where: k.where ?? null, value, day: k.manual ? m?.day ?? null : null, target: tg, suggest: k.suggest ?? null, pct, rag: ragOf(pct) };
+    const m = manual.get(k.code), own = fromShop[k.code] ?? null, typed = !!k.manual && own == null, value = own ?? (k.manual ? m?.value ?? null : auto[k.code] ?? null), tg = targets.get(k.code) ?? null, pct = achieved(k, value, tg);
+    return { code: k.code, label: t(k.label), unit: k.unit, lower: !!k.lower, manual: typed, where: k.where ?? null, value, day: typed ? m?.day ?? null : null, target: tg, suggest: k.suggest ?? null, pct, rag: ragOf(pct) };
   });
   const pillar = (code: Area, name: string, tab: string, has: boolean, full: boolean, rows: [string, string][], missing: string | null, none = noShop): Pillar => {
     const mine = issues.filter((i) => i.area === code && i.sev !== "peluang");
@@ -309,11 +330,13 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
   const pillars: Pillar[] = [
     pillar("P0", "Shop Ops & Health", "overall", hasShop, false, [
       [t("Batal & return"), `${num(shop.returns)} (${pc(shop.returns, shop.orders)})`], ["Refund", `${rm(shop.refunds)} (${pc(shop.refunds, shop.gmv)})`], [t("Produk laris tak aktif"), num(off.length)],
-    ], t("Violation, warning, rating kedai, balasan chat dan kelajuan pos: semak dalam Seller Center.")),
+      ...(health?.score != null ? [[t("Markah kesihatan akaun"), `${num(health.score)} / 1,000 · ${health.status ?? ""}`], [t("Violation aktif"), num(health.violations?.length ?? 0)], [t("Sekatan sedang berjalan"), num(health.enforcements?.length ?? 0)]] as [string, string][] : []),
+    ], health?.score != null ? t("Data Account Health dibaca {d}. Warning, rating kedai, balasan chat dan kelajuan pos: semak dalam Seller Center.", { d: dm(hDay!) }) : t("Sambung semula TikTok Shop di tab Sambungan supaya markah kesihatan, violation dan stok diisi sendiri. Warning, rating kedai, balasan chat dan kelajuan pos: semak dalam Seller Center.")),
     pillar("P1", "Product & Offer", "kedai-produk", hasShop, false, [
       [t("Purata nilai order"), aov ? rm(aov) : "—"], [t("Jualan product card"), `${rm(shop.card_gmv)} (${pc(shop.card_gmv, shop.gmv)})`], [t("Klik produk"), `${num(shop.clicks)} (CTR ${pc(shop.clicks, shop.impressions)})`],
+      ...(hp ? [[t("Produk aktif"), `${num(hp.live)}${hp.partial ? "+" : ""}`], [t("SKU hampir habis stok"), num(hp.low.length)], [t("Produk dibekukan"), num(hp.frozen.length)]] as [string, string][] : []),
       ...top.map((p, i) => [`${i + 1}. ${p.title}`, `${rm(p.gmv)} (${pc(p.gmv, shop.gmv)})`] as [string, string]),
-    ], t("Ladder harga, COGS setiap SKU, baki stok dan claim pada listing belum ada dalam sistem.")),
+    ], hp ? t("Ladder harga, COGS setiap SKU dan claim pada listing belum ada dalam sistem.") : t("Ladder harga, COGS setiap SKU, baki stok dan claim pada listing belum ada dalam sistem.")),
     pillar("P2", "Content Creative", "kedai-video", hasShop, !!video, [
       [t("Jualan video"), `${rm(shop.video_gmv)} (${pc(shop.video_gmv, shop.gmv)})`], [t("Jualan video akaun sendiri"), `${rm(shop.own_video)} (${pc(shop.own_video, shop.gmv)})`],
       ...(video ? [[t("Video baru"), `${num(video.fresh)} (${t("purata {n} sehari", { n: (video.fresh / vDays).toFixed(1) })})`], [t("Video ada jualan"), num(video.selling)], [t("Tontonan"), num(n(video.views))]] as [string, string][] : []),
@@ -336,7 +359,7 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     pillar("P7", "Campaign & Launch", "overall", lift != null, true, lift == null ? [] : [
       [t("Hari kempen"), mega.map((d) => dm(d.day)).join(", ")], [t("Purata GMV hari kempen"), rm(avg(mega))], [t("Purata GMV hari lain"), rm(avg(rest))], [t("Beza"), `${lift >= 0 ? "+" : ""}${lift.toFixed(0)}%`],
     ], t("Hari kempen = tarikh kembar (1.1 hingga 12.12) dan gaji (25hb)."), hasShop ? t("Tiada hari kempen untuk dibandingkan dalam tarikh ini. Pilih satu bulan.") : noShop),
-    pillar("P8", "Retention & Community", "overall", false, false, [], t("Pembeli berulang dan follower belum ada dalam sistem: semak Marketing analytics dalam Seller Center."), t("Tiada data")),
+    pillar("P8", "Retention & Community", "overall", !!ownFollow?.lives, false, [[t("Follower baru dari LIVE akaun sendiri"), num(n(ownFollow?.followers))]], t("Pembeli berulang belum ada dalam sistem: semak Marketing analytics dalam Seller Center. Follower dikira daripada LIVE akaun sendiri sahaja."), t("Tiada data")),
     pillar("P9", "Data & AI", "sambungan", true, true, [
       ["TikTok Shop", gate.shop ? t("Tak bersambung") : t("Bersambung")], ["TikTok Ads", gate.ads ? t("Tak bersambung") : t("Bersambung")], ["Margin", margin ? t("Sudah diisi") : t("Belum diisi")],
       [t("Target KPI"), `${num(KPIS.filter((k) => targets.has(k.code)).length)} / ${num(KPIS.length)}`],

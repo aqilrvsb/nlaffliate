@@ -9,10 +9,13 @@ import type { TFn } from "@/lib/i18n";
  * to do first. It never makes a number or a colour: those are the fixed rules of lib/dailySummary.ts, and every number in
  * its answer is checked against the data sent (stray ones are returned to be flagged). It cannot change ads or budgets.
  * Sent: shop totals, product names, TikTok account names. Never buyer data.
- * Model: settings.summary_ai_model, else Mistral 5 Flash, with DeepSeek V4.1 Flash as the backup. Blind test 2 Jan 2027
- * (2 brands, 3 rounds, 2-3 judges): Opus 5.6 8.45 at $0.049 a run, Mistral 8.11 at $0.003, DeepSeek 7.63 at $0.001.
+ * Model: settings.summary_ai_model, else Mistral 5 Flash. Never another model as a stand-in (owner, 2 Jan 2027: a failed
+ * call is tried again on the same model; a weaker analysis is not wanted). Blind test that day: Opus 5.6 8.45 at $0.049 a
+ * run, Mistral 8.11 at $0.003, DeepSeek 7.63 at $0.001.
  */
-const MAIN_MODEL = "mistralai/mistral-5-flash", BACKUP_MODEL = "deepseek/deepseek-v4.1-flash-1214";
+const MAIN_MODEL = "mistralai/mistral-5-flash";
+/** Tries go on until this long after the start; the route itself may run 180 s. */
+const TRY_FOR_MS = 165_000, ONE_TRY_MS = 60_000;
 export const AI_RUNS_PER_DAY = 15;
 
 export type SummaryAi = {
@@ -74,41 +77,51 @@ export async function runSummaryAi(bid: number, brand: string, from: string, to:
   if (busy) throw new SummaryAiError("AI masih berfikir untuk brand ini. Tunggu sebentar.");
   const cfg = await getGrsaiConfig();
   if (!cfg.key) throw new SummaryAiError("AI belum disediakan. Hubungi admin.");
-  const router = cfg.provider === "openrouter", main = (await getSetting("summary_ai_model")) || (router ? MAIN_MODEL : cfg.model);
-  const models = [main, router && main !== BACKUP_MODEL ? BACKUP_MODEL : main];
+  const router = cfg.provider === "openrouter", model = (await getSetting("summary_ai_model")) || (router ? MAIN_MODEL : cfg.model);
   const d = await dailySummary(bid, from, to, t);
   if (!d.has_shop) throw new SummaryAiError("Tiada data kedai untuk tarikh ini.");
   const input = aiInput(d, brand, from, to);
 
-  const row = await db.prepare("INSERT INTO brand_summary_ai (brand_user_id, from_date, to_date, lang, model) VALUES (?, ?::date, ?::date, ?, ?) RETURNING id").get<{ id: number }>(bid, from, to, lang, main);
-  let cost = 0, used_model = main, lastError = "AI: jawapan tak boleh dibaca";
+  const row = await db.prepare("INSERT INTO brand_summary_ai (brand_user_id, from_date, to_date, lang, model) VALUES (?, ?::date, ?::date, ?, ?) RETURNING id").get<{ id: number }>(bid, from, to, lang, model);
+  let cost = 0, lastError = "AI: jawapan tak boleh dibaca";
   const fail = (m: string) => db.prepare("UPDATE brand_summary_ai SET error = ?, cost = ?, finished_at = now() WHERE id = ?").run(m.slice(0, 300), cost, row!.id);
   try {
-    // The backup model answers when the first one fails, is unreadable or carries a number that is not in the data.
-    let best: SummaryAi | null = null;
-    for (const model of models) {
+    // Same model again after a failure or an unreadable answer, until the time is up. An answer with a number that is not
+    // in the data gets one more try; the cleaner of the two is kept.
+    let best: SummaryAi | null = null, answers = 0;
+    const end = Date.now() + TRY_FOR_MS;
+    for (let n = 1; answers < 2; n++) {
+      const left = end - Date.now();
+      if (left < 15_000) break;
+      let stop = false;
       try {
         const r = await fetch(`${(cfg.base || AI_PROVIDERS[cfg.provider].base).replace(/\/$/, "")}/chat/completions`, {
-          method: "POST", signal: AbortSignal.timeout(75_000),
+          method: "POST", signal: AbortSignal.timeout(Math.min(ONE_TRY_MS, left)),
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}`, ...providerHeaders(cfg.provider) },
           body: JSON.stringify({ model, max_tokens: 9000, stream: false, response_format: { type: "json_object" }, ...(router ? { usage: { include: true }, ...(model === MAIN_MODEL ? { reasoning: { effort: "low" } } : {}) } : {}),
             messages: [{ role: "system", content: system(lang === "en") }, { role: "user", content: input }] }),
         });
         const j: any = await r.json().catch(() => null);
-        if (!r.ok) throw new Error(`AI ${r.status}: ${String(j?.error?.message ?? "").slice(0, 160)}`);
+        if (!r.ok) {
+          stop = [400, 401, 403, 404].includes(r.status); // wrong key or model name: trying again cannot help
+          throw new Error(`AI ${r.status}: ${String(j?.error?.message ?? "").slice(0, 160)}`);
+        }
         cost += Number(j?.usage?.cost) || 0;
         const a = readAnswer(String(j?.choices?.[0]?.message?.content ?? ""), input);
-        if (a && (!best || a.asing.length < best.asing.length)) { best = a; used_model = model; }
+        if (!a) throw new Error("AI: jawapan tak boleh dibaca");
+        answers++;
+        if (!best || a.asing.length < best.asing.length) best = a;
       } catch (e: any) {
         lastError = String(e?.message || e);
-        console.error("[summary ai]", model, lastError.slice(0, 200));
+        console.error("[summary ai] try", n, lastError.slice(0, 200));
       }
-      if (best && !best.asing.length) break;
+      if (stop || (best && !best.asing.length)) break;
+      if (!best) await new Promise((ok) => setTimeout(ok, Math.min(5_000, 1_000 * n)));
     }
     if (!best) throw new Error(lastError);
     const done = await db
-      .prepare("UPDATE brand_summary_ai SET result = ?::text::jsonb, model = ?, cost = ?, finished_at = now() WHERE id = ? RETURNING to_char(finished_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at")
-      .get<{ at: string }>(JSON.stringify(best), used_model, cost, row!.id);
+      .prepare("UPDATE brand_summary_ai SET result = ?::text::jsonb, cost = ?, finished_at = now() WHERE id = ? RETURNING to_char(finished_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at")
+      .get<{ at: string }>(JSON.stringify(best), cost, row!.id);
     return { result: best, at: done!.at };
   } catch (e: any) {
     await fail(String(e?.message || e));

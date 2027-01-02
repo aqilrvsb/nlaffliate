@@ -11,7 +11,7 @@ import { ErrorBox, Kpi, Loading, Note, dayLabel, fmtRoas, useBrandName, useJson,
 import { SEV } from "./tabsInsight";
 import { KPIS } from "@/lib/summaryKpis";
 import type { SummaryAi } from "@/lib/summaryAi";
-import { AffiliateCommitment, AiPanel, FinancePart, KpiEditor, PromoPart, RatesPart, saveKpis } from "./summaryParts";
+import { AffiliateCommitment, AiPanel, FinancePart, KpiEditor, ProfitCard, PromoPart, RatesPart, saveKpis } from "./summaryParts";
 
 /**
  * Summary: the brand on NL Team's 11 pillars (P0–P10) for one date range — scorecard, detail per pillar, then what to do
@@ -165,6 +165,8 @@ export function DailySummaryTab({ goTab: goTab0 }: { goTab: (k: string) => void 
       {d.has_shop && k.live_pct != null && (
         <p className="text-sm text-ink">{t("Punca jualan: LIVE {a}%, video {b}%, product card {c}%.", { a: k.live_pct.toFixed(0), b: (k.video_pct ?? 0).toFixed(0), c: (k.card_pct ?? 0).toFixed(0) })}</p>
       )}
+
+      {d.has_shop && <ProfitCard pnl={d.pnl} />}
 
       <AiPanel key={`${from}_${to}`} from={from} to={to} brand={brand} disabled={!d.has_shop} ai={ai.data?.ai ?? null} reload={ai.reload} />
 

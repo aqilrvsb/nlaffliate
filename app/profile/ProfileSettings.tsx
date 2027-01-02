@@ -15,6 +15,7 @@ import RuleWebhookCard from "./RuleWebhookCard";
 /** Owner 21-12-2026: rule webhooks are hidden for every role (bell only). Card + API stay, so it can come back. */
 const SHOW_RULE_WEBHOOK = false;
 import MarginCard from "./MarginCard";
+import ProductCostCard from "./ProductCostCard";
 import BeginnerCard from "./BeginnerCard";
 
 type ProfileBrand = {
@@ -76,6 +77,7 @@ export default function ProfileSettings({ role }: { role: string }) {
       {role === "affiliate" && <TikTokProfilesCard />}
       {(role === "brand" || role === "admin") && <CurrencyCard role={role} />}
       {(role === "brand" || role === "admin") && <MarginCard />}
+      {(role === "brand" || role === "admin") && <ProductCostCard />}
       {(role === "brand" || role === "admin") && <BeginnerCard />}
       {(role === "brand" || role === "admin") && <LiveWaCard />}
       {SHOW_RULE_WEBHOOK && (role === "brand" || role === "admin") && <RuleWebhookCard />}

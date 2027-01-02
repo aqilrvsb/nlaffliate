@@ -5,13 +5,24 @@ import type { Margin } from "@/lib/margin";
 export async function getMargin(bid: number): Promise<Margin | null> {
   const r = await db
     .prepare(
-      `SELECT margin_pct::float8 AS margin_pct, COALESCE(affiliate_pct, 0)::float8 AS affiliate_pct,
-              fee_category, shop_type, bxp, coupon_pct::float8 AS coupon_pct,
-              to_char(updated_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS updated_at
-         FROM brand_margin WHERE brand_user_id = ? AND margin_pct IS NOT NULL`
+      `SELECT m.margin_pct::float8 AS margin_pct, COALESCE(m.affiliate_pct, 0)::float8 AS affiliate_pct,
+              m.fee_category, m.shop_type, m.bxp, m.coupon_pct::float8 AS coupon_pct,
+              COALESCE(s.packaging_rm + s.shipping_rm + s.other_rm, 0)::float8 AS order_rm,
+              COALESCE(s.extra_pct, 0)::float8 AS extra_pct, COALESCE(s.paylater_pct, 0)::float8 AS paylater_pct,
+              to_char(m.updated_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS updated_at
+         FROM brand_margin m LEFT JOIN brand_cost_settings s ON s.brand_user_id = m.brand_user_id
+        WHERE m.brand_user_id = ? AND m.margin_pct IS NOT NULL`
     )
     .get<Margin>(bid);
   return r ?? null;
+}
+
+/** Fee settings even when no gross margin is set (margin_pct 0 then: only for sums that use real product costs). */
+export async function getFeeSetup(bid: number): Promise<Margin> {
+  const m = await getMargin(bid);
+  if (m) return m;
+  const s = await db.prepare("SELECT extra_pct::float8 AS extra_pct, paylater_pct::float8 AS paylater_pct FROM brand_cost_settings WHERE brand_user_id = ?").get<{ extra_pct: number; paylater_pct: number }>(bid);
+  return { margin_pct: 0, affiliate_pct: 0, extra_pct: s?.extra_pct ?? 0, paylater_pct: s?.paylater_pct ?? 0 };
 }
 
 /**

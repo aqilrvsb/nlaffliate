@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { Bot, Loader2, RefreshCw, Sparkles, Wallet } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
 import { alertDialog, loadingDialog, toast } from "@/lib/swal";
 import { useT } from "@/lib/lang";
 import type { AffCommit, AffRow, KpiState, Pillar } from "@/lib/dailySummary";
 import type { Promotions, Rates } from "@/lib/marketInsight";
+import type { ProductPnl } from "@/lib/productCosts";
 import type { Finance } from "@/lib/shopHealth";
 import type { SummaryAi } from "@/lib/summaryAi";
 import { kpiText } from "@/lib/summaryKpis";
@@ -210,17 +211,51 @@ export function PromoPart({ from, to }: { from: string; to: string }) {
   );
 }
 
+/** Estimated profit from the cost of each product; asks for the costs when the brand has not typed any in. */
+export function ProfitCard({ pnl: p }: { pnl: ProductPnl | null }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (!p) return (
+    <section className="glass flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-sm">
+      <Wallet className="h-4 w-4 text-primary" aria-hidden="true" />
+      <span className="min-w-0 flex-1 text-ink"><b>{t("Untung rugi belum boleh dikira.")}</b> {t("Isi modal seunit produk sekali, kemudian untung bersih keluar di sini setiap hari.")}</span>
+      <a href="/profile#modal" className="btn-ghost !px-3 !py-1.5 text-xs">{t("Isi modal produk")}</a>
+    </section>
+  );
+  const rows: [string, number][] = [[t("Jualan produk yang ada modal"), p.gmv], [t("Modal produk"), -p.cogs], [t("Fee TikTok dan komisen affiliate"), -p.fees], [t("Packaging, pos dan kos lain"), -p.ops], [t("Untung sebelum iklan"), p.before_ads]];
+  if (p.net != null) rows.push([t("Kos iklan"), -p.ads]);
+  const end = p.net ?? p.before_ads;
+  return (
+    <section className="glass rounded-2xl px-4 py-3 text-sm">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="flex items-center gap-2 self-center font-extrabold text-ink"><Wallet className="h-4 w-4 text-primary" aria-hidden="true" />{p.net != null ? t("Untung bersih (anggaran)") : t("Untung sebelum iklan (anggaran)")}</h2>
+        <b className={`text-xl tabular-nums ${end < 0 ? "text-red-700" : "text-emerald-700"}`}>{fmtRM(end)}</b>
+        <span className="text-muted-fg">{p.gmv > 0 && t("{n}% daripada jualan", { n: ((end / p.gmv) * 100).toFixed(1) })}</span>
+        <button type="button" className="btn-ghost ml-auto !px-3 !py-1.5 text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("Tutup") : t("Lihat pecahan")}</button>
+      </div>
+      {!p.full && <p className="mt-1 text-amber-900">{t("Modal yang diisi baru meliputi {c}% jualan, jadi untung selepas iklan belum ditunjukkan. {n} produk lagi belum diisi.", { c: (p.coverage * 100).toFixed(0), n: p.missing })} <a href="/profile#modal" className="font-semibold underline">{t("Isi di Profil")}</a></p>}
+      {open && (
+        <div className="mt-3 grid gap-4 border-t border-black/5 pt-3 lg:grid-cols-2">
+          <dl>{rows.map(([k, v]) => <div key={k} className="flex items-baseline justify-between gap-3 border-b border-black/5 py-1.5 last:border-0"><dt className="text-muted-fg">{k}</dt><dd className="font-bold tabular-nums text-ink">{fmtRM(v)}</dd></div>)}</dl>
+          <ul className="max-h-72 overflow-y-auto">{p.lines.map((l) => <li key={l.id} className="flex items-baseline justify-between gap-3 border-b border-black/5 py-1.5 last:border-0"><span className="min-w-0 truncate text-ink" title={l.title}>{l.title}</span><span className={`shrink-0 font-bold tabular-nums ${l.before_ads < 0 ? "text-red-700" : "text-emerald-700"}`}>{fmtRM(l.before_ads)} ({l.pct.toFixed(0)}%)</span></li>)}</ul>
+          <p className="text-xs text-muted-fg lg:col-span-2">{t("Senarai produk: untung sebelum iklan. Fee ikut kadar rasmi TikTok Shop Malaysia, komisen affiliate ikut purata {a}% di Profil. Order batal dan refund belum ditolak.", { a: p.affiliate_pct })}{!p.category_picked && ` ${t("Kategori produk belum dipilih, jadi kadar Skincare digunakan. Pilih kategori di kad Margin kasar.")}`}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** P0: what TikTok settled and charged. By settlement day, so it does not match the sales of the same dates. */
 export function FinancePart({ from, to }: { from: string; to: string }) {
   const t = useT();
   const { data: d } = useJson<Finance | null>(`/api/brand/summary/extra?part=finance&from=${from}&to=${to}`);
   if (!d) return null;
-  const rows: [string, number][] = [[t("Hasil dalam penyata"), d.revenue], [t("Caj TikTok"), d.fee], [t("Kos pos"), d.shipping], [t("Pelarasan"), d.adjustment], [t("Jumlah dibayar TikTok"), d.settlement]];
+  const rows: [string, number][] = [[t("Hasil dalam penyata"), d.revenue], [t("Caj dan komisen"), d.fee], [t("Kos pos"), d.shipping], [t("Pelarasan"), d.adjustment], [t("Jumlah dibayar TikTok"), d.settlement]];
   return (
     <dl className="max-w-2xl">
       <p className="pb-1 font-bold text-ink">{t("Penyata bayaran TikTok")}</p>
       {d.n > 0 && rows.map(([k, v]) => <div key={k} className="flex items-baseline justify-between gap-3 border-b border-black/5 py-1.5 last:border-0"><dt className="text-muted-fg">{k}</dt><dd className="font-bold tabular-nums text-ink">{fmtRM(v)}</dd></div>)}
-      <p className="pt-1 text-xs text-muted-fg">{d.n > 0 ? t("{n} penyata, ikut tarikh TikTok buat bayaran, bukan tarikh order. Ini bukan untung bersih: kos barang belum ditolak.", { n: fmtNum(d.n) }) : t("Tiada penyata bayaran untuk tarikh ini.")}{d.partial ? ` ${t("Senarai terlalu panjang, jadi jumlah ini tidak lengkap. Pilih tarikh lebih pendek.")}` : ""}</p>
+      <p className="pt-1 text-xs text-muted-fg">{d.n > 0 ? t("{n} penyata, ikut tarikh TikTok buat bayaran, bukan tarikh order. Caj termasuk komisen affiliate. Kos barang belum ditolak.", { n: fmtNum(d.n) }) : t("Tiada penyata bayaran untuk tarikh ini.")}{d.partial ? ` ${t("Senarai terlalu panjang, jadi jumlah ini tidak lengkap. Pilih tarikh lebih pendek.")}` : ""}</p>
     </dl>
   );
 }

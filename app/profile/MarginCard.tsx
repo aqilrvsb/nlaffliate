@@ -51,7 +51,12 @@ export default function MarginCard() {
       setFailed(true);
     }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    // "Modal produk" below can set the margin from real costs.
+    window.addEventListener("nl-margin", load);
+    return () => window.removeEventListener("nl-margin", load);
+  }, [load]);
 
   if (hidden) return null;
   if (failed && !d) {

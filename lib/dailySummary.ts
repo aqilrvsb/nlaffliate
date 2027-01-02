@@ -3,6 +3,7 @@ import { prevRange } from "@/lib/brandData";
 import { addDays, nowMYT, ymd } from "@/lib/tiktokAds";
 import { reportGate } from "@/lib/liveWaReport";
 import { getMargin } from "@/lib/marginStore";
+import { productPnl } from "@/lib/productCosts";
 import { aovOf, breakEvenRoi, estProfit } from "@/lib/margin";
 import { HEALTHY_FROM, storedHealth } from "@/lib/shopHealth";
 import { KPIS, achieved, ragOf, type KpiRag, type KpiUnit } from "@/lib/summaryKpis";
@@ -202,8 +203,10 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
   const gate = await reportGate(bid);
   const margin = await getMargin(bid);
   const aov = aovOf(shop.gmv, shop.orders);
-  const even = margin ? breakEvenRoi(margin, aov) : null;
-  const profit = margin && shop.days ? estProfit(margin, shop.gmv, shop.orders, ads.spend) : null;
+  // Real product costs (Profile → Modal produk) beat the one average margin once they cover the shop's sales.
+  const pnl = shop.days ? await productPnl(bid, from, to, { gmv: shop.gmv, orders: shop.orders }, ads.spend) : null;
+  const even = pnl?.full ? pnl.break_even : margin ? breakEvenRoi(margin, aov) : null;
+  const profit = pnl?.full ? pnl.net : margin && shop.days ? estProfit(margin, shop.gmv, shop.orders, ads.spend) : null;
   const roi = ads.gmax.spend > 0 ? ads.gmax.gmv / ads.gmax.spend : null;
 
   const issues: Issue[] = [];
@@ -295,7 +298,10 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
   const avg = (x: { gmv: number }[]) => (x.length ? x.reduce((a, d) => a + n(d.gmv), 0) / x.length : 0);
   const lift = mega.length && rest.length >= 3 && avg(rest) > 0 ? (avg(mega) / avg(rest) - 1) * 100 : null;
   if (lift != null && lift <= 0) add("sederhana", "P7", "overall", t("Hari kempen tak naikkan jualan"), t("Purata {a} pada {d}, hari lain {b}.", { a: rm(avg(mega)), b: rm(avg(rest)), d: mega.map((d) => dm(d.day)).join(", ") }), t("Daftar kempen TikTok lebih awal, sediakan voucher dan tambah slot LIVE pada hari itu."));
-  if (!margin) add("sederhana", "P9", "profile", t("Margin belum diisi"), t("Tanpa margin, sistem tak boleh kira untung dan ROI pulang modal."), t("Isi margin di Profil."));
+  if (!margin && !pnl) add("sederhana", "P9", "profile", t("Margin belum diisi"), t("Tanpa margin, sistem tak boleh kira untung dan ROI pulang modal."), t("Isi modal setiap produk di Profil."));
+  const losing = (pnl?.lines ?? []).filter((l) => l.before_ads < 0 && l.price >= 1) /* below RM1 = a free gift */.sort((a, b) => a.before_ads - b.before_ads);
+  if (losing.length) add("tinggi", "P1", "profile", t("{n} produk rugi walaupun tanpa iklan", { n: num(losing.length) }), losing.slice(0, 3).map((l) => `${l.title.slice(0, 50)}: ${rm(l.before_ads)} (${rm(l.price)} / ${t("modal")} ${rm(l.cost)})`).join(" · "), t("Naikkan harga, tukar bundle atau hentikan iklan untuk produk ini. Semak juga modal yang diisi di Profil."));
+  if (pnl?.net != null && pnl.net < 0) add("tinggi", "P4", "gmv-reports", t("Kedai rugi selepas iklan: {v}", { v: rm(pnl.net) }), t("Untung sebelum iklan {a}, kos iklan {b}.", { a: rm(pnl.before_ads), b: rm(pnl.ads) }), t("Kurangkan iklan yang ROI di bawah pulang modal, atau naikkan nilai order."));
   issues.sort((a, b) => order[a.sev] - order[b.sev]);
 
   const hasShop = shop.days > 0, pc = (v: number, of: number) => (of > 0 ? `${((v / of) * 100).toFixed(1)}%` : "—");
@@ -334,9 +340,10 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     ], health?.score != null ? t("Data Account Health dibaca {d}. Warning, rating kedai, balasan chat dan kelajuan pos: semak dalam Seller Center.", { d: dm(hDay!) }) : t("Sambung semula TikTok Shop di tab Sambungan supaya markah kesihatan, violation dan stok diisi sendiri. Warning, rating kedai, balasan chat dan kelajuan pos: semak dalam Seller Center.")),
     pillar("P1", "Product & Offer", "kedai-produk", hasShop, false, [
       [t("Purata nilai order"), aov ? rm(aov) : "—"], [t("Jualan product card"), `${rm(shop.card_gmv)} (${pc(shop.card_gmv, shop.gmv)})`], [t("Klik produk"), `${num(shop.clicks)} (CTR ${pc(shop.clicks, shop.impressions)})`],
+      ...(pnl ? [[t("Untung sebelum iklan"), `${rm(pnl.before_ads)} (${pc(pnl.before_ads, pnl.gmv)})`], [t("Modal produk"), rm(pnl.cogs)]] as [string, string][] : []),
       ...(hp ? [[t("Produk aktif"), `${num(hp.live)}${hp.partial ? "+" : ""}`], [t("SKU hampir habis stok"), num(hp.low.length)], [t("Produk dibekukan"), num(hp.frozen.length)]] as [string, string][] : []),
       ...top.map((p, i) => [`${i + 1}. ${p.title}`, `${rm(p.gmv)} (${pc(p.gmv, shop.gmv)})`] as [string, string]),
-    ], hp ? t("Ladder harga, COGS setiap SKU dan claim pada listing belum ada dalam sistem.") : t("Ladder harga, COGS setiap SKU, baki stok dan claim pada listing belum ada dalam sistem.")),
+    ], hp ? (pnl ? t("Ladder harga dan claim pada listing belum ada dalam sistem.") : t("Ladder harga, COGS setiap SKU dan claim pada listing belum ada dalam sistem.")) : t("Ladder harga, COGS setiap SKU, baki stok dan claim pada listing belum ada dalam sistem.")),
     pillar("P2", "Content Creative", "kedai-video", hasShop, !!video, [
       [t("Jualan video"), `${rm(shop.video_gmv)} (${pc(shop.video_gmv, shop.gmv)})`], [t("Jualan video akaun sendiri"), `${rm(shop.own_video)} (${pc(shop.own_video, shop.gmv)})`],
       ...(video ? [[t("Video baru"), `${num(video.fresh)} (${t("purata {n} sehari", { n: (video.fresh / vDays).toFixed(1) })})`], [t("Video ada jualan"), num(video.selling)], [t("Tontonan"), num(n(video.views))]] as [string, string][] : []),
@@ -378,7 +385,7 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     connected: { shop: !gate.shop, ads: !gate.ads }, has_shop: hasShop,
     kpi: { gmv: shop.gmv, orders: shop.orders, live_pct: shop.gmv > 0 ? (shop.live_gmv / shop.gmv) * 100 : null, video_pct: shop.gmv > 0 ? (shop.video_gmv / shop.gmv) * 100 : null,
       card_pct: shop.gmv > 0 ? (shop.card_gmv / shop.gmv) * 100 : null, spend: ads.spend, roi, break_even: even },
-    cmp: { gmv: gmvCmp, orders: cmp("orders") }, issues, pillars,
+    pnl, cmp: { gmv: gmvCmp, orders: cmp("orders") }, issues, pillars,
     aff_target: { live_hours: targets.get("aff_live_hours") ?? null, videos: targets.get("aff_videos") ?? null },
   };
 }

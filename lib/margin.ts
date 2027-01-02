@@ -14,6 +14,8 @@ export const MY_FEES = {
   default_commission_pct: 16.74,
   /** Transaction (payment) fee 3.5% + 8% SST. */
   transaction_pct: 3.78,
+  /** The same fee for orders paid with TikTok PayLater, from 16 Oct 2026. Source: seller-my.tiktok.com/university/essay?knowledge_id=10013511 */
+  transaction_paylater_pct: 4.86,
   /** BXP (voucher programme) fee 4.5% + 8% SST, only for sellers in the programme. */
   bxp_pct: 4.86,
   /** Platform fee per order, before SST. */
@@ -29,7 +31,12 @@ export const MY_FEES = {
 export type Margin = {
   margin_pct: number; affiliate_pct: number; updated_at?: string | null;
   fee_category?: string | null; shop_type?: ShopType; bxp?: boolean; coupon_pct?: number;
+  /** From "Modal produk": packaging + shipping + other cost per order, other programme fees, share of PayLater orders. */
+  order_rm?: number; extra_pct?: number; paylater_pct?: number;
 };
+
+/** Costs the brand types in next to the cost of each product (Profile → "Modal produk"). */
+export type CostSetup = { packaging_rm: number; shipping_rm: number; other_rm: number; extra_pct: number; paylater_pct: number; ads_sst: boolean; target_pct: number | null };
 
 /** The commission used for a brand, and whether it is only the default (category not picked yet). */
 export function commissionFor(m: Margin): { pct: number; picked: boolean } {
@@ -38,7 +45,8 @@ export function commissionFor(m: Margin): { pct: number; picked: boolean } {
 }
 
 /** Every %-fee together: commission + transaction + BXP. */
-export const feePct = (m: Margin) => commissionFor(m).pct + MY_FEES.transaction_pct + (m.bxp ? MY_FEES.bxp_pct : 0);
+export const feePct = (m: Margin) => commissionFor(m).pct + MY_FEES.transaction_pct + (m.bxp ? MY_FEES.bxp_pct : 0)
+  + (m.extra_pct || 0) + ((m.paylater_pct || 0) / 100) * (MY_FEES.transaction_paylater_pct - MY_FEES.transaction_pct);
 
 /**
  * Share of GMV left for ad spend + profit, before the per-order platform fee. GMV Max counts GMV before the
@@ -55,14 +63,31 @@ export function keepShare(m: Margin): number {
  * null result = no ROI breaks even (fees + commission ≥ margin).
  */
 export function breakEvenRoi(m: Margin, aov: number | null | undefined): number | null {
-  const perOrder = aov && aov > 0 ? MY_FEES.platform_fee_rm / aov : 0;
+  const perOrder = aov && aov > 0 ? (MY_FEES.platform_fee_rm + (m.order_rm || 0)) / aov : 0;
   const k = keepShare(m) - perOrder;
   return k > 0 ? 1 / k : null;
 }
 
 /** Estimated profit (RM) after product cost, discounts, TikTok fees, affiliate commission and ad spend. */
 export function estProfit(m: Margin, gmv: number, orders: number, spend: number): number {
-  return gmv * keepShare(m) - orders * MY_FEES.platform_fee_rm - spend;
+  return gmv * keepShare(m) - orders * (MY_FEES.platform_fee_rm + (m.order_rm || 0)) - spend;
+}
+
+/**
+ * One product's money before ads. gmv here is Seller Center GMV, which is already after the seller's discount, so
+ * coupon_pct is not used. m must already hold the brand's extra fees (getFeeSetup).
+ */
+export function productLine(m: Margin, s: CostSetup, gmv: number, orders: number, units: number, cost: number) {
+  const fee_pct_rm = gmv * ((feePct(m) + (m.affiliate_pct || 0)) / 100), cogs = units * cost;
+  const order_rm = orders * (MY_FEES.platform_fee_rm + s.packaging_rm + s.shipping_rm + s.other_rm);
+  return { cogs, fee_pct_rm, order_rm, before_ads: gmv - cogs - fee_pct_rm - order_rm };
+}
+
+/** Unit price that leaves target % after every cost. adsPct = ad spend as % of sales. null = no price reaches it. */
+export function priceFor(m: Margin, s: CostSetup, cost: number, unitsPerOrder: number, adsPct: number, target: number): number | null {
+  const left = 1 - (feePct(m) + (m.affiliate_pct || 0) + adsPct + target) / 100;
+  const u = unitsPerOrder > 0 ? unitsPerOrder : 1;
+  return left > 0 ? (cost + (MY_FEES.platform_fee_rm + s.packaging_rm + s.shipping_rm + s.other_rm) / u) / left : null;
 }
 
 /** Average order value, or null without orders. */

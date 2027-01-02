@@ -93,17 +93,19 @@ export function toast(title: string, variant: "success" | "error" = "success") {
 
 /**
  * Blocking "working on it" dialog with a spinner for a long job; `line(seconds)` is re-read every second.
- * Returns the function that closes it. Always call it, also when the job fails.
+ * `dismiss` lets the reader click it away while the job goes on. Returns the function that closes it. Always call it, also when the job fails.
  */
-export function loadingDialog(title: string, line: (seconds: number) => string, footer?: string): () => void {
+export function loadingDialog(title: string, line: (seconds: number) => string, footer?: string, dismiss = false): () => void {
   const start = Date.now();
+  let open = true;
   let timer: ReturnType<typeof setInterval> | undefined;
   const tick = () => { const el = Swal.getHtmlContainer(); if (el) el.textContent = line(Math.round((Date.now() - start) / 1000)); };
   Swal.fire({
-    ...base, title, text: line(0), footer, allowOutsideClick: false, allowEscapeKey: false, showConfirmButton: false,
+    ...base, title, text: line(0), footer, allowOutsideClick: dismiss, allowEscapeKey: dismiss, showConfirmButton: false,
     customClass: { ...base.customClass, footer: "!text-xs !text-muted-fg" },
     didOpen: () => { Swal.showLoading(); timer = setInterval(tick, 1000); },
-    willClose: () => clearInterval(timer),
+    willClose: () => { open = false; clearInterval(timer); },
   });
-  return () => { clearInterval(timer); Swal.close(); };
+  // Already clicked away: another dialog may be open by now, so leave it alone.
+  return () => { clearInterval(timer); if (open) Swal.close(); };
 }

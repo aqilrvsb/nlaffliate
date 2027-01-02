@@ -168,7 +168,7 @@ export function DailySummaryTab({ goTab: goTab0 }: { goTab: (k: string) => void 
 
       {d.has_shop && <ProfitCard pnl={d.pnl} />}
 
-      <AiPanel key={`${from}_${to}`} from={from} to={to} brand={brand} disabled={!d.has_shop} ai={ai.data?.ai ?? null} reload={ai.reload} />
+      <AiPanel key={`${from}_${to}`} from={from} to={to} brand={brand} disabled={!d.has_shop} ai={ai.data?.ai ?? null} onDone={ai.reload} />
 
       <section className="glass overflow-hidden rounded-2xl">
         <div className="flex flex-wrap items-center gap-2 border-b border-black/5 px-4 py-3">

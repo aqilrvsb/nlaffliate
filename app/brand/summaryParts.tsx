@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { Bot, Loader2, RefreshCw, Sparkles, Wallet } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bot, Loader2, Wallet } from "lucide-react";
 import { fmtNum, fmtRM } from "@/lib/format";
-import { alertDialog, loadingDialog, toast } from "@/lib/swal";
+import { loadingDialog, toast } from "@/lib/swal";
 import { useT } from "@/lib/lang";
 import type { AffCommit, AffRow, KpiState, Pillar } from "@/lib/dailySummary";
 import type { Promotions, Rates } from "@/lib/marketInsight";
@@ -74,37 +74,50 @@ export function KpiEditor({ p, reload }: { p: Pillar; reload: () => void }) {
   );
 }
 
-export function AiPanel({ from, to, brand, disabled, ai, reload }: { from: string; to: string; brand: string; disabled: boolean; ai: { result: SummaryAi; at: string } | null; reload: () => void }) {
+export function AiPanel({ from, to, brand, disabled, ai: saved, onDone }: { from: string; to: string; brand: string; disabled: boolean; ai: { result: SummaryAi; at: string } | null; onDone: () => void }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
-  const run = async () => {
-    setBusy(true);
+  const [fresh, setFresh] = useState<{ result: SummaryAi; at: string } | null>(null);
+  const [error, setError] = useState("");
+  const [turn, setTurn] = useState(0);
+  // Runs by itself on every open, refresh and date change (the panel is mounted again for each range). The server answers at
+  // once when nothing in the data changed, so the dialog only appears when the AI really has to think.
+  useEffect(() => {
+    if (disabled) return;
+    const stop = new AbortController();
+    let close = () => {}, show: ReturnType<typeof setTimeout> | undefined;
     const steps = [t("Membaca 11 pillar…"), t("Mencari kaitan antara masalah…"), t("Menyemak angka dengan data…"), t("Menyusun apa yang perlu dibuat dulu…")];
-    const close = loadingDialog(t("AI sedang berfikir"), (s) => `${steps[Math.min(steps.length - 1, Math.floor(s / 9))]} ${t("{n} saat", { n: s })}`, t("Biasanya siap dalam 10 hingga 60 saat. Jangan tutup halaman ini."));
-    try {
-      const r = await fetch("/api/brand/summary/ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, to, brand }) });
-      const j = await r.json().catch(() => ({}));
-      close();
-      if (!r.ok) throw new Error(j.error || t("AI tak dapat menjawab sekarang. Cuba lagi sebentar."));
-      reload();
-      toast(t("Analisis AI siap."));
-    } catch (e: any) {
-      close();
-      await alertDialog({ title: t("Analisis AI tak berjaya"), text: String(e?.message ?? e), variant: "error" });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const a = ai?.result;
+    // A short wait, so clicking through several dates starts one run and not five.
+    const start = setTimeout(async () => {
+      setBusy(true); setError("");
+      show = setTimeout(() => {
+        close = loadingDialog(t("AI sedang berfikir"), (s) => `${steps[Math.min(steps.length - 1, Math.floor(s / 9))]} ${t("{n} saat", { n: s })}`, t("Biasanya siap dalam 10 hingga 60 saat. Klik di luar kotak ini untuk terus baca data, analisis tetap berjalan."), true);
+      }, 4000);
+      try {
+        const r = await fetch("/api/brand/summary/ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, to, brand }), signal: stop.signal });
+        const j = await r.json().catch(() => ({}));
+        if (stop.signal.aborted) return;
+        if (!r.ok) throw new Error(j.error || t("AI tak dapat menjawab sekarang. Cuba lagi sebentar."));
+        setFresh(j.ai); onDone();
+      } catch (e: any) {
+        if (!stop.signal.aborted) setError(String(e?.message ?? e));
+      } finally {
+        clearTimeout(show); close();
+        if (!stop.signal.aborted) setBusy(false);
+      }
+    }, 700);
+    return () => { clearTimeout(start); clearTimeout(show); stop.abort(); close(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, disabled, turn]);
+  const ai = fresh ?? saved, a = ai?.result;
   return (
     <section className="glass rounded-2xl p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Bot className="h-4 w-4 text-primary" aria-hidden="true" /><h2 className="font-extrabold text-ink">{t("Analisis AI")}</h2>
         {ai && <span className="text-xs text-muted-fg">{t("Dibuat {d}", { d: ai.at })}</span>}
-        <button className={`ml-auto ${a ? "btn-ghost !px-3 !py-1.5 text-xs" : "btn !py-2"}`} disabled={busy || disabled} onClick={run}>
-          {a ? <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}{a ? t("Analisis semula") : t("Analisis dengan AI")}
-        </button>
+        {busy && <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-fg"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{a ? t("Mengemas kini analisis…") : t("AI sedang berfikir")}</span>}
       </div>
+      {error && !busy && <p className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 p-2 text-sm text-amber-900"><span className="min-w-0 flex-1">{error}{a ? ` ${t("Analisis di bawah ialah yang terakhir.")}` : ""}</span><button type="button" className="font-semibold underline" onClick={() => setTurn(turn + 1)}>{t("Cuba lagi")}</button></p>}
       {!a ? <p className="mt-1 text-sm text-muted-fg">{t("AI baca semua pillar sekali, cari punca yang paling mungkin, dan susun apa yang perlu dibuat dulu. AI tak ubah angka, warna, iklan atau bajet.")}</p> : (
         <div className="mt-3 space-y-3 text-sm">
           <p className="break-words text-base text-ink">{a.rumusan}</p>

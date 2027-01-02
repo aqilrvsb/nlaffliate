@@ -652,4 +652,7 @@ export const EN_INSIGHT: Record<string, string> = {
   "Sambung semula TikTok Shop sekali supaya fee, komisen affiliate dan pos diambil sendiri. Selepas itu ruangnya hilang daripada sini.": "Reconnect TikTok Shop once so fees, affiliate commission and shipping are read automatically. Their boxes then disappear from here.",
   "Margin kasar belum diisi di Profil, jadi ROI pulang modal tak boleh dikira.": "The gross margin is not filled in on Profile, so the break-even ROI cannot be worked out.",
   "Pulang modal & untung = anggaran: margin kasar {m}%, semua caj TikTok, komisen affiliate dan pos {f}% daripada penyata bayaran 90 hari{e}.": "Break-even & profit are estimates: gross margin {m}%, all TikTok charges, affiliate commission and shipping {f}% from 90 days of settlement statements{e}.",
+  "Biasanya siap dalam 10 hingga 60 saat. Klik di luar kotak ini untuk terus baca data, analisis tetap berjalan.": "Usually takes 10 to 60 seconds. Click outside this box to keep reading; the analysis goes on.",
+  "Mengemas kini analisis…": "Updating the analysis…",
+  "Analisis di bawah ialah yang terakhir.": "The analysis below is the latest one.",
 };

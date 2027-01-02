@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import db from "@/lib/db";
 import { dailySummary } from "@/lib/dailySummary";
 import { KPI, kpiText } from "@/lib/summaryKpis";
@@ -16,7 +17,8 @@ import type { TFn } from "@/lib/i18n";
 const MAIN_MODEL = "mistralai/mistral-5-flash";
 /** Tries go on until this long after the start; the route itself may run 180 s. */
 const TRY_FOR_MS = 165_000, ONE_TRY_MS = 60_000;
-export const AI_RUNS_PER_DAY = 15;
+/** The screen starts a run on every open, refresh and date change (owner, 2 Jan 2027), about US$0.003 each: this only stops a runaway. */
+export const AI_RUNS_PER_DAY = 200;
 
 export type SummaryAi = {
   rumusan: string; punca: { masalah: string; sebab: string; bukti: string[]; semak: string }[]; buat_dahulu: string[]; tiada_data: string[]; asing: string[];
@@ -73,16 +75,27 @@ export function aiInput(d: Awaited<ReturnType<typeof dailySummary>>, brand: stri
 export async function runSummaryAi(bid: number, brand: string, from: string, to: string, lang: string, t: TFn): Promise<{ result: SummaryAi; at: string }> {
   const used = await db.prepare("SELECT COUNT(*)::int AS n FROM brand_summary_ai WHERE brand_user_id = ? AND started_at > now() - interval '24 hours' AND error IS NULL").get<{ n: number }>(bid);
   if ((used?.n ?? 0) >= AI_RUNS_PER_DAY) throw new SummaryAiError("Had analisis AI hari ini sudah dicapai. Cuba lagi esok.");
-  const busy = await db.prepare("SELECT 1 AS x FROM brand_summary_ai WHERE brand_user_id = ? AND finished_at IS NULL AND started_at > now() - interval '3 minutes' LIMIT 1").get(bid);
-  if (busy) throw new SummaryAiError("AI masih berfikir untuk brand ini. Tunggu sebentar.");
   const cfg = await getGrsaiConfig();
   if (!cfg.key) throw new SummaryAiError("AI belum disediakan. Hubungi admin.");
   const router = cfg.provider === "openrouter", model = (await getSetting("summary_ai_model")) || (router ? MAIN_MODEL : cfg.model);
   const d = await dailySummary(bid, from, to, t);
   if (!d.has_shop) throw new SummaryAiError("Tiada data kedai untuk tarikh ini.");
-  const input = aiInput(d, brand, from, to);
+  const input = aiInput(d, brand, from, to), hash = createHash("sha256").update(`${model}|${lang}|${system(lang === "en")}|${input}`).digest("hex");
+  // Same data, same question: the saved answer. The same question already being answered (a refresh, a second tab): wait for it.
+  for (const end = Date.now() + 100_000; ; ) {
+    const same = await db
+      .prepare(
+        `SELECT result, finished_at IS NULL AS running, to_char(finished_at AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') AS at FROM brand_summary_ai
+          WHERE brand_user_id = ? AND from_date = ?::date AND to_date = ?::date AND lang = ? AND input_hash = ?
+            AND (result IS NOT NULL OR (finished_at IS NULL AND started_at > now() - interval '100 seconds')) ORDER BY result IS NULL, started_at DESC LIMIT 1`
+      )
+      .get<{ result: SummaryAi | null; running: boolean; at: string }>(bid, from, to, lang, hash);
+    if (same?.result) return { result: same.result, at: same.at };
+    if (!same || Date.now() > end) break;
+    await new Promise((ok) => setTimeout(ok, 2_000));
+  }
 
-  const row = await db.prepare("INSERT INTO brand_summary_ai (brand_user_id, from_date, to_date, lang, model) VALUES (?, ?::date, ?::date, ?, ?) RETURNING id").get<{ id: number }>(bid, from, to, lang, model);
+  const row = await db.prepare("INSERT INTO brand_summary_ai (brand_user_id, from_date, to_date, lang, model, input_hash) VALUES (?, ?::date, ?::date, ?, ?, ?) RETURNING id").get<{ id: number }>(bid, from, to, lang, model, hash);
   let cost = 0, lastError = "AI: jawapan tak boleh dibaca";
   const fail = (m: string) => db.prepare("UPDATE brand_summary_ai SET error = ?, cost = ?, finished_at = now() WHERE id = ?").run(m.slice(0, 300), cost, row!.id);
   try {

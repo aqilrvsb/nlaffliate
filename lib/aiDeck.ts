@@ -24,7 +24,8 @@ export type Slide = { headline: string; sub: string; blocks: Block[] };
 export type Deck = { format: "slides" | "document"; title: string; subtitle: string; slides: Slide[]; stray: string[] };
 
 const UNITS = ["rm", "num", "pct", "x", "text"];
-const str = (v: unknown, max: number) => (v == null ? "" : String(v)).replace(/\r/g, "").trim().slice(0, max);
+/** A label can arrive with a piece of the next JSON field stuck to it (`Tarikh", "unit": "text`): that piece is cut off. */
+const str = (v: unknown, max: number) => (v == null ? "" : String(v)).replace(/\r/g, "").replace(/["”]\s*,\s*"\w+"\s*:[\s\S]*$/, "").trim().slice(0, max);
 const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 const unit = (v: unknown, def: Unit = "num"): Unit => (UNITS.includes(String(v)) ? (v as Unit) : def);
 const num = (v: unknown): number | null => {

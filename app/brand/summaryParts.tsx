@@ -178,26 +178,28 @@ export function AffiliateCommitment({ from, to, reload }: { from: string; to: st
   );
 }
 
-const PROMO: Record<string, string> = { FLASH_SALE: "Flash sale", FLASHSALE: "Flash sale", PRODUCT_DISCOUNT: "Product discount", DIRECT_DISCOUNT: "Product discount", FIXED_PRICE: "Fixed price", SHIPPING_DISCOUNT: "Shipping discount", BUY_MORE_SAVE_MORE: "Buy more save more", COUPON: "Voucher", VOUCHER: "Voucher" };
+const PROMO: Record<string, string> = { PERCENTAGE_OFF: "Product discount", FLASH_SALE: "Flash sale", FLASHSALE: "Flash sale", PRODUCT_DISCOUNT: "Product discount", DIRECT_DISCOUNT: "Product discount", FIXED_PRICE: "Fixed price", SHIPPING_DISCOUNT: "Shipping discount", BUY_MORE_SAVE_MORE: "Buy more save more", COUPON: "Voucher", VOUCHER: "Voucher" };
 const nice = (s: string | null) => (s ? PROMO[s.toUpperCase()] ?? s.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()) : "—");
 
-/** P7: what each promotion and flash sale sold. */
+/** TikTok leaves the type of a flash sale empty; the seller's own name usually says it. */
+const promoKind = (p: { type: string | null; name: string }) => (p.type ? nice(p.type) : /flash/i.test(p.name) ? "Flash sale" : "");
+
+/** P7: promotions. TikTok gives the shop total for the dates, but each promotion only its total since it started. */
 export function PromoPart({ from, to }: { from: string; to: string }) {
   const t = useT();
   const { data: d, loading, error } = useJson<Promotions>(`/api/brand/summary/extra?part=promo&from=${from}&to=${to}`);
   if (!d) return <p className="text-muted-fg">{loading ? t("Memuatkan…") : error}</p>;
-  const list = d.list.filter((p) => (p.gmv ?? 0) > 0).slice(0, 15), by = new Map<string, number>();
-  for (const p of d.list) by.set(nice(p.type), (by.get(nice(p.type)) ?? 0) + (p.gmv ?? 0));
+  const list = d.list.filter((p) => (p.gmv ?? 0) > 0).slice(0, 15), day = (x: string | null) => (x ? dayLabel(x.slice(0, 10)) : "?");
   return (
     <div className="space-y-2">
       <h3 className="font-extrabold text-ink">{t("Promosi dan flash sale")}</h3>
-      {d.summary && <p className="text-ink">{t("GMV promosi {v}, {n} order.", { v: fmtRM(d.summary.gmv ?? 0), n: fmtNum(d.summary.orders ?? 0) })}</p>}
-      {by.size > 0 && <p className="text-xs text-muted-fg">{[...by].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}: ${fmtRM(v)}`).join(" · ")}</p>}
+      {d.summary && <p className="text-ink">{t("Dalam tarikh ini: GMV promosi {v}, {n} order.", { v: fmtRM(d.summary.gmv ?? 0), n: fmtNum(d.summary.orders ?? 0) })}</p>}
+      {list.length > 0 && <p className="text-xs text-muted-fg">{t("Senarai di bawah ialah jumlah sejak setiap promosi bermula, bukan untuk tarikh ini sahaja.")}</p>}
       {list.length === 0 ? <p className="text-muted-fg">{t("Tiada promosi yang ada jualan dalam tarikh ini.")}</p> : (
         <ul className="max-w-3xl">
           {list.map((p) => (
             <li key={p.id} className="flex items-baseline justify-between gap-3 border-b border-black/5 py-1.5 last:border-0">
-              <span className="min-w-0 truncate text-ink" title={p.name}>{p.name || p.id} <span className="text-xs text-muted-fg">{nice(p.type)}</span></span>
+              <span className="min-w-0 truncate text-ink" title={p.name}>{p.name || p.id} <span className="text-xs text-muted-fg">{[promoKind(p), `${day(p.start)} - ${day(p.end)}`].filter(Boolean).join(" · ")}</span></span>
               <span className="shrink-0 font-bold tabular-nums text-ink">{fmtRM(p.gmv ?? 0)} <span className="font-normal text-muted-fg">({fmtNum(p.orders ?? 0)})</span></span>
             </li>
           ))}

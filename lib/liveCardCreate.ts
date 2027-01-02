@@ -191,8 +191,8 @@ async function recentCreates(bid: number): Promise<Map<string, Known>> {
   return out;
 }
 
-const TAKEN = "TikTok kata akaun ini sedang dipakai oleh satu kempen LIVE lain. Kad ini menyemak semula setiap minit.";
-const OFF_BUT_TAKEN = "Kempen LIVE akaun ini di brand anda sedang dimatikan. TikTok kata akaun ini masih dipakai oleh satu kempen LIVE, jadi belum boleh dihidupkan. Kad ini menyemak semula setiap minit.";
+const TAKEN = "Akaun ini sedang dipakai oleh kempen LIVE lain yang tiada dalam brand ini, mungkin kedai lain yang dia jual. Tanya host ini. Kad dikemas kini sendiri bila akaun dilepaskan.";
+const OFF_BUT_TAKEN = "Kempen anda untuk akaun ini dimatikan. Akaun ini sedang dipakai oleh kempen LIVE lain yang tiada dalam brand ini, mungkin kedai lain yang dia jual. Tanya host ini. Butang hidupkan semula keluar bila akaun dilepaskan.";
 const verdict = (state: CardState, reason: string | null, options: CardOption[] = [], campaign: CardVerdict["campaign"] = null): CardVerdict =>
   ({ state, reason, options, campaign });
 
@@ -228,8 +228,9 @@ export async function cardCheck(bid: number, usernames: string[]): Promise<{ gat
       verdicts[u] = verdict("running", "Kempen LIVE akaun ini sudah aktif — belum ada belanja iklan dalam LIVE ini.", [], ref(on));
       continue;
     }
-    // TikTok says the account is taken and none of the brand's synced campaigns for it is on. TikTok does not name the
-    // campaign that holds it, and frees the account within minutes, so the card reports that and checks again soon.
+    // TikTok says the account is taken and none of the brand's synced campaigns for it is on. A paused campaign
+    // does not hold an account (QASTCADE 2 Jan 2027: 33 of 33 free ones were paused here, 39 of 39 running ones taken), so an
+    // active campaign outside this brand's data does. TikTok does not name it; the card checks again every minute.
     if (occupied && !ok.length) { verdicts[u] = verdict("elsewhere", off ? OFF_BUT_TAKEN : TAKEN); continue; }
     const options = gate.allowed ? ok.map(({ p, i }) => ({
       advertiser_id: p.adv, advertiser_name: p.adv_name, store_id: p.store.store_id, identity_id: i.identity_id, currency: p.currency,

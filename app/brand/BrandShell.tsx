@@ -91,6 +91,7 @@ const AdsScorecardTab = lazy(() => import("./adsScorecard").then((m) => m.AdsSco
 const MarketTab = lazy(() => import("./marketInsight").then((m) => m.MarketTab));
 const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
 const AssetCommentsTab = lazy(() => import("./assetComments").then((m) => m.AssetCommentsTab));
+const DailySummaryTab = lazy(() => import("./dailySummaryTab").then((m) => m.DailySummaryTab));
 const McpTab = lazy(() => import("./mcpCard").then((m) => m.McpTab));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
@@ -227,6 +228,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
       },
     ],
   },
+  { key: "s-summary", label: null, items: [{ key: "summary", label: "Summary", icon: ClipboardList, dated: true }] },
   { key: "s-tetapan", label: "Tetapan", items: [{ key: "sambungan", label: "Sambungan", icon: Plug }, { key: "mcp", label: "MCP (Sambung AI)", icon: Bot }] },
 ];
 const GROUPS: NavGroup[] = SECTIONS.flatMap((s) => s.items.filter(isGroup));
@@ -317,6 +319,7 @@ const NAV_INFO: Record<string, string> = {
   "asset-binding": "Tetapkan akaun iklan kepada pengguna dalam Business Center",
   "asset-pixel": "Urus Pixel Business Center dan kongsi dengan akaun iklan",
   "asset-spark": "Urus kod kebenaran Spark Ads dan siaran creator yang dibenarkan",
+  summary: "Rumusan kedai ikut 11 pillar untuk tarikh dipilih: mana yang merah, apa masalahnya dan apa yang perlu dibuat dulu",
   sambungan: "Sambung atau semak TikTok Shop dan TikTok Ads, serta status tarikan data",
   mcp: "Sambungkan AI anda (Claude, ChatGPT, Cursor dan lain-lain) kepada data brand ini — tanya jualan, semak iklan dan hantar cadangan",
 };
@@ -700,6 +703,7 @@ export default function BrandShell({
           {active.key === "gmv-posts" && <GmvPostsTab goTab={goTab} />}
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
+          {active.key === "summary" && <DailySummaryTab goTab={goTab} />}
           {active.key === "mcp" && <McpTab />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>

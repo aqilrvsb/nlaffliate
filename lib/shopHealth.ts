@@ -15,7 +15,7 @@ import { withTtContext } from "@/lib/ttLimit";
  */
 export const HEALTH_SCOPE = "seller.account_health.read", PRODUCT_SCOPE = "seller.product.basic", FINANCE_SCOPE = "seller.finance.info";
 export const HEALTHY_FROM = 200, LOW_STOCK = 10;
-const KEY = "sum:health2", FEE_DAYS = 90;
+const KEY = "sum:health3", FEE_DAYS = 90;
 
 export type ShopHealth = {
   score: number | null; status: string | null;

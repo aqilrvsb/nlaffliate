@@ -139,7 +139,7 @@ export const TOOLS: ToolDef[] = [
       const lives = await db
         .prepare(
           `SELECT live_id, creator_username AS account, account_type, title, to_char(started_at, 'YYYY-MM-DD HH24:MI') AS started,
-                  gmv, orders::int AS orders, viewers::int AS viewers, pcu::int AS peak_viewers, new_followers::int AS new_followers
+                  gmv, orders::int AS orders, viewers::int AS viewers, NULLIF(pcu, 0)::int AS peak_viewers, new_followers::int AS new_followers
              FROM tiktok_shop_lives WHERE brand_user_id = ? AND demo = ? AND ended_at IS NULL AND stat_date >= ${MYT_TODAY} - 1
             ORDER BY started_at DESC LIMIT 30`
         )
@@ -189,7 +189,7 @@ export const TOOLS: ToolDef[] = [
         .prepare(
           `SELECT creator_username AS account, account_type, title, to_char(started_at, 'YYYY-MM-DD HH24:MI') AS started,
                   to_char(ended_at, 'YYYY-MM-DD HH24:MI') AS ended, gmv, orders::int AS orders, viewers::int AS viewers,
-                  pcu::int AS peak_viewers, avg_view_secs::int AS avg_watch_secs, new_followers::int AS new_followers, products_sold::int AS products_sold
+                  NULLIF(pcu, 0)::int AS peak_viewers, avg_view_secs::int AS avg_watch_secs, new_followers::int AS new_followers, products_sold::int AS products_sold
              FROM tiktok_shop_lives WHERE brand_user_id = ? AND demo = ? AND stat_date BETWEEN ?::date AND ?::date
               AND (?::text IS NULL OR lower(creator_username) = lower(?::text))
             ORDER BY started_at DESC LIMIT ?`
@@ -312,13 +312,16 @@ export const TOOLS: ToolDef[] = [
       const rows = await db
         .prepare(
           `SELECT hour::int AS hour, SUM(gmv) AS gmv, SUM(items_sold)::int AS items_sold, SUM(visitors)::int AS visitors,
-                  COUNT(DISTINCT stat_date)::int AS days
+                  COUNT(DISTINCT stat_date)::int AS days, MIN(MIN(stat_date)) OVER ()::text AS first_day, MAX(MAX(stat_date)) OVER ()::text AS last_day
              FROM tiktok_shop_hourly WHERE brand_user_id = ? AND demo = ? AND stat_date BETWEEN ?::date AND ?::date AND hour >= 0
             GROUP BY 1 ORDER BY 1`
         )
         .all<Json>(k.bid, demo, w.from, w.to);
       return {
         window: w, time_zone: "Asia/Kuala_Lumpur",
+        days_asked: Math.round((Date.parse(w.to) - Date.parse(w.from)) / 86400000) + 1,
+        days_with_data: Math.max(0, ...rows.map((r) => Number(r.days))), first_day_with_data: rows[0]?.first_day ?? null, last_day_with_data: rows[0]?.last_day ?? null,
+        notes: "When days_with_data is less than days_asked, the totals cover only those days: say so, compare with avg_gmv_per_day, and never present them as the whole period.",
         hours: rows.map((r) => ({
           hour: r.hour, gmv: num(r.gmv), avg_gmv_per_day: Number(r.days) > 0 ? num(Number(r.gmv ?? 0) / Number(r.days)) : null,
           items_sold: r.items_sold, visitors: r.visitors, days_with_data: r.days,

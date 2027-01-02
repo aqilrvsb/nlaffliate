@@ -25,7 +25,7 @@ import { listLabels } from "@/lib/adsLabels";
 import { listTasks, preContext } from "@/lib/adsPreReview";
 import { bcAccounts, bcList, bcMembers, bcPixels, bcTtAccounts } from "@/lib/adsBc";
 import { proposeFlow, read } from "@/lib/mcpAds";
-import { ToolError, needId, needReason, type Json, type ToolDef } from "@/lib/mcpKit";
+import { ToolError, demoOf, needId, needReason, type Json, type ToolDef } from "@/lib/mcpKit";
 
 /**
  * MCP tools for the dashboard's newer pages: the 15-minute Reporting Sheet, Auto Ads, LIVE spend by mode, market data,
@@ -103,6 +103,46 @@ function fit(v: object, max = 200): Json {
 }
 
 export const MORE_READ_TOOLS: ToolDef[] = [
+  {
+    name: "live_hours",
+    title: "Hours streamed LIVE",
+    description:
+      "How many hours the shop's TikTok accounts were LIVE: total hours, sessions, accounts, GMV, hours per day and GMV per LIVE hour, per day and per account, for up to 3 windows side by side. " +
+      "Use it for 'jam LIVE', 'hour live', 'berapa jam live', LIVE duration and comparing them between periods. For WHEN to go LIVE (time of day) use sales_by_hour or dashboard_report best_hours instead.",
+    inputSchema: obj({
+      windows: { type: "array", minItems: 1, maxItems: 3, description: "e.g. this month so far, the same days last month, last month in full.", items: obj({ label: S, from: DATE, to: DATE }, ["from", "to"]) },
+      account: { ...S, description: "Only this TikTok username (optional)." },
+    }, ["windows"]),
+    run: (k, a) => read(async () => {
+      const list = (Array.isArray(a.windows) ? a.windows : []).slice(0, 3);
+      if (!list.length) throw new ToolError("windows needs at least one {from, to}.");
+      const acc = String(a.account ?? "").trim().replace(/^@/, "").toLowerCase().slice(0, 60) || null, demo = await demoOf(k.bid), h1 = (v: number) => Math.round(v * 10) / 10;
+      const out = [];
+      for (const w of list) {
+        const { from, to } = span(w);
+        const rows = await db
+          .prepare(
+            `SELECT to_char(stat_date, 'YYYY-MM-DD') AS day, COALESCE(lower(creator_username), '?') AS account, MAX(account_type) AS kind, COUNT(*)::int AS lives, SUM(gmv)::float8 AS gmv,
+                    SUM(LEAST(24, GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(ended_at, CASE WHEN started_at > (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '24 hours'
+                      THEN now() AT TIME ZONE 'Asia/Kuala_Lumpur' ELSE started_at END) - started_at)) / 3600)))::float8 AS hours,
+                    COUNT(*) FILTER (WHERE ended_at IS NULL)::int AS open
+               FROM tiktok_shop_lives WHERE brand_user_id = ? AND demo = ? AND (demo OR shop_id = (SELECT shop_id FROM tiktok_shop_shops WHERE brand_user_id = ? AND selected LIMIT 1)) AND stat_date BETWEEN ?::date AND ?::date AND (?::text IS NULL OR lower(creator_username) = ?::text)
+              GROUP BY 1, 2 ORDER BY 1`
+          )
+          .all<{ day: string; account: string; kind: string; lives: number; gmv: number; hours: number; open: number }>(k.bid, demo, k.bid, from, to, acc, acc);
+        const end = to > today() ? today() : to, days = Math.max(1, Math.round((Date.parse(end) - Date.parse(from)) / 86400_000) + 1);
+        const add = (rs: typeof rows) => { const s = rs.reduce((x, r) => ({ h: x.h + (r.hours || 0), l: x.l + r.lives, g: x.g + (r.gmv || 0) }), { h: 0, l: 0, g: 0 }); return { hours: h1(s.h), lives: s.l, gmv: r2(s.g), gmv_per_hour: s.h > 0 ? r2(s.g / s.h) : null }; };
+        const group = (key: "day" | "account") => { const m = new Map<string, typeof rows>(); for (const r of rows) m.set(r[key], [...(m.get(r[key]) ?? []), r]); return [...m]; };
+        const t = add(rows), accounts = group("account").map(([account, rs]) => ({ account, own: rs[0].kind !== "AFFILIATE_ACCOUNTS", days_live: rs.length, ...add(rs) })).sort((x, y) => y.hours - x.hours);
+        out.push({
+          label: String(w.label ?? `${from} to ${to}`).slice(0, 60), from, to, days_counted: days, includes_today: end === today(), lives_still_running: rows.reduce((x, r) => x + r.open, 0),
+          total: { ...t, accounts: accounts.length, hours_per_day: h1(t.hours / days), hours_per_live: t.lives ? h1(t.hours / t.lives) : null },
+          by_day: group("day").map(([day, rs]) => ({ day, accounts: rs.length, ...add(rs) })), by_account: accounts.slice(0, 40), accounts_not_listed: Math.max(0, accounts.length - 40),
+        });
+      }
+      return { time_zone: "Asia/Kuala_Lumpur", note: "Hours = end minus start of each LIVE, added over accounts, so two accounts LIVE at the same time count twice. A LIVE still running counts until now.", windows: out };
+    }),
+  },
   {
     name: "dashboard_report",
     title: "Any dashboard report tab",

@@ -22,6 +22,9 @@ export const MAX_KEYS = 10;
 export const PER_MIN = 30;
 export const PER_DAY = 2000;
 
+/** `prefix` of the AI Chat's own row (real keys start with "nlmcp_"). */
+export const CHAT_PREFIX = "ai-chat";
+
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -39,7 +42,7 @@ export async function listKeys(bid: number): Promise<McpKeyRow[]> {
               k.revoked_at::text AS revoked_at,
               (SELECT COUNT(*)::int FROM brand_mcp_calls c WHERE c.token_id = k.id AND c.created_at > now() - interval '7 days') AS calls_7d
          FROM brand_mcp_tokens k
-        WHERE k.brand_user_id = ? AND (k.revoked_at IS NULL OR k.revoked_at > now() - interval '30 days')
+        WHERE k.brand_user_id = ? AND k.prefix <> '${CHAT_PREFIX}' AND (k.revoked_at IS NULL OR k.revoked_at > now() - interval '30 days')
         ORDER BY k.revoked_at IS NOT NULL, k.created_at DESC LIMIT 20`
     )
     .all<McpKeyRow>(bid);
@@ -49,7 +52,7 @@ export async function listKeys(bid: number): Promise<McpKeyRow[]> {
 /** A new key: the plain value is returned once and never stored. */
 export async function createKey(bid: number, name: string, scope: McpScope, by: number | null, clientHash: string | null = null): Promise<{ id: number; key: string }> {
   const active = await db
-    .prepare("SELECT COUNT(*)::int AS n FROM brand_mcp_tokens WHERE brand_user_id = ? AND revoked_at IS NULL")
+    .prepare(`SELECT COUNT(*)::int AS n FROM brand_mcp_tokens WHERE brand_user_id = ? AND revoked_at IS NULL AND prefix <> '${CHAT_PREFIX}'`)
     .get<{ n: number }>(bid);
   if ((active?.n ?? 0) >= MAX_KEYS) throw new Error(`Had ${MAX_KEYS} kunci aktif dicapai. Batalkan kunci lama dahulu.`);
   const key = randomKey();
@@ -60,6 +63,19 @@ export async function createKey(bid: number, name: string, scope: McpScope, by: 
     )
     .get<{ id: number }>(bid, name.slice(0, 60), sha(key), key.slice(0, 12), scope, by, clientHash);
   return { id: Number(r?.id), key };
+}
+
+/** The dashboard's own AI Chat files its calls and proposals under this row. Its hash belongs to no key, so nobody can sign in with it; it is left out of the key list and the key limit. */
+export async function chatKey(bid: number): Promise<McpKey> {
+  const find = () => db.prepare(`SELECT id FROM brand_mcp_tokens WHERE brand_user_id = ? AND prefix = '${CHAT_PREFIX}' ORDER BY id LIMIT 1`).get<{ id: number }>(bid);
+  let row = await find();
+  if (!row) {
+    await db
+      .prepare(`INSERT INTO brand_mcp_tokens (brand_user_id, name, token_hash, prefix, scope) SELECT ?, 'AI Chat', ?, '${CHAT_PREFIX}', 'propose' WHERE NOT EXISTS (SELECT 1 FROM brand_mcp_tokens WHERE brand_user_id = ? AND prefix = '${CHAT_PREFIX}')`)
+      .run(bid, sha(crypto.randomBytes(32).toString("hex")), bid);
+    row = await find();
+  }
+  return { id: Number(row!.id), bid, name: "AI Chat", scope: "propose" };
 }
 
 export async function revokeKey(bid: number, id: number): Promise<boolean> {

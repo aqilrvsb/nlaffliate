@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import db from "@/lib/db";
-import { MAX_KEYS, createKey, type McpScope } from "@/lib/mcpTokens";
+import { CHAT_PREFIX, MAX_KEYS, createKey, type McpScope } from "@/lib/mcpTokens";
 
 /**
  * OAuth 2.1 sign-in for the brand MCP (/api/mcp), so AI apps that can't send a pasted key — claude.ai, ChatGPT — connect
@@ -100,7 +100,7 @@ export function backTo(a: AuthReq, q: Record<string, string>): string {
 /** Active keys that a sign-in of this app would NOT replace. */
 async function othersActive(bid: number, clientHash: string): Promise<number> {
   const r = await db
-    .prepare("SELECT COUNT(*)::int AS n FROM brand_mcp_tokens WHERE brand_user_id = ? AND revoked_at IS NULL AND client_hash IS DISTINCT FROM ?")
+    .prepare(`SELECT COUNT(*)::int AS n FROM brand_mcp_tokens WHERE brand_user_id = ? AND revoked_at IS NULL AND prefix <> '${CHAT_PREFIX}' AND client_hash IS DISTINCT FROM ?`)
     .get<{ n: number }>(bid, clientHash);
   return r?.n ?? 0;
 }

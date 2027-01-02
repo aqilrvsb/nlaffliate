@@ -92,6 +92,7 @@ const MarketTab = lazy(() => import("./marketInsight").then((m) => m.MarketTab))
 const AssetPreReviewTab = lazy(() => import("./assetPreReview").then((m) => m.AssetPreReviewTab));
 const AssetCommentsTab = lazy(() => import("./assetComments").then((m) => m.AssetCommentsTab));
 const DailySummaryTab = lazy(() => import("./dailySummaryTab").then((m) => m.DailySummaryTab));
+const AiChatTab = lazy(() => import("./aiChatTab").then((m) => m.AiChatTab));
 const McpTab = lazy(() => import("./mcpCard").then((m) => m.McpTab));
 
 /** A tab's first, fixed-URL read: started together with the tab's code, not after it. */
@@ -228,7 +229,7 @@ const SECTIONS: { key: string; label: string | null; items: NavEntry[] }[] = [
       },
     ],
   },
-  { key: "s-summary", label: null, items: [{ key: "summary", label: "Summary", icon: ClipboardList, dated: true }] },
+  { key: "s-summary", label: null, items: [{ key: "summary", label: "Summary", icon: ClipboardList, dated: true }, { key: "ai-chat", label: "AI Chat", icon: Bot }] },
   { key: "s-tetapan", label: "Tetapan", items: [{ key: "sambungan", label: "Sambungan", icon: Plug }, { key: "mcp", label: "MCP (Sambung AI)", icon: Bot }] },
 ];
 const GROUPS: NavGroup[] = SECTIONS.flatMap((s) => s.items.filter(isGroup));
@@ -320,6 +321,7 @@ const NAV_INFO: Record<string, string> = {
   "asset-pixel": "Urus Pixel Business Center dan kongsi dengan akaun iklan",
   "asset-spark": "Urus kod kebenaran Spark Ads dan siaran creator yang dibenarkan",
   summary: "Rumusan kedai ikut 11 pillar untuk tarikh dipilih: mana yang merah, apa masalahnya dan apa yang perlu dibuat dulu",
+  "ai-chat": "Tanya AI tentang kedai anda; jawapan dibentangkan sebagai slaid atau dokumen dengan graf, jadual dan gambar produk",
   sambungan: "Sambung atau semak TikTok Shop dan TikTok Ads, serta status tarikan data",
   mcp: "Sambungkan AI anda (Claude, ChatGPT, Cursor dan lain-lain) kepada data brand ini — tanya jualan, semak iklan dan hantar cadangan",
 };
@@ -595,7 +597,7 @@ export default function BrandShell({
         </div>
 
         <SyncProgressProvider>
-        <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-8">
+        <div className={`mx-auto space-y-4 p-4 ${active.key === "ai-chat" ? "max-w-[1900px] md:p-5" : "max-w-7xl md:p-8"}`}>
           {PAGE_DESC[active.key] && <p className="-mb-1 text-xs text-muted-fg sm:hidden">{t(PAGE_DESC[active.key])}</p>}
           {mk && (
             <p className="rounded-xl border border-accent/30 bg-accent/5 px-4 py-2 text-sm text-ink">
@@ -635,8 +637,8 @@ export default function BrandShell({
             </div>
           )}
 
-          {!mk && <StartHere goTab={goTab} here={active.key} />}
-          {active.key !== "sambungan" && !mk && <SyncBanner goTab={goTab} />}
+          {!mk && active.key !== "ai-chat" && <StartHere goTab={goTab} here={active.key} />}
+          {active.key !== "sambungan" && active.key !== "ai-chat" && !mk && <SyncBanner goTab={goTab} />}
           {active.dated && (
             <DateBar from={from} to={to} onChange={setRange} extra={<FreshnessTag live={false} goTab={goTab} />}
               minFrom={CREATIVE_TABS.has(active.key) ? todayMY(-(KEEP_DAYS.creative - 1)) : undefined}
@@ -704,6 +706,7 @@ export default function BrandShell({
           {active.key === "gmv-rules" && <GmvRulesTab goTab={goTab} />}
           {active.key === "gmv-log" && <TaskLogTab platform="gmv_max" />}
           {active.key === "summary" && <DailySummaryTab goTab={goTab} />}
+          {active.key === "ai-chat" && <AiChatTab goTab={goTab} />}
           {active.key === "mcp" && <McpTab />}
           {active.key === "sambungan" && <ConnectionTab configured={configured} onDemo={setDemo} />}
           </BrandName.Provider>

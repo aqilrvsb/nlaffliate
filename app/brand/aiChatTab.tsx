@@ -36,6 +36,7 @@ export function AiChatTab({ goTab }: { goTab: (k: string) => void }) {
     if (e.t === "draw") return t("Melukis gambar");
     if (e.t !== "tool") return null;
     const n = e.name;
+    if (/violation/.test(n)) return t("Membaca rekod violation");
     if (n.startsWith("propose_")) return t("Menyediakan cadangan untuk kelulusan anda");
     if (/scorecard$|^summary_details|^brand_summary/.test(n)) return t("Membaca Summary kedai");
     if (/live|hour|sheet|boost/.test(n)) return t("Membaca data LIVE");

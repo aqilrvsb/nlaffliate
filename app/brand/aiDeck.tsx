@@ -15,7 +15,7 @@ export function Rich({ text, className = "" }: { text: string; className?: strin
   for (const raw of text.split("\n")) {
     const line = raw.trim().replace(/^#+\s*/, "");
     if (!line) continue;
-    const list = /^[-•*]\s+/.test(line), last = groups.at(-1), s = line.replace(/^[-•*]\s+/, "");
+    const list = /^[-•*]\s+/.test(line), last = groups.at(-1), s = line.replace(/^[-•*]\s+/, "").replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/g, "$1$2"); // *single* stars are not used for bold here
     if (list && last?.list) last.lines.push(s); else groups.push({ list, lines: [s] });
   }
   return (

@@ -12,6 +12,7 @@ import { getMargin, liveAov } from "@/lib/marginStore";
 import { breakEvenRoi, commissionFor, takePct } from "@/lib/margin";
 import { affiliateCommitment, dailySummary } from "@/lib/dailySummary";
 import { shopFinance, shopHealth } from "@/lib/shopHealth";
+import { shopViolation, shopViolations } from "@/lib/shopViolations";
 import { costRows, costSetup } from "@/lib/productCosts";
 import { lastSummaryAi } from "@/lib/summaryAi";
 import { AFF_TARGETS, KPIS } from "@/lib/summaryKpis";
@@ -342,10 +343,32 @@ export const MORE_READ_TOOLS: ToolDef[] = [
     }),
   },
   {
+    name: "violation_records",
+    title: "Violation records (Account Health)",
+    description:
+      "Every violation record TikTok filed against the shop in the last year, as in Seller Center > Account Health > Violation records: product removed, frozen, content less visible; the product, the reason, the exact words TikTok objected to, how to fix it, appeal status and deadline. " +
+      "Use it for any question about violations, 'vio', removed / banned / frozen products, 'beg kuning kena vio', appeals. Most records take no points, so a healthy score does not mean no violations. record_id gives one record in full.",
+    inputSchema: obj({ show: { type: "string", enum: ["in_force", "all"], description: "in_force (default) = penalties active now; all = also ended and cancelled ones." }, from: DATE, to: DATE, product_id: S, record_id: S }),
+    run: (k, a) => read(async () => {
+      if (a.record_id) { const one = await shopViolation(k.bid, needId(a.record_id, "record_id")); if (!one) throw new ToolError("This record is not available."); return one; }
+      const d = await shopViolations(k.bid);
+      if (!d) return { note: "Not available: the shop has to reconnect TikTok Shop once in Sambungan to give this permission. The user can also send a screenshot of the Violation records page." };
+      const from = day(a.from, "2000-01-01"), to = day(a.to, today()), pid = a.product_id ? String(a.product_id) : null;
+      const inDates = d.records.filter((v) => v.at.slice(0, 10) >= from && v.at.slice(0, 10) <= to && (!pid || v.product_id === pid)), rows = a.show === "all" ? inDates : inDates.filter((v) => v.running);
+      const count = (of: (v: (typeof rows)[number]) => string) => Object.fromEntries(Object.entries(rows.reduce<Record<string, number>>((m, v) => { const x = of(v) || "-"; m[x] = (m[x] ?? 0) + 1; return m; }, {})).sort((x, y) => y[1] - x[1]));
+      return fit({
+        read_at: d.at, records_last_year: d.total, older_records_left_out: d.partial, in_these_dates: inDates.length, in_force_now: inDates.filter((v) => v.running).length, listed: Math.min(rows.length, 60), matching: rows.length,
+        products_affected: new Set(rows.map((v) => v.product_id).filter(Boolean)).size, by_penalty: count((v) => v.actions.map((x) => x.title).join(" + ")), by_reason: count((v) => v.reason), by_appeal: count((v) => v.appeal),
+        records: rows.slice(0, 60).map(({ detailed, explanation, advice, cancelled, ...v }) => ({ ...v, ...(cancelled ? { cancelled } : {}), ...(detailed ? { explanation, advice } : {}) })),
+        notes: "Times are Malaysia time. Newest first. explanation quotes the words TikTok objected to; without it, ask for the record by record_id. Fixing and appealing are done in Seller Center > Account Health, not here.",
+      });
+    }),
+  },
+  {
     name: "summary_details",
     title: "Summary details and product costs",
     description:
-      "One part of the Summary tab. affiliate_commitment: LIVE hours and videos per affiliate and days the target was met. content_rates: click-to-order, watch time, discounts paid by the shop. shop_health: TikTok's health score, violations, restrictions, low stock, frozen products. " +
+      "One part of the Summary tab. affiliate_commitment: LIVE hours and videos per affiliate and days the target was met. content_rates: click-to-order, watch time, discounts paid by the shop. shop_health: TikTok's health score, penalties in force (one line each; full records: violation_records), restrictions, low stock, frozen products. " +
       "settlements: what TikTok charged and paid out (by settlement day, not order day). product_profit: estimated profit before ads per product. product_costs: products sold in the last 90 days with unit cost (null = not entered) and cost per order. ai_analysis: the last saved AI analysis for exactly these dates.",
     inputSchema: obj({ part: { type: "string", enum: ["affiliate_commitment", "content_rates", "shop_health", "settlements", "product_profit", "product_costs", "ai_analysis"] }, from: DATE, to: DATE }, ["part"]),
     run: (k, a) => read(async () => {

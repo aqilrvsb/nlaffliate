@@ -1,5 +1,6 @@
 import db from "@/lib/db";
 import { MarketError, cached, friendly, shopCtx } from "@/lib/marketInsight";
+import { readViolations } from "@/lib/shopViolations";
 import { shopFetch } from "@/lib/tiktokShop";
 import { withTtContext } from "@/lib/ttLimit";
 
@@ -18,8 +19,8 @@ const KEY = "sum:health2", FEE_DAYS = 90;
 
 export type ShopHealth = {
   score: number | null; status: string | null;
-  /** Points taken for a violation in the last 180 days and not given back. null = not read. */
-  violations: { day: string; reason: string; points: number }[] | null;
+  /** Penalties in force now, from the violation records of the last 180 days, newest first. Most take no points (null). null = not read. */
+  violations: { day: string; reason: string; points: number | null }[] | null;
   enforcements: { title: string; day: string; status: string }[] | null;
   /** Points earned by perfect orders, oldest first (they expire and are replaced about once a week). */
   awards: { day: string; points: number }[];
@@ -56,17 +57,18 @@ async function pages(call: Call, path: string, query: Record<string, unknown>, k
 
 async function readHealth(call: Call) {
   const now = Date.now(), from = iso(now - 180 * 86400_000), to = iso(now), H = "/account_health/202612/seller";
-  const [r, enf, chg] = await Promise.all([
+  const [r, enf, chg, rec] = await Promise.all([
     call(H, {}),
     pages(call, `${H}/enforcements`, { create_time_ge: from, create_time_le: to, page_size: 20 }, "enforcements", 3),
     pages(call, `${H}/score_changes`, { change_time_ge: from, change_time_le: to, page_size: 20 }, "score_changes", 8),
+    readViolations((path, query) => call(path, query), 180, 3).catch((e) => { console.error("[shop health] violations", String(e?.message || e).slice(0, 200)); return null; }),
   ]);
   // A violation that was cancelled or has run out comes back as a later event pointing at the first one.
   const undone = new Set(chg.out.filter((c) => Number(c?.score_change) > 0 && c?.original_record_id).map((c) => String(c.original_record_id)));
   const score = Number(r?.score);
   return {
     score: r?.score != null && Number.isFinite(score) ? score : null, status: r?.health_status ? s(r.health_status, 60) : null,
-    violations: chg.out.filter((c) => Number(c?.score_change) < 0 && c?.violation_ticket_id && !undone.has(String(c.record_id)))
+    violations: rec ? rec.records.filter((v) => v.running).map((v) => ({ day: v.at.slice(0, 10), reason: [v.actions[0]?.title, v.reason].filter(Boolean).join(": "), points: null })) : chg.out.filter((c) => Number(c?.score_change) < 0 && c?.violation_ticket_id && !undone.has(String(c.record_id)))
       .map((c) => ({ day: myt(c.change_time), reason: s(c.reason, 160), points: Number(c.score_change) })),
     enforcements: enf.out.filter((e) => e?.status !== "CANCELED").flatMap((e) =>
       arr(e?.enforcement_actions).filter((a) => a?.status === "IN_PROGRESS" || a?.status === "PENDING").map((a) => ({ title: s(a.action_title || a.action_detail, 160), day: myt(a.start_time ?? e.create_time), status: s(a.status, 20) }))),

@@ -225,7 +225,7 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     low_stock: hp ? hp.low.length : null, frozen: hp ? hp.frozen.length : null,
   };
   if (health?.violations?.length)
-    add("tinggi", "P0", "summary", t("{n} violation aktif", { n: num(health.violations.length) }), health.violations.slice(0, 3).map((v) => `${dm(v.day)}: ${v.reason} (${v.points})`).join(" · "), t("Selesaikan atau buat rayuan dalam Seller Center → Account Health sebelum tambah iklan dan LIVE."));
+    add("tinggi", "P0", "summary", t("{n} violation aktif", { n: num(health.violations.length) }), health.violations.slice(0, 3).map((v) => `${dm(v.day)}: ${v.reason}${v.points ? ` (${v.points})` : ""}`).join(" · "), t("Selesaikan atau buat rayuan dalam Seller Center → Account Health sebelum tambah iklan dan LIVE."));
   for (const e of health?.enforcements ?? [])
     add("tinggi", "P0", "summary", t("Kedai dikenakan sekatan: {x}", { x: e.title }), t("Bermula {d}.", { d: dm(e.day) }), t("Buka Seller Center → Account Health untuk lihat tempoh dan cara rayuan."));
   if (health?.score != null && health.score < HEALTHY_FROM + 30) {

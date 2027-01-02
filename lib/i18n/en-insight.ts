@@ -713,6 +713,7 @@ export const EN_INSIGHT: Record<string, string> = {
   "Nota": "Note",
   "Gagal membuat fail. Cuba lagi.": "Could not make the file. Try again.",
   "Muat turun": "Download",
+  "Membaca rekod violation": "Reading the violation records",
   "Hanya gambar (JPG, PNG, WEBP) dan PDF boleh dimuat naik.": "Only pictures (JPG, PNG, WEBP) and PDFs can be uploaded.",
   "Fail ini kosong.": "This file is empty.",
   "Fail terlalu besar. Had 20 MB setiap fail.": "The file is too large. Limit 20 MB per file.",

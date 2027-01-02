@@ -335,6 +335,9 @@ export async function runAiChat(o: { bid: number; brand: string; chat: number | 
         if (name === "present") {
           const r = readDeck(args), reply = String(args?.chat_reply ?? "").trim().slice(0, 1500);
           if (r.deck) r.problems.push(...(await fillDeck(bid, r.deck)));
+          // The model sometimes slips into Chinese mid-sentence; names that really are in the data stay.
+          const odd = [...new Set(JSON.stringify(args).match(/[\u3400-\u9fff]+/g) ?? [])].filter((w) => !messages.some((m) => m.role !== "assistant" && JSON.stringify(m.content ?? "").includes(w)));
+          if (odd.length) r.problems.push(`write every word in the user's language, not Chinese: ${odd.slice(0, 5).join(", ")}`);
           const stray = strayNumbers(r.deck, reply, known);
           tries++;
           if ((r.problems.length || stray.length) && tries < 3 && end - Date.now() > 50_000)

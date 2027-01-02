@@ -375,6 +375,34 @@ export async function promotions(bid: number, fromIn: string | null, toIn: strin
   });
 }
 
+/* ───────────── Conversion & discounts (Shop AI Report 202611, shop totals only) ───────────── */
+
+export type Rates = { from: string; to: string; ctor: number | null; live_watch_s: number | null; video_finish: number | null; seller_discount: number | null; seller_shipping: number | null; demo: boolean };
+
+/** One shop-level row for the range. T+1, and TikTok's rates cannot be added up: the range must fit one day, month or year. */
+export async function contentRates(bid: number, fromIn: string, toIn: string): Promise<Rates | null> {
+  const y = addDays(today(), -1), to = toIn > y ? y : toIn, from = fromIn;
+  if (from > to) return null;
+  const gran = from === to ? "DAY" : from.slice(0, 7) === to.slice(0, 7) ? "MONTH" : from.slice(0, 4) === to.slice(0, 4) ? "YEAR" : null;
+  if (!gran) return null;
+  const ctx = await shopCtx(bid);
+  if (ctx.demo) return null;
+  return cached(bid, `sum:rates:${from}:${to}`, 180, false, async () => {
+    try {
+      const codes = ["click_to_order_rate", "live_avg_watch_duration_per_view", "video_finish_rate", "seller_product_subsidy_amt", "seller_shipping_subsidy_amt"];
+      const d = await withTtContext(bid, "ui", 40_000, () => shopFetch("/analytics/202611/ai_report/data/query", {
+        token: ctx.token, cipher: ctx.cipher, query: { page_size: 10 }, timeoutMs: 25_000,
+        body: { metric_codes: codes, group_dimensions: [], filters: [], start_date: from, end_date: to, time_granularity: gran },
+      }));
+      const rows = Array.isArray(d?.rows) ? d.rows : [];
+      const v = (code: string) => (rows.length === 1 ? num((rows[0]?.metrics ?? []).find((m: any) => m?.code === code)?.value) : null);
+      return { from, to, ctor: v(codes[0]), live_watch_s: v(codes[1]), video_finish: v(codes[2]), seller_discount: v(codes[3]), seller_shipping: v(codes[4]), demo: false };
+    } catch (e) {
+      throw friendly(e);
+    }
+  });
+}
+
 /* ───────────── Demo (labelled; never shown to a real brand) ───────────── */
 
 function demoBest(kind: BestKind, slot: Slot, category: string | null): Bestsellers {

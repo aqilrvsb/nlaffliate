@@ -90,3 +90,20 @@ export function toast(title: string, variant: "success" | "error" = "success") {
     customClass: { popup: "rounded-xl shadow-lift", title: "!text-sm !text-ink" },
   });
 }
+
+/**
+ * Blocking "working on it" dialog with a spinner for a long job; `line(seconds)` is re-read every second.
+ * Returns the function that closes it. Always call it, also when the job fails.
+ */
+export function loadingDialog(title: string, line: (seconds: number) => string, footer?: string): () => void {
+  const start = Date.now();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const tick = () => { const el = Swal.getHtmlContainer(); if (el) el.textContent = line(Math.round((Date.now() - start) / 1000)); };
+  Swal.fire({
+    ...base, title, text: line(0), footer, allowOutsideClick: false, allowEscapeKey: false, showConfirmButton: false,
+    customClass: { ...base.customClass, footer: "!text-xs !text-muted-fg" },
+    didOpen: () => { Swal.showLoading(); timer = setInterval(tick, 1000); },
+    willClose: () => clearInterval(timer),
+  });
+  return () => { clearInterval(timer); Swal.close(); };
+}

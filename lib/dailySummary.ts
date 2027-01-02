@@ -4,6 +4,7 @@ import { addDays, nowMYT, ymd } from "@/lib/tiktokAds";
 import { reportGate } from "@/lib/liveWaReport";
 import { getMargin } from "@/lib/marginStore";
 import { aovOf, breakEvenRoi, estProfit } from "@/lib/margin";
+import { KPIS, achieved, ragOf, type KpiRag, type KpiUnit } from "@/lib/summaryKpis";
 import type { TFn } from "@/lib/i18n";
 
 /**
@@ -28,7 +29,10 @@ export type Sev = "tinggi" | "sederhana" | "peluang";
 export type Area = "P0" | "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9" | "P10" | "GMV";
 /** red/amber = worst issue found; green = data complete and no issue; part = only some of it can be checked, no issue there; none = no data. */
 export type Rag = "red" | "amber" | "green" | "part" | "none";
-export type Pillar = { code: Area; name: string; rag: Rag; main: string; rows: [string, string][]; missing: string | null; tab: string };
+export type Pillar = { code: Area; name: string; rag: Rag; main: string; rows: [string, string][]; missing: string | null; tab: string;
+  /** set = at least one KPI has a target and a number, so the colour follows NL Team's rule; otherwise it is provisional. */
+  set: boolean; kpis: KpiState[] };
+export type KpiState = { code: string; label: string; unit: KpiUnit; lower: boolean; manual: boolean; where: string | null; value: number | null; day: string | null; target: number | null; suggest: number | null; pct: number | null; rag: KpiRag };
 export type Issue = { sev: Sev; area: Area; title: string; detail: string; action: string; tab: string };
 type Cmp = { cur: number; prev: number } | null;
 
@@ -180,8 +184,17 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
         .all<{ title: string | null; gmv: number; last_sale: string }>(bid, bid, today, RULES.off_min_rm, today, RULES.off_sale_days)
     : [];
 
-  const target = (await db.prepare("SELECT live_hours::float8 AS live_hours, new_videos FROM brand_summary_targets WHERE brand_user_id = ?").get<{ live_hours: number | null; new_videos: number | null }>(bid))
-    ?? { live_hours: null, new_videos: null };
+  const targets = new Map((await db.prepare("SELECT code, target::float8 AS target FROM brand_summary_kpis WHERE brand_user_id = ?").all<{ code: string; target: number }>(bid)).map((r) => [r.code, r.target]));
+  const target = { live_hours: targets.get("live_hours") ?? null, new_videos: targets.get("new_videos") ?? null };
+  // Typed-in numbers: the newest one not after the range and at most 31 days old.
+  const manual = new Map(
+    (await db
+      .prepare(
+        `SELECT DISTINCT ON (code) code, value::float8 AS value, to_char(day, 'YYYY-MM-DD') AS day FROM brand_summary_manual
+          WHERE brand_user_id = ? AND day BETWEEN ?::date - 31 AND ?::date ORDER BY code, day DESC`
+      )
+      .all<{ code: string; value: number; day: string }>(bid, to, to)).map((r) => [r.code, r])
+  );
   const gate = await reportGate(bid);
   const margin = await getMargin(bid);
   const aov = aovOf(shop.gmv, shop.orders);
@@ -197,6 +210,8 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     add("tinggi", "P0", "kedai-produk", t("Produk laris kini tak aktif: {p}", { p: p.title ?? "?" }),
       t("Jualan {v} dalam 14 hari, jualan terakhir {d}.", { v: rm(p.gmv), d: dm(p.last_sale) }),
       t("Buka Seller Center → Products dan semak sebabnya: dibekukan TikTok, dimatikan sendiri atau stok habis."));
+  const viol = manual.get("violation");
+  if (viol && viol.value > 0) add("tinggi", "P0", "summary", t("{n} violation aktif", { n: num(viol.value) }), t("Diisi daripada Seller Center pada {d}.", { d: dm(viol.day) }), t("Selesaikan atau buat rayuan dalam Seller Center → Account Health sebelum tambah iklan dan LIVE."));
   const fall = (c: Cmp) => { const p = change(c); return p != null && p <= -RULES.drop_pct ? Math.abs(p).toFixed(0) : null; };
   const g = fall(gmvCmp);
   if (g) add("tinggi", "GMV", "overall", t("GMV kedai turun {p}%", { p: g }), `${rm(gmvCmp!.cur)} ← ${rm(gmvCmp!.prev)} · ${cmpNote}`, t("Lihat bahagian mana yang turun di bawah: LIVE, video, product card atau affiliate."));
@@ -266,10 +281,28 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
   const h1 = (v: number) => t("{h} jam", { h: v.toFixed(1) });
   const noShop = gate.shop ? t("TikTok Shop (Seller Center) tak bersambung") : t("Tiada data kedai untuk tarikh ini.");
   /** full = every main KPI of the pillar is in our data, so "no issue" may be shown green. */
+  const auto: Record<string, number | null> = {
+    cancel_rate: shop.orders > 0 ? (shop.returns / shop.orders) * 100 : null, aov, own_video: shop.gmv > 0 ? (shop.own_video / shop.gmv) * 100 : null,
+    new_videos: video ? video.fresh / vDays : null, gmv_hour: hours >= 1 ? liveSum / hours : null, live_hours: doneDays ? hoursDone / doneDays : null,
+    roi, tacos: shop.gmv > 0 && ads.spend > 0 ? (ads.spend / shop.gmv) * 100 : null, aff_share: shop.gmv > 0 ? (shop.aff / shop.gmv) * 100 : null,
+    aff_selling: affLives.length ? (1 - affEmpty.length / affLives.length) * 100 : null, campaign_lift: lift,
+    top_share: topLive || topVideo ? Math.max(topLive?.pct ?? 0, topVideo?.pct ?? 0) : null,
+  };
+  const kpisOf = (code: Area): KpiState[] => KPIS.filter((k) => k.pillar === code).map((k) => {
+    const m = manual.get(k.code), value = k.manual ? m?.value ?? null : auto[k.code] ?? null, tg = targets.get(k.code) ?? null, pct = achieved(k, value, tg);
+    return { code: k.code, label: t(k.label), unit: k.unit, lower: !!k.lower, manual: !!k.manual, where: k.where ?? null, value, day: k.manual ? m?.day ?? null : null, target: tg, suggest: k.suggest ?? null, pct, rag: ragOf(pct) };
+  });
   const pillar = (code: Area, name: string, tab: string, has: boolean, full: boolean, rows: [string, string][], missing: string | null, none = noShop): Pillar => {
     const mine = issues.filter((i) => i.area === code && i.sev !== "peluang");
-    const rag: Rag = mine[0] ? (mine[0].sev === "tinggi" ? "red" : "amber") : !has ? "none" : full ? "green" : "part";
-    return { code, name, tab, rag, rows: has ? rows : [], missing, main: mine[0]?.title ?? (!has ? none : full ? t("Tiada isu dikesan") : t("Tiada isu pada bahagian yang boleh disemak")) };
+    const kpis = kpisOf(code), scored = kpis.filter((k) => k.rag !== "none");
+    // With targets: the worst KPI decides. A warning sign is then only listed, except a serious one (violation,
+    // frozen product, broken connection), which is red whatever the numbers.
+    const worst = [...scored].sort((a, b) => (a.pct ?? 0) - (b.pct ?? 0))[0];
+    const serious = mine.find((i) => i.sev === "tinggi");
+    const rag: Rag = serious ? "red" : worst ? (worst.rag as Rag) : mine[0] ? "amber" : !has ? "none" : full ? "green" : "part";
+    const main = serious?.title ?? (worst && worst.rag !== "green" ? t("{k}: {p}% daripada target", { k: worst.label, p: Math.round(worst.pct ?? 0) }) : mine[0]?.title)
+      ?? (worst ? t("Capai target") : !has ? none : full ? t("Tiada isu dikesan") : t("Tiada isu pada bahagian yang boleh disemak"));
+    return { code, name, tab, rag, rows: has ? rows : [], missing, set: scored.length > 0, kpis, main };
   };
   const roiOf = (a: { spend: number; gmv: number }) => (a.spend > 0 ? `${rm(a.spend)} · ROI ${(a.gmv / a.spend).toFixed(2)}` : rm(0));
   const kol = accs.filter((x) => x.hours >= 1 && x.gmv > 0 && lives.some((r) => r.acc === x.acc && isAff(r))).map((x) => ({ ...x, ph: x.gmv / x.hours })).sort((a, b) => b.ph - a.ph).slice(0, 5);
@@ -306,7 +339,7 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     pillar("P8", "Retention & Community", "overall", false, false, [], t("Pembeli berulang dan follower belum ada dalam sistem: semak Marketing analytics dalam Seller Center."), t("Tiada data")),
     pillar("P9", "Data & AI", "sambungan", true, true, [
       ["TikTok Shop", gate.shop ? t("Tak bersambung") : t("Bersambung")], ["TikTok Ads", gate.ads ? t("Tak bersambung") : t("Bersambung")], ["Margin", margin ? t("Sudah diisi") : t("Belum diisi")],
-      [t("Sasaran harian"), target.live_hours || target.new_videos ? t("Sudah diisi") : t("Belum diisi")],
+      [t("Target KPI"), `${num(KPIS.filter((k) => targets.has(k.code)).length)} / ${num(KPIS.length)}`],
     ], null),
     pillar("P10", "Team & SOP", "ranking", !!(topLive || topVideo), false, [
       ...(topLive ? [[t("Akaun LIVE teratas"), `@${topLive.acc} · ${topLive.pct.toFixed(0)}%`] as [string, string]] : []), ...(topVideo ? [[t("Creator video teratas"), `@${topVideo.acc} · ${topVideo.pct.toFixed(0)}%`] as [string, string]] : []),
@@ -322,7 +355,43 @@ export async function dailySummary(bid: number, from: string, to0: string, t: TF
     connected: { shop: !gate.shop, ads: !gate.ads }, has_shop: hasShop,
     kpi: { gmv: shop.gmv, orders: shop.orders, live_pct: shop.gmv > 0 ? (shop.live_gmv / shop.gmv) * 100 : null, video_pct: shop.gmv > 0 ? (shop.video_gmv / shop.gmv) * 100 : null,
       card_pct: shop.gmv > 0 ? (shop.card_gmv / shop.gmv) * 100 : null, spend: ads.spend, roi, break_even: even },
-    cmp: { gmv: gmvCmp, orders: cmp("orders") }, target, issues, pillars,
+    cmp: { gmv: gmvCmp, orders: cmp("orders") }, issues, pillars,
+    aff_target: { live_hours: targets.get("aff_live_hours") ?? null, videos: targets.get("aff_videos") ?? null },
   };
 }
+
+export type AffRow = { acc: string; gmv: number; lives: number; hours: number; live_days: number; videos: number; video_gmv: number; ok_live: number; ok_video: number };
+/** P5: what each affiliate actually did — LIVE hours and new videos per day, against the brand's daily commitment. */
+export async function affiliateCommitment(bid: number, from: string, to: string) {
+  const tg = new Map((await db.prepare("SELECT code, target::float8 AS target FROM brand_summary_kpis WHERE brand_user_id = ? AND code IN ('aff_live_hours', 'aff_videos')").all<{ code: string; target: number }>(bid)).map((r) => [r.code, r.target]));
+  const h = tg.get("aff_live_hours") ?? null, v = tg.get("aff_videos") ?? null;
+  const rows = await db
+    .prepare(
+      `WITH l AS (
+         SELECT lower(creator_username) AS acc, stat_date AS day, SUM(gmv)::float8 AS gmv, COUNT(*)::int AS lives,
+                SUM(GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(ended_at, CASE WHEN started_at > (now() AT TIME ZONE 'Asia/Kuala_Lumpur') - interval '24 hours'
+                  THEN now() AT TIME ZONE 'Asia/Kuala_Lumpur' ELSE started_at END) - started_at)) / 3600))::float8 AS hours
+           FROM tiktok_shop_lives WHERE brand_user_id = ? AND shop_id = ${SHOP} AND account_type = 'AFFILIATE_ACCOUNTS' AND creator_username IS NOT NULL
+            AND stat_date BETWEEN ?::date AND ?::date GROUP BY 1, 2),
+       p AS (
+         SELECT lower(creator_username) AS acc, posted_at::date AS day, COUNT(DISTINCT video_id)::int AS videos
+           FROM tiktok_shop_video_daily WHERE brand_user_id = ? AND shop_id = ${SHOP} AND author_type IS DISTINCT FROM 'OFFICIAL_ACCOUNTS' AND creator_username IS NOT NULL
+            AND stat_date BETWEEN ?::date AND ?::date AND posted_at >= ?::date AND posted_at < ?::date + 1 GROUP BY 1, 2),
+       g AS (
+         SELECT lower(creator_username) AS acc, SUM(gmv)::float8 AS gmv FROM tiktok_shop_video_daily
+          WHERE brand_user_id = ? AND shop_id = ${SHOP} AND author_type IS DISTINCT FROM 'OFFICIAL_ACCOUNTS' AND creator_username IS NOT NULL AND stat_date BETWEEN ?::date AND ?::date GROUP BY 1),
+       la AS (SELECT acc, SUM(gmv) AS gmv, SUM(lives)::int AS lives, SUM(hours) AS hours, COUNT(*)::int AS live_days, COUNT(*) FILTER (WHERE hours >= ?::float8)::int AS ok_live FROM l GROUP BY 1),
+       pa AS (SELECT acc, SUM(videos)::int AS videos, COUNT(*) FILTER (WHERE videos >= ?::float8)::int AS ok_video FROM p GROUP BY 1)
+       SELECT acc, COALESCE(la.gmv, 0) + COALESCE(g.gmv, 0) AS gmv, COALESCE(la.lives, 0) AS lives, COALESCE(la.hours, 0) AS hours, COALESCE(la.live_days, 0) AS live_days,
+              COALESCE(pa.videos, 0) AS videos, COALESCE(g.gmv, 0) AS video_gmv, COALESCE(la.ok_live, 0) AS ok_live, COALESCE(pa.ok_video, 0) AS ok_video, COUNT(*) OVER ()::int AS total
+         FROM la FULL JOIN pa USING (acc) FULL JOIN g USING (acc)
+        WHERE COALESCE(la.lives, 0) > 0 OR COALESCE(pa.videos, 0) > 0
+        ORDER BY 2 DESC, 4 DESC LIMIT 200`
+    )
+    .all<AffRow & { total: number }>(bid, bid, from, to, bid, bid, from, to, from, to, bid, bid, from, to, h ?? 1e9, v ?? 1e9);
+  const vTo = (await db.prepare(`SELECT to_char(MAX(stat_date), 'YYYY-MM-DD') AS d FROM tiktok_shop_video_daily WHERE brand_user_id = ? AND shop_id = ${SHOP}`).get<{ d: string | null }>(bid, bid))?.d ?? null;
+  const today = ymd(nowMYT()), end = to > today ? today : to;
+  return { rows, total: rows[0]?.total ?? 0, days: Math.round((Date.parse(end) - Date.parse(from)) / 86400_000) + 1, video_to: vTo, target: { live_hours: h, videos: v } };
+}
+export type AffCommit = Awaited<ReturnType<typeof affiliateCommitment>>;
 export type DailySummary = Awaited<ReturnType<typeof dailySummary>>;

@@ -5,12 +5,14 @@ import { isDate } from "@/lib/brandData";
 import { brandCached, dropBrandCache } from "@/lib/brandCache";
 import { dailySummary } from "@/lib/dailySummary";
 import { serverT } from "@/lib/i18nServer";
+import { AFF_TARGETS, KPI } from "@/lib/summaryKpis";
+import { nowMYT, ymd } from "@/lib/tiktokAds";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** Summary tab: GET ?from=&to= every area + issues (lib/dailySummary.ts); POST {live_hours, new_videos} the brand's daily targets. */
+/** Summary tab: GET ?from=&to= every area + issues (lib/dailySummary.ts); POST saves KPI targets and typed-in numbers. */
 export async function GET(req: Request) {
   const t = serverT();
   const ctx = await getBrandContext();
@@ -21,26 +23,30 @@ export async function GET(req: Request) {
   return brandCached(ctx.brandUserId, req, async () => NextResponse.json(await dailySummary(ctx.brandUserId, from, to, t)));
 }
 
-/** "" / null / 0 = no target. */
-const target = (v: unknown, max: number): number | null | undefined => {
-  if (v === null || v === undefined || String(v).trim() === "") return null;
-  const x = Number(v);
-  return Number.isFinite(x) && x >= 0 && x <= max ? x || null : undefined;
-};
-
+/** POST {targets: {code: number|null}, manual: {code: number|null}}: null clears. Manual numbers are stored under today (MYT). */
 export async function POST(req: Request) {
   const t = serverT();
   const ctx = await getBrandContext();
   if (!ctx) return NextResponse.json({ error: t("Brand sahaja.") }, { status: 403 });
-  const b = await req.json().catch(() => ({}));
-  const hours = target(b.live_hours, 2000), videos = target(b.new_videos, 10000);
-  if (hours === undefined || videos === undefined) return NextResponse.json({ error: t("Sasaran tidak sah.") }, { status: 400 });
-  await db
-    .prepare(
-      `INSERT INTO brand_summary_targets (brand_user_id, live_hours, new_videos) VALUES (?, ?, ?)
-       ON CONFLICT (brand_user_id) DO UPDATE SET live_hours = EXCLUDED.live_hours, new_videos = EXCLUDED.new_videos, updated_at = now()`
-    )
-    .run(ctx.brandUserId, hours, videos === null ? null : Math.round(videos));
-  dropBrandCache(ctx.brandUserId);
+  const b = await req.json().catch(() => ({})), bid = ctx.brandUserId;
+  const read = (o: unknown, allow: (code: string) => boolean): [string, number | null][] | null => {
+    const out: [string, number | null][] = [];
+    for (const [code, v] of Object.entries(o && typeof o === "object" ? o : {})) {
+      const x = v === null || String(v).trim() === "" ? null : Number(v);
+      if (!allow(code) || (x !== null && (!Number.isFinite(x) || x < 0 || x > 1e9 || (KPI.get(code)?.unit === "pct" && !KPI.get(code)?.lower && code !== "campaign_lift" && x > 100)))) return null;
+      out.push([code, x]);
+    }
+    return out;
+  };
+  const targets = read(b.targets, (c) => KPI.has(c) || (AFF_TARGETS as readonly string[]).includes(c)), manual = read(b.manual, (c) => !!KPI.get(c)?.manual);
+  if (!targets || !manual) return NextResponse.json({ error: t("Angka tidak sah. Peratus mesti 0 hingga 100.") }, { status: 400 });
+  const today = ymd(nowMYT());
+  for (const [code, v] of targets)
+    if (v === null) await db.prepare("DELETE FROM brand_summary_kpis WHERE brand_user_id = ? AND code = ?").run(bid, code);
+    else await db.prepare("INSERT INTO brand_summary_kpis (brand_user_id, code, target) VALUES (?, ?, ?) ON CONFLICT (brand_user_id, code) DO UPDATE SET target = EXCLUDED.target, updated_at = now()").run(bid, code, v);
+  for (const [code, v] of manual)
+    if (v === null) await db.prepare("DELETE FROM brand_summary_manual WHERE brand_user_id = ? AND code = ? AND day = ?::date").run(bid, code, today);
+    else await db.prepare("INSERT INTO brand_summary_manual (brand_user_id, code, day, value) VALUES (?, ?, ?::date, ?) ON CONFLICT (brand_user_id, code, day) DO UPDATE SET value = EXCLUDED.value, updated_at = now()").run(bid, code, today, v);
+  dropBrandCache(bid);
   return NextResponse.json({ ok: true });
 }
